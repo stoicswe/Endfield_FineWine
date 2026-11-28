@@ -628,7 +628,11 @@ extension PrefixService {
             status.set(code)
             done.signal()
         }
+        // The game's start-up questions answered (GameFixes); ended with the game, as the
+        // wait below would otherwise wait for it.
+        let answerer = startDialogAnswerer(for: program, planner: planner, in: prefix)
         done.wait()
+        endDialogAnswerer(answerer)
         log?("the program ended with \(status.get())")
         // Steam counts the game as running until this returns: wait for everything it started.
         if run.verb == .waitForExitAndRun, let server = runtime.wineserverBinary {

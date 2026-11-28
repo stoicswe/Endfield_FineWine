@@ -1,0 +1,180 @@
+winemac: a full-screen game comes back after Command-Tab
+
+Siliconium made Call of Duty games come back properly after Command-Tab with a winemac patch
+(wine-winemac-hide-on-deactivate.patch) and a Windows helper that restored the game's window
+(tools/iw6-restore.c, used for Ghosts, WWII and Black Ops 4). Most of it answers problems of
+its own setup: it does not capture the displays, so it hides the game itself on Command-Tab,
+and the helper restores a window that Wine left minimized. Two of the faults behind it are in
+the Mac driver and also happen in FineWine. Those two are fixed here:
+
+- A window the program minimized before the program was ever active stayed minimized when
+  the user switched to it. The Mac driver restores a minimized window when the program is
+  made active again, but skips the first activation, so that a program started minimized
+  stays so. Since macOS 14 an app cannot take the front by itself, so a game started from
+  another app (a launcher, Steam) usually starts behind it, and a game that minimizes itself
+  when it does not have the focus did so there. The user then switched to it and saw
+  nothing: only a click on its Dock icon brought the window back (Siliconium: World at War,
+  Ghosts, WWII). Now a window that was on screen and was minimized while the program was
+  not active is restored on the first activation too. A program started minimized is not
+  affected: its window was never on screen.
+- A hidden program unhid itself when it only put a window it already had in front again.
+  -[NSApplication unhide:] also activates the app, so the program took the front back from
+  the app the user had switched to (Siliconium: Black Ops II came back 17 to 29 ms after
+  each Command-Tab). In FineWine a program is hidden when the user hides it (Command-H) and
+  by Command-Tab while the displays are captured (Wine's own full-screen mode after the
+  program changed the display mode, or CaptureDisplaysForFullscreen). Now the program stays
+  hidden in that case, as a program in the background cannot take the foreground on
+  Windows; its window comes back with the app when the user brings it back. A window that
+  was not on screen when the app was hid, and a window Wine was asked to activate, still
+  unhide the app as before.
+
+FINEWINE_ACTIVATION_FIXES=0 turns both off.
+
+Not ported:
+- Hiding the game on Command-Tab when the displays are not captured. In FineWine's default
+  mode the game is in a full-screen Space of its own and Command-Tab leaves that Space; in
+  borderless mode the game is meant to stay an ordinary window on the desktop. Wine's own
+  mode already hides the game when the displays are captured; without capture it leaves the
+  window behind the other app, as Windows does with a borderless full-screen window. This is
+  a choice, not a fault, so FineWine's behaviour is kept.
+- Siliconium's "foreground lock" flag, which stops the program from activating itself in
+  any way while the user is in another app. Apart from unhide:, the Mac driver only
+  activates the program by itself in the first two seconds after a click on its menu bar
+  icon, when the program starts, and for a file panel, so the narrower fix above covers it.
+- Giving the foreground back to the game's window in the APP_ACTIVATED handler. When a
+  window is restored on activation, the driver already posts the restore before it makes the
+  window key, so Wine restores it and then makes it the foreground window. Without a game to
+  show what went wrong in Siliconium's setup, this part was left out.
+- The helper's other parts (moving a WWII window back from -16000,-16000, sending it
+  WM_ACTIVATEAPP, bringing the game to the front once at start). They work around single
+  games from outside and need private SPI or a second program; the start case is what the
+  first fix above covers inside the driver.
+- Hiding the Dock and the menu bar for Black Ops II (wine-winemac-game-presentation.patch):
+  FineWine's full-screen modes (patch 0012) already decide that.
+
+Compiled (winemac.so). Not tested: no game or Wine program was run. Not checked by hand
+either way: whether AppKit shows, when the app is unhidden, every window that was on screen
+when it was hid (the second fix relies on that, as the driver's own savedVisibleState does).
+
+diff --git a/dlls/winemac.drv/cocoa_app.h b/dlls/winemac.drv/cocoa_app.h
+--- a/dlls/winemac.drv/cocoa_app.h
++++ b/dlls/winemac.drv/cocoa_app.h
+@@ -99,6 +99,7 @@
+     NSImage* applicationIcon;
+ 
+     BOOL beenActive;
++    BOOL finewineMinimizedWhileInactive; /* the program minimized a window on screen before it was ever active */
+     NSString* finewineDisplayState; /* the displays as Wine was last told about them */
+ 
+     NSMutableSet* windowsBeingDragged;
+@@ -146,6 +147,8 @@
+     - (BOOL) isUpscalingWanted;
+     - (void) toggleUpscaling:(id)sender;
+     - (void) updateFullscreenWindows;
++    /* FineWine: see applicationDidBecomeActive: in cocoa_app.m. */
++    - (void) finewineWindowMinimizedWhileInactive;
+ 
+     - (BOOL) handleEvent:(NSEvent*)anEvent;
+     - (void) didSendEvent:(NSEvent*)anEvent;
+@@ -165,6 +168,10 @@
+ 
+ void OnMainThreadAsync(dispatch_block_t block);
+ 
++/* FineWine: FINEWINE_ACTIVATION_FIXES=0 turns off how a program comes back after Command-Tab
++ * (cocoa_app.m). */
++BOOL macdrv_finewine_activation_fixes(void);
++
+ /* FineWine: Windows' screen coordinates start below the primary display's camera housing
+  * when full-screen windows get a Space of their own (macdrv_finewine_display_top_inset in
+  * cocoa_display.m). Quartz measures from the very top, so every position that passes
+diff --git a/dlls/winemac.drv/cocoa_app.m b/dlls/winemac.drv/cocoa_app.m
+--- a/dlls/winemac.drv/cocoa_app.m
++++ b/dlls/winemac.drv/cocoa_app.m
+@@ -464,7 +464,25 @@
+     return cursor;
+ }
+ 
++/* FineWine: two fixes to how a program comes back after Command-Tab (from Siliconium's
++ * Command-Tab work). FINEWINE_ACTIVATION_FIXES=0 turns both off:
++ *   - a window the program minimized before the program was ever active is restored when
++ *     the user first switches to it (applicationDidBecomeActive:);
++ *   - a hidden program does not unhide itself (which activates it) just because it puts a
++ *     window it already had in front again (orderBelow:orAbove:activate: in cocoa_window.m). */
++BOOL macdrv_finewine_activation_fixes(void)
++{
++    static dispatch_once_t once;
++    static BOOL enabled;
+ 
++    dispatch_once(&once, ^{
++        const char* value = getenv("FINEWINE_ACTIVATION_FIXES");
++        enabled = !(value && !strcmp(value, "0"));
++    });
++    return enabled;
++}
++
++
+ @implementation WineApplicationController
+ 
+     @synthesize keyboardType, lastFlagsChanged;
+@@ -3010,6 +3028,13 @@
+         }
+ 
+         [bestOption deminiaturize:self];
++    }
++
++    /* FineWine: a window that was on screen was minimized while this app was not active. */
++    - (void) finewineWindowMinimizedWhileInactive
++    {
++        if (!beenActive)
++            finewineMinimizedWhileInactive = TRUE;
+     }
+ 
+     - (void) setRetinaMode:(BOOL)mode
+@@ -3087,9 +3112,15 @@
+         [self updateFullscreenWindows];
+         [self adjustWindowLevels:YES];
+ 
+-        if (beenActive)
++        /* FineWine: the first activation is skipped so that a program started minimized
++         * stays so. A program that was started behind another app (macOS no longer lets an
++         * app take the front by itself) and minimized its window there, as games do when
++         * they do not have the focus, then stayed minimized when the user switched to it:
++         * nothing on screen until a click on its Dock icon. Such a window is restored. */
++        if (beenActive || (finewineMinimizedWhileInactive && macdrv_finewine_activation_fixes()))
+             [self unminimizeWindowIfNoneVisible];
+         beenActive = TRUE;
++        finewineMinimizedWhileInactive = FALSE;
+ 
+         // If a Wine process terminates abruptly while it has the display captured
+         // and switched to a different resolution, Mac OS X will uncapture the
+diff --git a/dlls/winemac.drv/cocoa_window.m b/dlls/winemac.drv/cocoa_window.m
+--- a/dlls/winemac.drv/cocoa_window.m
++++ b/dlls/winemac.drv/cocoa_window.m
+@@ -1335,6 +1335,9 @@
+                     }
+                     else
+                     {
++                        /* FineWine: see applicationDidBecomeActive: in cocoa_app.m */
++                        if (![NSApp isActive])
++                            [[WineApplicationController sharedController] finewineWindowMinimizedWhileInactive];
+                         [self setStyleMask:([self styleMask] | NSWindowStyleMaskMiniaturizable)];
+                         [super miniaturize:nil];
+                         discard |= event_mask_for_type(WINDOW_BROUGHT_FORWARD) |
+@@ -1715,7 +1718,17 @@
+ 
+             [controller transformProcessToForeground:!self.preventsAppActivation];
+             if ([NSApp isHidden])
++            {
++                /* FineWine: unhide: also activates the app. A program that the user hid (or
++                 * that Command-Tab hid while the displays were captured) and that only puts a
++                 * window it already had in front again, as games do when they lose the focus,
++                 * took the front back from the app the user had switched to. On Windows a
++                 * program in the background cannot take the foreground either. The window is
++                 * among those AppKit shows again when the user brings the app back. */
++                if (!activate && savedVisibleState && macdrv_finewine_activation_fixes())
++                    return;
+                 [NSApp unhide:nil];
++            }
+             wasVisible = [self isVisible];
+ 
+             if (activate)

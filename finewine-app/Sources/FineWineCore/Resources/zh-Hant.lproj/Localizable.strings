@@ -247,20 +247,26 @@
 "config.dlss_metalfx_general_desc" = "支援 DLSS 的 Direct3D 12 與 Vulkan 遊戲將橋接至 MetalFX。Direct3D 11 遊戲需以 DXMT 作為 Direct3D 層。FSR 不受影響。";
 "config.report_nvidia_title" = "回報為 NVIDIA GPU";
 "config.report_nvidia_desc" = "向 Windows 程式回報 GPU 為 %@（包含名稱與裝置 ID）。多數遊戲僅在偵測到 NVIDIA 顯示卡時才開啟 DLSS 選項。";
-"config.d3d9_vulkan_title" = "透過 Vulkan 執行 Direct3D 9 及更早版本";
-"config.d3d9_vulkan_desc" = "讓較舊的 Direct3D 遊戲經由 Vulkan 在 Metal 上執行，而不是 OpenGL。可能更快，且這些遊戲可以使用 Metal HUD 與 MetalFX 放大。實驗性功能：若遊戲畫面異常或無法啟動，請將其關閉。";
+"config.d3d9_label" = "Direct3D 9 及更早版本";
+"config.d3d9_note" = "「%@」不包含 %@，在切換到包含它的執行階段之前，Direct3D 9 遊戲將使用 WineD3D。";
 "config.fullscreen_label" = "全螢幕模式";
 "config.fullscreen_detail" = "全螢幕呈現方式。「獨立 Space 空間」模式可在頂部邊緣叫出選單列、滑動切換回桌面，且通知橫幅可正常顯示。";
+"config.native_display_mode_title" = "以顯示器原生解析度全螢幕";
+"config.native_display_mode_desc" = "遊戲全螢幕時，將設為縮放解析度的 Retina 顯示器切換到不需縮放即可繪製的解析度，可讓遊戲明顯更快。遊戲結束全螢幕或切換到其他 App 時，恢復為平常的解析度。預設關閉。";
 "config.rounded_windows_title" = "視窗圓角";
 "config.rounded_windows_desc" = "對自行繪製標題列的啟動器與視窗化遊戲賦予 macOS 視窗的圓角外觀。全螢幕視窗與異形視窗維持原狀。";
+"config.restore_gamma_title" = "切換 App 後恢復遊戲亮度";
+"config.restore_gamma_desc" = "會自行設定 Gamma 或亮度的遊戲，在以 Cmd-Tab 切回時恢復其設定，畫面不會泛白或過暗。預設開啟。";
 "config.game_mode_title" = "遊戲模式 (Game Mode)";
 "config.game_mode_desc" = "使用 Direct3D、Vulkan 或 OpenGL 的程式將作為遊戲行程啟動，全螢幕時可觸發 macOS 遊戲模式。由啟動器拉起的遊戲自第二次執行起自動辨識。";
+"config.start_wine_ahead_title" = "提前啟動 Wine";
+"config.start_wine_ahead_desc" = "選取此前綴時即啟動 Wine（外接磁碟除外），並在最後一個程式關閉後保持就緒兩分鐘。Wine 本身因此啟動快約 2.5 秒（以空程式測得）。等待期間約佔用 120 MB 記憶體。不用於 Steam 建立的前綴。";
 "config.hoyoverse_steam_title" = "以 Steam 替代方式啟動米哈遊 (HoYoverse) 遊戲";
 "config.hoyoverse_steam_desc" = "《原神》、《絕區零》、《崩壞3》及 HoYoPlay 啟動器將透過 Steam 用戶端替代程式啟動（與 Linux 執行方式相同）。遊戲將判定執行於 Steam 環境；請自行評估帳號風險。";
 "config.star_rail_title" = "《崩壞：星穹鐵道》啟動變通方法";
 "config.star_rail_desc" = "除非遊戲的第一次網路連線被拒絕，並且它對 Windows 檔案簽章的第一次檢查看起來成功，否則遊戲會在啟動幾秒後結束。FineWine 會對 StarRail.exe 做這兩件事，與能執行該遊戲的 Linux 版本做法相同。這會繞過遊戲自身的一項檢查；如果不希望這樣，請將其關閉。";
 "config.game_fixes_title" = "遊戲的已知修正";
-"config.game_fixes_desc" = "已知需要特定設定的遊戲會自動取得該設定：記憶體的配置方式、回報的處理器數量、使用哪一份系統程式庫。清單來自 Proton，遊戲以其 Steam 應用程式 ID 辨識。";
+"config.game_fixes_desc" = "已知需要特定設定的遊戲會自動取得該設定：記憶體的配置方式、回報的處理器數量、使用哪一份系統程式庫。清單來自 Proton，遊戲以其 Steam 應用程式 ID 辨識。《決勝時刻》遊戲啟動時的提問（「Set Optimal Settings?」「Run In Safe Mode?」）會自動回答「否」，以保留你的設定。";
 "config.hide_wine_title" = "對程式隱藏 Wine";
 "config.hide_wine_desc" = "程式找不到會暴露 Wine 的函式。用於因不在 Windows 上而拒絕執行的程式。其他情況請保持關閉。";
 "config.metal_hud_title" = "啟動時預設顯示 Metal 效能監測面板 (HUD)";
@@ -274,6 +280,10 @@
 "config.zero_pages_desc" = "在 macOS 上，記憶體只要被讀取就會計入程式的用量，即使從未寫入過。像反作弊那樣會讀取自身全部記憶體的遊戲，因此會多佔用許多 GB。開啟後，這類讀取不再計入用量；每塊記憶體的首次寫入會略慢。預設開啟；如果程式出現異常，請關閉。";
 "config.compact_records_title" = "壓縮模擬器記錄";
 "config.compact_records_desc" = "x64 模擬器會為每個執行緒記錄該執行緒執行過的每一段遊戲程式碼。在執行緒很多的大型遊戲中，這些記錄會佔用數 GB。開啟後，記錄以只需一半或更少空間的形式保存。預設開啟；如果遊戲卡頓增多或出現異常，請關閉。";
+"config.fast_x87_title" = "更快的 x87 運算";
+"config.fast_x87_desc" = "適用於較舊的 32 位元遊戲：模擬器以 64 位元而非 80 位元精度計算 x87 浮點運算。速度更快，但偶爾可能出現畫面錯誤。預設關閉。";
+"config.audio_period_title" = "配合音訊裝置的緩衝區";
+"config.audio_period_desc" = "即使遊戲以其他取樣率播放，或聲音移到另一副耳機，也以輸出裝置本身的區塊大小要求聲音。用來減少藍牙耳機與部分音訊介面的爆音。預設開啟。";
 "config.appearance_card" = "外觀樣式";
 "config.appearance_footnote" = "適用於使用標準 Windows 控制項目的介面（包含 Wine 工具）。視窗邊框與標題列由 macOS 繪製。遊戲自繪介面不受影響。";
 "config.mac_appearance_title" = "符合 macOS 風格";
@@ -282,9 +292,11 @@
 "config.mac_icons_desc" = "程式在 Dock 中以其最大尺寸的圖像顯示，並放在與 Mac 應用程式相同的圓角方形上。此後建立的捷徑應用程式也會一致。";
 "config.mac_file_dialogs_title" = "Mac 打開與儲存面板";
 "config.mac_file_dialogs_desc" = "程式要求選擇檔案或檔案夾時，顯示 Mac 內建的面板而非 Windows 對話框：可使用 Finder 側邊欄、外接磁碟、iCloud 和搜尋。程式加入自訂控制項的對話框仍使用 Windows 對話框。";
-"config.keyboard_card" = "鍵盤對應";
+"config.keyboard_card" = "鍵盤與滑鼠";
 "config.left_opt_alt" = "左 Option 鍵作為 Alt";
 "config.right_opt_alt" = "右 Option 鍵作為 Alt";
+"config.raw_mouse_title" = "滑鼠原始輸入";
+"config.raw_mouse_desc" = "適用於射擊遊戲：遊戲為了瞄準而隱藏指標時，滑鼠與指標脫鉤，每一次移動都原樣傳給遊戲，不必每次把指標移回去，高速滑鼠也不會卡頓。預設關閉。";
 "config.dll_overrides_card" = "DLL 覆寫規則";
 "config.dll_overrides_footnote" = "決定載入程式自帶的原生 DLL (native) 或 Wine 內建的 DLL (builtin)。";
 "config.order_label" = "順序";
@@ -402,6 +414,12 @@
 "backend.dxmt" = "DXMT (以 Metal 為基礎的 Direct3D 10/11)";
 "backend.dxvk" = "DXVK (以 Vulkan / MoltenVK 為基礎的 Direct3D)";
 "backend.wined3d" = "WineD3D (內建實作)";
+"d3d9backend.wined3d" = "WineD3D (OpenGL)";
+"d3d9backend.dxvk" = "DXVK (Vulkan)";
+"d3d9backend.mtld3d" = "mtld3d (Metal)";
+"d3d9backend.wined3d_desc" = "Wine 內建的 Direct3D，以 OpenGL 繪製。預設選項。";
+"d3d9backend.dxvk_desc" = "讓較舊的 Direct3D 遊戲經由 DXVK 與 Vulkan 在 Metal 上執行，而不是 OpenGL。可能更快，且這些遊戲可以使用 Metal HUD 與 MetalFX 放大。實驗性功能：若遊戲畫面異常或無法啟動，請改選其他方式。";
+"d3d9backend.mtld3d_desc" = "直接以 Metal 繪製 Direct3D 9 遊戲，通常比另外兩種快得多：Siliconium 在經典《決勝時刻》中測得 150 至 160 fps。這是新方式，若遊戲畫面異常，請改選其他方式。";
 "backend.scope_note" = "選擇 Direct3D 9、10 與 11 的算繪方式。Direct3D 12 與 Vulkan 始終透過 MoltenVK 可用。";
 
 /* Full Screen Modes */

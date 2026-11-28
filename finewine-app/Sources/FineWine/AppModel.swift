@@ -25,7 +25,13 @@ final class AppModel: ObservableObject {
     @Published var connectedDrives: Set<String> = []
     @Published var runtimes: [WineRuntime] = []
     @Published var profiles: [GameProfile] = []
-    @Published var selection: UUID?
+    @Published var selection: UUID? {
+        didSet { if selection != oldValue { scheduleWineAhead(for: selection) } }
+    }
+    /// Prefixes in which FineWine started Wine ahead of time (`startWineAhead`), or started a
+    /// program with Wine set to stay ready after it. While only Wine's own background processes
+    /// are left in one of them, it is not counted as running. Forgotten once it has no processes.
+    private var warmPrefixes: Set<UUID> = []
     /// Live process ids started from FineWine, per prefix.
     @Published var running: [UUID: Set<Int32>] = [:]
     /// The prefixes that have processes right now, however they were started: a launcher
@@ -362,20 +368,27 @@ final class AppModel: ObservableObject {
         aliveLookupUnderWay = true
         let all = prefixes
         let service = UncheckedBox(service)
+        let warm = warmPrefixes
         Task { @MainActor in
             let switched = liveUpscaling
-            let found = await Task.detached(priority: .utility) { () -> Set<UUID> in
+            let (found, idle) = await Task.detached(priority: .utility) { () -> (Set<UUID>, Set<UUID>) in
                 var found: Set<UUID> = []
+                var idle: Set<UUID> = []
                 for prefix in all {
                     let pids = service.value.findProcesses(prefix.directory)
-                    guard !pids.isEmpty else { continue }
+                    guard !pids.isEmpty else { idle.insert(prefix.id); continue }
+                    // Wine started ahead of time, with no program in it: ready, not running
+                    if warm.contains(prefix.id),
+                       RunningPrograms.names(commands: service.value.commandsOfProcesses(pids),
+                                             programs: prefix.metadata.programs).isEmpty { continue }
                     found.insert(prefix.id)
                     // programs started since the switch was thrown are told as well
                     if let on = switched[prefix.id] { LiveUpscaling.set(on, processIDs: pids) }
                 }
-                return found
+                return (found, idle)
             }.value
             aliveLookupUnderWay = false
+            warmPrefixes.subtract(idle)
             if found != alive { alive = found }
             for id in liveUpscaling.keys where !found.contains(id) { liveUpscaling[id] = nil }
         }
@@ -398,7 +411,11 @@ final class AppModel: ObservableObject {
     /// With `splash`, the status window says so too: for work the user is left waiting on.
     private func work<T: Sendable>(on prefixID: UUID?, _ status: String, failure: String, splash: Bool = false,
                                    _ body: @escaping @Sendable (PrefixService) throws -> T) async -> T? {
-        if let prefixID { busy[prefixID] = status }
+        if let prefixID {
+            busy[prefixID] = status
+            // a start of Wine ahead of time still waiting for its moment would come too late
+            wineAheadTask?.cancel()
+        }
         let token = splash ? StatusSplash.shared.show(title: prefix(prefixID)?.name ?? "FineWine", message: status) : nil
         defer {
             if let prefixID { busy[prefixID] = nil }
@@ -434,6 +451,17 @@ final class AppModel: ObservableObject {
 
     /// Stores new settings and writes them into the prefix's registry.
     func apply(_ settings: PrefixSettings, runtimeID: String?, to prefix: Prefix) async {
+        // Wine started ahead of time has the old settings, and maybe the old runtime: it is
+        // ended first (with the runtime it runs on), and started again with the new ones.
+        // After FineWine was opened again it no longer knows which prefixes it warmed, so a
+        // change of runtime ends idle Wine in any case.
+        let runtimeChanges = runtimeID != prefix.metadata.runtimeID
+        if warmPrefixes.contains(prefix.id) || runtimeChanges, (running[prefix.id] ?? []).isEmpty {
+            let service = UncheckedBox(service)
+            _ = await Task.detached(priority: .userInitiated) { service.value.endWineStartedAhead(in: prefix) }.value
+            warmPrefixes.remove(prefix.id)
+        }
+        defer { if selection == prefix.id { scheduleWineAhead(for: prefix.id, after: 5) } }
         var updated = prefix
         updated.metadata.settings = settings
         updated.metadata.runtimeID = runtimeID
@@ -456,14 +484,16 @@ final class AppModel: ObservableObject {
     func duplicate(_ prefix: Prefix) async {
         let name = prefix.name + " copy"
         if let copy = await work(on: prefix.id, tr("splash.duplicating"), failure: tr("dialog.err_prefix_duplicate"), splash: true, {
-            try $0.prefixes.duplicate(prefix, as: name)
+            try $0.duplicatePrefix(prefix, as: name)
         }) {
+            warmPrefixes.remove(prefix.id)
             reload()
             selection = copy.id
         }
     }
 
     func delete(_ prefix: Prefix) async {
+        warmPrefixes.remove(prefix.id)
         _ = await work(on: prefix.id, tr("splash.deleting"), failure: tr("dialog.err_prefix_delete")) {
             try $0.deletePrefix(prefix)
         }
@@ -474,6 +504,7 @@ final class AppModel: ObservableObject {
     }
 
     func stopAll(in prefix: Prefix) async {
+        warmPrefixes.remove(prefix.id)
         _ = await work(on: prefix.id, tr("splash.stopping"), failure: tr("dialog.err_programs_stop")) {
             try $0.stopAll(in: prefix)
         }
@@ -484,6 +515,7 @@ final class AppModel: ObservableObject {
 
     /// Asks every program in the prefix to close, as shutting Windows down does.
     func shutDown(_ prefix: Prefix) async {
+        warmPrefixes.remove(prefix.id)
         _ = await work(on: prefix.id, tr("splash.shutting_down"), failure: tr("dialog.err_prefix_shutdown")) {
             try $0.shutDown(prefix)
         }
@@ -494,6 +526,7 @@ final class AppModel: ObservableObject {
 
     /// Ends everything in the prefix at once, frozen programs included.
     func forceShutDown(_ prefix: Prefix) async {
+        warmPrefixes.remove(prefix.id)
         _ = await work(on: prefix.id, tr("splash.forcing_shut_down"), failure: tr("dialog.err_prefix_force_shutdown")) {
             try $0.forceShutDown(prefix)
         }
@@ -610,6 +643,60 @@ final class AppModel: ObservableObject {
         }
     }
 
+    // MARK: Starting Wine ahead of time
+
+    /// Whether Wine may be started ahead of time in a prefix (see `LaunchPlanner.startsWineAhead`).
+    func allowsWineAhead(_ prefix: Prefix) -> Bool {
+        guard let runtime = try? service.runtime(for: prefix) else { return false }
+        return LaunchPlanner.startsWineAhead(in: prefix, runtime: runtime)
+    }
+
+    private var wineAheadTask: Task<Void, Never>?
+
+    /// Starts Wine in the selected prefix once the selection has stayed on it for a moment, so
+    /// that going through the list does not start it in every prefix on the way.
+    func scheduleWineAhead(for prefixID: UUID?, after delay: TimeInterval = 1.5) {
+        wineAheadTask?.cancel()
+        guard let prefixID else { return }
+        wineAheadTask = Task { @MainActor in
+            if delay > 0 { try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000)) }
+            guard !Task.isCancelled, selection == prefixID, let prefix = prefix(prefixID),
+                  allowsWineAhead(prefix), busy[prefixID] == nil, copies[prefixID] == nil,
+                  // Wine keeps files in the prefix open, and a drive in use cannot be ejected:
+                  // on a drive Wine stays ready only after a program the user started.
+                  !isExternalVolume(url: prefix.directory),
+                  (running[prefixID] ?? []).isEmpty, !alive.contains(prefixID),
+                  FileManager.default.fileExists(atPath: prefix.directory.path) else { return }
+            let service = UncheckedBox(service)
+            let started = await Task.detached(priority: .utility) { service.value.startWineAhead(in: prefix) }.value
+            if started { warmPrefixes.insert(prefixID) }
+        }
+    }
+
+    /// Ends Wine in the prefixes it was started ahead of time in that run no program, as
+    /// FineWine quits: it would otherwise stay up to two minutes after.
+    func endWineStartedAhead(except kept: Set<UUID> = []) async {
+        let warm = prefixes.filter { warmPrefixes.contains($0.id) && !kept.contains($0.id) }
+        guard !warm.isEmpty else { return }
+        let service = UncheckedBox(service)
+        await Task.detached(priority: .userInitiated) {
+            for prefix in warm { service.value.endWineStartedAhead(in: prefix) }
+        }.value
+        warmPrefixes.subtract(warm.map(\.id))
+    }
+
+    /// Ends Wine that runs no program in the given prefixes, whether FineWine started it ahead
+    /// of time or not: for before a runtime is replaced or removed, which a server of the old
+    /// files would outlive.
+    func endIdleWine(in some: [Prefix]) async {
+        guard !some.isEmpty else { return }
+        let service = UncheckedBox(service)
+        await Task.detached(priority: .userInitiated) {
+            for prefix in some { service.value.endWineStartedAhead(in: prefix) }
+        }.value
+        warmPrefixes.subtract(some.map(\.id))
+    }
+
     // MARK: Quitting
 
     /// Decides whether FineWine may quit. With nothing running it may. Otherwise the user is
@@ -624,6 +711,7 @@ final class AppModel: ObservableObject {
                 return names.isEmpty ? nil : (prefix, names)
             }
         }.value
+        await endWineStartedAhead(except: Set(runningNow.map(\.0.id)))
         guard !runningNow.isEmpty else { return true }
 
         let count = runningNow.reduce(0) { $0 + $1.1.count }
@@ -812,6 +900,7 @@ final class AppModel: ObservableObject {
             })
             box.pid = pid
             track(pid, in: prefix.id)
+            if allowsWineAhead(prefix) { warmPrefixes.insert(prefix.id) }
             notePlaying(program, in: prefix)
         } catch {
             StatusSplash.shared.hide(status)
@@ -986,6 +1075,15 @@ final class AppModel: ObservableObject {
     }
 
     func remove(_ runtime: WineRuntime) {
+        // Wine that stays ready runs the runtime's files: it is ended first, where no program runs.
+        let using = prefixes.filter { (try? service.runtime(for: $0))?.id == runtime.id }
+        Task { @MainActor in
+            await endIdleWine(in: using)
+            removeNow(runtime)
+        }
+    }
+
+    private func removeNow(_ runtime: WineRuntime) {
         do {
             switch runtime.kind {
             case .managed: try service.runtimes.removeManaged(id: runtime.id)

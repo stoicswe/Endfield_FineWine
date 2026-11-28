@@ -1,0 +1,414 @@
+xinput, winebus: rumble does not hold up the controller
+
+XInputSetState wrote the vibration report with HidD_SetOutputReport while it held xinput's
+lock. That call waits for the controller, which over Bluetooth often takes several
+milliseconds. The game's thread waited for it, and so did xinput's update thread, which reads
+the controllers under the same lock. Many games set the vibration on every shot, so input
+reached the game late while the controller rumbled. In winebus.sys the write was made with the
+device's lock held, and that lock also holds back the device's input reports.
+
+Now:
+
+- XInputSetState still checks the index and that the controller is there, and returns
+  ERROR_SUCCESS or ERROR_DEVICE_NOT_CONNECTED as before. It records the vibration and returns
+  at once. A thread of xinput's own, started on the first call, sends it. When several values
+  come in while a report is being written, only the newest one is sent. The thread sends at
+  most 25 reports a second; the motors do not follow faster changes anyway, and over Bluetooth
+  each report delays the controller's input reports. A request to stop the motors is not held
+  back by that limit and goes out at once. At process exit a stop that was not sent yet is
+  sent then, so the controller does not keep rumbling.
+- This is xinput1_3's source, which xinput1_1, 1_2, 1_4 and xinputuap build from too.
+  xinput9_1_0 forwards XInputSetState to xinput1_4, so it gets the same change.
+- The report is written outside xinput's lock, under a lock of that controller's own. Turning
+  a controller off (XInputEnable) and closing it wait for a report being written to that
+  controller first, not to the others, so a stop is never overtaken by an older value and the
+  handle is not closed under the write. A controller that goes away drops its unsent
+  vibration. The thread keeps xinput loaded, as the update thread does, so it only ends with
+  the process. If it cannot be started, XInputSetState writes the report itself, as before.
+- winebus.sys writes an output report without the device's lock, under a lock of its own, so
+  input reports keep coming meanwhile. IRP_MN_REMOVE_DEVICE marks the device removed and waits
+  for writes still running before it frees the device.
+
+Wine's driver host handles device requests on one thread, so a slow write still delays the
+next read request xinput sends; the game's own thread is no longer held up by it.
+
+Based on wine-xinput-async-vibration.patch and wine-winebus-vibration.patch from siliconium.
+
+diff --git a/dlls/xinput1_3/main.c b/dlls/xinput1_3/main.c
+--- a/dlls/xinput1_3/main.c
++++ b/dlls/xinput1_3/main.c
+@@ -100,6 +100,14 @@
+ static HKEY deviface_key;
+ static HANDLE key_changed_event;
+ 
++/* vibration asked for by XInputSetState and not sent yet, xinput_cs protects it */
++static struct
++{
++    BOOL pending;
++    XINPUT_VIBRATION vibration;
++} rumble[XUSER_MAX_COUNT];
++static HANDLE rumble_event;
++
+ static SRWLOCK state_lock = SRWLOCK_INIT;
+ static XINPUT_STATE current_state[XUSER_MAX_COUNT];
+ 
+@@ -284,25 +292,31 @@
+     return TRUE;
+ }
+ 
+-static DWORD HID_set_state(struct xinput_controller *controller, XINPUT_VIBRATION *state)
++/* Held while a vibration report is written to that controller. When both are
++ * needed, xinput_cs is taken first. One per controller, so a slow write to one
++ * controller does not hold up enabling or closing another. */
++static SRWLOCK rumble_write_lock[XUSER_MAX_COUNT];
++
++/* Fill report_buf with the output report for state. Returns FALSE when nothing
++ * needs to be sent. xinput_cs must be held. */
++static BOOL HID_prepare_state(struct xinput_controller *controller, XINPUT_VIBRATION *state, char *report_buf)
+ {
+     ULONG report_len = controller->hid.caps.OutputReportByteLength;
+     PHIDP_PREPARSED_DATA preparsed = controller->hid.preparsed;
+-    char *report_buf = controller->hid.output_report_buf;
+-    BOOL ret, update_rumble, update_buzz;
++    BOOL update_rumble, update_buzz;
+     USHORT collection;
+     NTSTATUS status;
+     BYTE report_id;
+ 
+-    if (!(controller->caps.Flags & XINPUT_CAPS_FFB_SUPPORTED)) return ERROR_SUCCESS;
++    if (!(controller->caps.Flags & XINPUT_CAPS_FFB_SUPPORTED)) return FALSE;
+ 
+     update_rumble = (controller->vibration.wLeftMotorSpeed != state->wLeftMotorSpeed);
+     controller->vibration.wLeftMotorSpeed = state->wLeftMotorSpeed;
+     update_buzz = (controller->vibration.wRightMotorSpeed != state->wRightMotorSpeed);
+     controller->vibration.wRightMotorSpeed = state->wRightMotorSpeed;
+ 
+-    if (!controller->enabled) return ERROR_SUCCESS;
+-    if (!update_rumble && !update_buzz) return ERROR_SUCCESS;
++    if (!controller->enabled) return FALSE;
++    if (!update_rumble && !update_buzz) return FALSE;
+ 
+     report_id = controller->hid.haptics_report;
+     status = HidP_InitializeReportForID(HidP_Output, report_id, preparsed, report_buf, report_len);
+@@ -318,9 +332,23 @@
+                                 state->wRightMotorSpeed, preparsed, report_buf, report_len);
+     if (status != HIDP_STATUS_SUCCESS) WARN("HidP_SetUsageValue INTENSITY returned %#lx\n", status);
+ 
+-    ret = HidD_SetOutputReport(controller->device, report_buf, report_len);
+-    if (!ret) WARN("HidD_SetOutputReport failed with error %lu\n", GetLastError());
++    return TRUE;
++}
+ 
++/* send the vibration report right away, xinput_cs must be held */
++static DWORD HID_set_state(struct xinput_controller *controller, XINPUT_VIBRATION *state)
++{
++    ULONG report_len = controller->hid.caps.OutputReportByteLength;
++    char *report_buf = controller->hid.output_report_buf;
++    SRWLOCK *lock = &rumble_write_lock[controller - controllers];
++
++    if (!HID_prepare_state(controller, state, report_buf)) return ERROR_SUCCESS;
++
++    AcquireSRWLockExclusive(lock);
++    if (!HidD_SetOutputReport(controller->device, report_buf, report_len))
++        WARN("HidD_SetOutputReport failed with error %lu\n", GetLastError());
++    ReleaseSRWLockExclusive(lock);
++
+     return ERROR_SUCCESS;
+ }
+ 
+@@ -577,12 +605,17 @@
+ static void controller_destroy(struct xinput_controller *controller, BOOL already_removed)
+ {
+     set_current_state(controller - controllers, NULL);
++    rumble[controller - controllers].pending = FALSE;
+ 
+     if (controller->device)
+     {
+         if (already_removed) controller->enabled = FALSE;
+         else controller_disable(controller);
+ 
++        /* let a vibration report being written to the device finish first */
++        AcquireSRWLockExclusive(&rumble_write_lock[controller - controllers]);
++        ReleaseSRWLockExclusive(&rumble_write_lock[controller - controllers]);
++
+         CloseHandle(controller->device);
+         controller->device = NULL;
+ 
+@@ -826,6 +859,33 @@
+     InitOnceExecuteOnce(&init_once, start_update_thread_once, NULL, NULL);
+ }
+ 
++/* At process exit, send a request to stop the motors that the rumble thread
++ * had not sent yet, or the controller keeps rumbling until its cutoff time.
++ * The other threads are gone by then and may have held a lock, so the locks
++ * are only tried. */
++static void rumble_flush_stop(void)
++{
++    struct xinput_controller *controller;
++    XINPUT_VIBRATION vibration;
++    DWORD i;
++
++    if (!TryEnterCriticalSection(&xinput_cs)) return;
++    for (i = 0; i < XUSER_MAX_COUNT; ++i)
++    {
++        controller = &controllers[i];
++        vibration = rumble[i].vibration;
++        if (!rumble[i].pending || vibration.wLeftMotorSpeed || vibration.wRightMotorSpeed) continue;
++        rumble[i].pending = FALSE;
++        if (!controller->device || !TryAcquireSRWLockExclusive(&rumble_write_lock[i])) continue;
++        if (HID_prepare_state(controller, &vibration, controller->hid.output_report_buf) &&
++            !HidD_SetOutputReport(controller->device, controller->hid.output_report_buf,
++                                  controller->hid.caps.OutputReportByteLength))
++            WARN("HidD_SetOutputReport failed with error %lu\n", GetLastError());
++        ReleaseSRWLockExclusive(&rumble_write_lock[i]);
++    }
++    LeaveCriticalSection(&xinput_cs);
++}
++
+ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID reserved)
+ {
+     TRACE("inst %p, reason %lu, reserved %p.\n", inst, reason, reserved);
+@@ -836,6 +896,9 @@
+         xinput_instance = inst;
+         DisableThreadLibraryCalls(inst);
+         break;
++    case DLL_PROCESS_DETACH:
++        if (reserved) rumble_flush_stop();
++        break;
+     }
+     return TRUE;
+ }
+@@ -858,12 +921,120 @@
+         if (!controllers[index].device) continue;
+         if (!enable) controller_disable(&controllers[index]);
+         else if (!controller_enable(&controllers[index])) controller_destroy(&controllers[index], TRUE);
++    }
++    LeaveCriticalSection(&xinput_cs);
++}
++
++/* Vibration is sent by a thread of its own. HidD_SetOutputReport waits for the
++ * controller, which over Bluetooth often takes several milliseconds, and
++ * XInputSetState made that call with xinput_cs held. The game's thread waited
++ * for it, and so did the update thread that reads the controllers, so input
++ * reached the game late while it rumbled the controller (many games set the
++ * vibration on every shot). XInputSetState now records the vibration and
++ * returns. The rumble thread sends only the newest value of each controller.
++ *
++ * When stop_only is set, only a request to stop the motors is sent and any
++ * other value stays pending; still_pending is then set. */
++static BOOL rumble_send(DWORD index, BOOL stop_only, BOOL *still_pending)
++{
++    struct xinput_controller *controller = &controllers[index];
++    XINPUT_VIBRATION vibration;
++    char *report_buf = NULL;
++    HANDLE device = NULL;
++    ULONG report_len = 0;
++    BOOL send = FALSE;
++
++    EnterCriticalSection(&xinput_cs);
++    if (rumble[index].pending && stop_only &&
++        (rumble[index].vibration.wLeftMotorSpeed || rumble[index].vibration.wRightMotorSpeed))
++    {
++        *still_pending = TRUE;
++        LeaveCriticalSection(&xinput_cs);
++        return FALSE;
+     }
++    if (rumble[index].pending && controller->device)
++    {
++        vibration = rumble[index].vibration;
++        device = controller->device;
++        report_len = controller->hid.caps.OutputReportByteLength;
++        if ((report_buf = malloc(report_len)))
++            send = HID_prepare_state(controller, &vibration, report_buf);
++    }
++    rumble[index].pending = FALSE;
++    /* taken before xinput_cs is left, controller_destroy waits for it before
++     * it closes the device */
++    if (send) AcquireSRWLockExclusive(&rumble_write_lock[index]);
+     LeaveCriticalSection(&xinput_cs);
++
++    if (send)
++    {
++        if (!HidD_SetOutputReport(device, report_buf, report_len))
++            WARN("HidD_SetOutputReport failed with error %lu\n", GetLastError());
++        ReleaseSRWLockExclusive(&rumble_write_lock[index]);
++    }
++    free(report_buf);
++    return send;
++}
++
++static DWORD WINAPI rumble_thread_proc(void *param)
++{
++    ULONGLONG now, next_send = 0;
++    DWORD i, wait, timeout = INFINITE;
++    BOOL sent, throttled, waiting;
++
++    SetThreadDescription(GetCurrentThread(), L"wine_xinput_rumble");
++
++    while ((wait = WaitForSingleObject(rumble_event, timeout)) == WAIT_OBJECT_0 || wait == WAIT_TIMEOUT)
++    {
++        /* At most 25 vibration reports a second. Values that come in
++         * meanwhile replace each other, the newest one is sent next. Over
++         * Bluetooth every report delays the controller's input reports, and
++         * the motors do not follow faster changes anyway. A request to stop
++         * the motors is sent at once. */
++        now = GetTickCount64();
++        throttled = now < next_send;
++        for (sent = waiting = FALSE, i = 0; i < XUSER_MAX_COUNT; ++i)
++            sent |= rumble_send(i, throttled, &waiting);
++        if (sent && !throttled) next_send = GetTickCount64() + 40;
++
++        now = GetTickCount64();
++        if (!waiting) timeout = INFINITE;
++        else timeout = next_send > now ? next_send - now : 0;
++    }
++
++    ERR("wait failed in the rumble thread, error %lu\n", GetLastError());
++    FreeLibraryAndExitThread(xinput_instance, 0);
++}
++
++static BOOL WINAPI start_rumble_thread_once(INIT_ONCE *once, void *param, void **context)
++{
++    HMODULE module;
++    HANDLE thread;
++
++    if (!(rumble_event = CreateEventW(NULL, FALSE, FALSE, NULL))) return FALSE;
++
++    /* the thread keeps the module loaded, as the update thread does */
++    if (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, (void *)rumble_thread_proc, &module))
++    {
++        if ((thread = CreateThread(NULL, 0, rumble_thread_proc, NULL, 0, NULL)))
++        {
++            CloseHandle(thread);
++            return TRUE;
++        }
++        FreeLibrary(module);
++    }
++
++    WARN("failed to start the rumble thread, error %lu\n", GetLastError());
++    CloseHandle(rumble_event);
++    rumble_event = NULL;
++    return FALSE;
+ }
+ 
+ DWORD WINAPI DECLSPEC_HOTPATCH XInputSetState(DWORD index, XINPUT_VIBRATION *vibration)
+ {
++    static INIT_ONCE rumble_once = INIT_ONCE_STATIC_INIT;
++    struct xinput_controller *controller;
++    BOOL threaded;
+     DWORD ret;
+ 
+     TRACE("index %lu, vibration %p.\n", index, vibration);
+@@ -871,13 +1042,26 @@
+     start_update_thread();
+ 
+     if (index >= XUSER_MAX_COUNT) return ERROR_BAD_ARGUMENTS;
++    controller = &controllers[index];
+ 
++    threaded = InitOnceExecuteOnce(&rumble_once, start_rumble_thread_once, NULL, NULL);
++
+     EnterCriticalSection(&xinput_cs);
+-    if (!controllers[index].device) update_controller_list();
+-    if (!controllers[index].device)
++    if (!controller->device) update_controller_list();
++    if (!controller->device)
+         ret = ERROR_DEVICE_NOT_CONNECTED;
++    else if (!threaded)
++        ret = HID_set_state(controller, vibration);
+     else
+-        ret = HID_set_state(&controllers[index], vibration);
++    {
++        if (controller->caps.Flags & XINPUT_CAPS_FFB_SUPPORTED)
++        {
++            rumble[index].vibration = *vibration;
++            rumble[index].pending = TRUE;
++            SetEvent(rumble_event);
++        }
++        ret = ERROR_SUCCESS;
++    }
+     LeaveCriticalSection(&xinput_cs);
+ 
+     return ret;
+diff --git a/dlls/winebus.sys/main.c b/dlls/winebus.sys/main.c
+--- a/dlls/winebus.sys/main.c
++++ b/dlls/winebus.sys/main.c
+@@ -89,6 +89,12 @@
+     DEVICE_OBJECT *device;
+ 
+     CRITICAL_SECTION cs;
++    /* Held while an output report (controller vibration) is written, in
++     * place of cs: the write waits for the device, and holding cs for it
++     * held back every input report of the device meanwhile. */
++    CRITICAL_SECTION write_cs;
++    /* output reports being written, cs protects it */
++    LONG writes;
+     enum device_state state;
+ 
+     struct device_desc desc;
+@@ -405,6 +411,8 @@
+ 
+     InitializeCriticalSectionEx(&ext->cs, 0, RTL_CRITICAL_SECTION_FLAG_FORCE_DEBUG_INFO);
+     ext->cs.DebugInfo->Spare[0] = (DWORD_PTR)(__FILE__ ": cs");
++    InitializeCriticalSectionEx(&ext->write_cs, 0, RTL_CRITICAL_SECTION_FLAG_FORCE_DEBUG_INFO);
++    ext->write_cs.DebugInfo->Spare[0] = (DWORD_PTR)(__FILE__ ": write_cs");
+ 
+     /* find an unused index in the device list if necessary, keep it sorted by (parent hash, index) */
+     LIST_FOR_EACH_ENTRY(next, &device_list, struct device_extension, entry)
+@@ -1436,13 +1444,32 @@
+             break;
+ 
+         case IRP_MN_REMOVE_DEVICE:
++        {
++            LARGE_INTEGER delay = {.QuadPart = -10000}; /* 1 ms */
++            LONG writes;
++
++            RtlEnterCriticalSection(&ext->cs);
++            ext->state = DEVICE_STATE_REMOVED;
++            RtlLeaveCriticalSection(&ext->cs);
+             remove_pending_irps(device);
++
++            /* let output reports being written finish first */
++            for (;;)
++            {
++                RtlEnterCriticalSection(&ext->cs);
++                writes = ext->writes;
++                RtlLeaveCriticalSection(&ext->cs);
++                if (!writes) break;
++                KeDelayExecutionThread(KernelMode, FALSE, &delay);
++            }
+ 
+             bus_unlink_hid_device(device);
+             unix_device_remove(device);
+ 
+             ext->cs.DebugInfo->Spare[0] = 0;
+             DeleteCriticalSection(&ext->cs);
++            ext->write_cs.DebugInfo->Spare[0] = 0;
++            DeleteCriticalSection(&ext->write_cs);
+ 
+             irp->IoStatus.Status = STATUS_SUCCESS;
+             IoCompleteRequest(irp, IO_NO_INCREMENT);
+@@ -1461,6 +1488,7 @@
+ 
+             IoDeleteDevice(device);
+             return STATUS_SUCCESS;
++        }
+ 
+         default:
+             FIXME("Unhandled function %08x\n", irpsp->MinorFunction);
+@@ -1666,7 +1694,15 @@
+                     TRACE("%s\n", buffer);
+                 }
+             }
+-            unix_device_set_output_report(device, packet, &irp->IoStatus);
++            /* written without cs (see write_cs), input reports keep coming */
++            ext->writes++;
++            RtlLeaveCriticalSection(&ext->cs);
++            RtlEnterCriticalSection(&ext->write_cs);
++            if (ext->state == DEVICE_STATE_REMOVED) irp->IoStatus.Status = STATUS_DELETE_PENDING;
++            else unix_device_set_output_report(device, packet, &irp->IoStatus);
++            RtlLeaveCriticalSection(&ext->write_cs);
++            RtlEnterCriticalSection(&ext->cs);
++            ext->writes--;
+             if (!irp->IoStatus.Status) hidraw_disable_report_fixups(device);
+             break;
+         }

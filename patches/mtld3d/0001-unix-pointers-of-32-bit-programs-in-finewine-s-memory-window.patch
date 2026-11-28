@@ -1,0 +1,1008 @@
+unix: pointers of 32-bit programs in FineWine's memory window
+
+A native arm64 Mac process has no memory below 4 GB, so in FineWine's runtime a 32-bit
+program's 4 GB are a window at a base that is a multiple of 4 GB (Wine runtime patch 0043): the
+program's address A is the host address base + A. mtld3d's i386 PE side sends its pointers as
+32-bit values in 64-bit fields, and mtld3d.so used them as they were. The first unix call,
+InitLogger, read its filter string from an address with nothing mapped, and the crash handler
+then waited for ever on the log file's lock: a 32-bit program hung on its first Direct3D 9 call.
+
+- a new module, mtld3d_shared::wow_window, reads the base once (__wine_wow_window_base from
+  ntdll.so, found with dlsym, or in the loaded ntdll.so when Wine loaded it local) and has the
+  two translations: host() gives a value in [64 KiB, 4 GiB) the base, guest() takes it off an
+  address inside the window;
+- every address the unix side dereferences goes through host(): the thunk parameters (log
+  lines and paths, the device name buffer, the gate path, the cursor sprite, handle lists,
+  shader tokens and semantics, the encoder's config, counters and failure mailbox, the frame
+  packet, the reset texture list, the readback destination, the layer's latch words), and what
+  the frame packet points at (command regions, perf payload, UP vertex and index bytes, bound
+  vertex and index backings, buffer warm-up backings, the gamma table, byte spans, reply
+  cells, read-back destinations, page, owned-page, query and re-dirty leases with their
+  completion and reader cells, upload feedback cells and the completion queue);
+- the one address the unix side writes for the PE side to follow, a completion cell pushed on
+  a PE completion queue, goes through guest(). Every other value it hands back is a handle the
+  PE side only stores.
+
+host() leaves 64-bit values alone, so applying it twice, or to an address the unix side made
+itself, changes nothing. The base is 0 in every process that is not 32-bit and in every other
+Wine, and the PE build (a Windows target) has no window at all: nothing changes there.
+
+Only the unix workspace (mtld3d.so) is built from this source in FineWine; the PE side is the
+release's. Two windows/core functions the unix side compiles (VertexBytes::bytes and
+IndexBytes::bytes) lose their `const`, which nothing calls them in; mtld3d's own PE build and
+its `make check` gates were not run with this patch.
+
+diff --git a/unix/shared/src/encoder_wire.rs b/unix/shared/src/encoder_wire.rs
+index d1ca933..5e3eaee 100644
+--- a/unix/shared/src/encoder_wire.rs
++++ b/unix/shared/src/encoder_wire.rs
+@@ -378,8 +378,11 @@ impl LeaseCompletion {
+             return;
+         }
+         // SAFETY: queued() requires this queue to outlive publication and consumption.
+-        let queue = unsafe { &*(queue_address as *const CompletionQueue) };
+-        let address = core::ptr::from_ref(self) as u64;
++        // FineWine: a 32-bit program's queue and cell are in its memory window;
++        // the queue holds the addresses the PE side reads.
++        let queue =
++            unsafe { &*crate::wow_window::host_ptr::<CompletionQueue>(queue_address).cast_const() };
++        let address = crate::wow_window::guest(core::ptr::from_ref(self) as u64);
+         let mut head = queue.head.load(Ordering::Relaxed);
+         loop {
+             // Never dereference the old head: the consumer may already have removed it.
+@@ -476,7 +479,8 @@ impl CompletionQueue {
+         let mut last = first;
+         loop {
+             // SAFETY: every node of this detached list is retained and unconsumed.
+-            let cell = unsafe { &*(last as *const LeaseCompletion) };
++            let cell =
++                unsafe { &*crate::wow_window::host_ptr::<LeaseCompletion>(last).cast_const() };
+             let next = cell.next.load(Ordering::Relaxed);
+             if next == 0 {
+                 break;
+@@ -484,7 +488,7 @@ impl CompletionQueue {
+             last = next;
+         }
+         // SAFETY: `last` is the retained final node of the same detached list.
+-        let tail = unsafe { &*(last as *const LeaseCompletion) };
++        let tail = unsafe { &*crate::wow_window::host_ptr::<LeaseCompletion>(last).cast_const() };
+         let mut head = self.head.load(Ordering::Relaxed);
+         loop {
+             tail.next.store(head, Ordering::Relaxed);
+diff --git a/unix/shared/src/lib.rs b/unix/shared/src/lib.rs
+index f44a67f..840031c 100644
+--- a/unix/shared/src/lib.rs
++++ b/unix/shared/src/lib.rs
+@@ -28,6 +28,7 @@ pub mod texture_views;
+ pub mod trig;
+ pub mod tsc;
+ pub mod upload_feedback;
++pub mod wow_window;
+ 
+ pub use commands::{
+     BlitCommand, BlitCommandType, Command, CommandType, CopyBufferToBufferInfo,
+diff --git a/unix/shared/src/upload_feedback.rs b/unix/shared/src/upload_feedback.rs
+index 4ebf477..c86ec8b 100644
+--- a/unix/shared/src/upload_feedback.rs
++++ b/unix/shared/src/upload_feedback.rs
+@@ -77,7 +77,9 @@ impl UploadFeedback {
+         }
+         // SAFETY: the lease retains the original queue's initialized aligned counter.
+         let sequence = unsafe {
+-            crate::InPtr::<AtomicU64>::new(self.sequence.load(Ordering::Relaxed) as *const _)
++            crate::InPtr::<AtomicU64>::new(crate::wow_window::host_ptr::<core::ffi::c_void>(
++                self.sequence.load(Ordering::Relaxed),
++            ))
+         };
+         let value = sequence
+             .try_update(Ordering::Relaxed, Ordering::Relaxed, |old| {
+@@ -88,7 +90,9 @@ impl UploadFeedback {
+         slot.store(value, Ordering::Release);
+         // SAFETY: publication's contract retains this aligned initialized notification cell.
+         let cell = unsafe {
+-            crate::InPtr::<crate::encoder_wire::LeaseCompletion>::new(notification as *const _)
++            crate::InPtr::<crate::encoder_wire::LeaseCompletion>::new(
++                crate::wow_window::host_ptr::<core::ffi::c_void>(notification),
++            )
+         };
+         cell.publish();
+     }
+@@ -106,7 +110,9 @@ impl UploadFeedback {
+         ] {
+             // SAFETY: the caller retains each initialized notification through consumption.
+             let cell = unsafe {
+-                crate::InPtr::<crate::encoder_wire::LeaseCompletion>::new(address as *const _)
++                crate::InPtr::<crate::encoder_wire::LeaseCompletion>::new(
++                    crate::wow_window::host_ptr::<core::ffi::c_void>(address),
++                )
+             };
+             cell.publish();
+         }
+diff --git a/unix/unix/src/draw.rs b/unix/unix/src/draw.rs
+index 66e9c7c..705bd3c 100644
+--- a/unix/unix/src/draw.rs
++++ b/unix/unix/src/draw.rs
+@@ -1472,7 +1472,7 @@ fn emit_draw_view(
+         });
+     match vertex_source {
+         VertexView::Up { record, .. } => {
+-            let scratch_ptr = record.address;
++            let scratch_ptr = mtld3d_shared::wow_window::host(record.address);
+             let size = record.size;
+             if usize::try_from(size).is_ok_and(|size| size > SET_BYTES_MAX) {
+                 enc.bump_up_vertex_oversized();
+@@ -1499,7 +1499,7 @@ fn emit_draw_view(
+                 }
+                 let (buffer_handle, staged) = enc.ensure_vbib_mtl_buffer(
+                     BufferId::from_raw(b.buffer),
+-                    b.address,
++                    mtld3d_shared::wow_window::host(b.address),
+                     b.length,
+                     b.generation,
+                 );
+@@ -1698,7 +1698,7 @@ fn emit_draw_view(
+             base_vertex,
+         } => {
+             let buffer_id = BufferId::from_raw(record.buffer);
+-            let backing_ptr = record.address;
++            let backing_ptr = mtld3d_shared::wow_window::host(record.address);
+             let backing_len = record.length;
+             let backing_generation = record.generation;
+             let offset = record.offset;
+@@ -1782,7 +1782,10 @@ fn emit_draw_view(
+             // copies indices into the Metal upload ring. No intermediate native
+             // CPU allocation is needed.
+             enc.bump_up_indexed();
+-            let (scratch_ptr, byte_len) = (record.address, record.length);
++            let (scratch_ptr, byte_len) = (
++                mtld3d_shared::wow_window::host(record.address),
++                record.length,
++            );
+             enc.emit_command(Command::draw_indexed_primitives_up(
+                 metal_prim,
+                 index_count,
+@@ -1803,7 +1806,10 @@ fn emit_draw_view(
+             // replay time, so it goes to the same inline-index draw form
+             // without a second copy. The vertices were bound above: the
+             // caller's buffers, or `VertexView::Up` bytes.
+-            let (index_ptr, byte_len) = (record.address, record.length);
++            let (index_ptr, byte_len) = (
++                mtld3d_shared::wow_window::host(record.address),
++                record.length,
++            );
+             enc.emit_command(Command::draw_indexed_primitives_up(
+                 metal_prim,
+                 index_count,
+diff --git a/unix/unix/src/encoder.rs b/unix/unix/src/encoder.rs
+index 6477a3e..cb6514e 100644
+--- a/unix/unix/src/encoder.rs
++++ b/unix/unix/src/encoder.rs
+@@ -1953,7 +1953,11 @@ impl FrameEncoder {
+         };
+         let staged = matches!(mode, BufferMapMode::Staged);
+         let desc = BufferCreateDesc {
+-            backing_ptr: if staged { 0 } else { warmup.backing_ptr },
++            backing_ptr: if staged {
++                0
++            } else {
++                mtld3d_shared::wow_window::host(warmup.backing_ptr)
++            },
+             length: warmup.backing_len,
+             id: warmup.buffer_id,
+             storage_mode: buffer_storage_mode(self.gpu_caps.unified_memory),
+@@ -2010,7 +2014,11 @@ impl FrameEncoder {
+                     mtl_buffer: if staged { MetalHandle::NULL } else { handle },
+                     device_buffer: if staged { handle } else { MetalHandle::NULL },
+                     is_staged: staged,
+-                    backing_ptr: if staged { 0 } else { warmup.backing_ptr },
++                    backing_ptr: if staged {
++                        0
++                    } else {
++                        mtld3d_shared::wow_window::host(warmup.backing_ptr)
++                    },
+                     length: warmup.backing_len,
+                     backing_generation: if staged { 0 } else { warmup.backing_generation },
+                     last_submit_seq: current_seq,
+diff --git a/unix/unix/src/encoder/ops.rs b/unix/unix/src/encoder/ops.rs
+index 66dae4a..a067b55 100644
+--- a/unix/unix/src/encoder/ops.rs
++++ b/unix/unix/src/encoder/ops.rs
+@@ -115,7 +115,7 @@ fn execute_control(
+                     // its address, extent and alignment were checked above.
+                     Some(unsafe {
+                         core::slice::from_raw_parts(
+-                            r.entries_ptr as *const u16,
++                            mtld3d_shared::wow_window::host_ptr::<u16>(r.entries_ptr).cast_const(),
+                             r.entries_len as usize,
+                         )
+                     })
+@@ -280,7 +280,7 @@ fn execute_control(
+                 r.reply,
+                 u32::from(enc.readback_device_buffer(
+                     BufferId::from_raw(r.id),
+-                    r.destination,
++                    mtld3d_shared::wow_window::host(r.destination),
+                     r.length,
+                 )),
+             )?;
+@@ -423,7 +423,9 @@ fn retained_bytes(span: &records::ByteSpan) -> Result<&[u8], WireError> {
+     Ok(unsafe { std::slice::from_raw_parts(address as *const u8, length) })
+ }
+ fn checked_address(address: u64, length: usize, alignment: usize) -> Result<usize, WireError> {
+-    let address = usize::try_from(address).map_err(|_| WireError::InvalidValue)?;
++    // FineWine: an address in a 32-bit program's memory window.
++    let address = usize::try_from(mtld3d_shared::wow_window::host(address))
++        .map_err(|_| WireError::InvalidValue)?;
+     if address == 0
+         || !address.is_multiple_of(alignment)
+         || address.checked_add(length).is_none()
+diff --git a/unix/unix/src/encoder_service.rs b/unix/unix/src/encoder_service.rs
+index 60f4f8b..7c901ab 100644
+--- a/unix/unix/src/encoder_service.rs
++++ b/unix/unix/src/encoder_service.rs
+@@ -328,7 +328,10 @@ pub extern "C" fn create_handler(args: *mut core::ffi::c_void) -> i32 {
+     // SAFETY: creation retains the immutable config bytes for this synchronous call;
+     // the nonempty range was checked above and contains only byte-aligned values.
+     let bytes = unsafe {
+-        std::slice::from_raw_parts(params.config_ptr as *const u8, params.config_len as usize)
++        std::slice::from_raw_parts(
++            mtld3d_shared::wow_window::host_ptr::<u8>(params.config_ptr),
++            params.config_len as usize,
++        )
+     };
+     let (config, caps, path) = match decode_settings(bytes) {
+         Ok(settings) => settings,
+@@ -340,18 +343,24 @@ pub extern "C" fn create_handler(args: *mut core::ffi::c_void) -> i32 {
+     let context = EncoderContext {
+         device_handle: params.device,
+         record_handle: params.record_handle,
+-        coherent_seq_ptr: params.coherent_seq_ptr,
+-        upload_coherent_seq_ptr: params.upload_coherent_seq_ptr,
+-        failed_submit_seq_ptr: params.failed_submit_seq_ptr,
+-        retained_bytes_ptr: params.retained_bytes_ptr,
+-        paced_present_seq_ptr: params.paced_present_seq_ptr,
+-        largest_free_word_ptr: params.largest_free_word_ptr,
+-        guest_page_bytes_ptr: params.guest_page_bytes_ptr,
+-        guest_pool_bytes_ptr: params.guest_pool_bytes_ptr,
++        coherent_seq_ptr: mtld3d_shared::wow_window::host(params.coherent_seq_ptr),
++        upload_coherent_seq_ptr: mtld3d_shared::wow_window::host(params.upload_coherent_seq_ptr),
++        failed_submit_seq_ptr: mtld3d_shared::wow_window::host(params.failed_submit_seq_ptr),
++        retained_bytes_ptr: mtld3d_shared::wow_window::host(params.retained_bytes_ptr),
++        paced_present_seq_ptr: mtld3d_shared::wow_window::host(params.paced_present_seq_ptr),
++        largest_free_word_ptr: mtld3d_shared::wow_window::host(params.largest_free_word_ptr),
++        guest_page_bytes_ptr: mtld3d_shared::wow_window::host(params.guest_page_bytes_ptr),
++        guest_pool_bytes_ptr: mtld3d_shared::wow_window::host(params.guest_pool_bytes_ptr),
+     };
+-    match EncoderService::new(context, config, caps, path, params.source_clock_ptr) {
++    match EncoderService::new(
++        context,
++        config,
++        caps,
++        path,
++        mtld3d_shared::wow_window::host(params.source_clock_ptr),
++    ) {
+         Ok(mut service) => {
+-            service.failure_ptr = params.failure_ptr;
++            service.failure_ptr = mtld3d_shared::wow_window::host(params.failure_ptr);
+             params.runtime = Box::into_raw(Box::new(service)) as u64;
+             params.result = D3D_OK;
+         }
+@@ -478,11 +487,11 @@ pub extern "C" fn submit_handler(args: *mut core::ffi::c_void) -> i32 {
+     // SAFETY: the device API lock retains and serializes this live service handle.
+     let service = unsafe { EncoderService::from_handle(params.runtime) };
+     let frame = EncodedFrame {
+-        metadata_ptr: params.metadata_ptr,
+-        operations_ptr: params.operations_ptr,
++        metadata_ptr: mtld3d_shared::wow_window::host(params.metadata_ptr),
++        operations_ptr: mtld3d_shared::wow_window::host(params.operations_ptr),
+         metadata_len: params.metadata_len,
+         operations_len: params.operations_len,
+-        completion: params.completion,
++        completion: mtld3d_shared::wow_window::host(params.completion),
+         mode,
+         failure_ptr: service.failure_ptr,
+         programs: Arc::clone(&service.programs),
+@@ -547,7 +556,7 @@ pub extern "C" fn control_handler(args: *mut core::ffi::c_void) -> i32 {
+                 // SAFETY: the API call retains the validated texture handle list until return.
+                 unsafe {
+                     std::slice::from_raw_parts(
+-                        params.textures_ptr as *const u64,
++                        mtld3d_shared::wow_window::host_ptr::<u64>(params.textures_ptr),
+                         params.textures_len as usize,
+                     )
+                 }
+diff --git a/unix/unix/src/handlers.rs b/unix/unix/src/handlers.rs
+index d255f06..0e17102 100644
+--- a/unix/unix/src/handlers.rs
++++ b/unix/unix/src/handlers.rs
+@@ -85,8 +85,12 @@ pub extern "C" fn write_log_handler(args: *mut c_void) -> i32 {
+     }
+     // SAFETY: PE supplied `ptr`/`len` as a byte slice valid for the call
+     // duration; the pointer is non-zero per the check above.
+-    let bytes =
+-        unsafe { core::slice::from_raw_parts(params.ptr as *const u8, params.len as usize) };
++    let bytes = unsafe {
++        core::slice::from_raw_parts(
++            mtld3d_shared::wow_window::host_ptr::<u8>(params.ptr),
++            params.len as usize,
++        )
++    };
+     match params.kind {
+         LogLineKind::Ordinary => crate::log_file::write_all(bytes),
+         LogLineKind::FaultReport => crate::log_file::write_fault(bytes),
+@@ -120,11 +124,17 @@ pub extern "C" fn open_log_handler(args: *mut c_void) -> i32 {
+     // SAFETY: PE supplied `dir_ptr`/`dir_len` as a byte slice valid for the
+     // call duration; the pointer is non-zero per the check above.
+     let dir = unsafe {
+-        core::slice::from_raw_parts(params.dir_ptr as *const u8, params.dir_len as usize)
++        core::slice::from_raw_parts(
++            mtld3d_shared::wow_window::host_ptr::<u8>(params.dir_ptr),
++            params.dir_len as usize,
++        )
+     };
+     // SAFETY: same contract for `stem_ptr`/`stem_len`.
+     let stem = unsafe {
+-        core::slice::from_raw_parts(params.stem_ptr as *const u8, params.stem_len as usize)
++        core::slice::from_raw_parts(
++            mtld3d_shared::wow_window::host_ptr::<u8>(params.stem_ptr),
++            params.stem_len as usize,
++        )
+     };
+     let (Ok(dir), Ok(stem)) = (core::str::from_utf8(dir), core::str::from_utf8(stem)) else {
+         warn!(target: LOG_TARGET, "OpenLog: the location is not UTF-8, logging to stderr");
+@@ -148,7 +158,9 @@ fn borrowed_utf8<'a>(ptr: u64, len: u32) -> Result<Option<&'a str>, ()> {
+     }
+     // SAFETY: the PE caller retains the byte-aligned buffer of `len` bytes at
+     // `ptr` through this call.
+-    let bytes = unsafe { std::slice::from_raw_parts(ptr as *const u8, len as usize) };
++    let bytes = unsafe {
++        std::slice::from_raw_parts(mtld3d_shared::wow_window::host_ptr::<u8>(ptr), len as usize)
++    };
+     std::str::from_utf8(bytes).map(Some).map_err(|_| ())
+ }
+ 
+@@ -207,8 +219,12 @@ pub extern "C" fn get_device_info_handler(args: *mut c_void) -> i32 {
+             // SAFETY: PE side supplied `name_ptr`/`name_buf_len` as a writable
+             // `u8` buffer it owns for the unix-call duration; `buf_len` fits its
+             // allocation per the wire contract.
+-            let buf =
+-                unsafe { core::slice::from_raw_parts_mut(params.name_ptr as *mut u8, buf_len) };
++            let buf = unsafe {
++                core::slice::from_raw_parts_mut(
++                    mtld3d_shared::wow_window::host_ptr::<u8>(params.name_ptr),
++                    buf_len,
++                )
++            };
+             buf[..copy_len].copy_from_slice(&name_bytes[..copy_len]);
+             buf[copy_len] = 0;
+             params.name_len = u64::try_from(copy_len).expect("name copy len fits u64");
+@@ -264,7 +280,7 @@ pub extern "C" fn create_command_queue_handler(args: *mut c_void) -> i32 {
+         // valid for the call duration; the pointer is non-zero per the check.
+         let bytes = unsafe {
+             core::slice::from_raw_parts(
+-                params.gate_file_ptr as *const u8,
++                mtld3d_shared::wow_window::host_ptr::<u8>(params.gate_file_ptr),
+                 params.gate_file_len as usize,
+             )
+         };
+@@ -310,9 +326,11 @@ pub extern "C" fn attach_metal_layer_handler(args: *mut c_void) -> i32 {
+         },
+         hdr_enable: params.hdr_enable != 0,
+         color_space: params.color_space,
+-        backing_scale_sink_ptr: params.backing_scale_ptr,
+-        cursor_kick_sink_ptr: params.cursor_kick_ptr,
+-        client_surface_request_sink_ptr: params.client_surface_request_ptr,
++        backing_scale_sink_ptr: mtld3d_shared::wow_window::host(params.backing_scale_ptr),
++        cursor_kick_sink_ptr: mtld3d_shared::wow_window::host(params.cursor_kick_ptr),
++        client_surface_request_sink_ptr: mtld3d_shared::wow_window::host(
++            params.client_surface_request_ptr,
++        ),
+         software_cursor: params.software_cursor,
+     };
+     if let Some((view, layer, caps)) = metal::attach_metal_layer(params.device_handle, request) {
+@@ -422,7 +440,10 @@ pub extern "C" fn set_cursor_overlay_handler(args: *mut c_void) -> i32 {
+         // valid for the call duration; the pointer is non-zero per the branch
+         // and the length was just checked against the sprite's geometry.
+         Some(unsafe {
+-            core::slice::from_raw_parts(params.pixels_ptr as *const u8, params.pixels_len as usize)
++            core::slice::from_raw_parts(
++                mtld3d_shared::wow_window::host_ptr::<u8>(params.pixels_ptr),
++                params.pixels_len as usize,
++            )
+         })
+     };
+     if metal::set_cursor_overlay(&params, pixels) {
+@@ -638,7 +659,7 @@ pub extern "C" fn blit_texture_to_buffer_handler(args: *mut c_void) -> i32 {
+         record: &record,
+         device_handle: params.device_handle,
+         tex_handle: params.tex_handle,
+-        dst_ptr: params.dst_ptr,
++        dst_ptr: mtld3d_shared::wow_window::host(params.dst_ptr),
+         dst_len: params.dst_len,
+         mip_level: params.mip_level,
+         slice: params.slice,
+@@ -757,7 +778,10 @@ pub extern "C" fn destroy_resources_bulk_handler(args: *mut c_void) -> i32 {
+     // SAFETY: PE supplied `handles_ptr` as a `[u64; count]` valid for the
+     // call duration; the handles are read-only here.
+     let slice = unsafe {
+-        core::slice::from_raw_parts(params.handles_ptr as *const u64, params.count as usize)
++        core::slice::from_raw_parts(
++            mtld3d_shared::wow_window::host_ptr::<u64>(params.handles_ptr),
++            params.count as usize,
++        )
+     };
+     destroy_resources_bulk(params.kind, slice);
+     STATUS_SUCCESS
+diff --git a/unix/unix/src/metal/buffer.rs b/unix/unix/src/metal/buffer.rs
+index ee4ab2e..42c11a2 100644
+--- a/unix/unix/src/metal/buffer.rs
++++ b/unix/unix/src/metal/buffer.rs
+@@ -105,7 +105,9 @@ pub fn create_buffer(
+             MTLResourceOptions::StorageModeShared
+         }
+     };
+-    let Some(pe_ptr) = NonNull::new(desc.backing_ptr as *mut c_void) else {
++    let Some(pe_ptr) = NonNull::new(mtld3d_shared::wow_window::host_ptr::<c_void>(
++        desc.backing_ptr,
++    )) else {
+         warn!(
+             target: LOG_TARGET,
+             "create_buffer: backing_ptr null (kind={:?} id={:#x})",
+diff --git a/unix/unix/src/metal/command.rs b/unix/unix/src/metal/command.rs
+index 06f50e4..5d3ff11 100644
+--- a/unix/unix/src/metal/command.rs
++++ b/unix/unix/src/metal/command.rs
+@@ -259,7 +259,9 @@ pub fn wait_for_gpu_retire(
+     // SAFETY: PE-side `Arc<AtomicU64>::as_ptr()` was handed across; the Arc
+     // outlives every in-flight command buffer that references it (device
+     // teardown drains pending cmdbufs before dropping the Arc).
+-    let atomic = unsafe { &*(coherent_seq_ptr as *const AtomicU64) };
++    let atomic = unsafe {
++        &*mtld3d_shared::wow_window::host_ptr::<AtomicU64>(coherent_seq_ptr).cast_const()
++    };
+     let through = if atomic.load(Ordering::Acquire) >= target_seq {
+         target_seq
+     } else {
+@@ -436,7 +438,9 @@ fn record_failed_submit(
+         // pointer. The Arc is kept alive for the device's lifetime, and all
+         // command buffers that reference it are drained on device teardown
+         // before the Arc drops.
+-        let atomic = unsafe { &*(failed_submit_seq_ptr as *const AtomicU64) };
++        let atomic = unsafe {
++            &*mtld3d_shared::wow_window::host_ptr::<AtomicU64>(failed_submit_seq_ptr).cast_const()
++        };
+         atomic.fetch_max(seq, Ordering::Release);
+     }
+ }
+@@ -597,7 +601,8 @@ pub fn advance_counter(pointer: u64, seq: u64) {
+     if pointer != 0 {
+         // SAFETY: SubmitFrame carries stable PE AtomicU64 pointers kept live
+         // through this call and every registered command buffer's completion.
+-        let counter = unsafe { &*(pointer as *const AtomicU64) };
++        let counter =
++            unsafe { &*mtld3d_shared::wow_window::host_ptr::<AtomicU64>(pointer).cast_const() };
+         counter.fetch_max(seq, Ordering::Release);
+     }
+ }
+@@ -2737,7 +2742,8 @@ fn encode_pass(
+         // valid for the call duration per the PassDescriptor wire contract.
+         let blits = unsafe {
+             core::slice::from_raw_parts(
+-                pass.leading_blits_ptr as *const BlitCommand,
++                mtld3d_shared::wow_window::host_ptr::<BlitCommand>(pass.leading_blits_ptr)
++                    .cast_const(),
+                 pass.leading_blits_count as usize,
+             )
+         };
+@@ -2971,7 +2977,7 @@ fn encode_pass(
+         // valid for the call duration per the PassDescriptor wire contract.
+         let commands = unsafe {
+             core::slice::from_raw_parts(
+-                pass.commands_ptr as *const Command,
++                mtld3d_shared::wow_window::host_ptr::<Command>(pass.commands_ptr).cast_const(),
+                 pass.command_count as usize,
+             )
+         };
+@@ -3030,7 +3036,9 @@ fn encode_pass(
+                     encoder.setViewport(viewport);
+                 }
+                 Some(CommandType::SetVertexBytes) => {
+-                    let ptr = core::ptr::NonNull::new(cmd.param_b as *mut c_void);
++                    let ptr = core::ptr::NonNull::new(
++                        mtld3d_shared::wow_window::host_ptr::<c_void>(cmd.param_b),
++                    );
+                     if let Some(ptr) = ptr {
+                         let length = to_usize(cmd.param_c);
+                         if length > SET_BYTES_MAX {
+@@ -3280,7 +3288,8 @@ fn encode_pass(
+                     }
+                 }
+                 Some(CommandType::SetVertexBytesAt) => {
+-                    let ptr = cmd.param_b as *const core::ffi::c_void;
++                    let ptr = mtld3d_shared::wow_window::host_ptr::<core::ffi::c_void>(cmd.param_b)
++                        .cast_const();
+                     if ptr.is_null() {
+                         continue;
+                     }
+@@ -3293,7 +3302,8 @@ fn encode_pass(
+                     }
+                 }
+                 Some(CommandType::SetFragmentBytesAt) => {
+-                    let ptr = cmd.param_b as *const core::ffi::c_void;
++                    let ptr = mtld3d_shared::wow_window::host_ptr::<core::ffi::c_void>(cmd.param_b)
++                        .cast_const();
+                     if ptr.is_null() {
+                         continue;
+                     }
+@@ -3425,7 +3435,9 @@ fn encode_pass(
+                 Some(CommandType::DrawIndexedPrimitivesUp) => {
+                     let prim_type =
+                         mtl_primitive_type_or_fallback(cmd.param_a, "DrawIndexedPrimitivesUp");
+-                    let Some(ptr) = core::ptr::NonNull::new(cmd.param_b as *mut c_void) else {
++                    let Some(ptr) = core::ptr::NonNull::new(mtld3d_shared::wow_window::host_ptr::<
++                        c_void,
++                    >(cmd.param_b)) else {
+                         continue;
+                     };
+                     let byte_len = to_usize(cmd.param_c);
+@@ -3817,7 +3829,7 @@ pub fn blit_texture_to_buffer(args: &BlitArgs<'_>) -> bool {
+         return false;
+     };
+ 
+-    let Some(ptr) = NonNull::new(dst_ptr as *mut c_void) else {
++    let Some(ptr) = NonNull::new(mtld3d_shared::wow_window::host_ptr::<c_void>(dst_ptr)) else {
+         error!(target: LOG_TARGET, "blit_texture_to_buffer: null dst_ptr");
+         return false;
+     };
+diff --git a/unix/unix/src/metal/submission.rs b/unix/unix/src/metal/submission.rs
+index a4e2ef8..8005ae8 100644
+--- a/unix/unix/src/metal/submission.rs
++++ b/unix/unix/src/metal/submission.rs
+@@ -52,7 +52,10 @@ impl RetirementCounter {
+     pub fn load(self) -> u64 {
+         self.0.map_or(0, |address| {
+             // SAFETY: construction keeps the atomic live through all uses.
+-            unsafe { &*(address.get() as *const AtomicU64) }.load(Ordering::Acquire)
++            unsafe {
++                &*mtld3d_shared::wow_window::host_ptr::<AtomicU64>(address.get()).cast_const()
++            }
++            .load(Ordering::Acquire)
+         })
+     }
+ 
+@@ -60,7 +63,10 @@ impl RetirementCounter {
+     pub fn publish(self, seq: u64) {
+         if let Some(address) = self.0 {
+             // SAFETY: construction keeps the atomic live through all uses.
+-            unsafe { &*(address.get() as *const AtomicU64) }.fetch_max(seq, Ordering::Release);
++            unsafe {
++                &*mtld3d_shared::wow_window::host_ptr::<AtomicU64>(address.get()).cast_const()
++            }
++            .fetch_max(seq, Ordering::Release);
+         }
+     }
+ }
+diff --git a/unix/unix/src/shader_programs.rs b/unix/unix/src/shader_programs.rs
+index 785721c..81f145f 100644
+--- a/unix/unix/src/shader_programs.rs
++++ b/unix/unix/src/shader_programs.rs
+@@ -68,7 +68,10 @@ impl ProgramRegistry {
+         // SAFETY: the caller guarantees readable initialized tokens for this call; the range
+         // checks above reject null, overflow, misalignment and oversized slices.
+         let tokens = unsafe {
+-            slice_from_caller(params.tokens_ptr as *const u32, params.token_count as usize)
++            slice_from_caller(
++                mtld3d_shared::wow_window::host_ptr::<u32>(params.tokens_ptr),
++                params.token_count as usize,
++            )
+         };
+         let shader = match parse_shader(&params.stage, &tokens) {
+             Ok(shader) => shader,
+@@ -102,7 +105,9 @@ impl ProgramRegistry {
+             registration
+         };
+         for (index, semantic) in shader.input_semantics.into_iter().enumerate() {
+-            let out = (params.semantics_ptr as *mut ShaderInputSemantic).wrapping_add(index);
++            let out =
++                mtld3d_shared::wow_window::host_ptr::<ShaderInputSemantic>(params.semantics_ptr)
++                    .wrapping_add(index);
+             // SAFETY: capacity and alignment were checked before publication. The caller grants
+             // exclusive writable access to this buffer, and index is less than its capacity.
+             unsafe { OutPtr::write_opt(out, semantic) };
+diff --git a/windows/core/src/encoder_draw.rs b/windows/core/src/encoder_draw.rs
+index 4c9b424..10d992f 100644
+--- a/windows/core/src/encoder_draw.rs
++++ b/windows/core/src/encoder_draw.rs
+@@ -687,7 +687,8 @@ fn read_optional_bytes(reader: &mut SnapshotReader<'_>) -> Result<Option<Scratch
+     if usize::try_from(record.length).map_err(|_| WireError::InvalidValue)? > isize::MAX as usize {
+         return Err(WireError::InvalidValue);
+     }
+-    let address = usize::try_from(record.address).map_err(|_| WireError::InvalidValue)?;
++    let address = usize::try_from(mtld3d_shared::wow_window::host(record.address))
++        .map_err(|_| WireError::InvalidValue)?;
+     address
+         .checked_add(record.length as usize)
+         .ok_or(WireError::InvalidValue)?;
+diff --git a/windows/core/src/encoder_draw/draw_record.rs b/windows/core/src/encoder_draw/draw_record.rs
+index 6099d7e..7e9922f 100644
+--- a/windows/core/src/encoder_draw/draw_record.rs
++++ b/windows/core/src/encoder_draw/draw_record.rs
+@@ -838,11 +838,12 @@ impl VertexBytes {
+     /// # Safety
+     /// The authentic packet must retain address..address+length as initialized immutable bytes.
+     #[must_use]
+-    pub const unsafe fn bytes(&self) -> ScratchSlice {
++    pub unsafe fn bytes(&self) -> ScratchSlice {
+         if self.length == 0 {
+             return ScratchSlice::EMPTY;
+         }
+-        let address = NonNull::new(self.address as *mut u8).expect("retained UP allocation");
++        let address = NonNull::new(mtld3d_shared::wow_window::host_ptr::<u8>(self.address))
++            .expect("retained UP allocation");
+         // SAFETY: the packet caller guarantees the exact immutable capture lifetime and extent.
+         unsafe { ScratchSlice::from_raw_parts(address, self.length) }
+     }
+@@ -857,11 +858,12 @@ impl IndexBytes {
+     /// # Safety
+     /// The authentic packet must retain address..address+length as initialized immutable bytes.
+     #[must_use]
+-    pub const unsafe fn bytes(&self) -> ScratchSlice {
++    pub unsafe fn bytes(&self) -> ScratchSlice {
+         if self.length == 0 {
+             return ScratchSlice::EMPTY;
+         }
+-        let address = NonNull::new(self.address as *mut u8).expect("retained index allocation");
++        let address = NonNull::new(mtld3d_shared::wow_window::host_ptr::<u8>(self.address))
++            .expect("retained index allocation");
+         // SAFETY: the packet caller guarantees the exact immutable capture lifetime and extent.
+         unsafe { ScratchSlice::from_raw_parts(address, self.length) }
+     }
+diff --git a/windows/core/src/encoder_packet/metadata.rs b/windows/core/src/encoder_packet/metadata.rs
+index 25d8ce3..fbae687 100644
+--- a/windows/core/src/encoder_packet/metadata.rs
++++ b/windows/core/src/encoder_packet/metadata.rs
+@@ -434,7 +434,8 @@ impl<'a> FrameView<'a> {
+     #[cfg(perf_tracking)]
+     pub fn perf(&self) -> Result<Option<&'a FramePerfPayload>, WireError> {
+         let source = &self.header.perf;
+-        let address = usize::try_from(source.address).map_err(|_| WireError::TooLarge)?;
++        let address = usize::try_from(mtld3d_shared::wow_window::host(source.address))
++            .map_err(|_| WireError::TooLarge)?;
+         if source.reserved != 0
+             || source.count != 1
+             || address == 0
+diff --git a/windows/core/src/encoder_packet/replay.rs b/windows/core/src/encoder_packet/replay.rs
+index 922a0bc..a27fe96 100644
+--- a/windows/core/src/encoder_packet/replay.rs
++++ b/windows/core/src/encoder_packet/replay.rs
+@@ -192,7 +192,8 @@ impl CommandCursor {
+                 std::ptr::with_exposed_provenance::<CommandRegion>(descriptor.expose_provenance());
+             // SAFETY: new checked the descriptor alignment and extent before this typed borrow.
+             let descriptor = unsafe { &*descriptor };
+-            let address = descriptor.address;
++            // FineWine: a 32-bit program's command regions are in its memory window.
++            let address = mtld3d_shared::wow_window::host(descriptor.address);
+             let length = descriptor.used_bytes;
+             if descriptor.reserved != 0
+                 || length == 0
+diff --git a/windows/core/src/guest_completions.rs b/windows/core/src/guest_completions.rs
+index 7bf34b7..bcab4f2 100644
+--- a/windows/core/src/guest_completions.rs
++++ b/windows/core/src/guest_completions.rs
+@@ -152,7 +152,9 @@ impl CompletionPool {
+             }
+             // SAFETY: every queued node belongs to a retained slot or packet. Only this
+             // cursor consumes the detached list, and recycling requires consumption first.
+-            let cell = unsafe { &*(pending as *const LeaseCompletion) };
++            let cell = unsafe {
++                &*mtld3d_shared::wow_window::host_ptr::<LeaseCompletion>(pending).cast_const()
++            };
+             // SAFETY: this node was uniquely detached and stays retained by its owner.
+             let (next, token) = unsafe { cell.consume() };
+             pending = next;
+diff --git a/windows/core/src/guest_pages.rs b/windows/core/src/guest_pages.rs
+index 90dce92..8b1109b 100644
+--- a/windows/core/src/guest_pages.rs
++++ b/windows/core/src/guest_pages.rs
+@@ -243,7 +243,11 @@ impl GuestPageDescriptor {
+         }
+         self.validate()?;
+         // SAFETY: validation checks alignment and the caller retains this initialized cell.
+-        let acquired = unsafe { InPtr::<LeaseCompletion>::new(self.read_acquired as *const _) };
++        let acquired = unsafe {
++            InPtr::<LeaseCompletion>::new(mtld3d_shared::wow_window::host_ptr::<core::ffi::c_void>(
++                self.read_acquired,
++            ))
++        };
+         // SAFETY: the caller retains the sole lease and its original read until acquisition.
+         let backing = Arc::new(unsafe { self.adopt_page()? });
+         let read = PageBoxRead::new(backing);
+@@ -264,10 +268,18 @@ impl GuestPageDescriptor {
+     pub unsafe fn cancel_unadopted(self) -> Result<(), WireError> {
+         self.validate()?;
+         // SAFETY: validation checks alignment and the caller retains the initialized cell.
+-        let completion = unsafe { InPtr::<LeaseCompletion>::new(self.completion as *const _) };
++        let completion = unsafe {
++            InPtr::<LeaseCompletion>::new(mtld3d_shared::wow_window::host_ptr::<core::ffi::c_void>(
++                self.completion,
++            ))
++        };
+         if self.read_acquired != 0 {
+             // SAFETY: the retained descriptor owns the aligned acquisition cell.
+-            let acquired = unsafe { InPtr::<LeaseCompletion>::new(self.read_acquired as *const _) };
++            let acquired = unsafe {
++                InPtr::<LeaseCompletion>::new(mtld3d_shared::wow_window::host_ptr::<
++                    core::ffi::c_void,
++                >(self.read_acquired))
++            };
+             acquired.publish();
+         }
+         completion.publish();
+@@ -277,9 +289,11 @@ impl GuestPageDescriptor {
+     #[cfg(not(windows))]
+     unsafe fn adopt_page(&self) -> Result<PageBox, WireError> {
+         self.validate()?;
+-        let source = NonNull::new(self.source as *mut u8).ok_or(WireError::InvalidValue)?;
++        let source = NonNull::new(mtld3d_shared::wow_window::host_ptr::<u8>(self.source))
++            .ok_or(WireError::InvalidValue)?;
+         // SAFETY: validate checks the fixed-layout cell, and adoption retains it until final drop.
+-        let completion = unsafe { LeaseCompletionPtr::new(self.completion) };
++        let completion =
++            unsafe { LeaseCompletionPtr::new(mtld3d_shared::wow_window::host(self.completion)) };
+         // SAFETY: validation checks page alignment and extents; the caller grants unique native
+         // ownership of the retained PE allocation, original reader counter and completion cell.
+         Ok(unsafe {
+@@ -289,7 +303,7 @@ impl GuestPageDescriptor {
+                 usize::try_from(self.logical_len).map_err(|_| WireError::TooLarge)?,
+                 self.generation,
+                 completion,
+-                self.readers,
++                mtld3d_shared::wow_window::host(self.readers),
+             )
+         })
+     }
+diff --git a/windows/core/src/guest_pages/owned.rs b/windows/core/src/guest_pages/owned.rs
+index 7277f57..4bca856 100644
+--- a/windows/core/src/guest_pages/owned.rs
++++ b/windows/core/src/guest_pages/owned.rs
+@@ -126,9 +126,10 @@ impl GuestOwnedPageDescriptor {
+             return Err(WireError::InvalidValue);
+         }
+         // SAFETY: validation checks the cell address; the caller retains it until final drop.
+-        let completion = unsafe { LeaseCompletionPtr::new(self.completion) };
++        let completion =
++            unsafe { LeaseCompletionPtr::new(mtld3d_shared::wow_window::host(self.completion)) };
+         Ok(GuestOwnedPage {
+-            source: self.source,
++            source: mtld3d_shared::wow_window::host(self.source),
+             len,
+             generation: self.generation,
+             completion,
+diff --git a/windows/core/src/guest_queries.rs b/windows/core/src/guest_queries.rs
+index 4601639..dd91c50 100644
+--- a/windows/core/src/guest_queries.rs
++++ b/windows/core/src/guest_queries.rs
+@@ -140,6 +140,11 @@ impl QueryLeaseCache {
+         let descriptor = descriptor.borrow();
+         descriptor.validate()?;
+         let (mailbox, completion_address) = descriptor.parts();
++        // FineWine: a 32-bit program's cells are in its memory window.
++        let (mailbox, completion_address) = (
++            mtld3d_shared::wow_window::host(mailbox),
++            mtld3d_shared::wow_window::host(completion_address),
++        );
+         if let Some(core) = self.cores.get(&mailbox).and_then(Weak::upgrade) {
+             // SAFETY: this distinct lease's cell is retained by PE. The upgraded native core
+             // already pins the original mailbox through its first lease, so this lease can end.
+diff --git a/windows/core/src/perf/deferred.rs b/windows/core/src/perf/deferred.rs
+index 90b1b9a..4b1dfd1 100644
+--- a/windows/core/src/perf/deferred.rs
++++ b/windows/core/src/perf/deferred.rs
+@@ -64,7 +64,9 @@ impl ClockedSamples {
+             return Err(reason);
+         }
+         // SAFETY: creation retains this aligned source mailbox through final drain.
+-        let source = unsafe { &*(self.source as *const ClockCalibration) };
++        let source = unsafe {
++            &*mtld3d_shared::wow_window::host_ptr::<ClockCalibration>(self.source).cast_const()
++        };
+         let source = source.get().map_err(|_| "source calibration failed")?;
+         let native = self.native.get().map_err(|_| "native calibration failed")?;
+         Ok(source.zip(native))
+diff --git a/windows/core/src/upload_redirty/guest.rs b/windows/core/src/upload_redirty/guest.rs
+index 3f77f91..0199354 100644
+--- a/windows/core/src/upload_redirty/guest.rs
++++ b/windows/core/src/upload_redirty/guest.rs
+@@ -231,8 +231,11 @@ pub struct NativeFeedback {
+ impl NativeFeedback {
+     pub fn publish(&self, outcome: &UploadOutcome) {
+         // SAFETY: adopt retains this aligned initialized PE cell until this proxy's final drop.
+-        let feedback =
+-            unsafe { InPtr::<UploadFeedback>::new(self.descriptor.feedback as *const _) };
++        let feedback = unsafe {
++            InPtr::<UploadFeedback>::new(mtld3d_shared::wow_window::host_ptr::<core::ffi::c_void>(
++                self.descriptor.feedback,
++            ))
++        };
+         // SAFETY: adoption pins the original queue counter through final proxy destruction.
+         unsafe { feedback.publish(outcome) };
+     }
+@@ -241,8 +244,11 @@ impl NativeFeedback {
+ impl Drop for NativeFeedback {
+     fn drop(&mut self) {
+         // SAFETY: adoption pins this initialized cell until the final completion publication.
+-        let feedback =
+-            unsafe { InPtr::<UploadFeedback>::new(self.descriptor.feedback as *const _) };
++        let feedback = unsafe {
++            InPtr::<UploadFeedback>::new(mtld3d_shared::wow_window::host_ptr::<core::ffi::c_void>(
++                self.descriptor.feedback,
++            ))
++        };
+         if feedback.events() == (0, 0) {
+             // SAFETY: the queue counter remains pinned, and no proxy reader survives final drop.
+             unsafe { feedback.publish(&UploadOutcome::Declined) };
+@@ -251,8 +257,11 @@ impl Drop for NativeFeedback {
+         // publication is possible after the final native proxy reference is destroyed.
+         unsafe { feedback.finish_notifications() };
+         // SAFETY: the PE lease retains this aligned initialized cell until the store below.
+-        let completion =
+-            unsafe { InPtr::<LeaseCompletion>::new(self.descriptor.completion as *const _) };
++        let completion = unsafe {
++            InPtr::<LeaseCompletion>::new(mtld3d_shared::wow_window::host_ptr::<core::ffi::c_void>(
++                self.descriptor.completion,
++            ))
++        };
+         completion.publish();
+     }
+ }
+diff --git a/unix/shared/src/wow_window.rs b/unix/shared/src/wow_window.rs
+new file mode 100644
+index 0000000..c38e08c
+--- /dev/null
++++ b/unix/shared/src/wow_window.rs
+@@ -0,0 +1,145 @@
++//! FineWine: the addresses of a 32-bit program in a memory window above 4 GB.
++//!
++//! An arm64 Mac process has no memory below 4 GB, so a FineWine Wine runtime
++//! puts a 32-bit (WoW64) program's whole 4 GB address space in a window at a
++//! base that is a multiple of 4 GB: the program's address `A` is the host
++//! address `base + A`. The runtime's `ntdll.so` exports the base as
++//! `__wine_wow_window_base` (an `unsigned __int64`), which it sets while the
++//! 32-bit main image is mapped, before any DLL loads, and which stays 0 in
++//! every other process and in every other Wine, where this module changes
++//! nothing.
++//!
++//! The i386 PE side sends its pointers as 32-bit values in `u64` fields (thunk
++//! parameters, frame packets, command streams, counters it shares). Every one
++//! of them goes through [`host`] before the unix side dereferences it, and every
++//! address the unix side stores where the PE side reads it back goes through
++//! [`guest`]. A 64-bit process never has memory below 4 GB on macOS, so the
++//! rule `[64 KiB, 4 GiB)` -> `base + A` cannot touch a real host pointer there;
++//! and with base 0 both functions return their argument.
++
++#[cfg(target_os = "macos")]
++mod imp {
++    use core::sync::atomic::{AtomicU64, Ordering};
++
++    /// Not read yet. No real base is odd, since it is a multiple of 4 GiB.
++    const UNREAD: u64 = 1;
++    static BASE: AtomicU64 = AtomicU64::new(UNREAD);
++
++    const SYMBOL: &core::ffi::CStr = c"__wine_wow_window_base";
++
++    // dyld's image list (libSystem), declared here: the libc crate marks its
++    // bindings deprecated in favour of another crate.
++    unsafe extern "C" {
++        fn _dyld_image_count() -> u32;
++        fn _dyld_get_image_name(index: u32) -> *const libc::c_char;
++    }
++
++    fn lookup() -> u64 {
++        // SAFETY: dlsym with RTLD_DEFAULT and a NUL-terminated name only looks
++        // the symbol up; it is the address of ntdll.so's exported u64.
++        let mut address = unsafe { libc::dlsym(libc::RTLD_DEFAULT, SYMBOL.as_ptr()) };
++        if address.is_null() {
++            address = lookup_in_ntdll();
++        }
++        if address.is_null() {
++            return 0;
++        }
++        // SAFETY: the symbol is a naturally aligned u64 in ntdll.so's data,
++        // mapped for the life of the process; ntdll.so writes it only while
++        // the main image is mapped, before this library can be loaded.
++        unsafe { core::ptr::read_volatile(address.cast::<u64>()) }
++    }
++
++    /// The symbol from the `ntdll.so` already loaded, if Wine loaded it with
++    /// `RTLD_LOCAL`, which keeps it out of an `RTLD_DEFAULT` search.
++    fn lookup_in_ntdll() -> *mut libc::c_void {
++        // SAFETY: dyld's image list is read through its own accessors, and
++        // every name it hands back is a NUL-terminated path it keeps.
++        unsafe {
++            let count = _dyld_image_count();
++            for index in 0..count {
++                let name = _dyld_get_image_name(index);
++                if name.is_null() {
++                    continue;
++                }
++                let path = core::ffi::CStr::from_ptr(name).to_bytes();
++                if !path.ends_with(b"/ntdll.so") {
++                    continue;
++                }
++                let handle = libc::dlopen(name, libc::RTLD_NOLOAD | libc::RTLD_LAZY);
++                if handle.is_null() {
++                    continue;
++                }
++                let address = libc::dlsym(handle, SYMBOL.as_ptr());
++                libc::dlclose(handle);
++                if !address.is_null() {
++                    return address;
++                }
++            }
++        }
++        core::ptr::null_mut()
++    }
++
++    #[inline]
++    pub fn base() -> u64 {
++        let base = BASE.load(Ordering::Relaxed);
++        if base != UNREAD {
++            return base;
++        }
++        let base = lookup();
++        BASE.store(base, Ordering::Relaxed);
++        base
++    }
++}
++
++#[cfg(not(target_os = "macos"))]
++mod imp {
++    #[inline]
++    pub const fn base() -> u64 {
++        0
++    }
++}
++
++/// The 32-bit program's window base in this process, 0 when there is none.
++#[inline]
++#[must_use]
++pub fn base() -> u64 {
++    imp::base()
++}
++
++/// The host address of an address the PE side sent.
++///
++/// A value in `[64 KiB, 4 GiB)` is a 32-bit program's address and gets the
++/// window base; 0, small sentinels and every 64-bit value stay as they are.
++#[inline]
++#[must_use]
++pub fn host(address: u64) -> u64 {
++    if (0x1_0000..0x1_0000_0000).contains(&address) {
++        let base = base();
++        if base != 0 {
++            return address | base;
++        }
++    }
++    address
++}
++
++/// [`host`] as a pointer.
++#[inline]
++#[must_use]
++pub fn host_ptr<T>(address: u64) -> *mut T {
++    host(address) as usize as *mut T
++}
++
++/// The address the PE side sees for a host address inside the window.
++///
++/// Anything outside the window (unix-side memory, handles) keeps its 64-bit
++/// value, which the PE side only stores and sends back.
++#[inline]
++#[must_use]
++pub fn guest(address: u64) -> u64 {
++    let base = base();
++    if base != 0 && address >= base && address - base < 0x1_0000_0000 {
++        return address - base;
++    }
++    address
++}

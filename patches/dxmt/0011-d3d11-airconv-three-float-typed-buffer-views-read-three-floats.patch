@@ -1,0 +1,189 @@
+d3d11, airconv: three-float typed buffer views read three floats
+
+A shader resource view of a buffer in DXGI_FORMAT_R32G32B32_FLOAT (or _UINT, _SINT) gave the
+shader one float per element. Metal has no three-component texel format, so DXMT makes the view
+an R32 texture buffer (dxmt_format.cpp), but it still counted the view in elements: element i
+of a view starting at element F was read as the single float F+i, with y and z 0. Direct3D
+gives the floats 3F+3i, 3F+3i+1 and 3F+3i+2.
+
+MacGameFix found this through Mortal Kombat 11, whose face morph compute shaders read their
+position deltas from such a view (fixes/mk11-face-fix.c, rgb32-loads.c): every expression moved
+every vertex by a small wrong amount and faces got dark smeared patches. MacGameFix works
+around it per game, by rewriting the game's shader bytecode. This fixes it in DXMT instead:
+
+- d3d11_buffer.cpp: such a view starts at texel 3F, and its element count carries a flag,
+  DXMT_TBUFFER_THREE_COMPONENTS (bit 31; the count itself stays the element count, which
+  Direct3D 11 limits to 2^27).
+- airconv, ld from a typed buffer: the flag (bit 63 of the view's metadata) picks texel 3i
+  instead of i, and a branch reads texels 3i+1 and 3i+2 as y and z. The branch is the same for
+  every thread of a draw. The bounds check and bufinfo use the count without the flag. Views of
+  any other format take the same path as before plus one select.
+- The shader cache key goes to 2602 (see patch 0010), so cached shaders are made again.
+
+Typed UAVs of these formats are left as they were: Direct3D 11 hardware does not offer typed
+UAV loads of three-component formats.
+
+Tested outside Wine: a compute shader made by hand in DXBC (ld from t0, store to u0) was put
+through the airconv built here and run on this Mac's GPU with a flagged and an unflagged R32
+view: with the flag, element i of a view starting at element 2 came back as 3(2+i), 3(2+i)+1,
+3(2+i)+2, elements past the count as 0; without it, as before. Not run with Mortal Kombat 11 or
+any other game.
+
+diff --git a/src/airconv/airconv_public.h b/src/airconv/airconv_public.h
+--- a/src/airconv/airconv_public.h
++++ b/src/airconv/airconv_public.h
+@@ -36,6 +36,13 @@
+   SM50_BINDING_INDEX_STATIC_SAMPLERS = 1,
+ };
+ 
++/*
++ * FineWine: set in the element count of a typed buffer view (the high 32 bits of its metadata)
++ * whose format has three 32-bit components. Metal has no such texel format, so the view is an
++ * R32 view and element i is the texels 3i, 3i+1 and 3i+2.
++ */
++#define DXMT_TBUFFER_THREE_COMPONENTS 0x80000000u
++
+ enum MTL_SM50_SHADER_ARGUMENT_FLAG : uint32_t {
+   MTL_SM50_SHADER_ARGUMENT_BUFFER = 1 << 0,
+   MTL_SM50_SHADER_ARGUMENT_TEXTURE = 1 << 1,
+diff --git a/src/airconv/nt/dxbc_converter_base.hpp b/src/airconv/nt/dxbc_converter_base.hpp
+--- a/src/airconv/nt/dxbc_converter_base.hpp
++++ b/src/airconv/nt/dxbc_converter_base.hpp
+@@ -23,6 +23,7 @@
+ #include "llvm/IR/IRBuilder.h"
+ #include "llvm/IR/Value.h"
+ 
++#include "../airconv_public.h"
+ #include "../dxbc_instructions.hpp"
+ #include "adt.hpp"
+ #include "air_builder.hpp"
+@@ -470,9 +471,20 @@
+ 
+   llvm::Value *
+   DecodeTextureBufferElement(llvm::Value *Metadata) {
+-    return ir.CreateTrunc(ir.CreateLShr(Metadata, 32uLL), air.getIntTy());
++    return ir.CreateAnd(
++        ir.CreateTrunc(ir.CreateLShr(Metadata, 32uLL), air.getIntTy()), ~DXMT_TBUFFER_THREE_COMPONENTS
++    );
++  }
++
++  llvm::Value *
++  DecodeTextureBufferThreeComponents(llvm::Value *Metadata) {
++    return ir.CreateICmpSLT(Metadata, llvm::ConstantInt::get(Metadata->getType(), 0));
+   }
+ 
++  llvm::Value *ReadTextureBufferThreeComponents(
++      TextureResourceHandle &Tex, llvm::Value *TexelX, llvm::Value *OOB, llvm::Value *Value
++  );
++
+   llvm::Value *ClampArrayIndex(llvm::Value *ShaderValue, llvm::Value *Metadata);
+ 
+   llvm::Value *GetSamplePos(llvm::Value *SampleCount, llvm::Value *Index);
+diff --git a/src/airconv/nt/dxbc_converter_base.cpp b/src/airconv/nt/dxbc_converter_base.cpp
+--- a/src/airconv/nt/dxbc_converter_base.cpp
++++ b/src/airconv/nt/dxbc_converter_base.cpp
+@@ -1364,13 +1364,21 @@
+   llvm::Value *SampleIndex = nullptr;
+   llvm::Constant *Offset = nullptr;
+   llvm::Value *OOB = nullptr;
++  llvm::Value *TexelX = nullptr;
+ 
+   switch (Tex->Logical) {
+   case Texture::texture_buffer:
+     Address = LoadOperand(load.src_address, kMaskComponentX);
+     Offset = air.getInt(load.offsets[0]);
+     OOB = ir.CreateICmpUGE(ir.CreateAdd(Address, Offset), DecodeTextureBufferElement(Tex->Metadata));
++    // FineWine: element i of a three-component view starts at texel 3i
++    Address = ir.CreateAdd(Address, Offset);
++    Offset = air.getInt(0);
++    Address = ir.CreateSelect(
++        DecodeTextureBufferThreeComponents(Tex->Metadata), ir.CreateMul(Address, air.getInt(3)), Address
++    );
+     Address = ir.CreateAdd(Address, DecodeTextureBufferOffset(Tex->Metadata));
++    TexelX = Address;
+     break;
+   case Texture::texture1d:
+     Address = LoadOperand(load.src_address, kMaskComponentX);
+@@ -1426,7 +1434,45 @@
+   auto [Value, Residency] =
+       air.CreateRead(Tex->Texture, Tex->Handle, Address, ArrayIndex, SampleIndex, LOD, Tex->GlobalCoherent);
+ 
++  if (TexelX)
++    Value = ReadTextureBufferThreeComponents(*Tex, TexelX, OOB, Value);
++
+   StoreOperand(load.dst, MaskSwizzle(Value, GetMask(load.dst), Tex->Swizzle));
++}
++
++/**
++FineWine: a typed buffer view of R32G32B32_FLOAT, _UINT or _SINT is an R32 view in Metal (there is
++no three-component texel format), so the read above gave only x. When the view says so, y and z
++are the next two texels. The branch is the same for every thread of a draw.
++*/
++llvm::Value *
++Converter::ReadTextureBufferThreeComponents(
++    TextureResourceHandle &Tex, llvm::Value *TexelX, llvm::Value *OOB, llvm::Value *Value
++) {
++  auto Current = ir.GetInsertBlock();
++  auto ReadYZ = llvm::BasicBlock::Create(ir.getContext(), "tbuffer_read_yz", Current->getParent());
++  auto Done = llvm::BasicBlock::Create(ir.getContext(), "tbuffer_read_done", Current->getParent());
++
++  ir.CreateCondBr(DecodeTextureBufferThreeComponents(Tex.Metadata), ReadYZ, Done);
++  ir.SetInsertPoint(ReadYZ);
++
++  auto ValueXYZ = Value;
++  for (unsigned Component = 1; Component < 3; Component++) {
++    llvm::Value *Address = ir.CreateAdd(TexelX, air.getInt(Component));
++    Address = ir.CreateSelect(OOB, llvm::ConstantInt::getAllOnesValue(Address->getType()), Address);
++    auto [Texel, Residency] =
++        air.CreateRead(Tex.Texture, Tex.Handle, Address, nullptr, nullptr, air.getInt(0), Tex.GlobalCoherent);
++    ValueXYZ = ir.CreateInsertElement(ValueXYZ, ir.CreateExtractElement(Texel, (uint64_t)0), Component);
++  }
++
++  auto ReadYZEnd = ir.GetInsertBlock();
++  ir.CreateBr(Done);
++  ir.SetInsertPoint(Done);
++
++  auto Phi = ir.CreatePHI(Value->getType(), 2);
++  Phi->addIncoming(Value, Current);
++  Phi->addIncoming(ValueXYZ, ReadYZEnd);
++  return Phi;
+ }
+ void
+ Converter::operator()(const InstLoadUAVTyped &load) {
+diff --git a/src/d3d11/d3d11_buffer.cpp b/src/d3d11/d3d11_buffer.cpp
+--- a/src/d3d11/d3d11_buffer.cpp
++++ b/src/d3d11/d3d11_buffer.cpp
+@@ -22,6 +22,7 @@
+ #include "dxmt_dynamic.hpp"
+ #include "dxmt_format.hpp"
+ #include "d3d11_resource.hpp"
++#include "airconv_public.h"
+ 
+ namespace dxmt {
+ 
+@@ -197,6 +198,13 @@
+       size = finalDesc.Buffer.NumElements * format.BytesPerTexel;
+       viewElementOffset = finalDesc.Buffer.FirstElement;
+       viewElementWidth = finalDesc.Buffer.NumElements;
++      if (format.BytesPerTexel == 12) {
++        // FineWine: R32G32B32 has no Metal texel format and is an R32 view, so it is counted in
++        // texels from the start, and the shader is told to read three texels an element
++        // (airconv_public.h, DXMT_TBUFFER_THREE_COMPONENTS)
++        viewElementOffset = finalDesc.Buffer.FirstElement * 3;
++        viewElementWidth = finalDesc.Buffer.NumElements | DXMT_TBUFFER_THREE_COMPONENTS;
++      }
+     }
+ 
+     if (!ppView) {
+diff --git a/src/dxmt/dxmt_shader_cache.hpp b/src/dxmt/dxmt_shader_cache.hpp
+--- a/src/dxmt/dxmt_shader_cache.hpp
++++ b/src/dxmt/dxmt_shader_cache.hpp
+@@ -7,7 +7,7 @@
+ 
+ // FineWine: its patches change what airconv makes, so shaders cached by a build without them
+ // (or with fewer of them) must not be used: the last two digits count those patches
+-constexpr int kDXMTShaderCacheVersion = AIRCONV_VERSION * 100 + 1;
++constexpr int kDXMTShaderCacheVersion = AIRCONV_VERSION * 100 + 2;
+ 
+ class ShaderCache {
+ public:

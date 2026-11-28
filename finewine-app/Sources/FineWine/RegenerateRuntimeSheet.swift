@@ -354,6 +354,9 @@ struct RegenerateRuntimeSheet: View {
         statusMessage = l10n.tr("runtime_regen.starting")
 
         Task {
+            // A runtime may be replaced in place: Wine that stays ready on its old files is ended
+            // first (where no program runs).
+            await model.endIdleWine(in: model.prefixes)
             do {
                 _ = try await regenerator.regenerate(
                     mode: mode,

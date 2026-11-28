@@ -1,0 +1,252 @@
+kernelbase, user32, cfgmgr32: functions games and launchers ask for
+
+Four functions that programs call were missing or failed where Windows answers:
+
+- SetThreadIdealProcessorEx was a stub that failed with ERROR_CALL_NOT_IMPLEMENTED. Embree
+  (used by renderers and some games) calls it for each worker thread. It now sets the ideal
+  processor through NtSetInformationThread(ThreadIdealProcessor), as SetThreadIdealProcessor
+  does, and gives back the previous one. There is one processor group, so as on Windows any
+  other group fails with ERROR_INVALID_PARAMETER. GetThreadIdealProcessorEx already worked.
+
+- FindPackagesByPackageFamily did not exist. EA SPORTS FC 27's activation looks it up in
+  kernel32, logs "Missing DLL: KERNEL32.dll Function: FindPackagesByPackageFamily" and ends
+  with "There is a problem with your game's setup". It now answers as
+  GetPackagesByPackageFamily does: no packages, ERROR_SUCCESS. kernelbase exports it and
+  kernel32 forwards it.
+
+- GetPointerDevice did not exist (2XKO imports it). It fails with ERROR_INVALID_PARAMETER, as
+  for a device that is not there: GetPointerDevices lists none.
+
+- CM_DRP_ENUMERATOR_NAME (DEVPKEY_Device_EnumeratorName) was read from a registry value
+  "EnumeratorName" that nothing writes, so it failed with CR_NO_SUCH_VALUE and a length of 0.
+  Windows always knows a device's enumerator: the first part of its instance id ("HID" of
+  HID\VID_045E&PID_028E\...). EA SPORTS FC 27 asks it of each input device's parent and takes
+  the length as given: with 0 it moves part of its heap by a negative count and the game hangs
+  at a black window. When no value is stored, cfgmgr32 now answers the enumerator from the
+  instance id, for the wide, ANSI and property calls. A stored value still comes first.
+  Wine's own cfgmgr32 tests had these checks as todo_wine; they now pass, so the todo_wine
+  marks are removed.
+
+FindPackagesByPackageFamily and GetPointerDevice come from MacGameFix (the second from
+NotProton's creator); the enumerator name was a MacGameFix hook outside Wine and is done in
+cfgmgr32 here.
+
+diff --git a/dlls/kernelbase/thread.c b/dlls/kernelbase/thread.c
+--- a/dlls/kernelbase/thread.c
++++ b/dlls/kernelbase/thread.c
+@@ -573,9 +573,36 @@
+ BOOL WINAPI DECLSPEC_HOTPATCH SetThreadIdealProcessorEx( HANDLE thread, PROCESSOR_NUMBER *ideal,
+                                                          PROCESSOR_NUMBER *previous )
+ {
+-    FIXME( "(%p %p %p): stub\n", thread, ideal, previous );
+-    SetLastError( ERROR_CALL_NOT_IMPLEMENTED );
+-    return FALSE;
++    NTSTATUS status;
++    ULONG number;
++
++    TRACE( "(%p %p %p)\n", thread, ideal, previous );
++
++    /* There is one processor group, as GetActiveProcessorGroupCount says. Windows fails
++     * another group with ERROR_INVALID_PARAMETER. Embree and the like call this for every
++     * worker thread and give up on a failing stub. */
++    if (!ideal || ideal->Group || ideal->Number >= MAXIMUM_PROCESSORS)
++    {
++        SetLastError( ERROR_INVALID_PARAMETER );
++        return FALSE;
++    }
++
++    /* As for SetThreadIdealProcessor, a success status is the previous ideal processor. */
++    number = ideal->Number;
++    status = NtSetInformationThread( thread, ThreadIdealProcessor, &number, sizeof(number) );
++    if (!NT_SUCCESS(status))
++    {
++        SetLastError( RtlNtStatusToDosError( status ));
++        return FALSE;
++    }
++
++    if (previous)
++    {
++        previous->Group = 0;
++        previous->Number = status;
++        previous->Reserved = 0;
++    }
++    return TRUE;
+ }
+ 
+ 
+diff --git a/dlls/kernelbase/version.c b/dlls/kernelbase/version.c
+--- a/dlls/kernelbase/version.c
++++ b/dlls/kernelbase/version.c
+@@ -1629,6 +1629,28 @@
+                                                          WCHAR *full_names, UINT32 *buffer_len, WCHAR *buffer)
+ {
+     FIXME( "(%s %p %p %p %p): stub\n", debugstr_w(family_name), count, full_names, buffer_len, buffer );
++
++    if (!count || !buffer_len)
++        return ERROR_INVALID_PARAMETER;
++
++    *count = 0;
++    *buffer_len = 0;
++    return ERROR_SUCCESS;
++}
++
++/***********************************************************************
++ *         FindPackagesByPackageFamily   (kernelbase.@)
++ *
++ * No packages are installed, as GetPackagesByPackageFamily says too. EA SPORTS FC 27's
++ * activation looks this up in kernel32 and ends with "There is a problem with your game's
++ * setup" when it is missing.
++ */
++LONG WINAPI DECLSPEC_HOTPATCH FindPackagesByPackageFamily(const WCHAR *family_name, UINT32 filters, UINT32 *count,
++                                                          WCHAR **full_names, UINT32 *buffer_len, WCHAR *buffer,
++                                                          UINT32 *properties)
++{
++    FIXME( "(%s %#x %p %p %p %p %p): stub\n", debugstr_w(family_name), filters, count, full_names,
++           buffer_len, buffer, properties );
+ 
+     if (!count || !buffer_len)
+         return ERROR_INVALID_PARAMETER;
+diff --git a/dlls/kernelbase/kernelbase.spec b/dlls/kernelbase/kernelbase.spec
+--- a/dlls/kernelbase/kernelbase.spec
++++ b/dlls/kernelbase/kernelbase.spec
+@@ -380,7 +380,7 @@
+ @ stdcall FindNextFileW(long ptr)
+ @ stdcall FindNextStreamW(long ptr)
+ @ stdcall FindNextVolumeW(long ptr long)
+-# @ stub FindPackagesByPackageFamily
++@ stdcall FindPackagesByPackageFamily(wstr long ptr ptr ptr ptr ptr)
+ @ stdcall FindResourceExW(long wstr wstr long)
+ @ stdcall FindResourceW(long wstr wstr)
+ @ stdcall FindStringOrdinal(long wstr long wstr long long)
+diff --git a/dlls/kernel32/kernel32.spec b/dlls/kernel32/kernel32.spec
+--- a/dlls/kernel32/kernel32.spec
++++ b/dlls/kernel32/kernel32.spec
+@@ -514,6 +514,7 @@
+ @ stdcall -import FindNextVolumeW(long ptr long)
+ @ stdcall -import FindNLSString(long long wstr long wstr long ptr)
+ @ stdcall -import FindNLSStringEx(wstr long wstr long wstr long ptr ptr ptr long)
++@ stdcall FindPackagesByPackageFamily(wstr long ptr ptr ptr ptr ptr) kernelbase.FindPackagesByPackageFamily
+ @ stdcall FindResourceA(long str str)
+ @ stdcall FindResourceExA(long str str long)
+ @ stdcall -import FindResourceExW(long wstr wstr long)
+diff --git a/dlls/user32/misc.c b/dlls/user32/misc.c
+--- a/dlls/user32/misc.c
++++ b/dlls/user32/misc.c
+@@ -468,6 +468,21 @@
+ }
+ 
+ /**********************************************************************
++ * GetPointerDevice [USER32.@]
++ *
++ * No pointer device is known: GetPointerDevices lists none. 2XKO imports this.
++ */
++BOOL WINAPI GetPointerDevice(HANDLE device, POINTER_DEVICE_INFO *info)
++{
++    static int once;
++
++    if (!once++) FIXME("(%p %p): stub\n", device, info);
++
++    SetLastError(ERROR_INVALID_PARAMETER);
++    return FALSE;
++}
++
++/**********************************************************************
+  * GetPointerDevices [USER32.@]
+  */
+ BOOL WINAPI GetPointerDevices(UINT32 *device_count, POINTER_DEVICE_INFO *devices)
+diff --git a/dlls/user32/user32.spec b/dlls/user32/user32.spec
+--- a/dlls/user32/user32.spec
++++ b/dlls/user32/user32.spec
+@@ -625,7 +625,7 @@
+ @ stdcall GetParent(long)
+ @ stdcall GetPhysicalCursorPos(ptr)
+ # @ stub GetPointerCursorId
+-# @ stub GetPointerDevice
++@ stdcall GetPointerDevice(ptr ptr)
+ # @ stub GetPointerDeviceCursors
+ # @ stub GetPointerDeviceInputSpace
+ # @ stub GetPointerDeviceOrientation
+diff --git a/dlls/cfgmgr32/cfgmgr32.c b/dlls/cfgmgr32/cfgmgr32.c
+--- a/dlls/cfgmgr32/cfgmgr32.c
++++ b/dlls/cfgmgr32/cfgmgr32.c
+@@ -706,7 +706,34 @@
+     { &DEVPKEY_Device_SafeRemovalRequired,          DEVPROP_TYPE_BOOLEAN },
+     { &DEVPKEY_Device_SafeRemovalRequiredOverride,  DEVPROP_TYPE_BOOLEAN },
+ };
++
++/* The enumerator of a device is the first component of its instance id ("ROOT" of
++ * ROOT\LEGACY_FOO\0000). Windows always knows it, while nothing writes the registry value
++ * it is read from here. EA SPORTS FC 27 takes a length of 0 for good and wipes its heap. */
++static LSTATUS return_enumerator_name( struct property *prop, const struct device *dev )
++{
++    LSTATUS err;
++    DWORD size;
+ 
++    if (prop->flags & PROP_FLAG_ANSI)
++    {
++        size = WideCharToMultiByte( CP_ACP, 0, dev->enumerator, -1, NULL, 0, NULL, NULL );
++        err = prop->buffer && *prop->size >= size ? ERROR_SUCCESS : ERROR_MORE_DATA;
++        if (!err) WideCharToMultiByte( CP_ACP, 0, dev->enumerator, -1, prop->buffer, size, NULL, NULL );
++    }
++    else
++    {
++        size = (wcslen( dev->enumerator ) + 1) * sizeof(WCHAR);
++        err = prop->buffer && *prop->size >= size ? ERROR_SUCCESS : ERROR_MORE_DATA;
++        if (!err) memcpy( prop->buffer, dev->enumerator, size );
++    }
++
++    *prop->size = size;
++    if (prop->type) *prop->type = DEVPROP_TYPE_STRING;
++    if (prop->reg_type) *prop->reg_type = REG_SZ;
++    return err;
++}
++
+ static LSTATUS query_device_property( HKEY hkey, const struct device *dev, struct property *prop )
+ {
+     if (!memcmp( &DEVPKEY_Device_InstanceId, &prop->key, sizeof(prop->key) ))
+@@ -715,9 +742,15 @@
+     for (UINT i = 0; i < ARRAY_SIZE(device_properties); i++)
+     {
+         const struct property_desc *desc = device_properties + i;
++        LSTATUS err;
++
+         if (memcmp( desc->key, &prop->key, sizeof(prop->key) )) continue;
+         if (!desc->name) return query_property( hkey, L"Properties\\", desc->type, prop );
+-        return query_named_property( hkey, desc->name, desc->type, prop );
++        err = query_named_property( hkey, desc->name, desc->type, prop );
++        if (err == ERROR_NOT_FOUND && *dev->enumerator &&
++            !memcmp( &DEVPKEY_Device_EnumeratorName, &prop->key, sizeof(prop->key) ))
++            return return_enumerator_name( prop, dev );
++        return err;
+     }
+ 
+     if (!memcmp( &DEVPKEY_Device_DeviceDesc, &prop->key, sizeof(prop->key.fmtid) ))
+diff --git a/dlls/cfgmgr32/tests/cfgmgr32.c b/dlls/cfgmgr32/tests/cfgmgr32.c
+--- a/dlls/cfgmgr32/tests/cfgmgr32.c
++++ b/dlls/cfgmgr32/tests/cfgmgr32.c
+@@ -3288,9 +3288,9 @@
+     type = 0xdeadbeef;
+     len = sizeof(buffer);
+     ret = CM_Get_DevNode_Registry_PropertyW( node, CM_DRP_ENUMERATOR_NAME, &type, buffer, &len, 0 );
+-    todo_wine ok_x4( ret, ==, CR_SUCCESS );
+-    todo_wine ok_u4( type, ==, REG_SZ );
+-    todo_wine ok_u4( len, >, 1 );
++    ok_x4( ret, ==, CR_SUCCESS );
++    ok_u4( type, ==, REG_SZ );
++    ok_u4( len, >, 1 );
+     len = sizeof(buffer);
+     ret = CM_Get_DevNode_Registry_PropertyW( node, CM_DRP_SECURITY, &type, buffer, &len, 0 );
+     ok_x4( ret, ==, CR_NO_SUCH_VALUE );
+@@ -3516,9 +3516,9 @@
+     type = 0xdeadbeef;
+     len = sizeof(buffer);
+     ret = CM_Get_DevNode_PropertyW( node, &DEVPKEY_Device_EnumeratorName, &type, (BYTE *)buffer, &len, 0 );
+-    todo_wine ok_x4( ret, ==, CR_SUCCESS );
+-    todo_wine ok_u4( type, ==, DEVPROP_TYPE_STRING );
+-    todo_wine ok_u4( len, >, 1 );
++    ok_x4( ret, ==, CR_SUCCESS );
++    ok_u4( type, ==, DEVPROP_TYPE_STRING );
++    ok_u4( len, >, 1 );
+     len = sizeof(buffer);
+     ret = CM_Get_DevNode_PropertyW( node, &DEVPKEY_Device_Security, &type, (BYTE *)buffer, &len, 0 );
+     ok_x4( ret, ==, CR_NO_SUCH_VALUE );

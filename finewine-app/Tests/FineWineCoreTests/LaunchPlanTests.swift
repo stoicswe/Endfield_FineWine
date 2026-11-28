@@ -65,15 +65,22 @@ final class LaunchPlannerTests: XCTestCase {
         XCTAssertEqual(env["WINEDLLOVERRIDES"], "winemenubuilder.exe=d")
     }
 
-    func testDirect3D9OnVulkanPutsDXVKBeforeWinesDirect3DWhenTheRuntimeHasIt() {
-        var f = Fixture(graphics: ["dxmt": GraphicsBackendSpec(dllPath: "lib/dxmt", overrides: [:]),
-                                   "dxvk-d3d9": GraphicsBackendSpec(dllPath: "lib/dxvk", overrides: [:])])
-        var env = f.planner().environment()
-        XCTAssertEqual(env["WINEDLLPATH"], f.runtime.root.appendingPathComponent("lib/dxmt").path, "off by default")
-        XCTAssertNil(env["FINEWINE_DXVK_FEATURES"], "MoltenVK reports what Metal has")
+    private static let allDirect3D9 = ["dxmt": GraphicsBackendSpec(dllPath: "lib/dxmt", overrides: [:]),
+                                       "dxvk-d3d9": GraphicsBackendSpec(dllPath: "lib/dxvk", overrides: [:]),
+                                       "mtld3d-d3d9": GraphicsBackendSpec(dllPath: "lib/mtld3d", overrides: [:])]
+    private static let dxvkVariables = ["FINEWINE_DXVK_FEATURES", "DXVK_LOG_LEVEL", "DXVK_STATE_CACHE_PATH"]
 
-        f.prefix.metadata.settings.legacyDirect3DOnVulkan = true
-        env = f.planner().environment()
+    func testDirect3D9StaysWithWineD3DByDefault() {
+        let f = Fixture(graphics: Self.allDirect3D9)
+        let env = f.planner().environment()
+        XCTAssertEqual(env["WINEDLLPATH"], f.runtime.root.appendingPathComponent("lib/dxmt").path, "WineD3D by default")
+        for name in Self.dxvkVariables + ["MTLD3D_CONFIG"] { XCTAssertNil(env[name], name) }
+    }
+
+    func testDirect3D9OnVulkanPutsDXVKBeforeWinesDirect3DWhenTheRuntimeHasIt() {
+        var f = Fixture(graphics: Self.allDirect3D9)
+        f.prefix.metadata.settings.direct3D9Backend = .dxvk
+        let env = f.planner().environment()
         XCTAssertEqual(env["WINEDLLPATH"], f.runtime.root.appendingPathComponent("lib/dxvk").path + ":"
                        + f.runtime.root.appendingPathComponent("lib/dxmt").path, "DXMT keeps Direct3D 10 and 11")
         XCTAssertEqual(env["FINEWINE_DXVK_FEATURES"], "1", "DXVK does not start without them")
@@ -82,13 +89,52 @@ final class LaunchPlannerTests: XCTestCase {
                        WindowsPath.windowsPath(for: f.prefix.directory.appendingPathComponent(".finewine-dxvk-cache"), inPrefix: f.prefix.directory),
                        "its shader cache in the prefix, where FineWine can clear it")
         XCTAssertNil(env["WINE_D3D_CONFIG"], "it is not WineD3D's Vulkan renderer")
+        XCTAssertNil(env["MTLD3D_CONFIG"])
+    }
 
-        // A runtime without DXVK: the setting does nothing rather than break Direct3D 9.
-        var plain = Fixture(graphics: ["dxmt": GraphicsBackendSpec(dllPath: "lib/dxmt", overrides: [:])])
-        plain.prefix.metadata.settings.legacyDirect3DOnVulkan = true
-        env = plain.planner().environment()
-        XCTAssertEqual(env["WINEDLLPATH"], plain.runtime.root.appendingPathComponent("lib/dxmt").path)
-        XCTAssertNil(env["FINEWINE_DXVK_FEATURES"])
+    func testDirect3D9OnMetalPutsMtld3dFirstWithItsLogsInThePrefix() {
+        var f = Fixture(graphics: Self.allDirect3D9)
+        f.prefix.metadata.settings.direct3D9Backend = .mtld3d
+        let env = f.planner().environment()
+        XCTAssertEqual(env["WINEDLLPATH"], f.runtime.root.appendingPathComponent("lib/mtld3d").path + ":"
+                       + f.runtime.root.appendingPathComponent("lib/dxmt").path)
+        let logs = WindowsPath.windowsPath(for: f.prefix.directory.appendingPathComponent(".finewine-mtld3d-logs"),
+                                           inPrefix: f.prefix.directory)
+        XCTAssertTrue(logs.hasPrefix("Z:\\"), "a Windows path, which mtld3d maps itself: \(logs)")
+        XCTAssertEqual(env["MTLD3D_CONFIG"], "log.dir=" + logs)
+        for name in Self.dxvkVariables { XCTAssertNil(env[name], name) }
+
+        // The user's own keys come after FineWine's and win: mtld3d takes a key's last value.
+        f.prefix.metadata.settings.environment = [EnvironmentVariable(name: "MTLD3D_CONFIG", value: "cursor.scale=2")]
+        let withUsers = f.planner().environment(extra: [EnvironmentVariable(name: "MTLD3D_CONFIG", value: "log.dir=logs")])
+        // The program's replaces the prefix's, as other variables do.
+        XCTAssertEqual(withUsers["MTLD3D_CONFIG"], "log.dir=\(logs);log.dir=logs")
+        let prefixOnly = f.planner().environment()
+        XCTAssertEqual(prefixOnly["MTLD3D_CONFIG"], "log.dir=\(logs);cursor.scale=2")
+    }
+
+    func testTheUsersMtld3dConfigPassesThroughWithAnotherChoice() {
+        var f = Fixture(graphics: Self.allDirect3D9)
+        f.prefix.metadata.settings.environment = [EnvironmentVariable(name: "MTLD3D_CONFIG", value: "cursor.scale=2")]
+        XCTAssertEqual(f.planner().environment()["MTLD3D_CONFIG"], "cursor.scale=2")
+    }
+
+    func testARuntimeWithoutTheDirect3D9ChoiceLeavesItToWineD3D() {
+        for backend in [Direct3D9Backend.dxvk, .mtld3d] {
+            var plain = Fixture(graphics: ["dxmt": GraphicsBackendSpec(dllPath: "lib/dxmt", overrides: [:])])
+            plain.prefix.metadata.settings.direct3D9Backend = backend
+            XCTAssertFalse(plain.runtime.offers(backend))
+            XCTAssertTrue(plain.runtime.offers(.wined3d))
+            let env = plain.planner().environment()
+            XCTAssertEqual(env["WINEDLLPATH"], plain.runtime.root.appendingPathComponent("lib/dxmt").path, "\(backend)")
+            for name in Self.dxvkVariables + ["MTLD3D_CONFIG"] { XCTAssertNil(env[name], "\(backend): \(name)") }
+        }
+        // Each needs its own entry: DXVK's says nothing of mtld3d.
+        var dxvkOnly = Fixture(graphics: ["dxvk-d3d9": GraphicsBackendSpec(dllPath: "lib/dxvk", overrides: [:])])
+        dxvkOnly.prefix.metadata.settings.direct3D9Backend = .mtld3d
+        XCTAssertNil(dxvkOnly.planner().environment()["WINEDLLPATH"])
+        XCTAssertTrue(dxvkOnly.runtime.offers(.dxvk))
+        XCTAssertFalse(dxvkOnly.runtime.offers(.mtld3d))
     }
 
     func testSettingsAndUserOverridesReachTheEnvironment() {
@@ -219,6 +265,19 @@ final class SystemProcessRunnerTests: XCTestCase {
         let result = try SystemProcessRunner().run(plan)
         XCTAssertEqual(result.status, 3)
         XCTAssertEqual(result.output.split(separator: "\n").map(String.init).sorted(), [dir.path, "err", "hello"].sorted())
+    }
+
+    func testARunThatDiscardsOutputDoesNotWaitForWhatItLeavesBehind() throws {
+        // As Wine's server started to stay: the program ends, a process it started keeps its
+        // standard error.
+        let plan = LaunchPlan(executable: URL(fileURLWithPath: "/bin/sh"),
+                              arguments: ["-c", "sleep 5 & exit 2"],
+                              environment: ["PATH": "/usr/bin:/bin"], discardsOutput: true)
+        let start = Date()
+        let result = try SystemProcessRunner().run(plan)
+        XCTAssertEqual(result.status, 2)
+        XCTAssertEqual(result.output, "")
+        XCTAssertLessThan(Date().timeIntervalSince(start), 4)
     }
 
     func testRunDoesNotInheritTheParentEnvironment() throws {

@@ -1,0 +1,608 @@
+winemac: raw mouse movement for games (FINEWINE_RAW_MOUSE)
+
+Ported from Siliconium's winemac mouse-look patches (mouselook, mouselook-input,
+mouselook-position, as with WINE_MAC_MOUSELOOK=2 there) and its transparent cursor patch
+(after Wine MR !11880).
+
+A game that aims with the mouse hides the cursor and puts it back at the centre after every
+move, 160 times a second or more. Each time, the Mac driver warped the real cursor. Every warp
+costs WindowServer work and throws away the moves queued until then, so with a 1000 Hz mouse
+aiming stuttered and felt heavy while a controller was smooth.
+
+With FINEWINE_RAW_MOUSE=1 (read once when the driver starts; off by default):
+
+- While the cursor is hidden and the program is active, the first warp detaches the mouse
+  from the cursor (CGAssociateMouseAndMouseCursorPosition) and every move after it is sent as
+  a delta. Later warps are not done: Wine already has the position the game set. Showing the
+  cursor, a window drag, or the program losing focus ends it.
+- When the cursor is shown again, the Mac cursor is put where the program last set it (a
+  right-drag camera puts it back where the drag began), not left where the first warp put it.
+  This is not done when it ends because the program lost focus or a window is being dragged.
+- The event-tap cursor clipper (UseConfinementCursorClipping=n) keeps the mouse detached
+  itself, so mouse look ends when that clipper starts and does not re-attach the mouse while
+  it clips.
+- Wine keeps its own cursor position meanwhile. Wine asks the driver for the position when it
+  has not changed for a while, and the detached Mac cursor stays at the centre, so a pointer
+  the game draws in its menus jumped there whenever the mouse stopped.
+- AppKit's coalescing of mouse moves is off meanwhile, so a 1000 Hz mouse gives 1 ms deltas
+  instead of 40 to 170 ms spikes.
+- Clicks, drags and the wheel go to the game's window without passing through AppKit, with no
+  cursor position, and without the window list query that a click that brings a window
+  forward makes. The window under the detached cursor is not looked up on every move.
+- macOS can put the offset of the first warp into the first detached move; it is taken out
+  when the move looks like it.
+
+Always on, as plain fixes:
+
+- A click from before the cursor was last warped carried the old position, and the cursor
+  jumped back to it. Aiming and firing together (right and left button) made the view
+  jump, because the game recentres the cursor between the two clicks. Moves of that age were
+  already dropped; such a click now leaves Wine's cursor where it is. Only a real warp counts
+  (a new lastCursorWarpTime), not the end of a ClipCursor, which records a time without
+  moving the cursor.
+- On macOS 26 and later, hiding the cursor with +[NSCursor hide] ties the presentation of
+  frames to the cursor's movement, and a fast mouse lowered the frame rate. An invisible
+  cursor is set instead, and the cursor-location shake is turned off for the program, which
+  would have shown a large cursor over the game. The borderless full-screen mode keeps that
+  option when it sets its own.
+
+Not ported: Siliconium's cache of the window under the cursor for the transparent cursor case
+(a speed-up for one game; with the switch on, mouse look already skips the lookup).
+
+diff --git a/dlls/winemac.drv/cocoa_app.h b/dlls/winemac.drv/cocoa_app.h
+--- a/dlls/winemac.drv/cocoa_app.h
++++ b/dlls/winemac.drv/cocoa_app.h
+@@ -87,6 +87,12 @@
+     BOOL        clientWantsCursorHidden;
+ 
+     NSTimeInterval lastSetCursorPositionTime;
++    BOOL        mouseLook;      /* FineWine: mouse detached from the hidden cursor; moves sent as deltas */
++    BOOL        mouseLookPendingWarp;
++    CGFloat     mouseLookWarpDeltaX, mouseLookWarpDeltaY;
++    BOOL        mouseLookCoalescingWas;
++    CGPoint     mouseLookLastPos;   /* the last position the program set in mouse look */
++    NSTimeInterval lastCursorWarpTime; /* FineWine: the last time the cursor was really warped */
+ 
+     id<WineClipCursorHandler> clipCursorHandler;
+ 
+diff --git a/dlls/winemac.drv/cocoa_app.m b/dlls/winemac.drv/cocoa_app.m
+--- a/dlls/winemac.drv/cocoa_app.m
++++ b/dlls/winemac.drv/cocoa_app.m
+@@ -25,6 +25,7 @@
+ #include <sys/wait.h>
+ #import <objc/runtime.h>
+ 
++#include <limits.h>
+ #import "cocoa_app.h"
+ #import "cocoa_cursorclipping.h"
+ #import "cocoa_event.h"
+@@ -110,6 +111,8 @@
+ @property (retain, nonatomic) WineWindow* mouseCaptureWindow;
+ 
+     - (void) setupObservations;
++    - (BOOL) mouseLookActive;
++    - (void) endMouseLook:(BOOL)warpBack;
+     - (void) applicationDidBecomeActive:(NSNotification *)notification;
+ 
+     static void PerformRequest(void *info);
+@@ -432,7 +435,36 @@
+                                      ofItemAtPath:bundle error:NULL];
+     LSRegisterURL((CFURLRef)[NSURL fileURLWithPath:bundle isDirectory:YES], true);
+ }
++
++/* FineWine: on macOS 26 and later, hiding the cursor with +[NSCursor hide] ties the
++ * presentation of frames to the cursor's movement, so a fast mouse lowered the frame rate
++ * of games that hide it. An invisible cursor is set instead (after Wine MR !11880). */
++static BOOL use_transparent_cursor(void)
++{
++    static dispatch_once_t once;
++    static BOOL enabled;
+ 
++    dispatch_once(&once, ^{
++        if (@available(macOS 26.0, *))
++            enabled = TRUE;
++    });
++    return enabled;
++}
++
++static NSCursor* transparent_cursor(void)
++{
++    static dispatch_once_t once;
++    static NSCursor* cursor;
++
++    dispatch_once(&once, ^{
++        NSImage* image = [[NSImage alloc] initWithSize:NSMakeSize(1, 1)];
++        cursor = [[NSCursor alloc] initWithImage:image hotSpot:NSZeroPoint];
++        [image release];
++    });
++    return cursor;
++}
++
++
+ @implementation WineApplicationController
+ 
+     @synthesize keyboardType, lastFlagsChanged;
+@@ -508,6 +540,10 @@
+ 
+             [self setupObservations];
+ 
++            /* FineWine: shaking the mouse would show a large cursor over the game. */
++            if (use_transparent_cursor())
++                NSApp.presentationOptions |= NSApplicationPresentationDisableCursorLocationAssistance;
++
+             keyboardType = LMGetKbdType();
+ 
+             if ([NSApp isActive])
+@@ -1305,8 +1341,9 @@
+                     break;
+                 }
+             }
+-            [NSApp setPresentationOptions:anyFullscreen ? (NSApplicationPresentationAutoHideMenuBar | NSApplicationPresentationAutoHideDock)
+-                                                        : NSApplicationPresentationDefault];
++            NSApplicationPresentationOptions keep = [NSApp presentationOptions] & NSApplicationPresentationDisableCursorLocationAssistance;
++            [NSApp setPresentationOptions:keep | (anyFullscreen ? (NSApplicationPresentationAutoHideMenuBar | NSApplicationPresentationAutoHideDock)
++                                                                : NSApplicationPresentationDefault)];
+         }
+ 
+         if (capture_displays_for_fullscreen && [NSApp isActive])
+@@ -1579,6 +1616,22 @@
+ 
+     - (void) updateCursor:(BOOL)force
+     {
++        if (use_transparent_cursor())
++        {
++            if ([NSApp isActive] && (force || lastTargetWindow))
++            {
++                NSCursor* desired = clientWantsCursorHidden ? transparent_cursor() :
++                                    (cursor ? cursor : [NSCursor arrowCursor]);
++                if ([NSCursor currentCursor] != desired) [desired set];
++                cursorIsCurrent = TRUE;
++            }
++            else if (cursorIsCurrent)
++            {
++                [[NSCursor arrowCursor] set];
++                cursorIsCurrent = FALSE;
++            }
++            return;
++        }
+         if (force || lastTargetWindow)
+         {
+             if (clientWantsCursorHidden && !cursorHidden)
+@@ -1627,6 +1680,7 @@
+     {
+         if (clientWantsCursorHidden)
+         {
++            [self endMouseLook:TRUE];
+             clientWantsCursorHidden = FALSE;
+             [self updateCursor:FALSE];
+         }
+@@ -1817,6 +1871,65 @@
+             if (!app) app = otherValidApp;
+             [app unhide];
+             [app activateWithOptions:0];
++        }
++    }
++
++    /* FineWine: mouse look, FINEWINE_RAW_MOUSE=1 (raw_mouse). A game that hides the cursor
++       and puts it back at the centre after every move made us warp the real cursor each
++       time. Every warp costs WindowServer work and throws away the moves queued until then,
++       so with a 1000 Hz mouse aiming stuttered. Instead, while the cursor is hidden and we
++       are active, the mouse is detached from the cursor after the first warp and every move
++       is sent as a delta: Wine already has the position the game set, and keeps it (see
++       macdrv_get_cursor_position). AppKit's coalescing of mouse moves is off meanwhile. */
++    - (BOOL) mouseLookActive
++    {
++        return mouseLook;
++    }
++
++    - (void) beginMouseLookFrom:(CGPoint)preWarpPos to:(CGPoint)pos
++    {
++        CGAssociateMouseAndMouseCursorPosition(false);
++        mouseLook = TRUE;
++        mouseMoveDeltaX = 0;
++        mouseMoveDeltaY = 0;
++        /* macOS can put the warp's offset into the delta of the first detached move. */
++        mouseLookWarpDeltaX = pos.x - preWarpPos.x;
++        mouseLookWarpDeltaY = pos.y - preWarpPos.y;
++        mouseLookPendingWarp = (hypot(mouseLookWarpDeltaX, mouseLookWarpDeltaY) >= 4.0);
++        mouseLookLastPos = pos;
++        mouseLookCoalescingWas = [NSEvent isMouseCoalescingEnabled];
++        [NSEvent setMouseCoalescingEnabled:NO];
++    }
++
++    /* warpBack: the warps skipped in mouse look left the Mac cursor where the first one
++       put it. When the program shows the cursor again it may have set it somewhere else
++       just before (a right-drag camera puts it back where the drag began), so it is put
++       there now, while we are still active and no window is being dragged. */
++    - (void) endMouseLook:(BOOL)warpBack
++    {
++        if (mouseLook)
++        {
++            mouseLook = FALSE;
++            mouseLookPendingWarp = FALSE;
++            [NSEvent setMouseCoalescingEnabled:mouseLookCoalescingWas];
++            if (warpBack && [NSApp isActive] && ![windowsBeingDragged count])
++            {
++                CGPoint current = NSPointToCGPoint([self flippedMouseLocation:[NSEvent mouseLocation]]);
++                if (!CGPointEqualToPoint(current, mouseLookLastPos))
++                {
++                    CGSetLocalEventsSuppressionInterval(0);
++                    if (CGWarpMouseCursorPosition(mouseLookLastPos) == kCGErrorSuccess)
++                    {
++                        lastSetCursorPositionTime = [[NSProcessInfo processInfo] systemUptime];
++                        lastCursorWarpTime = lastSetCursorPositionTime;
++                    }
++                    CGSetLocalEventsSuppressionInterval(0.25);
++                }
++            }
++            /* The event-tap cursor clipper keeps the mouse detached itself. */
++            if (!(self.clippingCursor && [clipCursorHandler respondsToSelector:@selector(setCursorPosition:)]))
++                CGAssociateMouseAndMouseCursorPosition(true);
++            forceNextMouseMoveAbsolute = TRUE;
+         }
+     }
+ 
+@@ -1824,6 +1937,15 @@
+     {
+         BOOL ret;
+ 
++        if (mouseLook && clientWantsCursorHidden && [NSApp isActive] && ![windowsBeingDragged count])
++        {
++            if (self.clippingCursor)
++                [clipCursorHandler clipCursorLocation:&pos];
++            mouseLookLastPos = pos;
++            return TRUE;
++        }
++        [self endMouseLook:FALSE];
++
+         if ([windowsBeingDragged count])
+             ret = FALSE;
+         else if (self.clippingCursor && [clipCursorHandler respondsToSelector:@selector(setCursorPosition:)])
+@@ -1847,14 +1969,18 @@
+             // the local events suppression interval to 0 for the warp.  That's
+             // deprecated, but I'm not aware of any other way.  For good
+             // measure, we do both.
++            CGPoint preWarpPos = NSPointToCGPoint([self flippedMouseLocation:[NSEvent mouseLocation]]);
+             CGSetLocalEventsSuppressionInterval(0);
+             ret = (CGWarpMouseCursorPosition(pos) == kCGErrorSuccess);
+             CGSetLocalEventsSuppressionInterval(0.25);
+             if (ret)
+             {
+                 lastSetCursorPositionTime = [[NSProcessInfo processInfo] systemUptime];
++                lastCursorWarpTime = lastSetCursorPositionTime;
+ 
+                 CGAssociateMouseAndMouseCursorPosition(true);
++                if (raw_mouse && clientWantsCursorHidden && [NSApp isActive])
++                    [self beginMouseLookFrom:preWarpPos to:pos];
+             }
+         }
+ 
+@@ -1896,6 +2022,11 @@
+                 clipCursorHandler = [[WineEventTapClipCursorHandler alloc] init];
+         }
+ 
++        /* FineWine: the event-tap clipper detaches the mouse itself; it and mouse look
++           must not overlap. */
++        if ([clipCursorHandler respondsToSelector:@selector(setCursorPosition:)])
++            [self endMouseLook:TRUE];
++
+         if (self.clippingCursor && CGRectEqualToRect(rect, clipCursorHandler.cursorClipRect))
+             return TRUE;
+ 
+@@ -2011,6 +2142,10 @@
+             targetWindow = nil;
+         else if (mouseCaptureWindow)
+             targetWindow = mouseCaptureWindow;
++        else if (mouseLook && lastTargetWindow)
++            /* the detached cursor does not move: no need to ask WindowServer
++               which window is under it for every move */
++            targetWindow = lastTargetWindow;
+         else if (drag)
+             targetWindow = (WineWindow*)[anEvent window];
+         else
+@@ -2045,10 +2180,13 @@
+                     return;
+ 
+                 lastSetCursorPositionTime = 0;
++                lastCursorWarpTime = 0;
+                 forceNextMouseMoveAbsolute = TRUE;
+             }
+ 
+-            if (forceNextMouseMoveAbsolute || targetWindow != lastTargetWindow)
++            if (mouseLook)
++                absolute = FALSE;
++            else if (forceNextMouseMoveAbsolute || targetWindow != lastTargetWindow)
+             {
+                 absolute = TRUE;
+                 forceNextMouseMoveAbsolute = FALSE;
+@@ -2116,11 +2254,29 @@
+             else
+             {
+                 double scale = retina_on ? 2 : 1;
++                double dx = [anEvent deltaX];
++                double dy = [anEvent deltaY];
+ 
++                if (mouseLook && mouseLookPendingWarp)
++                {
++                    /* Take the warp out of the first detached move, only when the move's
++                       delta looks like the warp. */
++                    double tolX = fmax(40.0, fabs(mouseLookWarpDeltaX) * 0.25);
++                    double tolY = fmax(40.0, fabs(mouseLookWarpDeltaY) * 0.25);
++
++                    mouseLookPendingWarp = FALSE;
++                    if (fabs(dx - mouseLookWarpDeltaX) <= tolX &&
++                        fabs(dy - mouseLookWarpDeltaY) <= tolY)
++                    {
++                        dx -= mouseLookWarpDeltaX;
++                        dy -= mouseLookWarpDeltaY;
++                    }
++                }
++
+                 /* Add event delta to accumulated delta error */
+                 /* deltaY is already flipped */
+-                mouseMoveDeltaX += [anEvent deltaX];
+-                mouseMoveDeltaY += [anEvent deltaY];
++                mouseMoveDeltaX += dx;
++                mouseMoveDeltaY += dy;
+ 
+                 event = macdrv_create_event(MOUSE_MOVED_RELATIVE, targetWindow);
+                 event->mouse_moved.x = mouseMoveDeltaX * scale;
+@@ -2146,7 +2302,8 @@
+         else
+             lastTargetWindow = nil;
+ 
+-        [self updateCursor:FALSE];
++        if (!mouseLook || !cursorIsCurrent)
++            [self updateCursor:FALSE];
+     }
+ 
+     - (void) handleMouseButton:(NSEvent*)theEvent
+@@ -2156,7 +2313,9 @@
+         WineWindow* windowBroughtForward = nil;
+         BOOL process = FALSE;
+ 
+-        if ([window isKindOfClass:[WineWindow class]] &&
++        /* FineWine: in mouse look a click is the game's, not one that brings a window
++           forward (that asks WindowServer for the window list on every click). */
++        if (!mouseLook && [window isKindOfClass:[WineWindow class]] &&
+             type == NSEventTypeLeftMouseDown &&
+             ![theEvent wine_commandKeyDown])
+         {
+@@ -2187,6 +2346,8 @@
+             window = nil;
+         else if (mouseCaptureWindow)
+             window = mouseCaptureWindow;
++        else if (mouseLook && ![window isKindOfClass:[WineWindow class]] && lastTargetWindow)
++            window = lastTargetWindow;
+ 
+         if ([window isKindOfClass:[WineWindow class]])
+         {
+@@ -2200,7 +2361,7 @@
+ 
+             if (pressed)
+             {
+-                if (mouseCaptureWindow)
++                if (mouseCaptureWindow || mouseLook)
+                     process = TRUE;
+                 else
+                 {
+@@ -2254,8 +2415,20 @@
+                 event = macdrv_create_event(MOUSE_BUTTON, window);
+                 event->mouse_button.button = [theEvent buttonNumber];
+                 event->mouse_button.pressed = pressed;
+-                event->mouse_button.x = floor(pt.x);
+-                event->mouse_button.y = floor(pt.y);
++                /* FineWine: a click from before the cursor was last put somewhere carries
++                   the old position; sent as it was, the cursor jumped back to it (aiming
++                   and firing together: the game recentres the cursor between the clicks).
++                   Such a click, and any click in mouse look, leaves Wine's cursor where it is. */
++                if (mouseLook || (lastCursorWarpTime && [theEvent timestamp] <= lastCursorWarpTime))
++                {
++                    event->mouse_button.x = INT_MIN;
++                    event->mouse_button.y = INT_MIN;
++                }
++                else
++                {
++                    event->mouse_button.x = floor(pt.x);
++                    event->mouse_button.y = floor(pt.y);
++                }
+                 event->mouse_button.time_ms = [self ticksForEventTime:[theEvent timestamp]];
+ 
+                 [window.queue postEvent:event];
+@@ -2295,7 +2468,8 @@
+         // wouldn't exit until a mouse up.  In that case, we'd miss any mouse
+         // dragged events and, after that, any notion of the cursor position
+         // computed from accumulating deltas would be wrong.
+-        forceNextMouseMoveAbsolute = TRUE;
++        if (!mouseLook)
++            forceNextMouseMoveAbsolute = TRUE;
+     }
+ 
+     - (void) handleScrollWheel:(NSEvent*)theEvent
+@@ -2335,8 +2509,9 @@
+                 pt = cgpoint_win_from_mac(pt);
+ 
+                 event = macdrv_create_event(MOUSE_SCROLL, window);
+-                event->mouse_scroll.x = floor(pt.x);
+-                event->mouse_scroll.y = floor(pt.y);
++                /* FineWine: mouse look, the detached cursor's position is not Wine's */
++                event->mouse_scroll.x = mouseLook ? INT_MIN : floor(pt.x);
++                event->mouse_scroll.y = mouseLook ? INT_MIN : floor(pt.y);
+                 event->mouse_scroll.time_ms = [self ticksForEventTime:[theEvent timestamp]];
+ 
+                 if (CGEventGetIntegerValueField(cgevent, kCGScrollWheelEventIsContinuous))
+@@ -2447,7 +2622,8 @@
+                 // Since scroll wheel events deliver absolute cursor position, the
+                 // accumulating delta from move events is invalidated.  Make sure next
+                 // mouse move event starts over from an absolute baseline.
+-                forceNextMouseMoveAbsolute = TRUE;
++                if (!mouseLook)
++                    forceNextMouseMoveAbsolute = TRUE;
+             }
+         }
+     }
+@@ -2466,19 +2642,20 @@
+                  type == NSEventTypeRightMouseDragged || type == NSEventTypeOtherMouseDragged)
+         {
+             [self handleMouseMove:anEvent];
+-            ret = mouseCaptureWindow && ![windowsBeingDragged count];
++            ret = (mouseCaptureWindow || mouseLook) && ![windowsBeingDragged count];
+         }
+         else if (type == NSEventTypeLeftMouseDown || type == NSEventTypeLeftMouseUp ||
+                  type == NSEventTypeRightMouseDown || type == NSEventTypeRightMouseUp ||
+                  type == NSEventTypeOtherMouseDown || type == NSEventTypeOtherMouseUp)
+         {
+             [self handleMouseButton:anEvent];
+-            ret = mouseCaptureWindow && ![windowsBeingDragged count];
++            /* FineWine: in mouse look AppKit does not see the clicks either */
++            ret = (mouseCaptureWindow || mouseLook) && ![windowsBeingDragged count];
+         }
+         else if (type == NSEventTypeScrollWheel)
+         {
+             [self handleScrollWheel:anEvent];
+-            ret = mouseCaptureWindow != nil;
++            ret = mouseCaptureWindow != nil || mouseLook;
+         }
+         else if (type == NSEventTypeKeyDown &&
+                  [anEvent keyCode] == kVK_F12 && ![anEvent isARepeat] &&
+@@ -2533,6 +2710,11 @@
+                 [self handleCommandTab];
+             }
+         }
++
++        /* FineWine: AppKit sets its own cursor on cursor updates; put the invisible one back. */
++        if (use_transparent_cursor() &&
++            (type == NSEventTypeCursorUpdate || (clientWantsCursorHidden && [NSApp isActive])))
++            [self updateCursor:FALSE];
+     }
+ 
+     - (void) setupObservations
+@@ -2938,6 +3120,8 @@
+ 
+         macdrv_release_event(event);
+ 
++        [self endMouseLook:FALSE];
++        if (use_transparent_cursor()) [self updateCursor:FALSE];
+         [self releaseMouseCapture];
+     }
+ 
+@@ -3201,13 +3385,26 @@
+  */
+ int macdrv_get_cursor_position(CGPoint *pos)
+ {
++    __block int ret = TRUE;
++
+     OnMainThread(^{
+-        NSPoint location = [NSEvent mouseLocation];
+-        location = [[WineApplicationController sharedController] flippedMouseLocation:location];
++        WineApplicationController* controller = [WineApplicationController sharedController];
++        NSPoint location;
++
++        /* FineWine: 2, keep Wine's position. Wine asks for the position when it has not
++           changed for a while; in mouse look the detached Mac cursor stays where the first
++           warp put it, and a pointer the game draws in its menus jumped there. */
++        if ([controller mouseLookActive])
++        {
++            ret = 2;
++            return;
++        }
++        location = [NSEvent mouseLocation];
++        location = [controller flippedMouseLocation:location];
+         *pos = cgpoint_win_from_mac(NSPointToCGPoint(location));
+     });
+ 
+-    return TRUE;
++    return ret;
+ }
+ 
+ /***********************************************************************
+diff --git a/dlls/winemac.drv/macdrv_cocoa.h b/dlls/winemac.drv/macdrv_cocoa.h
+--- a/dlls/winemac.drv/macdrv_cocoa.h
++++ b/dlls/winemac.drv/macdrv_cocoa.h
+@@ -116,6 +116,7 @@
+ extern bool retina_enabled;  /* Whether Retina mode is enabled via registry setting. */
+ extern bool retina_on;       /* Whether Retina mode is currently active (enabled and display is in default mode). */
+ extern bool enable_app_nap;
++extern bool raw_mouse;
+ 
+ static inline CGRect cgrect_mac_from_win(CGRect rect)
+ {
+diff --git a/dlls/winemac.drv/macdrv_main.c b/dlls/winemac.drv/macdrv_main.c
+--- a/dlls/winemac.drv/macdrv_main.c
++++ b/dlls/winemac.drv/macdrv_main.c
+@@ -54,6 +54,7 @@
+ int gl_surface_mode = GL_SURFACE_IN_FRONT_OPAQUE;
+ bool retina_enabled = false;
+ bool enable_app_nap = false;
++bool raw_mouse = false;
+ 
+ pthread_key_t macdrv_thread_data_key = 0;
+ UINT64 app_icon_callback = 0;
+@@ -368,6 +369,13 @@
+         retina_enabled = IS_OPTION_TRUE(buffer[0]);
+ 
+     retina_on = retina_enabled;
++
++    /* FineWine: FINEWINE_RAW_MOUSE=1 sends mouse moves as deltas while a game hides the
++       cursor and keeps putting it back (mouse look). See setCursorPosition: in cocoa_app.m. */
++    {
++        const char *value = getenv("FINEWINE_RAW_MOUSE");
++        raw_mouse = value && !strcmp(value, "1");
++    }
+ 
+     if (appkey) NtClose(appkey);
+     if (hkey) NtClose(hkey);
+diff --git a/dlls/winemac.drv/mouse.c b/dlls/winemac.drv/mouse.c
+--- a/dlls/winemac.drv/mouse.c
++++ b/dlls/winemac.drv/mouse.c
+@@ -25,6 +25,7 @@
+ #endif
+ 
+ #include "config.h"
++#include <limits.h>
+ #include "macdrv.h"
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(cursor);
+@@ -667,6 +668,7 @@
+     BOOL ret;
+ 
+     ret = macdrv_get_cursor_position(&pt);
++    if (ret == 2) return TRUE;  /* FineWine: mouse look, the server's position stays */
+     if (ret)
+     {
+         TRACE("pointer at (%g,%g) server pos %d,%d\n", pt.x, pt.y, pos->x, pos->y);
+@@ -865,9 +867,14 @@
+         }
+     }
+ 
+-    send_mouse_input(hwnd, event->window, flags | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_MOVE,
+-                     event->mouse_button.x, event->mouse_button.y,
+-                     data, FALSE, event->mouse_button.time_ms);
++    /* FineWine: INT_MIN, the click does not move the cursor (mouse look, or a click
++       from before the cursor was last put somewhere). */
++    if (event->mouse_button.x == INT_MIN)
++        send_mouse_input(hwnd, event->window, flags, 0, 0, data, FALSE, event->mouse_button.time_ms);
++    else
++        send_mouse_input(hwnd, event->window, flags | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_MOVE,
++                         event->mouse_button.x, event->mouse_button.y,
++                         data, FALSE, event->mouse_button.time_ms);
+ }
+ 
+ 
+@@ -905,6 +912,16 @@
+           event->mouse_scroll.x, event->mouse_scroll.y,
+           event->mouse_scroll.time_ms, (NtGetTickCount() - event->mouse_scroll.time_ms));
+ 
++    if (event->mouse_scroll.x == INT_MIN)   /* FineWine: mouse look, no cursor move */
++    {
++        if (event->mouse_scroll.y_scroll)
++            send_mouse_input(hwnd, event->window, MOUSEEVENTF_WHEEL, 0, 0,
++                             event->mouse_scroll.y_scroll, FALSE, event->mouse_scroll.time_ms);
++        if (event->mouse_scroll.x_scroll)
++            send_mouse_input(hwnd, event->window, MOUSEEVENTF_HWHEEL, 0, 0,
++                             event->mouse_scroll.x_scroll, FALSE, event->mouse_scroll.time_ms);
++        return;
++    }
+     if (event->mouse_scroll.y_scroll)
+         send_mouse_input(hwnd, event->window, MOUSEEVENTF_WHEEL | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_MOVE,
+                          event->mouse_scroll.x, event->mouse_scroll.y,

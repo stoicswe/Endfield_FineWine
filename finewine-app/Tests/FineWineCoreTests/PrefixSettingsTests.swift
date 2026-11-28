@@ -101,18 +101,46 @@ final class PrefixSettingsTests: XCTestCase {
         XCTAssertEqual(old?.reportNvidiaGPU, false)
     }
 
-    func testOlderDirect3DOnVulkanIsOffByDefaultAndIsNotASettingOfWinesDirect3D() throws {
+    func testDirect3D9IsWineD3DByDefaultAndIsNotASettingOfWinesDirect3D() throws {
         var settings = PrefixSettings()
+        XCTAssertEqual(settings.direct3D9Backend, .wined3d)
         XCTAssertFalse(settings.legacyDirect3DOnVulkan)
-        let old = try JSONDecoder().decode(PrefixSettings.self, from: Data("{}".utf8))
-        XCTAssertFalse(old.legacyDirect3DOnVulkan, "a prefix saved before the setting existed")
 
-        // It is DXVK's Direct3D 9, which the launch plan puts in place (LaunchPlanTests);
+        // DXVK's or mtld3d's Direct3D 9, which the launch plan puts in place (LaunchPlanTests);
         // Wine's own Direct3D keeps its OpenGL renderer.
-        settings.legacyDirect3DOnVulkan = true
-        XCTAssertNil(env(settings)["WINE_D3D_CONFIG"])
-        let saved = try JSONDecoder().decode(PrefixSettings.self, from: JSONEncoder().encode(settings))
-        XCTAssertTrue(saved.legacyDirect3DOnVulkan)
+        for backend in Direct3D9Backend.allCases {
+            settings.direct3D9Backend = backend
+            XCTAssertNil(env(settings)["WINE_D3D_CONFIG"])
+            let saved = try JSONDecoder().decode(PrefixSettings.self, from: JSONEncoder().encode(settings))
+            XCTAssertEqual(saved.direct3D9Backend, backend)
+            XCTAssertEqual(saved.legacyDirect3DOnVulkan, backend == .dxvk)
+        }
+    }
+
+    func testOldSettingsKeepTheirDirect3D9Choice() throws {
+        func decoded(_ json: String) throws -> PrefixSettings {
+            try JSONDecoder().decode(PrefixSettings.self, from: Data(json.utf8))
+        }
+        XCTAssertEqual(try decoded("{}").direct3D9Backend, .wined3d, "a prefix saved before either setting existed")
+        XCTAssertEqual(try decoded(#"{"legacyDirect3DOnVulkan": false}"#).direct3D9Backend, .wined3d)
+        XCTAssertEqual(try decoded(#"{"legacyDirect3DOnVulkan": true}"#).direct3D9Backend, .dxvk, "the old switch on")
+        XCTAssertEqual(try decoded(#"{"direct3D9Backend": "mtld3d"}"#).direct3D9Backend, .mtld3d)
+        XCTAssertEqual(try decoded(#"{"direct3D9Backend": "mtld3d", "legacyDirect3DOnVulkan": false}"#).direct3D9Backend, .mtld3d)
+        // A choice from a newer FineWine that this one does not know: what the old key says.
+        XCTAssertEqual(try decoded(#"{"direct3D9Backend": "later", "legacyDirect3DOnVulkan": true}"#).direct3D9Backend, .dxvk)
+        XCTAssertEqual(try decoded(#"{"direct3D9Backend": "later"}"#).direct3D9Backend, .wined3d)
+
+        // What an older FineWine reads in a newer file: the old key, kept in step.
+        var settings = PrefixSettings()
+        func written() throws -> [String: Any] {
+            try JSONSerialization.jsonObject(with: JSONEncoder().encode(settings)) as? [String: Any] ?? [:]
+        }
+        settings.direct3D9Backend = .dxvk
+        XCTAssertEqual(try written()["legacyDirect3DOnVulkan"] as? Bool, true)
+        XCTAssertEqual(try written()["direct3D9Backend"] as? String, "dxvk")
+        settings.direct3D9Backend = .mtld3d
+        XCTAssertEqual(try written()["legacyDirect3DOnVulkan"] as? Bool, false, "an older FineWine has no mtld3d: WineD3D there")
+        XCTAssertEqual(try written()["direct3D9Backend"] as? String, "mtld3d")
     }
 
     func testReportingAnNvidiaGPUUsesTheNameAndIdsOfAnRTX5080OnEveryLayer() throws {
@@ -471,5 +499,89 @@ final class PrefixSettingsTests: XCTestCase {
                        "a runtime without the panels is not told about them")
         XCTAssertTrue(try JSONDecoder().decode(PrefixSettings.self, from: Data("{}".utf8)).macFileDialogs,
                       "a prefix saved before the setting existed")
+    }
+
+    func testRawMouseFastX87AudioPeriodAndGammaDefaults() {
+        let settings = PrefixSettings()
+        XCTAssertFalse(settings.rawMouse)
+        XCTAssertFalse(settings.fastX87)
+        XCTAssertTrue(settings.matchAudioDevicePeriod)
+        XCTAssertTrue(settings.restoreGamma)
+        let names = Set(settings.environmentVariables().map(\.name))
+        for name in ["FINEWINE_RAW_MOUSE", "FEX_X87REDUCEDPRECISION", "FINEWINE_AUDIO_DEVICE_PERIOD", "FINEWINE_RESTORE_GAMMA"] {
+            XCTAssertFalse(names.contains(name), "\(name) is not set by default")
+        }
+    }
+
+    func testRawMouseFastX87AudioPeriodAndGammaVariables() {
+        var settings = PrefixSettings()
+        settings.rawMouse = true
+        settings.fastX87 = true
+        settings.matchAudioDevicePeriod = false
+        settings.restoreGamma = false
+        let all = Dictionary(settings.environmentVariables().map { ($0.name, $0.value) }, uniquingKeysWith: { $1 })
+        XCTAssertEqual(all["FINEWINE_RAW_MOUSE"], "1")
+        XCTAssertEqual(all["FEX_X87REDUCEDPRECISION"], "1")
+        XCTAssertEqual(all["FINEWINE_AUDIO_DEVICE_PERIOD"], "0")
+        XCTAssertEqual(all["FINEWINE_RESTORE_GAMMA"], "0")
+
+        // a runtime without the features is sent none of them
+        let none = Set(settings.environmentVariables(supporting: [.msync]).map(\.name))
+        for name in ["FINEWINE_RAW_MOUSE", "FEX_X87REDUCEDPRECISION", "FINEWINE_AUDIO_DEVICE_PERIOD", "FINEWINE_RESTORE_GAMMA"] {
+            XCTAssertFalse(none.contains(name), "\(name) without its capability")
+        }
+        // each one follows its own capability
+        XCTAssertEqual(Set(settings.environmentVariables(supporting: [.rawMouse]).map(\.name))
+            .intersection(["FINEWINE_RAW_MOUSE", "FEX_X87REDUCEDPRECISION", "FINEWINE_AUDIO_DEVICE_PERIOD", "FINEWINE_RESTORE_GAMMA"]),
+                       ["FINEWINE_RAW_MOUSE"])
+        XCTAssertTrue(settings.environmentVariables(supporting: [.emulator]).contains { $0.name == "FEX_X87REDUCEDPRECISION" })
+        XCTAssertTrue(settings.environmentVariables(supporting: [.audioDevicePeriod]).contains { $0.name == "FINEWINE_AUDIO_DEVICE_PERIOD" })
+        XCTAssertTrue(settings.environmentVariables(supporting: [.restoreGamma]).contains { $0.name == "FINEWINE_RESTORE_GAMMA" })
+    }
+
+    func testRawMouseFastX87AudioPeriodAndGammaDecodeFromOldSettings() throws {
+        // settings saved before these existed
+        let old = Data(#"{"windowsVersion":"win10","syncMode":"msync","hideWineExports":true}"#.utf8)
+        let decoded = try JSONDecoder().decode(PrefixSettings.self, from: old)
+        XCTAssertFalse(decoded.rawMouse)
+        XCTAssertFalse(decoded.fastX87)
+        XCTAssertTrue(decoded.matchAudioDevicePeriod)
+        XCTAssertTrue(decoded.restoreGamma)
+        var changed = PrefixSettings()
+        changed.rawMouse = true
+        changed.fastX87 = true
+        changed.matchAudioDevicePeriod = false
+        changed.restoreGamma = false
+        XCTAssertEqual(try JSONDecoder().decode(PrefixSettings.self, from: JSONEncoder().encode(changed)), changed)
+    }
+
+    func testNativeDisplayModeDefaultsOff() {
+        let settings = PrefixSettings()
+        XCTAssertFalse(settings.nativeDisplayMode)
+        XCTAssertFalse(settings.environmentVariables().contains { $0.name == "FINEWINE_NATIVE_DISPLAY_MODE" })
+    }
+
+    func testNativeDisplayModeVariable() {
+        var settings = PrefixSettings()
+        settings.nativeDisplayMode = true
+        let all = Dictionary(settings.environmentVariables().map { ($0.name, $0.value) }, uniquingKeysWith: { $1 })
+        XCTAssertEqual(all["FINEWINE_NATIVE_DISPLAY_MODE"], "1")
+        XCTAssertEqual(settings.environmentVariables(supporting: [.nativeDisplayMode])
+            .first { $0.name == "FINEWINE_NATIVE_DISPLAY_MODE" }?.value, "1")
+        // a runtime without the capability is not sent it
+        XCTAssertFalse(settings.environmentVariables(supporting: [.msync, .fullScreenModes])
+            .contains { $0.name == "FINEWINE_NATIVE_DISPLAY_MODE" })
+        settings.nativeDisplayMode = false
+        XCTAssertFalse(settings.environmentVariables().contains { $0.name == "FINEWINE_NATIVE_DISPLAY_MODE" })
+    }
+
+    func testNativeDisplayModeDecodesFromOldSettings() throws {
+        let old = Data(#"{"windowsVersion":"win10","syncMode":"msync","restoreGamma":false}"#.utf8)
+        let decoded = try JSONDecoder().decode(PrefixSettings.self, from: old)
+        XCTAssertFalse(decoded.nativeDisplayMode)
+        XCTAssertFalse(decoded.restoreGamma)
+        var changed = PrefixSettings()
+        changed.nativeDisplayMode = true
+        XCTAssertEqual(try JSONDecoder().decode(PrefixSettings.self, from: JSONEncoder().encode(changed)), changed)
     }
 }

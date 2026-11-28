@@ -172,6 +172,91 @@ This directory does not contain Wine itself — only diffs to be applied to a Wi
 Applied by `scripts/build-finewine-runtime.sh` on top of `patches/ARM` (minus the two x86-only
 kernel32 patches, which cannot be built as ARM64EC), against upstream Wine 11.21.
 
+- `0082-winegstreamer-the-windows-media-reader-s-samples-report-their-length.patch`:
+  `INSSBuffer::GetLength` on a Windows Media reader sample was a stub, so a program that asks
+  it after `GetBuffer` read every frame as 0 bytes. Found by `tests/runtime/media-wm.c`.
+- `0081-d3d12-dxgi-answers-macgamefix-found-games-relying-on.patch`: `QueryVideoMemoryInfo`
+  fails for a node past 0 (an Unreal freeze), `D3D12CreateDevice` takes
+  `D3D_FEATURE_LEVEL_1_0_CORE`, and Direct3D 12 resources have `ID3DDestructionNotifier`.
+  Tested by `tests/runtime/d3d12-guards.c`.
+- `0080-winebus-winecoreaudio-mmdevapi-a-wired-dualsense-and-its-speaker-are-one-device.patch`:
+  a DualSense on a cable and its audio output get the same container id, from the USB
+  location id, so games find its haptics output (MacGameFix's engine patches 0001 to 0003).
+- `0079-xaudio2-a-mastering-voice-on-the-device-asked-for.patch`: `CreateMasteringVoice` plays
+  on the device id it is given instead of always the default (MacGameFix 0011).
+- `0078-setupapi-mmdevapi-audio-endpoints-listed-through-setupapi-and-the-container-id-as-text.patch`:
+  audio endpoints are listed through SetupAPI with their container id, and
+  `SPDRP_BASE_CONTAINERID` is text in the A function too (MacGameFix 0009, 0010). Tested by
+  `tests/runtime/audio-endpoints.c`.
+- `0077-winemac-full-screen-at-the-display-s-own-resolution.patch`: with
+  `FINEWINE_NATIVE_DISPLAY_MODE=1` (prefix setting, off by default), a display in a scaled
+  HiDPI mode is switched to the unscaled mode of the same size while a program is full screen
+  on it, and back when it leaves full screen or is no longer active (from Siliconium; about
+  twice the frame rate in Black Ops). Not tried by hand.
+- `0076-winemac-a-full-screen-game-comes-back-after-command-tab.patch`: a window the program
+  minimized before it was first active is restored when the user switches to it, and the
+  Mac driver's other activation fault behind Siliconium's Command-Tab helper.
+  `FINEWINE_ACTIVATION_FIXES=0` turns them off.
+- `0075-wininet-iphlpapi-internetgetconnectedstate-does-not-query-every-adapter-each-call.patch`:
+  InternetGetConnectedState keeps its answer for a second instead of scanning every network
+  adapter each call (Call of Duty: WWII online ran at 38 FPS against 65 offline; Siliconium).
+  Tested by `tests/runtime/netstate.c`.
+- `0074-windowscodecs-conversions-to-64bpprgba.patch`: 16bppGray converts to 64bppRGBA at full
+  precision, and the support check asks the conversion it goes through (BO3 Mod Tools;
+  Siliconium). Tested by `tests/runtime/wic-64bpp.c`.
+- `0073-win32u-the-32-bit-memory-size-of-a-gpu-is-cut-to-32-bits.patch`: a GPU's 32-bit
+  `MemorySize` was cut with the Mac's 64-bit `ULONG_MAX` (0 for an exact multiple of 4 GB;
+  Battle.net, Black Ops 4; Siliconium). Tested by `tests/runtime/gpu-memory-size.c`.
+- `0072-winecoreaudio-the-device-s-own-buffer-size-when-it-is-longer-than-wine-s-period.patch`:
+  the device's buffer size is asked for in the device's frames, not the stream's (a 48 kHz
+  stream on a 44.1 kHz device asked for a longer block than its period), also after a move to
+  another device (patch 0041); a stream whose device keeps a longer block gets that block as
+  its period. From Siliconium. `FINEWINE_AUDIO_DEVICE_PERIOD=0` turns it off. Tested by
+  `tests/runtime/audio-period.c`.
+- `0071-winemac-the-gamma-ramp-comes-back-after-cmd-tab.patch`: the last gamma ramp a program
+  set is applied again when it becomes active or captures the displays (Call of Duty came back
+  at half brightness after Command-Tab). From Siliconium. `FINEWINE_RESTORE_GAMMA=0` turns it off.
+- `0070-winemac-raw-mouse-movement-for-games.patch`: with `FINEWINE_RAW_MOUSE=1`, while a
+  program hides the cursor the mouse is detached from it and moves go to the program as
+  deltas, with AppKit's coalescing off, so aiming with a fast mouse stops stuttering. Always
+  on: a click from before the last cursor warp no longer moves the cursor back (the jump when
+  aiming and firing together), and on macOS 26 an invisible cursor replaces hiding it, which
+  had lowered the frame rate. From Siliconium.
+- `0069-xinput-winebus-rumble-does-not-hold-up-the-controller.patch`: XInputSetState records
+  the vibration and a thread of xinput's own sends it, newest value first and stops at once;
+  winebus.sys writes output reports without the device's lock. Controller input no longer
+  waits for a rumble report over Bluetooth. From Siliconium. Tested by `tests/runtime/xinput-rumble.c`
+  (without a controller).
+- `0068-d3d9-creating-a-shared-resource-fails-instead-of-returning-no-handle.patch`: a D3D9Ex
+  request for a new shared resource fails with `D3DERR_NOTAVAILABLE` instead of returning
+  D3D_OK and a NULL handle (Nioh, Nioh 2, Persona 5 Strikers crashed on the NULL; found by
+  MacGameFix). `FINEWINE_D3D9_SHARED_FAIL=0` gives the old answer.
+- `0067-winegstreamer-media-source-buffers-are-2d-buffers.patch`: the media source's
+  uncompressed video samples have 2D buffers, as on Windows (METAL GEAR SOLID: Peace Walker
+  crashed; found by MacGameFix). Tested by `tests/runtime/media-2d-buffer.c`.
+- `0066-dwrite-directmanipulation-what-gpui-programs-need-to-open-a-window.patch`:
+  `IDWriteFontSet::GetMatchingFonts` by family, and Direct Manipulation viewports that can be
+  set up, for GPUI programs (Zed, the Swofty launcher). From MacGameFix 0039 and 0040. Tested by
+  `tests/runtime/dwrite-matching.c`.
+- `0065-kernelbase-user32-cfgmgr32-functions-games-and-launchers-ask-for.patch`:
+  `SetThreadIdealProcessorEx` (Embree), `FindPackagesByPackageFamily` (EA SPORTS FC 27),
+  `GetPointerDevice` (2XKO) and the enumerator name of a device in cfgmgr32 (EA SPORTS FC 27).
+  Tested by `tests/runtime/missing-functions.c`.
+- `0064-advapi32-no-host-credential-is-not-a-failure-in-credenumerate.patch`: CredEnumerateW
+  no longer fails when the Mac's keychain has nothing to add, so Xbox sign-in finds its device
+  key and is not asked for at every start (Forza Horizon 6; from MacGameFix). Also fixes an
+  overflow between its two passes and a NULL dereference in mountmgr for an exact name.
+  Tested by `tests/runtime/cred-enumerate.c`.
+- `0063-ntdll-dualstack-ipv4-socket-options.patch`: `IP_TTL`, `IP_DONTFRAGMENT` and the
+  multicast options on a dual-stack IPv6 socket are mapped to their IPv6 counterparts, which
+  macOS accepts (Forza Horizon 6 online; from MacGameFix). `FINEWINE_DUALSTACK_IPV4_OPTIONS=0`
+  turns it off. Tested by `tests/runtime/dualstack-sockopt.c`.
+- `0062-ntdll-timer-overflow-iosb-store-flush-buffers.patch`: a relative timer close to
+  -MAXLONGLONG no longer overflows in wineserver (from MacGameFix); the status of an
+  asynchronous request is written and read without the ARM64 load/store-acquire/release that
+  faults across 16 bytes (from MacGameFix, readers added here); NtFlushProcessWriteBuffers is
+  done one thread at a time on macOS (a hang found by Siliconium). Tested by
+  `tests/runtime/flush-buffers.c`. All of 0062 to 0072: [`docs/project-information/36-fixes-from-siliconium-and-macgamefix.md`](../docs/project-information/36-fixes-from-siliconium-and-macgamefix.md).
 - `0061-imm32-win32u-winemac-a-key-goes-to-the-input-method-only-when-it-takes-it.patch`: with
   a Chinese input method selected on the Mac, imm32 claimed every key, so games got
   `VK_PROCESSKEY` instead of W/A/S/D (HoYoverse games, Palworld). Now a key goes to the input
@@ -615,6 +700,20 @@ FEX's Windows ARM64EC build is installed in the runtime as `xtajit64.dll`, and i
   program's memory window to them (runtime patch 0043) and takes it off a buffer's contents
   pointer that lies inside the window. The base is 0 in every other process. The NVIDIA
   stand-ins (DLSS as MetalFX) stay 64-bit only.
+- `0010-airconv-tessellation-quad-workloads-fit-what-the-pipeline-declares.patch`: the quad
+  domain could make one tessellation workload more than its payload had room for (from
+  Siliconium: Advanced Warfare, Infinite Warfare, WWII).
+- `0011-d3d11-airconv-three-float-typed-buffer-views-read-three-floats.patch`: an
+  `R32G32B32` buffer view gave a shader one float per element (Mortal Kombat 11's faces,
+  found by MacGameFix).
+- `0012-d3d11-a-multisample-count-the-gpu-lacks-falls-back-to-the-highest-it-has.patch`: a
+  texture asked for with 8 samples is made with the most the GPU has instead of failing
+  (Black Ops III, Siliconium).
+- `0013-d3d11-a-render-target-larger-than-the-depth-buffer-is-drawn-without-it.patch`: such a
+  set of views is bound without the depth buffer instead of being refused (Black Ops III,
+  Siliconium).
+- `0014-config-god-of-war-gets-the-unfused-multiply-add-of-shadow-of-the-tomb-raider.patch`:
+  DXMT's `defuseFma` for God of War's depth prepass (white specks, MacGameFix).
 - `build-arm64ec-finewine.txt` is the meson cross file `scripts/build-dxmt.sh` builds DXMT with.
   It is DXMT's own ARM64EC cross file plus one linker flag (see the comment in the file).
 
@@ -642,4 +741,33 @@ MoltenVK's side of it is `moltenvk/0007-features-dxvk-asks-for-when-finewine-run
 with `FINEWINE_DXVK_FEATURES=1` the runtime's MoltenVK reports geometry shaders, cull
 distances, 64-bit floats and depth clamping, which DXVK will not create a device without and
 Direct3D 9 does not use. FineWine sets the variable only together with the setting.
+
+## `gldirect/` — GLDirect 5, OpenGL 1.x on Direct3D 9
+
+Applied by `scripts/build-gldirect.sh` to github.com/MrRendroc/gldirect at the commit in
+`finewine-sources.lock`. Builds a 32-bit `opengl32.dll` for old OpenGL games (Call of Duty,
+United Offensive), which then draw through DXVK's Direct3D 9. See
+docs/project-information/36 for how it is used and what Wine still lacks for it.
+
+- `0001-siliconium-mingw-port-s3tc-effect-cache-shader-alpha-test-and-fog.patch`:
+  Siliconium's `kit/patches/gldirect-cod1.patch` (MIT), unchanged below a header naming it.
+  The mingw port, S3TC textures, the compiled-effect cache and worker thread, fewer effect
+  variants, and the GL alpha test, fog and directional lights done in the shaders.
+
+llvm-mingw's clang needs no source changes, only `-Wno-error=incompatible-pointer-types`
+(set in the script).
+
+## `mtld3d/` — mtld3d's Mac side, for 32-bit programs
+
+Applied by `scripts/build-mtld3d.sh build` to github.com/athei/mtld3d at the commit of the
+release in `finewine-sources.lock` (`MTLD3D_*`). Only `mtld3d.so` is built from source (Rust,
+the crates its `unix/Cargo.lock` pins); the DLLs are the release's.
+
+- `0001-unix-pointers-of-32-bit-programs-in-finewine-s-memory-window.patch`: the i386 DLLs
+  pass 32-bit addresses, and `mtld3d.so` used them without the base of the program's memory
+  window (runtime patch 0043), so a 32-bit program hung on its first Direct3D 9 call. One
+  module (`unix/shared/src/wow_window.rs`) reads `__wine_wow_window_base` and translates; the
+  completion cell handed back to the 32-bit side loses the base again. The base is 0 in every
+  other process. With a built `mtld3d.so` the script also installs the release's
+  `i386-windows` DLLs.
 

@@ -50,3 +50,104 @@ final class GameFixesTests: XCTestCase {
         XCTAssertNil(settings.environmentVariables(supporting: []).first { $0.0 == "FINEWINE_HIDE_WINE_EXPORTS" })
     }
 }
+
+final class StartupDialogTests: XCTestCase {
+    func testCallOfDutyGamesHaveTheirStartupQuestionsAnswered() {
+        XCTAssertEqual(GameFixes.fixes(forSteamAppID: "311210").startupDialogExecutables, ["BlackOps3.exe"])
+        XCTAssertEqual(GameFixes.fixes(forSteamAppID: "7940").startupDialogExecutables, ["iw3sp.exe", "iw3mp.exe"])
+        XCTAssertEqual(GameFixes.fixes(forSteamAppID: "476620").startupDialogExecutables, ["s2_mp64_ship.exe"])
+        // Black Ops II Multiplayer has a heap switch from Proton's table too: it gets both.
+        let bo2 = GameFixes.fixes(forSteamAppID: "202990")
+        XCTAssertEqual(bo2.environment, ["WINE_HEAP_DELAY_FREE": "1"])
+        XCTAssertEqual(bo2.startupDialogExecutables, ["t6mp.exe"])
+        XCTAssertTrue(GameFixes.fixes(forSteamAppID: "553850").startupDialogExecutables.isEmpty)
+        XCTAssertFalse(GameFixes(startupDialogExecutables: ["a.exe"]).isEmpty)
+        // every entry names Windows programs, with no folder
+        for (id, programs) in GameFixes.startupDialogsByApp {
+            XCTAssertFalse(programs.isEmpty, id)
+            for program in programs {
+                XCTAssertTrue(program.lowercased().hasSuffix(".exe") && !program.contains("\\") && !program.contains("/"), program)
+            }
+        }
+    }
+
+    private struct Fixture {
+        let sandbox = Sandbox()
+        let runner = RecordingRunner()
+        let service: PrefixService
+        let runtime: WineRuntime
+
+        init(answerer: Bool) {
+            service = PrefixService(paths: sandbox.paths, runner: runner)
+            let source = sandbox.makeRuntime(manifest: RuntimeManifest(id: "fw", name: "FineWine", version: "1", wineVersion: "11.21"))
+            if answerer {
+                sandbox.write("MZ", to: source.appendingPathComponent(WineRuntime.dialogAnswererPaths[1]))
+                sandbox.write("MZ", to: source.appendingPathComponent(WineRuntime.dialogAnswererPaths[0]))
+            }
+            runtime = try! service.runtimes.installManaged(from: source)
+        }
+
+        func prefix(withGameAt windowsPath: String, steamAppID: String?, name: String = "CoD") throws -> Prefix {
+            var prefix = try service.createPrefix(name: name, runtime: runtime, profile: nil)
+            let path = windowsPath.dropFirst(3).replacingOccurrences(of: "\\", with: "/")
+            sandbox.write("MZ", to: prefix.driveC.appendingPathComponent(path))
+            if let steamAppID {
+                sandbox.write(steamAppID, to: prefix.driveC.appendingPathComponent(path)
+                    .deletingLastPathComponent().appendingPathComponent("steam_appid.txt"))
+            }
+            prefix.metadata.settings.startWineAhead = false
+            return try service.addProgram(Program(name: "Game", windowsPath: windowsPath), to: prefix)
+        }
+    }
+
+    func testTheAnswererStartsBesideAListedGameOnly() throws {
+        let f = Fixture(answerer: true)
+        let cod = try f.prefix(withGameAt: #"C:\Games\BO3\BlackOps3.exe"#, steamAppID: "311210")
+        let planner = try f.service.planner(for: cod)
+        let plan = try XCTUnwrap(try planner.dialogAnswererPlan(for: cod.metadata.programs[0]))
+        // the ARM64 build comes first: it runs without the x64 emulator
+        XCTAssertEqual(plan.arguments, [f.runtime.root.appendingPathComponent(WineRuntime.dialogAnswererPaths[0]).path, "BlackOps3.exe"])
+        XCTAssertEqual(plan.executable.lastPathComponent, "wine")
+        XCTAssertEqual(plan.environment["WINEPREFIX"], cod.directory.path)
+        XCTAssertNil(plan.environment["FINEWINE_LOADER"], "the answerer is not a game")
+
+        f.runner.started.removeAll()
+        _ = try f.service.launch(programID: cod.metadata.programs[0].id, in: cod)
+        XCTAssertEqual(f.runner.started.count, 2)
+        XCTAssertEqual(f.runner.started[0].plan.arguments.first, #"C:\Games\BO3\BlackOps3.exe"#)
+        XCTAssertEqual(f.runner.started[1].plan.arguments.last, "BlackOps3.exe")
+        XCTAssertTrue(f.runner.started[1].logFile?.lastPathComponent.hasSuffix(" Game (start-up questions).log") == true)
+
+        // another game: nothing beside it
+        let other = try f.prefix(withGameAt: #"C:\Games\Other\Other.exe"#, steamAppID: "553850", name: "Other")
+        XCTAssertNil(try f.service.planner(for: other).dialogAnswererPlan(for: other.metadata.programs[0]))
+    }
+
+    func testNoAnswererWithoutTheSettingOrTheRuntimesProgram() throws {
+        let f = Fixture(answerer: true)
+        var cod = try f.prefix(withGameAt: #"C:\Games\BO3\BlackOps3.exe"#, steamAppID: "311210")
+        cod.metadata.settings.gameFixes = false
+        XCTAssertNil(try f.service.planner(for: cod).dialogAnswererPlan(for: cod.metadata.programs[0]))
+
+        let bare = Fixture(answerer: false)
+        let plain = try bare.prefix(withGameAt: #"C:\Games\BO3\BlackOps3.exe"#, steamAppID: "311210")
+        XCTAssertNil(bare.runtime.dialogAnswerer)
+        XCTAssertNil(try bare.service.planner(for: plain).dialogAnswererPlan(for: plain.metadata.programs[0]))
+        bare.runner.started.removeAll()
+        _ = try bare.service.launch(programID: plain.metadata.programs[0].id, in: plain)
+        XCTAssertEqual(bare.runner.started.count, 1)
+    }
+
+    func testTheAnswererIsEndedWithTheGameOnlyWhileItRuns() {
+        // after it has ended by itself its pid may belong to another process of the user's
+        var service = PrefixService(paths: Sandbox().paths, runner: RecordingRunner())
+        let ended = LockedBox<[Int32]>([])
+        service.endProcess = { pid in ended.set(ended.get() + [pid]) }
+        let running = PrefixService.DialogAnswererRun(pid: 501, exited: LockedBox(false))
+        let gone = PrefixService.DialogAnswererRun(pid: 502, exited: LockedBox(true))
+        service.endDialogAnswerer(running)
+        service.endDialogAnswerer(gone)
+        service.endDialogAnswerer(nil)
+        XCTAssertEqual(ended.get(), [501])
+    }
+}

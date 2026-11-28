@@ -1,0 +1,215 @@
+setupapi, mmdevapi: audio endpoints listed through SetupAPI and the container id as text
+
+Some games find a controller's audio output, such as a DualSense's speaker and haptics, the way
+Windows lists it: they read the controller's HID container (SPDRP_BASE_CONTAINERID) through
+SetupAPI, then walk the audio endpoint devices and pick the one with the same container. Wine
+did not list audio endpoints through SetupAPI at all, so such a game found nothing.
+
+- mmdevapi: each endpoint is now also written as Windows lists it: a device
+  SWD\MMDEVAPI\<endpoint id> of the AudioEndpoint class ({c166523c-...}) with a ContainerId,
+  and the render or capture interface ({e6327cad-...} or {2eef81be-...}), linked while the
+  endpoint is active. The container is the one the audio driver gives for
+  DEVPKEY_Device_ContainerId, or the computer's container ({00000000-0000-0000-FFFF-
+  FFFFFFFFFFFF}), which Windows gives a device that belongs to no other. No FineWine driver
+  gives one before patch 0080, so until then every endpoint has the computer's container. The
+  interface path, \\?\SWD#MMDEVAPI#<endpoint id>#<interface class>, carries the endpoint id
+  that IMMDeviceEnumerator::GetDevice takes. The driver call is split out of
+  set_driver_prop_value as get_driver_prop_value so it can be read without storing it.
+  Changes from the source: an endpoint that is not active (one the registry remembers but the
+  driver no longer lists, such as headphones or a pad used once) is marked Phantom, so
+  SetupDiGetClassDevs with DIGCF_PRESENT does not list it, as Windows does not list a device
+  that is not present, and its ContainerId is set to the computer's, so a gone endpoint never
+  matches a pad later plugged into the same port. Without this, Wine's cfgmgr32 (which ignores
+  the present filter for devices) listed those endpoints too, and MacGameFix reports that a
+  game such as Nioh 3 can stop at the first endpoint that looks wrong. Also, the SetupAPI entry
+  is written only once the driver's list is loaded: active endpoints when the driver lists
+  them, the others after it. Before, every process that loaded mmdevapi first wrote every
+  endpoint as gone, so a game's SetupAPI walk running while a launcher started could miss the
+  active ones.
+- setupapi: SetupDiGetDeviceRegistryPropertyA returns SPDRP_BASE_CONTAINERID as a WCHAR
+  string, as the W function does and as Windows does (Wine's own ntoskrnl tests read it with
+  the W function for this reason). A game that reads the pad's container with one function
+  and the endpoint's with the other then compares like with like.
+
+From MacGameFix's Wine 11.21 engine patches 0009-mmdevapi-setupapi-endpoints.patch and
+0010-setupapi-base-containerid-wchar.patch. MacGameFix is a GPL-3 project; the Wine code it
+changes is LGPL-2.1-or-later. MacGameFix reports that Nioh 3 found a DualSense Edge's output
+this way (with its patch 0011, which is FineWine patch 0079).
+
+Verified: both modules build for aarch64 (ARM64EC) and i386. Not run: no game was tried, and
+tests/runtime/audio-endpoints.c has not been run against the runtime.
+
+diff --git a/dlls/mmdevapi/devenum.c b/dlls/mmdevapi/devenum.c
+--- a/dlls/mmdevapi/devenum.c
++++ b/dlls/mmdevapi/devenum.c
+@@ -366,10 +366,9 @@
+     return hr;
+ }
+ 
+-static HRESULT set_driver_prop_value(GUID *id, const EDataFlow flow, const PROPERTYKEY *prop)
++static HRESULT get_driver_prop_value(const GUID *id, const PROPERTYKEY *prop, PROPVARIANT *pv)
+ {
+     struct get_prop_value_params params;
+-    PROPVARIANT pv;
+     char *dev_name;
+     unsigned int size = 0;
+ 
+@@ -381,7 +380,7 @@
+     params.device      = dev_name;
+     params.guid        = id;
+     params.prop        = prop;
+-    params.value       = &pv;
++    params.value       = pv;
+     params.buffer      = NULL;
+     params.buffer_size = &size;
+ 
+@@ -404,12 +403,21 @@
+ 
+     free(dev_name);
+ 
+-    if (SUCCEEDED(params.result)) {
++    return params.result;
++}
++
++static HRESULT set_driver_prop_value(GUID *id, const EDataFlow flow, const PROPERTYKEY *prop)
++{
++    PROPVARIANT pv;
++    HRESULT hr;
++
++    hr = get_driver_prop_value(id, prop, &pv);
++    if (SUCCEEDED(hr)) {
+         MMDevice_SetPropValue(id, flow, prop, &pv);
+         PropVariantClear(&pv);
+     }
+ 
+-    return params.result;
++    return hr;
+ }
+ 
+ struct product_name_overrides
+@@ -437,6 +445,76 @@
+     return NULL;
+ }
+ 
++/* SetupAPI lists an endpoint as Windows does: a software device SWD\MMDEVAPI\<endpoint id>
++ * of the AudioEndpoint class, with the audio render or capture interface, linked while the
++ * endpoint is active. A game that looks for a pad's audio output through SetupAPI, matching
++ * its container (SPDRP_BASE_CONTAINERID) against the pad's HID device, finds it there. The
++ * container is the driver's, as the property store gives it, or the computer's, which Windows
++ * gives a device that is part of no other. The interface's path,
++ * \\?\SWD#MMDEVAPI#<endpoint id>#<interface class>, is one ActivateAudioInterfaceAsync takes.
++ * An endpoint that is not active is a phantom device, which SetupDiGetClassDevs does not list,
++ * as Windows does not list a device that is not present. It keeps the computer's container, so
++ * no device is ever listed without one and a gone endpoint does not match a pad later plugged
++ * into the same port. */
++static void set_setupapi_endpoint(MMDevice *dev)
++{
++    static const WCHAR endpoint_class[] = L"{c166523c-fe0c-4a94-a586-f1a80cfbbf3e}";
++    static const WCHAR render_class[] = L"{e6327cad-dcec-4949-ae8a-991e976a79d2}";
++    static const WCHAR capture_class[] = L"{2eef81be-33fa-4800-9670-1cd474972c3f}";
++    static const WCHAR computer_container[] = L"{00000000-0000-0000-FFFF-FFFFFFFFFFFF}";
++    const WCHAR *iface_class = dev->flow == eCapture ? capture_class : render_class;
++    WCHAR *id, instance[MAX_PATH], path[MAX_PATH], symlink[MAX_PATH], container[39];
++    DWORD linked = dev->state == DEVICE_STATE_ACTIVE, one = 1;
++    HKEY key, refstr_key, control_key;
++    PROPVARIANT pv;
++
++    if (FAILED(IMMDevice_GetId(&dev->IMMDevice_iface, &id)))
++        return;
++    swprintf(instance, ARRAY_SIZE(instance), L"SWD\\MMDEVAPI\\%s", id);
++    swprintf(symlink, ARRAY_SIZE(symlink), L"\\\\?\\SWD#MMDEVAPI#%s#%s", id, iface_class);
++
++    swprintf(path, ARRAY_SIZE(path), L"System\\CurrentControlSet\\Enum\\%s", instance);
++    if (!RegCreateKeyExW(HKEY_LOCAL_MACHINE, path, 0, NULL, 0, KEY_WRITE, NULL, &key, NULL))
++    {
++        RegSetValueExW(key, L"ClassGUID", 0, REG_SZ, (const BYTE *)endpoint_class, sizeof(endpoint_class));
++        if (!linked)
++            RegSetValueExW(key, L"Phantom", 0, REG_DWORD, (const BYTE *)&one, sizeof(one));
++        PropVariantInit(&pv);
++        if (linked && SUCCEEDED(get_driver_prop_value(&dev->devguid, (const PROPERTYKEY *)&DEVPKEY_Device_ContainerId, &pv))
++                && pv.vt == VT_CLSID && pv.puuid)
++            StringFromGUID2(pv.puuid, container, ARRAY_SIZE(container));
++        else
++            wcscpy(container, computer_container);
++        PropVariantClear(&pv);
++        RegSetValueExW(key, L"ContainerId", 0, REG_SZ, (const BYTE *)container,
++                (wcslen(container) + 1) * sizeof(WCHAR));
++        if (linked)
++            RegDeleteValueW(key, L"Phantom");
++        RegCloseKey(key);
++    }
++
++    swprintf(path, ARRAY_SIZE(path), L"System\\CurrentControlSet\\Control\\DeviceClasses\\%s\\##?#SWD#MMDEVAPI#%s#%s",
++            iface_class, id, iface_class);
++    if (!RegCreateKeyExW(HKEY_LOCAL_MACHINE, path, 0, NULL, 0, KEY_WRITE, NULL, &key, NULL))
++    {
++        RegSetValueExW(key, L"DeviceInstance", 0, REG_SZ, (const BYTE *)instance, (wcslen(instance) + 1) * sizeof(WCHAR));
++        if (!RegCreateKeyExW(key, L"#", 0, NULL, 0, KEY_WRITE, NULL, &refstr_key, NULL))
++        {
++            RegSetValueExW(refstr_key, L"SymbolicLink", 0, REG_SZ, (const BYTE *)symlink,
++                    (wcslen(symlink) + 1) * sizeof(WCHAR));
++            if (!RegCreateKeyExW(refstr_key, L"Control", 0, NULL, 0, KEY_WRITE, NULL, &control_key, NULL))
++            {
++                RegSetValueExW(control_key, L"Linked", 0, REG_DWORD, (const BYTE *)&linked, sizeof(linked));
++                RegCloseKey(control_key);
++            }
++            RegCloseKey(refstr_key);
++        }
++        RegCloseKey(key);
++    }
++
++    CoTaskMemFree(id);
++}
++
+ /* Creates or updates the state of a device
+  * If GUID is null, a random guid will be assigned
+  * and the device will be created
+@@ -565,6 +643,12 @@
+         RegCloseKey(key);
+     }
+ 
++    /* An endpoint that was not found again is written once the driver's list is loaded (see
++     * load_driver_devices), so another process's SetupAPI walk never sees an active endpoint
++     * as gone while this one starts. */
++    if (state == DEVICE_STATE_ACTIVE)
++        set_setupapi_endpoint(cur);
++
+     if (setdefault)
+     {
+         if (flow == eRender)
+@@ -668,6 +752,7 @@
+ HRESULT load_driver_devices(EDataFlow flow)
+ {
+     struct get_endpoint_ids_params params;
++    MMDevice *cur;
+     UINT i;
+ 
+     params.flow = flow;
+@@ -697,6 +782,10 @@
+ end:
+     free(params.endpoints);
+ 
++    LIST_FOR_EACH_ENTRY(cur, &device_list, MMDevice, entry)
++        if (cur->flow == flow && cur->state != DEVICE_STATE_ACTIVE)
++            set_setupapi_endpoint(cur);
++
+     return params.result;
+ }
+ 
+diff --git a/dlls/setupapi/devinst.c b/dlls/setupapi/devinst.c
+--- a/dlls/setupapi/devinst.c
++++ b/dlls/setupapi/devinst.c
+@@ -3039,6 +3039,13 @@
+         return TRUE;
+     }
+ 
++    /* Windows returns the base container id as a WCHAR string from the ANSI function as well
++     * (the ntoskrnl tests read it with the W one for that reason). A game that reads a pad's
++     * container with one and an audio endpoint's with the other compares two WCHAR strings. */
++    if (Property == SPDRP_BASE_CONTAINERID)
++        return SetupDiGetDeviceRegistryPropertyW(devinfo, device_data, Property, PropertyRegDataType,
++                PropertyBuffer, PropertyBufferSize, RequiredSize);
++
+     if (Property < ARRAY_SIZE(PropertyMap) && PropertyMap[Property].nameA)
+     {
+         DWORD size = PropertyBufferSize;

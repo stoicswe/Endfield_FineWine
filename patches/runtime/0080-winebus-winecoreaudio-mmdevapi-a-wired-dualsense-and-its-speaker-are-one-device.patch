@@ -1,0 +1,166 @@
+winebus, winecoreaudio, mmdevapi: a wired DualSense and its speaker are one device
+
+On a USB cable, macOS shows a DualSense (and a DualSense Edge) as a 4-channel audio output
+as well as a HID device. Games with DualSense haptics play the haptics as audio on channels 3
+and 4 of that output, and find it as Windows lets them: the audio endpoint's
+DEVPKEY_Device_ContainerId is the same as the pad's HID container. In Wine the two had
+nothing in common: winebus.sys made the HID container from a hash of the device's parent,
+and winecoreaudio gave endpoints no container at all. The buttons and triggers worked, the
+haptics did not.
+
+What the two have in common on macOS is the USB location ID. The IOHID bus keeps it as the
+device's index (kIOHIDLocationIDKey), and Apple's USB audio driver puts it in the audio
+device's UID: "AppleUSBAudioEngine:<maker>:<product>:<location ID in hex>:<interface>".
+
+- winebus.sys: a USB device with a location ID gets the container
+  {<location ID>-27F2-4948-9654-152804AF6378}. Other devices keep the hash as before. This is
+  every USB HID device on the IOHID bus, not only the DualSense, which is what Windows does
+  too: functions of one USB device share a container. The SDL bus does not set a USB bus type,
+  so it is not changed; Wine 11.21 already prefers the raw HID (IOHID) device for a DualSense
+  even with SDL, and that path is kept.
+- winecoreaudio: get_prop_value answers DEVPKEY_Device_ContainerId for an
+  "AppleUSBAudioEngine:" endpoint with the same container, as VT_CLSID. The wow64 thunk
+  passes VT_CLSID through like VT_LPWSTR (the GUID is in the caller's buffer). Endpoints that
+  are not USB audio get no answer, as before.
+- mmdevapi: the endpoint property store asks the driver for DEVPKEY_Device_ContainerId each
+  time, for an active endpoint, instead of reading it from the registry, so an endpoint whose
+  device has gone away does not match a pad later plugged into the same port. Patch 0078
+  writes the same container to the endpoint's SetupAPI entry.
+
+Patches 0041 and 0072 changed coreaudio.c around streams and periods; this change is only in
+get_prop_value and its wow64 thunk and does not touch them. A game that opens the pad's
+output by id gets a stream on that device, which 0041 does not move with the Mac's output.
+
+From MacGameFix's Wine 11.21 engine patches 0001-winebus.patch, 0002-winecoreaudio.patch and
+0003-mmdevapi.patch (the get_driver_prop_value split from 0003 is in patch 0078 here, which
+needs it). MacGameFix is a GPL-3 project; the Wine code it changes is LGPL-2.1-or-later.
+MacGameFix reports haptics with six games on a cable with a DualSense and a DualSense Edge
+on CrossOver's Wine, with the HID container {02100000-27F2-4948-9654-152804AF6378}.
+MacGameFix's 0016 (motor flag 0x02) was not ported: it changes the Bluetooth writer and the
+trigger effects of its patches 0004, 0006 and 0014, which FineWine does not have.
+
+Verified: winebus.sys builds for aarch64 (ARM64EC) and i386, winecoreaudio.so for arm64
+macOS, mmdevapi for aarch64 and i386. Not verified: no DualSense was plugged in and no game
+was run, so it is not checked that the location ID in the audio UID matches the HID one on
+this Mac, nor that the haptics play. Bluetooth pads are not changed and still get no
+haptics.
+
+diff --git a/dlls/winebus.sys/main.c b/dlls/winebus.sys/main.c
+--- a/dlls/winebus.sys/main.c
++++ b/dlls/winebus.sys/main.c
+@@ -770,12 +770,27 @@
+     return status;
+ }
+ 
++/* On macOS a USB device's location ID, which the IOHID bus keeps as its index, names the
++ * port it is plugged into and is shared by all of its functions. winecoreaudio derives the
++ * same container from it for the device's audio endpoints, so that games can pair a
++ * controller with its audio output through DEVPKEY_Device_ContainerId, as they do on
++ * Windows. */
++static BOOL get_usb_container_id(const struct device_desc *desc, GUID *guid)
++{
++    static const GUID usb_location_base = {0, 0x27f2, 0x4948, {0x96, 0x54, 0x15, 0x28, 0x04, 0xaf, 0x63, 0x78}};
++
++    if (desc->bus_type != BUS_TYPE_USB || !desc->index) return FALSE;
++    *guid = usb_location_base;
++    guid->Data1 = desc->index;
++    return TRUE;
++}
++
+ static WCHAR *get_container_id(struct device_extension *ext)
+ {
+     WCHAR *dst;
+     GUID guid;
+ 
+-    memcpy(&guid, ext->parent_hash, sizeof(guid));
++    if (!get_usb_container_id(&ext->desc, &guid)) memcpy(&guid, ext->parent_hash, sizeof(guid));
+ 
+     if ((dst = ExAllocatePool(PagedPool, 39 * sizeof(WCHAR))))
+     {
+diff --git a/dlls/winecoreaudio.drv/coreaudio.c b/dlls/winecoreaudio.drv/coreaudio.c
+--- a/dlls/winecoreaudio.drv/coreaudio.c
++++ b/dlls/winecoreaudio.drv/coreaudio.c
+@@ -2363,6 +2363,31 @@
+         }
+     }
+     return STATUS_UNSUCCESSFUL;
++}
++
++/* Apple's USB audio driver puts the device's location ID in the endpoint's UID:
++ * "AppleUSBAudioEngine:<manufacturer>:<product>:<location ID in hex>:<interface>".
++ * winebus.sys builds the same container from that location ID for the device's HID
++ * functions, so that games can pair a controller with its audio output; keep the
++ * two in sync. */
++static BOOL get_usb_container_id(const char *device, GUID *guid)
++{
++    static const GUID usb_location_base = {0, 0x27f2, 0x4948, {0x96, 0x54, 0x15, 0x28, 0x04, 0xaf, 0x63, 0x78}};
++    static const char prefix[] = "AppleUSBAudioEngine:";
++    const char *start, *end;
++    unsigned long location;
++    char *parsed;
++
++    if(strncmp(device, prefix, strlen(prefix)) || !(end = strrchr(device, ':')))
++        return FALSE;
++    for(start = end; start > device && start[-1] != ':'; start--);
++    location = strtoul(start, &parsed, 16);
++    if(parsed != end || !location || location > 0xffffffff)
++        return FALSE;
++
++    *guid = usb_location_base;
++    guid->Data1 = location;
++    return TRUE;
+ }
+ 
+ static NTSTATUS unix_get_prop_value(void *args)
+@@ -2391,6 +2416,26 @@
+             out->vt = VT_LPWSTR;
+             out->pwszVal = params->buffer;
+             ntdll_umbstowcs(buf, len, out->pwszVal, len);
++            params->result = S_OK;
++            return STATUS_SUCCESS;
++        }
++    }
++
++    if(IsEqualPropertyKey(*prop, DEVPKEY_Device_ContainerId)){
++        GUID container;
++
++        if(get_usb_container_id(params->device, &container)){
++            PROPVARIANT *out = params->value;
++
++            if(*params->buffer_size < sizeof(container)){
++                params->result = E_NOT_SUFFICIENT_BUFFER;
++                *params->buffer_size = sizeof(container);
++                return STATUS_SUCCESS;
++            }
++
++            out->vt = VT_CLSID;
++            out->puuid = params->buffer;
++            *out->puuid = container;
+             params->result = S_OK;
+             return STATUS_SUCCESS;
+         }
+@@ -2895,6 +2940,7 @@
+             value32->ulVal = value.ulVal;
+             break;
+         case VT_LPWSTR:
++        case VT_CLSID:
+             value32->ptr = params32->buffer;
+             break;
+         default:
+diff --git a/dlls/mmdevapi/devenum.c b/dlls/mmdevapi/devenum.c
+--- a/dlls/mmdevapi/devenum.c
++++ b/dlls/mmdevapi/devenum.c
+@@ -1717,6 +1717,13 @@
+         return S_OK;
+     }
+ 
++    /* Asked of the driver rather than kept in the registry: games match it against a
++     * device's HID container, and an endpoint whose device is gone must not match. */
++    if (IsEqualPropertyKey(*key, DEVPKEY_Device_ContainerId)
++            && This->parent->state == DEVICE_STATE_ACTIVE
++            && SUCCEEDED(get_driver_prop_value(&This->parent->devguid, key, pv)))
++        return S_OK;
++
+     hres = MMDevice_GetPropValue(&This->parent->devguid, This->parent->flow, key, pv);
+     if (FAILED(hres))
+         return hres;

@@ -37,6 +37,13 @@ public struct SystemProcessRunner: ProcessRunning {
 
     public func run(_ plan: LaunchPlan) throws -> ProcessResult {
         let process = process(for: plan)
+        if plan.discardsOutput {
+            process.standardOutput = FileHandle.nullDevice
+            process.standardError = FileHandle.nullDevice
+            try process.run()
+            process.waitUntilExit()
+            return ProcessResult(status: process.terminationStatus, output: "")
+        }
         let pipe = Pipe()
         process.standardOutput = pipe
         process.standardError = pipe

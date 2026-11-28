@@ -7,12 +7,18 @@ public struct LaunchPlan: Equatable, Sendable {
     public var arguments: [String]
     public var environment: [String: String]
     public var workingDirectory: URL?
+    /// Run to completion with its output thrown away instead of collected. For a program that
+    /// leaves a process behind holding its output open (Wine's server, started to stay): the
+    /// collecting would wait for that process to end.
+    public var discardsOutput: Bool
 
-    public init(executable: URL, arguments: [String], environment: [String: String], workingDirectory: URL? = nil) {
+    public init(executable: URL, arguments: [String], environment: [String: String], workingDirectory: URL? = nil,
+                discardsOutput: Bool = false) {
         self.executable = executable
         self.arguments = arguments
         self.environment = environment
         self.workingDirectory = workingDirectory
+        self.discardsOutput = discardsOutput
     }
 }
 
@@ -135,19 +141,37 @@ public struct LaunchPlanner {
             env["WINEDLLPATH"] = runtime.root.appendingPathComponent(spec.dllPath).path
             overrides += spec.overrides.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }
         }
-        // Direct3D 9 and older on DXVK, when the prefix asks for it and the runtime has it: its
-        // d3d9.dll is found before Wine's own, and the runtime's MoltenVK reports the features
-        // DXVK will not start without (Direct3D 9 uses none of them). DXVK's log files, which
-        // it would write next to the game, are off.
-        if prefix.metadata.settings.legacyDirect3DOnVulkan, let dxvk = runtime.direct3D9OnVulkanSpec {
-            let path = runtime.root.appendingPathComponent(dxvk.dllPath).path
+        // Direct3D 9 and older on DXVK or mtld3d, when the prefix asks for one and the runtime
+        // has it: its d3d9.dll (marked as a Wine builtin) is found before Wine's own. Without
+        // it in the runtime, Direct3D 9 stays with WineD3D.
+        let direct3D9 = prefix.metadata.settings.direct3D9Backend
+        var mtld3dConfig: String?
+        if let spec = runtime.direct3D9Spec(for: direct3D9) {
+            let path = runtime.root.appendingPathComponent(spec.dllPath).path
             env["WINEDLLPATH"] = [path, env["WINEDLLPATH"]].compactMap { $0 }.joined(separator: ":")
-            env["FINEWINE_DXVK_FEATURES"] = "1"
-            env["DXVK_LOG_LEVEL"] = "none"
-            // Its shader cache in the prefix, not next to the game (which may be in a Steam
-            // library): there FineWine can find it to clear it.
-            env["DXVK_STATE_CACHE_PATH"] = WindowsPath.windowsPath(for: ShaderCaches.dxvkDirectory(inPrefix: prefix.directory),
-                                                                   inPrefix: prefix.directory)
+            switch direct3D9 {
+            case .dxvk:
+                // The runtime's MoltenVK reports the features DXVK will not start without
+                // (Direct3D 9 uses none of them). DXVK's log files, which it would write next
+                // to the game, are off.
+                env["FINEWINE_DXVK_FEATURES"] = "1"
+                env["DXVK_LOG_LEVEL"] = "none"
+                // Its shader cache in the prefix, not next to the game (which may be in a Steam
+                // library): there FineWine can find it to clear it.
+                env["DXVK_STATE_CACHE_PATH"] = WindowsPath.windowsPath(for: ShaderCaches.dxvkDirectory(inPrefix: prefix.directory),
+                                                                       inPrefix: prefix.directory)
+            case .mtld3d:
+                // Its logs in the prefix rather than in a folder next to the game. `log.dir` is a
+                // Windows path (mtld3d's d3d9.dll joins it to the executable's folder and asks
+                // Wine for the Mac path); one with a ';' cannot be written in MTLD3D_CONFIG, so
+                // such a prefix keeps mtld3d's default. Its shader cache has no setting: it stays
+                // next to the executable (ShaderCaches knows it there).
+                let logs = WindowsPath.windowsPath(for: Self.mtld3dLogDirectory(inPrefix: prefix.directory),
+                                                   inPrefix: prefix.directory)
+                if !logs.contains(";") { mtld3dConfig = "log.dir=\(logs)" }
+            case .wined3d:
+                break
+            }
         }
 
         // A language for non-Unicode programs is set through LC_CTYPE, which an inherited
@@ -155,14 +179,34 @@ public struct LaunchPlanner {
         if prefix.metadata.settings.nonUnicodeLanguage.unixLocale != nil { env.removeValue(forKey: "LC_ALL") }
 
         var userOverrides: String?
+        // The user's own MTLD3D_CONFIG goes after FineWine's keys: mtld3d takes the last value
+        // of a key, so theirs wins. As with every other variable, the program's replaces the
+        // prefix's rather than adding to it.
+        var userMtld3dConfig: String?
         for (name, value) in prefix.metadata.settings.environmentVariables(supporting: runtime.capabilities)
             + extra.map({ ($0.name, $0.value) }) {
             guard EnvironmentVariable.isValidName(name) else { continue }
-            if name == "WINEDLLOVERRIDES" { userOverrides = value } else { env[name] = value }
+            if name == "WINEDLLOVERRIDES" { userOverrides = value }
+            else if name == Self.mtld3dConfigVariable { userMtld3dConfig = value }
+            else { env[name] = value }
         }
         if let userOverrides, !userOverrides.isEmpty { overrides.append(userOverrides) }
+        let mtld3dEntries = [mtld3dConfig, userMtld3dConfig]
+            .compactMap { $0 }.filter { !$0.isEmpty }
+        if !mtld3dEntries.isEmpty { env[Self.mtld3dConfigVariable] = mtld3dEntries.joined(separator: ";") }
         env["WINEDLLOVERRIDES"] = overrides.joined(separator: ";")
         return env
+    }
+
+    // MARK: mtld3d
+
+    /// mtld3d's settings, as `key=value;key=value` on top of its `mtld3d.conf`.
+    public static let mtld3dConfigVariable = "MTLD3D_CONFIG"
+
+    /// Where mtld3d writes its logs (one per process, the ten newest kept) for a prefix
+    /// FineWine starts it in: mtld3d creates the folder itself.
+    public static func mtld3dLogDirectory(inPrefix prefix: URL) -> URL {
+        prefix.appendingPathComponent(".finewine-mtld3d-logs", isDirectory: true)
     }
 
     // MARK: Memory trace
@@ -251,6 +295,75 @@ public struct LaunchPlanner {
         guard prefix.metadata.settings.gameFixes, runtime.supports(.compatSwitches),
               let id = realSteamAppID(for: program) else { return GameFixes() }
         return GameFixes.fixes(forSteamAppID: id)
+    }
+
+    /// Starts the runtime's dialog answerer beside a game whose start-up questions it answers
+    /// (`GameFixes.startupDialogExecutables`): nil for every other program, and when the runtime
+    /// has no answerer. It watches the game's programs and ends by itself once they have gone.
+    public func dialogAnswererPlan(for program: Program) throws -> LaunchPlan? {
+        let programs = gameFixes(for: program).startupDialogExecutables
+        guard !programs.isEmpty, let answerer = runtime.dialogAnswerer else { return nil }
+        return LaunchPlan(executable: try wine(), arguments: [answerer.path] + programs,
+                          environment: environment(), workingDirectory: prefix.directory)
+    }
+
+    // MARK: Starting Wine ahead of time
+
+    /// How long Wine stays ready, in seconds, after the last program in the prefix closed.
+    public static let warmSeconds = 120
+
+    /// Whether Wine is started ahead of time for this prefix: the setting is on, and Steam did
+    /// not make the prefix. Steam waits for a prefix's Wine server to end before it counts a
+    /// game as closed (`runForSteam`), and a server that stays ready would keep it waiting.
+    public var startsWineAhead: Bool { Self.startsWineAhead(in: prefix, runtime: runtime) }
+
+    /// The same rule for a prefix and the runtime it uses, for where no planner is at hand.
+    public static func startsWineAhead(in prefix: Prefix, runtime: WineRuntime) -> Bool {
+        prefix.metadata.settings.startWineAhead && (prefix.metadata.steamAppID ?? "").isEmpty
+            && runtime.wineserverBinary != nil
+    }
+
+    /// The variables Wine's server reads when it starts, and that its programs must agree with:
+    /// a program started without MSync cannot join a server that runs with it, and fails to
+    /// start (server/msync.c, ntdll/unix/msync.c).
+    public static let serverVariables = ["WINEMSYNC", "WINEMSYNC_QLIMIT"]
+
+    /// What a server started with `environment` does with the `serverVariables`. MSync is on
+    /// for any number but 0, as the server reads it.
+    static func serverSettings(_ environment: [String: String]) -> [String] {
+        let msync = environment["WINEMSYNC"].map { (Int($0.trimmingCharacters(in: .whitespaces)) ?? 0) != 0 } ?? false
+        return [msync ? "1" : "0", environment["WINEMSYNC_QLIMIT"] ?? ""]
+    }
+
+    /// Whether a launch can share the server that Wine started ahead of time runs: that server
+    /// has the prefix's environment, and a program with its own MSync variables cannot join it.
+    public func sharesWarmServer(_ plan: LaunchPlan) -> Bool {
+        Self.serverSettings(plan.environment) == Self.serverSettings(environment())
+    }
+
+    /// Starts the prefix's Wine server so that it stays `warmSeconds` after the last program
+    /// closed, together with Wine's own background processes. When a server is running
+    /// already it changes nothing and exits with a status that is not 0.
+    public func warmServerPlan() throws -> LaunchPlan {
+        guard let server = runtime.wineserverBinary else {
+            throw FineWineError("The runtime “\(runtime.name)” has no wineserver in its bin folder.")
+        }
+        // The server stays with the standard error it was given: that must not be a pipe the
+        // app waits on.
+        return LaunchPlan(executable: server, arguments: ["-p\(Self.warmSeconds)"], environment: environment(),
+                          workingDirectory: prefix.directory, discardsOutput: true)
+    }
+
+    /// Runs nothing, so that Wine starts its own background processes (and brings the prefix up
+    /// to date after the runtime changed) before a program is started. As for an update, the
+    /// offer to download Wine Mono and Wine Gecko is skipped.
+    /// It is run to its end (the background processes keep its standard output and error, so
+    /// it discards them), so that nothing of it is still starting when Wine is ended for a copy.
+    public func warmUpPlan() throws -> LaunchPlan {
+        var env = environment()
+        env["WINEDLLOVERRIDES"] = (env["WINEDLLOVERRIDES"].map { $0 + ";" } ?? "") + "mscoree=d;mshtml=d"
+        return LaunchPlan(executable: try wine(), arguments: ["cmd", "/c", "exit"], environment: env,
+                          workingDirectory: prefix.directory, discardsOutput: true)
     }
 
     /// Runs a program installed in the prefix.

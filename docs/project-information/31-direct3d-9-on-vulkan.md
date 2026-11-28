@@ -21,8 +21,10 @@ It needed Vulkan to work in 32-bit programs first, which it did not.
   memory it can reach by allocating it in the program's address window and handing it to
   MoltenVK (`VK_EXT_external_memory_host`). Two places assumed 32-bit addresses below 4 GB.
   With it, 32-bit Direct3D 12 also starts (a clear and a present pass).
-- **The prefix setting "Direct3D 9 and older on Vulkan"** (`legacyDirect3DOnVulkan`, off by
-  default). With it on, FineWine puts DXVK's `d3d9.dll` ahead of Wine's (`WINEDLLPATH`), sets
+- **The prefix setting "Direct3D 9 and older on Vulkan"**, since 2026-11-28 the choice "DXVK
+  (Vulkan)" of the setting "Direct3D 9 and older" (`direct3D9Backend`, WineD3D by default;
+  mtld3d on Metal is the third choice; an older settings file's `legacyDirect3DOnVulkan`
+  reads as DXVK when true). With it chosen, FineWine puts DXVK's `d3d9.dll` ahead of Wine's (`WINEDLLPATH`), sets
   `FINEWINE_DXVK_FEATURES=1`, `DXVK_LOG_LEVEL=none` and `DXVK_STATE_CACHE_PATH` (a folder in
   the prefix, `.finewine-dxvk-cache`). Direct3D 10 and 11 stay on DXMT. The switch is greyed
   out for a runtime without DXVK. Changing it clears the prefix's shader caches.

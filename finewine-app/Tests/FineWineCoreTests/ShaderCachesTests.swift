@@ -8,9 +8,12 @@ final class ShaderCachesTests: XCTestCase {
         XCTAssertFalse(ShaderCaches.rendererChanged(from: nil, to: new), "a prefix that was never applied has nothing cached")
         new.metalHUD = true
         XCTAssertFalse(ShaderCaches.rendererChanged(from: old, to: new), "another setting")
-        new.legacyDirect3DOnVulkan = true
+        new.direct3D9Backend = .dxvk
         XCTAssertTrue(ShaderCaches.rendererChanged(from: old, to: new), "Direct3D 9 to Vulkan")
         XCTAssertTrue(ShaderCaches.rendererChanged(from: new, to: old), "and back")
+        old.direct3D9Backend = .mtld3d
+        XCTAssertTrue(ShaderCaches.rendererChanged(from: old, to: new), "Direct3D 9 from Metal to Vulkan")
+        old = PrefixSettings()
         old = PrefixSettings(); new = PrefixSettings(); new.graphicsBackend = .wined3d
         XCTAssertTrue(ShaderCaches.rendererChanged(from: old, to: new), "another backend for Direct3D 10 and 11")
     }
@@ -31,12 +34,16 @@ final class ShaderCachesTests: XCTestCase {
         // What must stay: another game's DXMT cache, another program's Metal cache, the game.
         let otherDXMT = system.appendingPathComponent("dxmt/Other.exe/shaders_320.db")
         let otherMetal = system.appendingPathComponent("com.apple.finder/com.apple.metal/1/functions.data")
+        let mtld3dBesideTheGame = dir.appendingPathComponent("drive_c/Game/mtld3d_shaders.bin")
         let game = dir.appendingPathComponent("drive_c/Game/Game.exe")
-        for file in [dxvkInPrefix, dxvkBesideTheGame, dxmt, metal, otherDXMT, otherMetal, game] { sandbox.write("x", to: file) }
+        for file in [dxvkInPrefix, dxvkBesideTheGame, mtld3dBesideTheGame, dxmt, metal, otherDXMT, otherMetal, game] { sandbox.write("x", to: file) }
 
-        let removed = ShaderCaches(systemCacheDirectory: system).clear(for: prefix)
-        XCTAssertEqual(removed.count, 4)
-        for gone in [dxvkInPrefix, dxvkBesideTheGame, dxmt, metal] {
+        let caches = ShaderCaches(systemCacheDirectory: system)
+        XCTAssertTrue(caches.locations(for: prefix).map { $0.resolvingSymlinksInPath().path }
+                        .contains(mtld3dBesideTheGame.resolvingSymlinksInPath().path), "mtld3d keeps it beside the executable")
+        let removed = caches.clear(for: prefix)
+        XCTAssertEqual(removed.count, 5)
+        for gone in [dxvkInPrefix, dxvkBesideTheGame, mtld3dBesideTheGame, dxmt, metal] {
             XCTAssertFalse(fm.fileExists(atPath: gone.path), gone.path)
         }
         for kept in [otherDXMT, otherMetal, game] {
@@ -48,5 +55,15 @@ final class ShaderCachesTests: XCTestCase {
         ShaderCaches(systemCacheDirectory: nil).clear(for: prefix)
         XCTAssertFalse(fm.fileExists(atPath: dxvkInPrefix.path))
         XCTAssertTrue(fm.fileExists(atPath: dxmt.path))
+    }
+
+    func testMtld3dsCacheIsListedOncePerFolder() {
+        let dir = URL(fileURLWithPath: "/nonexistent/pfx")
+        var metadata = PrefixMetadata(name: "P", runtimeID: "r")
+        metadata.programs = [Program(name: "Game", windowsPath: #"C:\Game\Game.exe"#),
+                             Program(name: "Setup", windowsPath: #"C:\Game\Setup.exe"#)]
+        let locations = ShaderCaches(systemCacheDirectory: nil).locations(for: Prefix(metadata: metadata, directory: dir))
+        XCTAssertEqual(locations.filter { $0.lastPathComponent == ShaderCaches.mtld3dCacheName }.count, 1)
+        XCTAssertTrue(locations.contains(dir.appendingPathComponent("drive_c/Game/mtld3d_shaders.bin")))
     }
 }

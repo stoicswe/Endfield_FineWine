@@ -1,0 +1,201 @@
+winegstreamer: media source buffers are 2D buffers
+
+The media source put every sample in a plain memory buffer from MFCreateMemoryBuffer. That
+buffer answers only IMFMediaBuffer, so a program that asks a video frame for IMF2DBuffer or
+IMF2DBuffer2 gets E_NOINTERFACE. On Windows the media source's uncompressed video samples
+have 2D buffers, and some programs do not check: METAL GEAR SOLID: Peace Walker dies on the
+first frame of its first cutscene, calling through the NULL it was handed (found by
+MacGameFix). The decoder MFTs already give 2D buffers; a program that hands Media Foundation
+its own byte stream and reads the media source directly never goes through them.
+
+Now, for a video stream whose current type is uncompressed (a subtype MF knows the stride of)
+the buffer comes from MFCreateMediaBufferFromMediaType with that type, which is a 2D buffer.
+It is used only when its layout is the one wg_parser writes: the row stride of the type must
+be the stride GStreamer uses for it, and the buffer's contiguous length must be the size of
+the frame. Otherwise, and for audio and compressed video, the sample keeps a plain memory
+buffer as before.
+
+That fallback brings the old buffer back for sizes where GStreamer pads planes differently
+from MF: odd heights, NV12 or I420 widths that are not a multiple of 4 (I420: 8), YUY2 with an
+odd width. So it is not silent: the first time it happens a FIXME names the subtype, the size
+and which value differed (later ones are WARNs). Giving those frames a 2D buffer too would need
+a plane-by-plane copy from GStreamer's layout; that is left for later.
+
+The frame is copied in the contiguous layout, the same bytes as before. When the 2D buffer's
+rows have no padding (its whole memory is the contiguous layout) the frame is written straight
+into it under Lock2DSize. When they are padded (I420 at most widths, for example 720 with a
+pitch of 768) the frame goes to a scratch buffer and ContiguousCopyFrom puts each row in place.
+That is one more copy of the frame than before the patch; IMFMediaBuffer::Lock would have been
+two, since it also copies the old content out. Consumers that later call Lock rather than
+Lock2D on such a buffer pay Wine's copy out and back, as they do for decoder output.
+
+Checked by tests/runtime/media-2d-buffer.c, which reads the media source's own samples
+without a source reader, as NV12 (rows unpadded) and I420 (rows padded), and checks the chroma
+planes as well as the luma. The game itself was not tried.
+
+diff --git a/dlls/winegstreamer/media_source.c b/dlls/winegstreamer/media_source.c
+--- a/dlls/winegstreamer/media_source.c
++++ b/dlls/winegstreamer/media_source.c
+@@ -714,32 +714,147 @@
+         flush_token_queue(source->streams[i], FALSE);
+ 
+     return IMFMediaEventQueue_QueueEventParamVar(source->event_queue, MESourceStopped, &GUID_NULL, S_OK, NULL);
++}
++
++/* On Windows the video samples of a media source carry 2D buffers, and some
++ * programs query the buffer for IMF2DBuffer without checking the result. Use
++ * one for uncompressed video, as long as its contiguous layout is the layout
++ * wg_parser hands out. Everything else keeps a plain memory buffer. */
++/* Such a frame gets a plain memory buffer, which a program expecting a 2D
++ * buffer may not cope with, so say so once where users will see it. */
++static void media_stream_warn_no_2d_buffer(const GUID *subtype, UINT64 frame_size, const char *what,
++        unsigned int mf_value, unsigned int wg_value)
++{
++    static int once;
++
++    if (!once++)
++        FIXME("No 2D buffer for %s %ux%u video, MF %s %u differs from GStreamer's %u.\n",
++                debugstr_fourcc(subtype->Data1), (UINT32)(frame_size >> 32), (UINT32)frame_size,
++                what, mf_value, wg_value);
++    else
++        WARN("No 2D buffer for %s %ux%u video, MF %s %u differs from GStreamer's %u.\n",
++                debugstr_fourcc(subtype->Data1), (UINT32)(frame_size >> 32), (UINT32)frame_size,
++                what, mf_value, wg_value);
++}
++
++static IMFMediaBuffer *media_stream_create_2d_buffer(struct media_stream *stream, DWORD size)
++{
++    IMFMediaBuffer *buffer = NULL;
++    IMFMediaType *media_type;
++    struct wg_format format;
++    IMF2DBuffer *buffer_2d;
++    UINT64 frame_size;
++    GUID major, subtype;
++    DWORD length;
++    LONG stride;
++
++    if (FAILED(stream_descriptor_get_media_type(stream->descriptor, &media_type)))
++        return NULL;
++
++    /* The row stride wg_parser uses must be the stride of the contiguous
++     * layout, or the planes would land in the wrong place. */
++    if (SUCCEEDED(IMFMediaType_GetMajorType(media_type, &major))
++            && IsEqualGUID(&major, &MFMediaType_Video)
++            && SUCCEEDED(IMFMediaType_GetGUID(media_type, &MF_MT_SUBTYPE, &subtype))
++            && SUCCEEDED(IMFMediaType_GetUINT64(media_type, &MF_MT_FRAME_SIZE, &frame_size))
++            && SUCCEEDED(MFGetStrideForBitmapInfoHeader(subtype.Data1, frame_size >> 32, &stride)))
++    {
++        memset(&format, 0, sizeof(format));
++        mf_media_type_to_wg_format(media_type, &format);
++        if (format.major_type != WG_MAJOR_TYPE_VIDEO)
++            buffer = NULL;
++        else if ((unsigned int)abs(stride) != wg_format_get_stride(&format))
++            media_stream_warn_no_2d_buffer(&subtype, frame_size, "stride", abs(stride), wg_format_get_stride(&format));
++        else if (FAILED(MFCreateMediaBufferFromMediaType(media_type, 0, 0, 0, &buffer)))
++            buffer = NULL;
++    }
++
++    if (buffer)
++    {
++        if (FAILED(IMFMediaBuffer_QueryInterface(buffer, &IID_IMF2DBuffer, (void **)&buffer_2d)))
++            length = 0;
++        else
++        {
++            if (FAILED(IMF2DBuffer_GetContiguousLength(buffer_2d, &length)))
++                length = 0;
++            IMF2DBuffer_Release(buffer_2d);
++        }
++
++        if (length != size)
++        {
++            media_stream_warn_no_2d_buffer(&subtype, frame_size, "length", length, size);
++            IMFMediaBuffer_Release(buffer);
++            buffer = NULL;
++        }
++    }
++
++    IMFMediaType_Release(media_type);
++    return buffer;
+ }
+ 
+ static HRESULT media_stream_send_sample(struct media_stream *stream, const struct wg_parser_buffer *wg_buffer, IUnknown *token)
+ {
++    BYTE *data, *scanline0, *buffer_start, *scratch = NULL;
++    IMF2DBuffer2 *buffer_2d = NULL;
++    BOOL locked_2d = FALSE;
+     IMFSample *sample = NULL;
+     IMFMediaBuffer *buffer;
++    DWORD buffer_length;
++    LONG pitch;
+     HRESULT hr;
+-    BYTE *data;
+ 
+-    if (FAILED(hr = MFCreateMemoryBuffer(wg_buffer->size, &buffer)))
++    if (!(buffer = media_stream_create_2d_buffer(stream, wg_buffer->size))
++            && FAILED(hr = MFCreateMemoryBuffer(wg_buffer->size, &buffer)))
+         return hr;
+     if (FAILED(hr = IMFMediaBuffer_SetCurrentLength(buffer, wg_buffer->size)))
+         goto out;
+-    if (FAILED(hr = IMFMediaBuffer_Lock(buffer, &data, NULL, NULL)))
++
++    /* When the rows of a 2D buffer have no padding, its memory is already in
++     * the contiguous layout and can be written directly. Otherwise the frame
++     * goes to a scratch buffer, and ContiguousCopyFrom() puts each row in its
++     * place; Lock() would also copy the old content out first. */
++    data = NULL;
++    if (SUCCEEDED(IMFMediaBuffer_QueryInterface(buffer, &IID_IMF2DBuffer2, (void **)&buffer_2d)))
++    {
++        if (SUCCEEDED(IMF2DBuffer2_Lock2DSize(buffer_2d, MF2DBuffer_LockFlags_Write,
++                &scanline0, &pitch, &buffer_start, &buffer_length)))
++        {
++            if (buffer_length == wg_buffer->size)
++            {
++                data = buffer_start;
++                locked_2d = TRUE;
++            }
++            else
++                IMF2DBuffer2_Unlock2D(buffer_2d);
++        }
++        if (!data && !(data = scratch = malloc(wg_buffer->size)))
++        {
++            hr = E_OUTOFMEMORY;
++            goto out;
++        }
++    }
++    else if (FAILED(hr = IMFMediaBuffer_Lock(buffer, &data, NULL, NULL)))
+         goto out;
+ 
+     if (!wg_parser_stream_copy_buffer(stream->wg_stream, data, 0, wg_buffer->size))
+     {
+         hr = S_FALSE;
+         wg_parser_stream_release_buffer(stream->wg_stream);
+-        IMFMediaBuffer_Unlock(buffer);
++        if (locked_2d)
++            IMF2DBuffer2_Unlock2D(buffer_2d);
++        else if (!buffer_2d)
++            IMFMediaBuffer_Unlock(buffer);
+         goto out;
+     }
+     wg_parser_stream_release_buffer(stream->wg_stream);
+ 
+-    if (FAILED(hr = IMFMediaBuffer_Unlock(buffer)))
++    if (locked_2d)
++        hr = IMF2DBuffer2_Unlock2D(buffer_2d);
++    else if (scratch)
++        hr = IMF2DBuffer2_ContiguousCopyFrom(buffer_2d, scratch, wg_buffer->size);
++    else
++        hr = IMFMediaBuffer_Unlock(buffer);
++    if (FAILED(hr))
+         goto out;
+ 
+     if (FAILED(hr = MFCreateSample(&sample)))
+@@ -759,6 +874,9 @@
+ out:
+     if (sample)
+         IMFSample_Release(sample);
++    if (buffer_2d)
++        IMF2DBuffer2_Release(buffer_2d);
++    free(scratch);
+     IMFMediaBuffer_Release(buffer);
+     return hr;
+ }

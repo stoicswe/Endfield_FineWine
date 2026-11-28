@@ -1,0 +1,94 @@
+windowscodecs: conversions to 64bppRGBA
+
+Black Ops III Mod Tools (Radiant, Asset Editor, cod2map64, umbraconvert) convert their TIFF
+textures to 64bppRGBA through WIC. Siliconium found that its Wine knew only 48bppRGB to
+64bppRGBA, so no texture loaded and Radiant crashed loading a map. Its fix
+(kit/patches/wine-windowscodecs-64bpprgba.patch) adds 16bppGray at full precision and sends
+every other format through 32bppBGRA.
+
+Wine 11.21 already converts 32bppBGRA, 32bppRGBA and 48bppRGB, and sends every other format
+through 32bppBGRA with each 8-bit channel widened to 16 bits. Two things were left, and this
+patch adds only those:
+
+- 16bppGray went through 32bppBGRA too, so a 16-bit gray texture lost its low 8 bits. It is
+  now copied at full precision, gray into R, G and B and an alpha of 65535.
+- CanConvert asks the conversion whether it can take the source format. For a format sent
+  through 32bppBGRA this always said yes, even when 32bppBGRA could not take that format (for
+  example 32bppPRGBA), and the failure came only at CopyPixels. It now asks the 32bppBGRA
+  conversion, as Siliconium's version does, so CanConvert, and so WICConvertBitmapSource,
+  reports such a format as unsupported. Initialize does not run this check and still fails
+  only at CopyPixels.
+
+tests/runtime/wic-64bpp.c converts a 32bppBGRA bitmap with WICConvertBitmapSource and with
+IWICFormatConverter, and a 16bppGray bitmap, and checks the pixel values. It also checks that
+CanConvert says yes for 8bppGray (sent through 32bppBGRA) and no for 32bppPRGBA; the second
+is Wine's behaviour, not checked against Windows. It has not been run
+against the runtime, and the Mod Tools have not been tried.
+
+diff --git a/dlls/windowscodecs/converter.c b/dlls/windowscodecs/converter.c
+--- a/dlls/windowscodecs/converter.c
++++ b/dlls/windowscodecs/converter.c
+@@ -2149,6 +2149,50 @@
+                     *dstpixel++ = *srcpixel++;
+                     *dstpixel++ = *srcpixel++;
+                     *dstpixel++ = *srcpixel++;
++                    *dstpixel++ = 65535;
++                }
++                srcrow += srcstride;
++                dstrow += cbStride;
++            }
++        }
++        free(srcdata);
++        return hr;
++    }
++
++    case format_16bppGray:
++    {
++        UINT srcstride, srcdatasize;
++        const USHORT *srcpixel;
++        const BYTE *srcrow;
++        USHORT *dstpixel;
++        BYTE *srcdata;
++        BYTE *dstrow;
++        INT x, y;
++
++        if (!prc)
++            return S_OK;
++
++        srcstride = 2 * prc->Width;
++        srcdatasize = srcstride * prc->Height;
++
++        srcdata = malloc(srcdatasize);
++        if (!srcdata) return E_OUTOFMEMORY;
++
++        hr = IWICBitmapSource_CopyPixels(This->source, prc, srcstride, srcdatasize, srcdata);
++        if (SUCCEEDED(hr))
++        {
++            srcrow = srcdata;
++            dstrow = pbBuffer;
++            for (y = 0; y < prc->Height; y++)
++            {
++                srcpixel = (const USHORT *)srcrow;
++                dstpixel = (USHORT *)dstrow;
++                for (x = 0; x < prc->Width; x++)
++                {
++                    USHORT gray = *srcpixel++;
++                    *dstpixel++ = gray;
++                    *dstpixel++ = gray;
++                    *dstpixel++ = gray;
+                     *dstpixel++ = 65535;
+                 }
+                 srcrow += srcstride;
+@@ -2215,7 +2259,11 @@
+         INT x, y;
+ 
+         if (!prc)
+-            return S_OK;
++        {
++            if (source_format == format_32bppBGRA)
++                return S_OK;
++            return copypixels_to_32bppBGRA(This, NULL, 0, 0, NULL, source_format);
++        }
+ 
+         srcstride = 4 * prc->Width;
+         srcdatasize = srcstride * prc->Height;

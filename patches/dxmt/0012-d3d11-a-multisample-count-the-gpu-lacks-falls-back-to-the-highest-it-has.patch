@@ -1,0 +1,90 @@
+d3d11, airconv: a multisample count the GPU lacks falls back to the highest it has
+
+Apple GPUs make multisample textures with up to 4 samples. A texture asked for with 8 failed
+to be made (E_INVALIDARG). That is what Direct3D does too, and CheckMultisampleQualityLevels
+already reports 0 quality levels for 8, but a game that sets 8x without asking gets no render
+targets: Siliconium saw Black Ops III freeze that way.
+
+Now the count is halved until the GPU has it, with one warning in the log. Only the Metal
+texture changes; the texture's Direct3D description still says what the game asked for. Render
+target and depth views take their count from the Metal texture, and the render pipeline takes
+it from the views, so all of them agree. CheckMultisampleQualityLevels is unchanged, so games
+that ask first still choose 4x or less.
+
+A shader can still ask for sample 4 to 7 of such a texture (Texture2DMS.Load with an explicit
+index, for example a custom resolve that loops over the 8 samples it expects). Metal leaves a
+read past the texture's samples undefined, so airconv's ld of a multisample texture now clamps
+the index to the last sample the texture has. GetSamplePosition and sampleinfo already report
+the Metal texture's count. The shader cache key changes (AIRCONV_VERSION * 100 + 3) so shaders
+cached without the clamp are made again.
+
+What is not like Windows: a resolve that averages 8 samples of a 4-sample texture counts the
+last sample five times.
+
+Ported from Siliconium's dxmt-msaa-clamp-v0.80.patch (DXMT v0.80); the code FineWine builds
+(0df8610) still had the old check. The sample index clamp is FineWine's. Compiled. The clamp was
+run on this Mac's GPU outside Wine (a hand-made cs_5_0 ld_ms of a 4-sample texture: index 7
+read sample 3, indexes 0 and 2 read their own sample). Not run with a game.
+
+diff --git a/src/airconv/nt/dxbc_converter_base.cpp b/src/airconv/nt/dxbc_converter_base.cpp
+--- a/src/airconv/nt/dxbc_converter_base.cpp
++++ b/src/airconv/nt/dxbc_converter_base.cpp
+@@ -1426,6 +1426,15 @@
+   if (!Offset->isNullValue())
+     Address = ir.CreateAdd(Address, Offset);
+ 
++  if (SampleIndex) {
++    // FineWine: a texture made with fewer samples than the game asked for (8x on a GPU that
++    // stops at 4) reads its last sample for an index past the ones it has.
++    auto LastSample = ir.CreateSub(
++        air.CreateTextureQuery(Tex->Texture, Tex->Handle, Texture::num_samples, ir.getInt32(0)), ir.getInt32(1)
++    );
++    SampleIndex = ir.CreateSelect(ir.CreateICmpUGT(SampleIndex, LastSample), LastSample, SampleIndex);
++  }
++
+   if (OOB)
+     Address = ir.CreateSelect(OOB, llvm::ConstantInt::getAllOnesValue(Address->getType()), Address);
+ 
+diff --git a/src/d3d11/d3d11_resource_helper.cpp b/src/d3d11/d3d11_resource_helper.cpp
+--- a/src/d3d11/d3d11_resource_helper.cpp
++++ b/src/d3d11/d3d11_resource_helper.cpp
+@@ -432,11 +432,26 @@
+       }
+     } else {
+       if (SampleCount > 1) {
+-        if (!pDevice->GetMTLDevice().supportsTextureSampleCount(SampleCount)) {
++        // FineWine: Apple GPUs stop at 4 samples. A game that asks for 8 without checking got
++        // no texture (and froze in Black Ops III); it gets the highest count below that the GPU
++        // has. Views and pipelines take the count from the Metal texture.
++        UINT Supported = SampleCount;
++        while (Supported > 1 && !pDevice->GetMTLDevice().supportsTextureSampleCount(Supported))
++          Supported >>= 1;
++        if (Supported < 2) {
+           ERR("CreateMTLTextureDescriptorInternal: sample count ", SampleCount,
+               " is not supported.");
+           return E_INVALIDARG;
+         }
++        if (Supported != SampleCount) {
++          static bool warned = false;
++          if (!warned) {
++            WARN("CreateMTLTextureDescriptorInternal: sample count ", SampleCount,
++                 " is not supported, using ", Supported);
++            warned = true;
++          }
++          SampleCount = Supported;
++        }
+         if (ArraySize > 1) {
+           pDescOut->type = WMTTextureType2DMultisampleArray;
+           pDescOut->array_length = ArraySize;
+diff --git a/src/dxmt/dxmt_shader_cache.hpp b/src/dxmt/dxmt_shader_cache.hpp
+--- a/src/dxmt/dxmt_shader_cache.hpp
++++ b/src/dxmt/dxmt_shader_cache.hpp
+@@ -7,7 +7,7 @@
+ 
+ // FineWine: its patches change what airconv makes, so shaders cached by a build without them
+ // (or with fewer of them) must not be used: the last two digits count those patches
+-constexpr int kDXMTShaderCacheVersion = AIRCONV_VERSION * 100 + 2;
++constexpr int kDXMTShaderCacheVersion = AIRCONV_VERSION * 100 + 3;
+ 
+ class ShaderCache {
+ public:

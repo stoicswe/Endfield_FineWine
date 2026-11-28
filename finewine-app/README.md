@@ -59,7 +59,8 @@ Contents: [What it does](#what-it-does) · [Build](#build) ·
   clone) or on another drive; a prefix can be restored from one, or a snapshot made into a new
   prefix. See
   [28-moving-prefixes-and-snapshots.md](../docs/project-information/28-moving-prefixes-and-snapshots.md).
-- **Configuration.** Windows version and build number, Direct3D backend, Retina mode, DPI,
+- **Configuration.** Windows version and build number, Direct3D backend, what draws
+  Direct3D 9 and older (WineD3D on OpenGL, DXVK on Vulkan or mtld3d on Metal), Retina mode, DPI,
   virtual desktop, Metal overlay, full-screen behaviour (a Mac full-screen Space by default),
   Game Mode, automatic MetalFX upscaling and render size, DLSS through MetalFX, reporting an
   NVIDIA GPU, starting HoYoverse games through a Steam stand-in, MSync, the emulator's settings,
@@ -173,7 +174,7 @@ A native ARM64 Wine with everything a game needs beside it, built by the scripts
 
 | Layer | What it does | Built by | Our changes |
 |---|---|---|---|
-| **Wine 11.21** | The Windows environment, as native ARM64 code | `build-finewine-runtime.sh` | [`patches/runtime`](../patches/runtime) (61 patches) |
+| **Wine 11.21** | The Windows environment, as native ARM64 code | `build-finewine-runtime.sh` | [`patches/runtime`](../patches/runtime) (82 patches) |
 | **FEX** | Runs x64 and 32-bit Windows code inside Wine's ARM64 processes (`xtajit64.dll` and the ARM64EC library; `xtajit.dll` for 32-bit); no Rosetta | `build-fex.sh` | [`patches/fex`](../patches/fex) |
 | **DXMT** | Direct3D 10 and 11 on Metal, and NVIDIA's NGX (DLSS) as MetalFX | `build-dxmt.sh` | [`patches/dxmt`](../patches/dxmt) |
 | **MoltenVK** | Vulkan on Metal; Direct3D 12 reaches it through Wine's vkd3d | `MVK_FLAVOR=finewine build-moltenvk.sh` | [`patches/moltenvk`](../patches/moltenvk): ray tracing, MetalFX |

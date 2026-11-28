@@ -131,6 +131,10 @@ public struct LogCollector {
                 found[file] = folder.lastPathComponent + "/" + Self.relativePath(of: file, under: folder)
             }
         }
+        // mtld3d's, which FineWine has it write into the prefix (LaunchPlanner)
+        for file in logFiles(under: LaunchPlanner.mtld3dLogDirectory(inPrefix: prefix.directory), depth: 0) where found[file] == nil {
+            found[file] = "mtld3d/" + file.lastPathComponent
+        }
         return found.sorted { modified($0.key) > modified($1.key) }
             .prefix(programLogLimit)
             .map { Item(source: $0.key, path: "programs/" + $0.value) }
@@ -242,7 +246,7 @@ public struct LogCollector {
         }
         lines += ["Prefix:    \(prefix.name) (\(prefix.directory.lastPathComponent))",
                   "Graphics:  \(prefix.metadata.settings.graphicsBackend.rawValue)"
-                    + (prefix.metadata.settings.legacyDirect3DOnVulkan ? ", Direct3D 9 on Vulkan" : ""),
+                    + ", Direct3D 9: \(prefix.metadata.settings.direct3D9Backend.rawValue)",
                   "", "Programs:"]
         lines += prefix.metadata.programs.map { "  \($0.name): \($0.windowsPath)" + ($0.arguments.isEmpty ? "" : " " + $0.arguments.joined(separator: " ")) }
         if prefix.metadata.programs.isEmpty { lines.append("  none") }

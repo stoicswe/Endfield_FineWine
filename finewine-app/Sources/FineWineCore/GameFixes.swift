@@ -11,8 +11,13 @@ public struct GameFixes: Equatable, Sendable {
     public var environment: [String: String] = [:]
     /// DLL load orders in `WINEDLLOVERRIDES` form.
     public var dllOverrides: [String: String] = [:]
+    /// The game's programs whose start-up questions are answered for it: "Set Optimal
+    /// Settings?" and "Run In Safe Mode?" get "No", which keeps the player's settings (see
+    /// `runtime-extras/dialog-answerer`). The app starts the runtime's dialog answerer beside
+    /// the game, watching these programs. Empty for games without such questions.
+    public var startupDialogExecutables: [String] = []
 
-    public var isEmpty: Bool { environment.isEmpty && dllOverrides.isEmpty }
+    public var isEmpty: Bool { environment.isEmpty && dllOverrides.isEmpty && startupDialogExecutables.isEmpty }
 
     /// The fixes for a Steam app id, or none.
     public static func fixes(forSteamAppID appID: String) -> GameFixes {
@@ -23,6 +28,7 @@ public struct GameFixes: Equatable, Sendable {
         if let limit = processorLimit[appID] { fixes.environment["WINE_CPU_TOPOLOGY"] = String(limit) }
         if noSHAInOpenSSL.contains(appID) { fixes.environment["OPENSSL_ia32cap"] = "~0x20000000" }
         if let overrides = dllOverridesByApp[appID] { fixes.dllOverrides = overrides }
+        if let programs = startupDialogsByApp[appID] { fixes.startupDialogExecutables = programs }
         return fixes
     }
 
@@ -95,6 +101,37 @@ public struct GameFixes: Equatable, Sendable {
         "3780660": ["dinput": "n,b"],
         "2471120": ["winmm": "n,b"],
         "1928420": ["gameinput": "d"],
+    ]
+
+    /// Call of Duty games up to WWII ask in Windows message boxes, before they read their
+    /// settings, whether to set "optimal" settings (their hardware check finds Wine's graphics
+    /// adapter new) and, after a start that did not end normally, whether to run in safe mode.
+    /// Either "Yes" replaces the player's video settings. The games and their programs are the
+    /// ones Siliconium answers these questions for (kit/tools/steam-games.sh, dialog-guard.c).
+    /// Not here: Black Ops 4 and the games after it are not on Steam or will not run (page 36).
+    static let startupDialogsByApp: [String: [String]] = [
+        "2620": ["CoDSP.exe", "CoDMP.exe"],                 // Call of Duty
+        "2640": ["CoDUOSP.exe", "CoDUOMP.exe"],             // Call of Duty: United Offensive
+        "2630": ["CoD2SP_s.exe", "CoD2MP_s.exe"],           // Call of Duty 2
+        "7940": ["iw3sp.exe", "iw3mp.exe"],                 // Call of Duty 4: Modern Warfare
+        "10090": ["CoDWaW.exe", "CoDWaWmp.exe"],            // Call of Duty: World at War
+        "10180": ["iw4sp.exe"],                             // Modern Warfare 2 (2009)
+        "10190": ["iw4mp.exe"],                             // Modern Warfare 2 (2009) - Multiplayer
+        "42680": ["iw5sp.exe"],                             // Modern Warfare 3
+        "42690": ["iw5mp.exe"],                             // Modern Warfare 3 - Multiplayer
+        "42700": ["BlackOps.exe"],                          // Black Ops
+        "42710": ["BlackOpsMP.exe"],                        // Black Ops - Multiplayer
+        "202970": ["t6sp.exe"],                             // Black Ops II
+        "202990": ["t6mp.exe"],                             // Black Ops II - Multiplayer
+        "212910": ["t6zm.exe"],                             // Black Ops II - Zombies
+        "209160": ["iw6sp64_ship.exe"],                     // Ghosts
+        "209170": ["iw6mp64_ship.exe"],                     // Ghosts - Multiplayer
+        "209650": ["s1_sp64_ship.exe"],                     // Advanced Warfare
+        "209660": ["s1_mp64_ship.exe"],                     // Advanced Warfare - Multiplayer
+        "311210": ["BlackOps3.exe"],                        // Black Ops III
+        "292730": ["iw7_ship.exe"],                         // Infinite Warfare
+        "476600": ["s2_sp64_ship.exe"],                     // WWII
+        "476620": ["s2_mp64_ship.exe"],                     // WWII - Multiplayer
     ]
 }
 

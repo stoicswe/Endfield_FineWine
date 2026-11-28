@@ -117,8 +117,8 @@ jobs:
         run: |
           set -euo pipefail
           # The runtime's script installs what Wine needs; these are for FEX, DXMT, DXVK (whose
-          # shaders glslang compiles) and MoltenVK.
-          brew install cmake ninja meson glslang
+          # shaders glslang compiles), MoltenVK and mtld3d's Mac side (rust).
+          brew install cmake ninja meson glslang rust
           ./scripts/build-finewine-runtime.sh deps
 
       # DXMT compiles its shaders with Apple's Metal compiler, which recent Xcodes download

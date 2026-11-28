@@ -1,0 +1,124 @@
+d3d11: a render target larger than the depth buffer is drawn without it
+
+OMSetRenderTargets refused a set of views in which a render target is larger than the bound
+depth buffer, and kept the old targets bound, so the pass drew into whatever was bound before.
+Black Ops III does this in its upscaling pass: it binds its half-size depth buffer with the
+full-size back buffer, and the pass is drawn on Windows (Siliconium's finding).
+
+Now, when the depth buffer being too small is the only problem, the render targets are bound
+without the depth buffer (one warning in the log). Any other mismatch (sample count, array
+length, render targets of different sizes among themselves) is still refused, and the sample
+count and array length cases now say which in the log. OMGetRenderTargets still returns the
+depth buffer the game bound, so a game that saves and restores this state gets it back.
+
+The pass is not shrunk to the depth buffer's size instead. That would keep depth, but it would
+also clip the upscaling pass to the small depth buffer, which is the pass this change is for.
+As far as I know, DXVK also treats a depth buffer smaller than the render targets as invalid,
+so there is no known Windows overlap behaviour to copy (not checked against DXVK source here).
+
+What is not like Windows: depth testing and depth writes are off for that pass, also in the
+area the depth buffer covers.
+
+Adapted from Siliconium's dxmt-render-targets-v0.80.patch (DXMT v0.80). Siliconium drops the
+depth buffer on any refusal that goes away without it; here only on the size check, so a sample
+count mismatch is still refused as on Windows. Compiled; not run with a game.
+
+diff --git a/src/d3d11/d3d11_context_impl.cpp b/src/d3d11/d3d11_context_impl.cpp
+--- a/src/d3d11/d3d11_context_impl.cpp
++++ b/src/d3d11/d3d11_context_impl.cpp
+@@ -2645,7 +2645,8 @@
+ 
+   bool
+   ValidateSetRenderTargets(
+-      UINT NumRTVs, ID3D11RenderTargetView *const *ppRenderTargetViews, ID3D11DepthStencilView *pDepthStencilView
++      UINT NumRTVs, ID3D11RenderTargetView *const *ppRenderTargetViews, ID3D11DepthStencilView *pDepthStencilView,
++      bool *pTooLarge = nullptr
+   ) {
+     const MTL_RENDER_PASS_ATTACHMENT_DESC *ref = nullptr;
+ 
+@@ -2666,16 +2667,24 @@
+         // TODO: render target type should be checked as well
+         if (ref) {
+           auto &props = rtv->description();
+-          if (props.SampleCount != sample_count)
++          if (props.SampleCount != sample_count) {
++            WARN("OMSetRenderTargets: sample count ", props.SampleCount, " vs ", sample_count);
+             return false;
++          }
+           if (props.RenderTargetArrayLength != render_target_array_length) {
+             // array length can be different only if either is 0 or 1
+-            if (std::max(props.RenderTargetArrayLength, render_target_array_length) != 1)
++            if (std::max(props.RenderTargetArrayLength, render_target_array_length) != 1) {
++              WARN("OMSetRenderTargets: array length ", props.RenderTargetArrayLength, " vs ",
++                   render_target_array_length);
+               return false;
++            }
+           }
+           // TODO: check all RTVs have the same size
+-          if (width < props.Width || height < props.Height)
++          if (width < props.Width || height < props.Height) {
++            if (pTooLarge)
++              *pTooLarge = true;
+             return false;
++          }
+           // render_target_array_length will be 1 only if all render targets are array
+           render_target_array_length = std::min(render_target_array_length, props.RenderTargetArrayLength);
+           width = std::min(width, props.Width);
+@@ -2841,9 +2850,24 @@
+     bool should_invalidate_pass = false;
+ 
+     if (NumRTVs != D3D11_KEEP_RENDER_TARGETS_AND_DEPTH_STENCIL) {
+-      if (!ValidateSetRenderTargets(NumRTVs, ppRenderTargetViews, pDepthStencilView)) {
+-        WARN("OMSetRenderTargets: invalid render targets");
+-        return;
++      bool too_large = false;
++      ID3D11DepthStencilView *pLeftOut = nullptr;
++      if (!ValidateSetRenderTargets(NumRTVs, ppRenderTargetViews, pDepthStencilView, &too_large)) {
++        // FineWine: a render target larger than the depth buffer (Black Ops III's upscaling
++        // pass). Windows draws such a pass; Metal needs every attachment to cover it. Draw it
++        // without the depth buffer rather than leave the old targets bound.
++        if (too_large && pDepthStencilView && ValidateSetRenderTargets(NumRTVs, ppRenderTargetViews, nullptr)) {
++          static bool warned = false;
++          if (!warned) {
++            WARN("OMSetRenderTargets: render target larger than the depth buffer, drawn without it");
++            warned = true;
++          }
++          pLeftOut = pDepthStencilView;
++          pDepthStencilView = nullptr;
++        } else {
++          WARN("OMSetRenderTargets: invalid render targets");
++          return;
++        }
+       }
+       auto &BoundRTVs = state_.OutputMerger.RTVs;
+       constexpr unsigned RTVSlotCount = D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT;
+@@ -2876,6 +2900,7 @@
+         }
+         state_.OutputMerger.DSV = nullptr;
+       }
++      state_.OutputMerger.DSVLeftOut = static_cast<D3D11DepthStencilView *>(pLeftOut);
+     }
+ 
+     if (NumUAVs != D3D11_KEEP_UNORDERED_ACCESS_VIEWS) {
+@@ -2953,6 +2978,8 @@
+     if (ppDepthStencilView) {
+       if (state_.OutputMerger.DSV) {
+         state_.OutputMerger.DSV->QueryInterface(IID_PPV_ARGS(ppDepthStencilView));
++      } else if (state_.OutputMerger.DSVLeftOut) {
++        state_.OutputMerger.DSVLeftOut->QueryInterface(IID_PPV_ARGS(ppDepthStencilView));
+       } else {
+         *ppDepthStencilView = nullptr;
+       }
+diff --git a/src/d3d11/d3d11_context_state.hpp b/src/d3d11/d3d11_context_state.hpp
+--- a/src/d3d11/d3d11_context_state.hpp
++++ b/src/d3d11/d3d11_context_state.hpp
+@@ -108,6 +108,9 @@
+ struct D3D11OutputMergerStageState {
+   Com<D3D11RenderTargetView, false> RTVs[D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT];
+   Com<D3D11DepthStencilView, false> DSV;
++  // FineWine: the depth buffer the game bound but the pass is drawn without (smaller than a
++  // render target); OMGetRenderTargets still returns it
++  Com<D3D11DepthStencilView, false> DSVLeftOut;
+   UINT NumRTVs;
+ 
+   UAVBindingSet UAVs;

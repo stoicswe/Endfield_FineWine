@@ -1,0 +1,165 @@
+winebus: trigger effects in place of the game's, and rumble flag 0x02 keeps the motors
+
+Two follow-ups to patches 0084 and 0085.
+
+A game that sets trigger effects of its own takes a trigger over the first time it writes one,
+and the effect chosen with FINEWINE_DS_TRIGGER_R2 or _L2 stops. With
+FINEWINE_DS_TRIGGER_R2_REPLACE=on or FINEWINE_DS_TRIGGER_L2_REPLACE=on, and an effect chosen
+for that trigger, the game's effects on it are rewritten instead: an effect the game turns on
+becomes the chosen one (or its second, while the other trigger is held), and one it turns off
+stays off. A rumble or recoil effect follows the motors while the game's is on. Until the game
+writes an effect on that trigger the chosen one applies as without the setting, so a game that
+sets none is not changed.
+
+Over Bluetooth (patch 0084) the writer took the motor values from any game report with a
+rumble flag. A report with 0x02 alone means "stay in rumble mode" and carries no motor values.
+MacGameFix saw Grand Theft Auto V Enhanced rumble with 0x03 and then update its lights and
+triggers with 0x02 and the motors at 0: on a cable the pad vibrates, over Bluetooth every
+rumble stopped within a few milliseconds. Now a report sets the motors only with 0x01 of the
+first flag byte (or 0x04 of byte 39, the improved emulation). With 0x02 alone the pad keeps the
+values it has; with neither the rumble ends, as before. The rumble and recoil trigger effects
+read the flags the same way.
+
+MacGameFix's patch also looks at its settings files once a second while a pad sends input and
+applies new trigger choices to a game that is running. That part is not ported: FineWine's
+settings are environment variables, read once per process, so a change applies once the
+prefix's Wine has stopped.
+
+From MacGameFix's Wine 11.21 engine patches 0014-winebus-trigger-replace-and-live-settings.patch
+(without the live settings) and 0016-winebus-rumble-flag-0x02-keeps-the-motors.patch.
+MacGameFix is a GPL-3 project; the Wine code it changes is LGPL-2.1-or-later.
+
+Verified: winebus.so builds for arm64 macOS. Not verified: no controller was connected and no
+game was run.
+
+diff --git a/dlls/winebus.sys/bus_iohid.c b/dlls/winebus.sys/bus_iohid.c
+--- a/dlls/winebus.sys/bus_iohid.c
++++ b/dlls/winebus.sys/bus_iohid.c
+@@ -161,6 +161,9 @@
+     BYTE trigger_kind[2], trigger_strength[2], trigger_step[2]; /* R2, L2: see pad_triggers */
+     BYTE trigger_kind2[2], trigger_strength2[2];                 /* while the other is pressed */
+     BOOL trigger_game[2], trigger_held[2], trigger_pressed[2];
++    BOOL trigger_replace[2];   /* the chosen effect takes the place of the game's, on its timing */
++    BOOL trigger_following[2]; /* the game has set its own effect on a side that replaces it */
++    BOOL trigger_game_on[2];   /* and that effect of the game's is on now */
+     UInt64 trigger_at[2];
+     const char *model;
+     BOOL told_motors, told_triggers, told_power, told_xinput;
+@@ -691,18 +694,22 @@
+             memcpy(merged + bt_fields[i].offset, pad->pending + bt_fields[i].offset, bt_fields[i].length);
+         }
+     }
+-    /* A report with a rumble bit (0x01 or 0x02 of the first flag byte, or the
+-     * improved emulation's 0x04 of byte 39) sets the motors; one with none ends the
+-     * emulated rumble, as the pad itself does on a cable, where such a report puts
+-     * it back to audio haptics. SDL stops a rumble that way, never with motors at
+-     * 0: the writer kept rumbling with the last values over Bluetooth, through a
+-     * whole fight of Mortal Kombat 1. */
+-    if ((update[0] & 3) || (update[38] & 4))
++    /* A report with 0x01 of the first flag byte (or the improved emulation's 0x04
++     * of byte 39) sets the motors. One with 0x02 alone keeps the pad rumbling with
++     * the values it has, as the pad itself does on a cable: Grand Theft Auto V
++     * Enhanced rumbles with 0x03 and updates its lights and triggers with 0x02 and
++     * the motors at 0, and on a cable it vibrates (2026-10-26); taking those as the
++     * motors stopped every rumble within a few milliseconds over Bluetooth. One
++     * with neither ends the emulated rumble, as the pad does on a cable, where such
++     * a report puts it back to audio haptics. SDL stops a rumble that way, never
++     * with motors at 0: the writer kept rumbling with the last values over
++     * Bluetooth, through a whole fight of Mortal Kombat 1. */
++    if ((update[0] & 1) || (update[38] & 4))
+     {
+         pad->motors[0] = update[2];
+         pad->motors[1] = update[3];
+     }
+-    else pad->motors[0] = pad->motors[1] = 0;
++    else if (!(update[0] & 2)) pad->motors[0] = pad->motors[1] = 0;
+     memcpy(pad->pending, merged, sizeof(merged));
+     pad->dirty = TRUE;
+     pthread_mutex_unlock(&pad->lock);
+@@ -1035,7 +1042,12 @@
+  * what was left set. The settings are FINEWINE_DS_TRIGGER_R2,
+  * FINEWINE_DS_TRIGGER_L2, FINEWINE_DS_TRIGGER_R2_WITH_L2 and
+  * FINEWINE_DS_TRIGGER_L2_WITH_R2. They need the pad on a cable, or over
+- * Bluetooth shown as wired (see pad_triggers). */
++ * Bluetooth shown as wired (see pad_triggers).
++ *
++ * With FINEWINE_DS_TRIGGER_R2_REPLACE=on (or _L2_) and an effect chosen for
++ * that trigger, the game's own effects on it are rewritten instead of taking the
++ * trigger over: an effect the game turns on becomes the chosen one, and one it
++ * turns off stays off (see pad_triggers_merge). */
+ enum { TRIGGER_OFF, TRIGGER_RESIST, TRIGGER_WEAPON, TRIGGER_SLOPE, TRIGGER_VIBRATE, TRIGGER_RUMBLE, TRIGGER_RECOIL };
+ 
+ static void trigger_zones(const BYTE strengths[10], BYTE out[11])
+@@ -1181,6 +1193,7 @@
+     {
+         pad_trigger_choice(keys[side], &impl->trigger_kind[side], &impl->trigger_strength[side]);
+         pad_trigger_choice(keys2[side], &impl->trigger_kind2[side], &impl->trigger_strength2[side]);
++        impl->trigger_replace[side] = !strcmp(pad_value(side ? "trigger_l2_replace" : "trigger_r2_replace"), "on");
+         if (!trigger_chosen(impl, side)) continue;
+         set |= 4 << side;
+         if (impl->trigger_kind[side] == TRIGGER_OFF) continue;
+@@ -1206,11 +1219,13 @@
+         fprintf(f, "%u\n", set);
+         fclose(f);
+     }
+-    pad_log("trigger effects chosen for the %s: R2 %s (with L2 %s), L2 %s (with R2 %s)\n", impl->model,
++    pad_log("trigger effects chosen for the %s: R2 %s (with L2 %s)%s, L2 %s (with R2 %s)%s\n", impl->model,
+             pad_value("trigger_r2")[0] ? pad_value("trigger_r2") : "off",
+             pad_value("trigger_r2_with_l2")[0] ? pad_value("trigger_r2_with_l2") : "the same",
++            impl->trigger_replace[0] ? " in place of the game's" : "",
+             pad_value("trigger_l2")[0] ? pad_value("trigger_l2") : "off",
+-            pad_value("trigger_l2_with_r2")[0] ? pad_value("trigger_l2_with_r2") : "the same");
++            pad_value("trigger_l2_with_r2")[0] ? pad_value("trigger_l2_with_r2") : "the same",
++            impl->trigger_replace[1] ? " in place of the game's" : "");
+ }
+ 
+ /* From the pad's input report 0x01 (L2 at byte 5, R2 at byte 6): a side with a
+@@ -1226,6 +1241,8 @@
+     for (side = 0; side < 2; side++)
+     {
+         if (!trigger_chosen(impl, side) || impl->trigger_game[side]) continue;
++        /* On the game's timing: nothing of the chosen effect while the game's is off. */
++        if (impl->trigger_following[side] && !impl->trigger_game_on[side]) continue;
+         own = input[side ? 5 : 6];
+         pressed = impl->trigger_pressed[side] ? own >= 20 : own >= 40;
+         if (pressed != impl->trigger_pressed[side] && (impl->trigger_pressed[side] = pressed))
+@@ -1262,6 +1279,29 @@
+         trigger_active(impl, side, &kind, &strength);
+         field = report + 11 + 11 * side;
+         mode = field[0];
++        if (from_game && (report[1] & (4 << side)) && impl->trigger_replace[side])
++        {
++            /* The game says when, the choice says what: its effect on is the
++             * chosen one on, its effect off is off. */
++            if (!impl->trigger_following[side])
++            {
++                impl->trigger_following[side] = TRUE;
++                pad_log("observed: the game sets its own %s effect on the %s; the chosen one takes its place, "
++                        "on the game's timing\n", side ? "L2" : "R2", impl->model);
++            }
++            impl->trigger_game_on[side] = mode && mode != 0x05;
++            if (report != copy) memcpy(copy, report, length);
++            report = copy;
++            if (impl->trigger_game_on[side] && kind != TRIGGER_OFF)
++                trigger_effect(kind, strength, impl->trigger_step[side], report + 11 + 11 * side);
++            else
++            {
++                memset(report + 11 + 11 * side, 0, 11);
++                report[11 + 11 * side] = 0x05;
++            }
++            continue;
++        }
++        if (impl->trigger_following[side] && !impl->trigger_game_on[side]) continue;
+         if (from_game && (report[1] & (4 << side)) && mode && mode != 0x05)
+         {
+             impl->trigger_game[side] = TRUE;
+@@ -1272,7 +1312,8 @@
+         if (kind == TRIGGER_OFF) continue;
+         if (kind == TRIGGER_RUMBLE || kind == TRIGGER_RECOIL)
+         {
+-            if (!(report[1] & 0x03)) continue;
++            /* The motors' values only where the report sets them (see bt_queue_output). */
++            if (!(report[1] & 0x01) && !(report[39] & 0x04)) continue;
+             motor = kind == TRIGGER_RECOIL ? max(report[3], report[4]) : report[side ? 4 : 3];
+             step = motor < 4 ? 0 : 1 + (motor - 4) * 8 / 252;
+             if (step == impl->trigger_step[side] ||

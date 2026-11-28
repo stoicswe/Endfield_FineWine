@@ -2,11 +2,13 @@ import Foundation
 
 /// The compiled shaders kept on disk for the programs of a prefix, and their removal.
 ///
-/// Three things keep them. Metal keeps what it compiled per program that draws, by the
+/// Four things keep them. Metal keeps what it compiled per program that draws, by the
 /// identity of the program, which for everything a FineWine runtime starts is one of its
 /// loaders: these caches are shared by every prefix. DXMT (Direct3D 10 and 11) keeps one per
 /// executable name. DXVK (Direct3D 9 on Vulkan) keeps one per executable, in the prefix when
-/// FineWine starts it and, as DXVK does by itself, next to the executable otherwise.
+/// FineWine starts it and, as DXVK does by itself, next to the executable otherwise. mtld3d
+/// (Direct3D 9 on Metal) keeps `mtld3d_shaders.bin` next to the executable, with no setting to
+/// move it.
 ///
 /// A cache is only ever a shortcut: removing one costs a recompilation the next time a game
 /// runs (stutter while shaders are built again) and nothing else. They are cleared when a
@@ -32,6 +34,9 @@ public struct ShaderCaches {
         prefix.appendingPathComponent(".finewine-dxvk-cache", isDirectory: true)
     }
 
+    /// The file mtld3d keeps its shaders and pipelines in, in the executable's folder.
+    public static let mtld3dCacheName = "mtld3d_shaders.bin"
+
     public static func darwinUserCacheDirectory() -> URL? {
         var buffer = [CChar](repeating: 0, count: Int(PATH_MAX))
         guard confstr(_CS_DARWIN_USER_CACHE_DIR, &buffer, buffer.count) > 0 else { return nil }
@@ -41,7 +46,7 @@ public struct ShaderCaches {
     /// Whether going from `old` to `new` changes what draws Direct3D in the prefix.
     public static func rendererChanged(from old: PrefixSettings?, to new: PrefixSettings) -> Bool {
         guard let old else { return false }     // a new prefix has nothing cached
-        return old.graphicsBackend != new.graphicsBackend || old.legacyDirect3DOnVulkan != new.legacyDirect3DOnVulkan
+        return old.graphicsBackend != new.graphicsBackend || old.direct3D9Backend != new.direct3D9Backend
     }
 
     /// Everything that would be removed for `prefix`, whether or not it exists.
@@ -51,6 +56,9 @@ public struct ShaderCaches {
             guard let exe = WindowsPath.macURL(for: program.windowsPath, inPrefix: prefix.directory) else { continue }
             // DXVK by itself: <name without .exe>.dxvk-cache beside the executable
             out.append(exe.deletingPathExtension().appendingPathExtension("dxvk-cache"))
+            // mtld3d: mtld3d_shaders.bin beside the executable, once per folder
+            let mtld3d = exe.deletingLastPathComponent().appendingPathComponent(Self.mtld3dCacheName)
+            if !out.contains(mtld3d) { out.append(mtld3d) }
             // DXMT: dxmt/<executable name>/
             if let system = systemCacheDirectory {
                 out.append(system.appendingPathComponent("dxmt/\(exe.lastPathComponent)", isDirectory: true))

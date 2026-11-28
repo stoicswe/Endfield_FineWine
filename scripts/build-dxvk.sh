@@ -57,7 +57,9 @@ cmd_fetch(){
   # A repository of its own, so that the patches apply with git and a second 'apply' is refused.
   git -C "$SRC" init -q
   git -C "$SRC" add -A
-  git -C "$SRC" -c user.name=finewine -c user.email=finewine@localhost commit -qm "DXVK from crossover-sources-$CROSSOVER_SOURCES_VERSION"
+  # Without signing or hooks: the user's own git settings must not stop or prompt here.
+  git -C "$SRC" -c user.name=finewine -c user.email=finewine@localhost -c commit.gpgsign=false \
+    -c core.hooksPath=/dev/null commit -qm "DXVK from crossover-sources-$CROSSOVER_SOURCES_VERSION"
   echo "source: $SRC ($(grep -o "version : 'v[0-9.]*'" "$SRC/meson.build" | head -n 1))"
 }
 

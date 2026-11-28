@@ -247,20 +247,26 @@
 "config.dlss_metalfx_general_desc" = "Direct3D 12 and Vulkan games that offer NVIDIA DLSS use Apple's MetalFX instead. Direct3D 11 games need DXMT as the Direct3D layer. FSR is unaffected.";
 "config.report_nvidia_title" = "Report an NVIDIA GPU";
 "config.report_nvidia_desc" = "Tells Windows programs the GPU is an %@, by name and by id. Most games only show DLSS options on an NVIDIA GPU. Leave it off for games with NVIDIA-specific code paths you do not want.";
-"config.d3d9_vulkan_title" = "Direct3D 9 and older on Vulkan";
-"config.d3d9_vulkan_desc" = "Runs older Direct3D games on Metal through DXVK and Vulkan instead of OpenGL. It can be faster, and the Metal HUD and MetalFX upscaling then work in those games. Experimental: some games draw wrongly or do not start with it; turn it off if one does.";
+"config.d3d9_label" = "Direct3D 9 and older";
+"config.d3d9_note" = "“%@” doesn't include %@, so Direct3D 9 games will use WineD3D until a runtime that has it is chosen.";
 "config.fullscreen_label" = "Full screen";
 "config.fullscreen_detail" = "How a game's full-screen window is shown. With its own Space the menu bar appears at the top edge, a swipe goes back to the desktop, and notifications show over the game.";
+"config.native_display_mode_title" = "Full screen at the display's own resolution";
+"config.native_display_mode_desc" = "While a game is full screen, a Retina display that is set to a scaled resolution is switched to a resolution it draws without scaling, which can make games much faster. The usual resolution comes back when the game leaves full screen or you switch to another app. Off by default.";
 "config.rounded_windows_title" = "Round window corners";
 "config.rounded_windows_desc" = "Windows that draw their own title bar, as launchers and many games do, get the round corners of a Mac window. Full-screen windows, menus and windows with a shape of their own are left as they are.";
+"config.restore_gamma_title" = "Restore game brightness after switching apps";
+"config.restore_gamma_desc" = "A game that sets its own gamma or brightness gets it back when you return to it with Cmd-Tab, instead of looking washed out or too dark. On by default.";
 "config.game_mode_title" = "Game Mode";
 "config.game_mode_desc" = "Programs that use Direct3D, Vulkan or OpenGL are started as games, so macOS turns Game Mode on while one is full screen. A program started by a launcher is recognised from its second run on.";
+"config.start_wine_ahead_title" = "Start Wine ahead of time";
+"config.start_wine_ahead_desc" = "Wine starts when this prefix is selected (not on external drives), and stays ready for two minutes after its last program closed. Wine itself then starts about two and a half seconds sooner, measured with an empty program. It uses about 120 MB of memory while it waits. Not for prefixes Steam made.";
 "config.hoyoverse_steam_title" = "Start HoYoverse games as Steam does";
 "config.hoyoverse_steam_desc" = "Genshin Impact, Zenless Zone Zero, Honkai Impact 3rd and the HoYoPlay launcher are started through a stand-in for the Steam client, the way they are run on Linux. The game is told it was started by Steam, which is not a platform HoYoverse supports on a Mac; use it at your own account's risk.";
 "config.star_rail_title" = "Start-up workarounds for Honkai: Star Rail";
 "config.star_rail_desc" = "The game ends a few seconds after it starts unless its first network connection is refused and its first check of Windows' file signatures appears to succeed. FineWine does both for StarRail.exe, as the Linux builds that run the game do. This gets past a check of the game's own; turn it off if you would rather not.";
 "config.game_fixes_title" = "Known fixes for games";
-"config.game_fixes_desc" = "Games that are known to need a particular setting get it by themselves: how memory is handed out, how many processors are reported, which copy of a system library is used. The list is Proton's, and a game is recognised by its Steam app id.";
+"config.game_fixes_desc" = "Games that are known to need a particular setting get it by themselves: how memory is handed out, how many processors are reported, which copy of a system library is used. The list is Proton's, and a game is recognised by its Steam app id. Call of Duty games' start-up questions (\"Set Optimal Settings?\", \"Run In Safe Mode?\") are answered No, which keeps your settings.";
 "config.hide_wine_title" = "Hide Wine from programs";
 "config.hide_wine_desc" = "Programs do not find the functions that give Wine away. For a program that refuses to run because it is not on Windows. Leave off otherwise.";
 "config.metal_hud_title" = "Start with the Metal performance overlay shown";
@@ -274,6 +280,10 @@
 "config.zero_pages_desc" = "macOS counts memory against a program as soon as it is read, even if nothing was ever written to it. Games that read through their own memory, as anti-cheat does, then use many gigabytes more than they need. With this on, such reads cost nothing; the first write to each piece of memory is slightly slower. On by default; turn it off if a program misbehaves.";
 "config.compact_records_title" = "Compact emulator records";
 "config.compact_records_desc" = "The x64 emulator notes, for every thread, each piece of game code that thread has run. In a large game with many threads these notes take gigabytes. With this on they are kept in a form that takes about half the space or less. On by default; turn it off if a game stutters more or misbehaves.";
+"config.fast_x87_title" = "Faster x87 maths";
+"config.fast_x87_desc" = "For older 32-bit games: the emulator works out x87 floating point with 64-bit instead of 80-bit precision. Faster, but rare rendering glitches are possible. Off by default.";
+"config.audio_period_title" = "Match the audio device's buffer";
+"config.audio_period_desc" = "Sound is asked of the output device in blocks of the device's own size, also when a game plays at another sample rate or the sound moves to other headphones. Meant against crackling sound with Bluetooth headphones and some audio interfaces. On by default.";
 "config.appearance_card" = "Appearance";
 "config.appearance_footnote" = "Applies to anything in this prefix that uses standard Windows controls, including the Wine tools. Window frames and title bars are always drawn by macOS. Games that draw their own interface are not affected.";
 "config.mac_appearance_title" = "Match macOS";
@@ -282,9 +292,11 @@
 "config.mac_icons_desc" = "Programs show in the Dock with their icon on a Mac app icon's rounded square, at the largest size the program has. Shortcut apps made from now on match.";
 "config.mac_file_dialogs_title" = "Mac open and save panels";
 "config.mac_file_dialogs_desc" = "When a program asks for a file or a folder, the Mac's own panel is shown instead of the Windows one: with the Finder's sidebar, external drives, iCloud and search. A dialog that a program has added controls of its own to stays the Windows one.";
-"config.keyboard_card" = "Keyboard";
+"config.keyboard_card" = "Keyboard and mouse";
 "config.left_opt_alt" = "Left Option key acts as Alt";
 "config.right_opt_alt" = "Right Option key acts as Alt";
+"config.raw_mouse_title" = "Raw mouse movement";
+"config.raw_mouse_desc" = "For shooters: while a game hides the pointer to aim, the mouse is detached from it and every movement goes to the game as it is, without the pointer being moved back each time, so a fast mouse does not stutter. Off by default.";
 "config.dll_overrides_card" = "DLL overrides";
 "config.dll_overrides_footnote" = "Chooses between a DLL that came with a program (native) and Wine's own (built in).";
 "config.order_label" = "Order";
@@ -402,6 +414,12 @@
 "backend.dxmt" = "DXMT (Direct3D 10/11 on Metal)";
 "backend.dxvk" = "DXVK (Direct3D on Vulkan / MoltenVK)";
 "backend.wined3d" = "WineD3D (built in)";
+"d3d9backend.wined3d" = "WineD3D (OpenGL)";
+"d3d9backend.dxvk" = "DXVK (Vulkan)";
+"d3d9backend.mtld3d" = "mtld3d (Metal)";
+"d3d9backend.wined3d_desc" = "Wine's own Direct3D, on OpenGL. The default.";
+"d3d9backend.dxvk_desc" = "Runs older Direct3D games on Metal through DXVK and Vulkan instead of OpenGL. It can be faster, and the Metal HUD and MetalFX upscaling then work in those games. Experimental: some games draw wrongly or do not start with it; choose another if one does.";
+"d3d9backend.mtld3d_desc" = "Draws Direct3D 9 games with Metal directly, often much faster than the other two: Siliconium measured 150 to 160 fps in the classic Call of Duty games. New: if a game draws wrongly, choose another.";
 "backend.scope_note" = "This chooses how Direct3D 9, 10 and 11 are drawn. Direct3D 12 and Vulkan are always available, through MoltenVK.";
 
 /* Full Screen Modes */

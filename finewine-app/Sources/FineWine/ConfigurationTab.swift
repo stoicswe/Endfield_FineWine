@@ -210,11 +210,15 @@ struct ConfigurationTab: View {
                     Text(l10n.tr("config.report_nvidia_desc", PrefixSettings.reportedGPUName))
                 }
                 .disabled(lacks(.gpuIdentity))
-                Toggle(isOn: $draft.legacyDirect3DOnVulkan) {
-                    Text(l10n.tr("config.d3d9_vulkan_title"))
-                    Text(l10n.tr("config.d3d9_vulkan_desc"))
+                Row(label: l10n.tr("config.d3d9_label"), detail: draft.direct3D9Backend.summary) {
+                    Picker(l10n.tr("config.d3d9_label"), selection: $draft.direct3D9Backend) {
+                        ForEach(Direct3D9Backend.allCases, id: \.self) { backend in
+                            Text(backend.displayName).tag(backend)
+                                .disabled(selectedRuntime.map { !$0.offers(backend) } ?? false)
+                        }
+                    }
+                    .labelsHidden().fixedSize()
                 }
-                .disabled(selectedRuntime.map { $0.direct3D9OnVulkanSpec == nil } ?? false)
                 Row(label: l10n.tr("config.fullscreen_label"), detail: l10n.tr("config.fullscreen_detail")) {
                     Picker(l10n.tr("config.fullscreen_label"), selection: $draft.fullScreenMode) {
                         ForEach(FullScreenMode.allCases, id: \.self) { Text($0.displayName).tag($0) }
@@ -222,16 +226,30 @@ struct ConfigurationTab: View {
                     .labelsHidden().fixedSize()
                 }
                 .disabled(lacks(.fullScreenModes))
+                Toggle(isOn: $draft.nativeDisplayMode) {
+                    Text(l10n.tr("config.native_display_mode_title"))
+                    Text(l10n.tr("config.native_display_mode_desc"))
+                }
+                .disabled(lacks(.nativeDisplayMode))
                 Toggle(isOn: $draft.roundedWindows) {
                     Text(l10n.tr("config.rounded_windows_title"))
                     Text(l10n.tr("config.rounded_windows_desc"))
                 }
                 .disabled(lacks(.roundedWindows))
+                Toggle(isOn: $draft.restoreGamma) {
+                    Text(l10n.tr("config.restore_gamma_title"))
+                    Text(l10n.tr("config.restore_gamma_desc"))
+                }
+                .disabled(lacks(.restoreGamma))
                 Toggle(isOn: $draft.gameMode) {
                     Text(l10n.tr("config.game_mode_title"))
                     Text(l10n.tr("config.game_mode_desc"))
                 }
                 .disabled(lacks(.gameMode))
+                Toggle(isOn: $draft.startWineAhead) {
+                    Text(l10n.tr("config.start_wine_ahead_title"))
+                    Text(l10n.tr("config.start_wine_ahead_desc"))
+                }
                 Toggle(isOn: $draft.steamForHoYoverse) {
                     Text(l10n.tr("config.hoyoverse_steam_title"))
                     Text(l10n.tr("config.hoyoverse_steam_desc"))
@@ -286,6 +304,18 @@ struct ConfigurationTab: View {
                     Text(l10n.tr("config.compact_records_desc"))
                 }
                 .disabled(lacks(.emulator))
+                Divider()
+                Toggle(isOn: $draft.fastX87) {
+                    Text(l10n.tr("config.fast_x87_title"))
+                    Text(l10n.tr("config.fast_x87_desc"))
+                }
+                .disabled(lacks(.emulator))
+                Divider()
+                Toggle(isOn: $draft.matchAudioDevicePeriod) {
+                    Text(l10n.tr("config.audio_period_title"))
+                    Text(l10n.tr("config.audio_period_desc"))
+                }
+                .disabled(lacks(.audioDevicePeriod))
             }
 
             Card(title: l10n.tr("config.appearance_card"), symbol: "paintbrush",
@@ -311,6 +341,12 @@ struct ConfigurationTab: View {
             Card(title: l10n.tr("config.keyboard_card"), symbol: "keyboard") {
                 Toggle(l10n.tr("config.left_opt_alt"), isOn: $draft.leftOptionIsAlt)
                 Toggle(l10n.tr("config.right_opt_alt"), isOn: $draft.rightOptionIsAlt)
+                Divider()
+                Toggle(isOn: $draft.rawMouse) {
+                    Text(l10n.tr("config.raw_mouse_title"))
+                    Text(l10n.tr("config.raw_mouse_desc"))
+                }
+                .disabled(lacks(.rawMouse))
             }
 
             Card(title: l10n.tr("config.dll_overrides_card"), symbol: "puzzlepiece.extension",
@@ -373,11 +409,16 @@ struct ConfigurationTab: View {
     }
 
     private var graphicsNote: String? {
-        guard draft.graphicsBackend != .wined3d, let runtime = selectedRuntime else { return nil }
-        if runtime.graphicsSpec(for: draft.graphicsBackend) == nil {
-            return l10n.tr("config.graphics_note", runtime.name, draft.graphicsBackend.rawValue.uppercased())
+        guard let runtime = selectedRuntime else { return nil }
+        var notes: [String] = []
+        if draft.graphicsBackend != .wined3d, runtime.graphicsSpec(for: draft.graphicsBackend) == nil {
+            notes.append(l10n.tr("config.graphics_note", runtime.name, draft.graphicsBackend.rawValue.uppercased()))
         }
-        return nil
+        // A Direct3D 9 choice kept from another runtime, which this one lacks.
+        if !runtime.offers(draft.direct3D9Backend) {
+            notes.append(l10n.tr("config.d3d9_note", runtime.name, draft.direct3D9Backend.displayName))
+        }
+        return notes.isEmpty ? nil : notes.joined(separator: "\n")
     }
 
     private func applyBar(problems: [String]) -> some View {
