@@ -1,0 +1,519 @@
+imm32, win32u, winemac: a key goes to the input method only when it takes it
+
+With a Chinese input method (Pinyin and the like) selected on the Mac, games had no working
+keyboard controls (HoYoverse games, Palworld). The Mac driver reports such a source as a
+Chinese keyboard layout, which is an input-method layout, and imm32's built-in input method
+then claimed every key but the modifiers, releases included, without asking whether it was
+open (the "TODO: should be ctx->fOpen") or whether the Mac's input method wanted the key. The
+program got VK_PROCESSKEY in place of W, A, S and D, and the real key came back only if it
+called TranslateMessage and Pinyin did not keep the letter.
+
+Now, as on Windows, a key goes to the input method only when it takes it:
+
+- imm32's ImeProcessKey returns FALSE while the input context is closed and for modifiers,
+  and otherwise asks the user driver through a new call, WINE_IME_PROCESS_KEY, and a new
+  driver entry, pImeProcessKey (the driver interface version goes to 111). Without a driver
+  that has one, no key goes to the input method.
+- The Mac driver hands the key to the window's input context at that moment, before the
+  program sees it, and says what came of it: not taken (the key goes on as it is), taken, or
+  only typed as it is with no composition before or after, as Pinyin does in its English
+  mode (the key goes on as it is, and TranslateMessage makes its character as for any key).
+- When it was taken, win32u keeps what the input method reported for the TranslateMessage that
+  follows, which then does not hand the key over a second time. A key taken without any change
+  of text (paging the candidates) leaves the program's composition alone. Text the input method
+  commits on a key it passes on (Korean input on Return) reaches the program before the key.
+
+Two more fixes on the way:
+
+- macdrv_ActivateKeyboardLayout compared `HIWORD(hkl) == layout_id ? layout_id : lang`, which
+  is true for the first entry of the list: any change of keyboard layout a program asked for
+  selected the Mac's first input source. It now compares with the right value, among the
+  enabled sources only.
+- FineWine's Command shortcuts (patch 0022) swallowed the release of A, Z, X, C or V when it
+  happened while Command was held, also for a press it had not converted: a key pressed before
+  Command stayed down in the game. Only the release of a converted press is swallowed now.
+
+Checked by tests/runtime/ime-keys.c, with no display driver so that the Mac's input sources
+are not touched: with the Chinese layout every key now arrives as it is, also without
+TranslateMessage and with the input method closed. The Mac input method's side (Pinyin in
+Chinese and English modes, Japanese and Korean typing) was not tried here.
+
+diff --git a/include/ntuser.h b/include/ntuser.h
+--- a/include/ntuser.h
++++ b/include/ntuser.h
+@@ -668,6 +668,7 @@
+ {
+     WINE_IME_TO_ASCII_EX,
+     WINE_IME_POST_UPDATE,  /* for the user drivers */
++    WINE_IME_PROCESS_KEY,  /* FineWine: does the host's input method take this key? */
+ };
+ 
+ /* NtUserImeDriverCall params */
+diff --git a/include/wine/gdi_driver.h b/include/wine/gdi_driver.h
+--- a/include/wine/gdi_driver.h
++++ b/include/wine/gdi_driver.h
+@@ -224,7 +224,7 @@
+ };
+ 
+ /* increment this when you change the DC function table */
+-#define WINE_GDI_DRIVER_VERSION 110
++#define WINE_GDI_DRIVER_VERSION 111
+ 
+ #define GDI_PRIORITY_NULL_DRV        0  /* null driver */
+ #define GDI_PRIORITY_FONT_DRV      100  /* any font driver */
+@@ -388,6 +388,7 @@
+     void    (*pReleaseKbdTables)(const KBDTABLES *);
+     /* IME functions */
+     UINT    (*pImeToAsciiEx)(UINT,UINT,const BYTE*,void *);
++    UINT    (*pImeProcessKey)(UINT,UINT,const BYTE*,void *);   /* FineWine */
+     void    (*pNotifyIMEStatus)(HWND,UINT);
+     BOOL    (*pSetIMECompositionRect)(HWND,RECT);
+     /* cursor/icon functions */
+diff --git a/dlls/win32u/driver.c b/dlls/win32u/driver.c
+--- a/dlls/win32u/driver.c
++++ b/dlls/win32u/driver.c
+@@ -672,6 +672,13 @@
+ static UINT nulldrv_ImeToAsciiEx( UINT vkey, UINT vsc, const BYTE *state, void *update )
+ {
+     return STATUS_NOT_IMPLEMENTED;
++}
++
++/* FineWine: whether the host's input method takes a key (see imm.c, WINE_IME_PROCESS_KEY).
++ * Without a driver that has one, no key goes to it. */
++static UINT nulldrv_ImeProcessKey( UINT vkey, UINT lparam, const BYTE *state, void *update )
++{
++    return 0;
+ }
+ 
+ static void nulldrv_NotifyIMEStatus( HWND hwnd, UINT status )
+@@ -1131,6 +1138,11 @@
+     return load_driver()->pImeToAsciiEx( vkey, vsc, state, update );
+ }
+ 
++static UINT loaderdrv_ImeProcessKey( UINT vkey, UINT lparam, const BYTE *state, void *update )
++{
++    return load_driver()->pImeProcessKey( vkey, lparam, state, update );
++}
++
+ static void loaderdrv_NotifyIMEStatus( HWND hwnd, UINT status )
+ {
+     load_driver()->pNotifyIMEStatus( hwnd, status );
+@@ -1284,6 +1296,7 @@
+     loaderdrv_KbdLayerDescriptor,
+     loaderdrv_ReleaseKbdTables,
+     loaderdrv_ImeToAsciiEx,
++    loaderdrv_ImeProcessKey,
+     loaderdrv_NotifyIMEStatus,
+     loaderdrv_SetIMECompositionRect,
+     /* cursor/icon functions */
+@@ -1389,6 +1402,7 @@
+     SET_USER_FUNC(KbdLayerDescriptor);
+     SET_USER_FUNC(ReleaseKbdTables);
+     SET_USER_FUNC(ImeToAsciiEx);
++    SET_USER_FUNC(ImeProcessKey);
+     SET_USER_FUNC(NotifyIMEStatus);
+     SET_USER_FUNC(SetIMECompositionRect);
+     SET_USER_FUNC(DestroyCursorIcon);
+diff --git a/dlls/win32u/imm.c b/dlls/win32u/imm.c
+--- a/dlls/win32u/imm.c
++++ b/dlls/win32u/imm.c
+@@ -39,6 +39,8 @@
+     WORD vkey;
+     WORD scan;
+     BOOL key_consumed;
++    BOOL prepared;     /* FineWine: made when the key was processed, for TranslateMessage */
++    BOOL posted;       /* FineWine: holds what the input method reported (post_ime_update) */
+     DWORD cursor_pos;
+     WCHAR *comp_str;
+     WCHAR *result_str;
+@@ -439,9 +441,10 @@
+     return STATUS_SUCCESS;
+ }
+ 
++static UINT ime_update_count;
++
+ static void post_ime_update( HWND hwnd, UINT cursor_pos, WCHAR **strings, struct ime_update **ret )
+ {
+-    static UINT ime_update_count;
+ 
+     WCHAR *comp_str = strings[0], *result_str = strings[1];
+     UINT id = -1, comp_len, result_len, prev_result_len;
+@@ -474,6 +477,8 @@
+         return;
+     }
+     update->cursor_pos = cursor_pos;
++    update->prepared = FALSE;
++    update->posted = TRUE;
+     update->comp_str = comp_str ? memcpy( update->buffer, comp_str, comp_len * sizeof(WCHAR) ) : NULL;
+     update->result_str = result_str ? memcpy( update->buffer + comp_len, result_str, result_len * sizeof(WCHAR) ) : NULL;
+ 
+@@ -570,6 +575,17 @@
+         return STATUS_NOT_FOUND;
+     }
+ 
++    if (update->prepared && !update->posted)
++    {
++        /* FineWine: the input method took the key without changing its text (paging the
++         * candidates, say): nothing for the program, and its composition is left alone */
++        list_remove( &update->entry );
++        pthread_mutex_unlock( &imm_mutex );
++        free( update );
++        *key_consumed = TRUE;
++        return STATUS_NOT_FOUND;
++    }
++
+     *key_consumed = update->key_consumed;
+ 
+     if (!update->comp_str) comp_len = 0;
+@@ -660,12 +676,69 @@
+     LRESULT res;
+ 
+     switch (call)
++    {
++    case WINE_IME_PROCESS_KEY:
+     {
++        /* FineWine: as on Windows, a key goes to the input method only when it takes it.
++         * The driver hands the key to the host's input method now, before the program sees
++         * the message, and says whether it was taken (1), not taken (0), or only typed as it
++         * is, as in an input method's English mode (2): only in the first case does the
++         * program get VK_PROCESSKEY, and what the input method did is kept for the
++         * TranslateMessage that follows (WINE_IME_TO_ASCII_EX below). */
++        struct ime_update *update, *stale;
++        WORD scan = HIWORD(lparam);
++
++        if (!(update = calloc( 1, sizeof(*update) ))) return FALSE;
++        update->scan = scan;
++        update->vkey = LOWORD(wparam);
++        res = user_driver->pImeProcessKey( wparam, lparam, params->state, &update );
++        if (res == 0 && update->posted)
++        {
++            /* The input method changed its text and still passed the key on, as Korean input
++             * does with Return after a syllable: the text goes to the program on its own, then
++             * the key, as on Windows. */
++            UINT id;
++            pthread_mutex_lock( &imm_mutex );
++            id = update->scan = ++ime_update_count;
++            update->vkey = VK_PROCESSKEY;
++            update->key_consumed = TRUE;
++            list_add_tail( &ime_updates, &update->entry );
++            pthread_mutex_unlock( &imm_mutex );
++            NtUserPostMessage( hwnd, WM_WINE_IME_NOTIFY, IMN_WINE_SET_COMP_STRING, id );
++            return FALSE;
++        }
++        if (res != 1)
++        {
++            free( update );   /* not taken, or only typed as it is: the key itself carries it */
++            return FALSE;
++        }
++        update->key_consumed = TRUE;
++        update->prepared = TRUE;
++        pthread_mutex_lock( &imm_mutex );
++        /* one kept result per key: a program that never translates its messages leaks nothing */
++        while ((stale = find_ime_update( update->vkey, scan )) && stale->prepared)
++        {
++            list_remove( &stale->entry );
++            free( stale );
++        }
++        list_add_tail( &ime_updates, &update->entry );
++        pthread_mutex_unlock( &imm_mutex );
++        TRACE( "vkey %#x, scan %#x taken by the input method\n", LOWORD(wparam), scan );
++        return TRUE;
++    }
+     case WINE_IME_TO_ASCII_EX:
+         if (params->state)
+         {
+-            struct ime_update *update;
++            struct ime_update *update, *prepared;
+ 
++            /* FineWine: the input method has already had this key (WINE_IME_PROCESS_KEY) */
++            pthread_mutex_lock( &imm_mutex );
++            prepared = find_ime_update( LOWORD(wparam), LOWORD(lparam) );
++            if (prepared && !prepared->prepared) prepared = NULL;
++            pthread_mutex_unlock( &imm_mutex );
++            if (prepared)
++                return ime_to_tascii_ex( wparam, lparam, params->state, params->compstr, params->key_consumed, params->himc );
++
+             if (!(update = calloc( 1, sizeof(*update) ))) return STATUS_NO_MEMORY;
+             update->scan = LOWORD(lparam);
+             update->vkey = LOWORD(wparam);
+diff --git a/dlls/imm32/ime.c b/dlls/imm32/ime.c
+--- a/dlls/imm32/ime.c
++++ b/dlls/imm32/ime.c
+@@ -560,14 +560,25 @@
+     if (!is_ime_hkl( GetKeyboardLayout( 0 ) )) return FALSE;
+ 
+     if (!(ctx = ImmLockIMC( himc ))) return FALSE;
+-    ret = TRUE; /* TODO: should be ctx->fOpen */
+-    switch (LOWORD(vkey))
++    /* FineWine: a key goes to the input method only while it is open and only when the
++     * host's input method takes it, as on Windows. Before, every key but the modifiers did,
++     * so a program whose Mac had a Chinese input method selected got VK_PROCESSKEY for W,
++     * A, S and D, and lost them unless it called TranslateMessage. */
++    ret = FALSE;
++    if (ctx->fOpen)
+     {
+-        case VK_SHIFT:
+-        case VK_CONTROL:
+-        case VK_CAPITAL:
+-        case VK_MENU:
+-            ret = FALSE;
++        struct ime_driver_call_params params = {.himc = himc, .state = state};
++        switch (LOWORD(vkey))
++        {
++            case VK_SHIFT:
++            case VK_CONTROL:
++            case VK_CAPITAL:
++            case VK_MENU:
++                break;
++            default:
++                ret = NtUserMessageCall( ctx->hWnd, WINE_IME_PROCESS_KEY, vkey, lparam, &params,
++                                         NtUserImeDriverCall, FALSE );
++        }
+     }
+     ImmUnlockIMC( himc );
+ 
+diff --git a/dlls/winemac.drv/ime.c b/dlls/winemac.drv/ime.c
+--- a/dlls/winemac.drv/ime.c
++++ b/dlls/winemac.drv/ime.c
+@@ -78,6 +78,61 @@
+ 
+ 
+ /***********************************************************************
++ *              ImeProcessKey (MACDRV.@)
++ *
++ * FineWine: whether the Mac's input method takes a key, asked before the program sees it
++ * (win32u's WINE_IME_PROCESS_KEY): 0 not taken, 1 taken, 2 only typed as it is. Key releases,
++ * modifiers and the Kana/Kanji keys are never taken, as in macdrv_ImeToAsciiEx.
++ */
++UINT macdrv_ImeProcessKey( UINT vkey, UINT lparam, const BYTE *state, void *update )
++{
++    struct macdrv_thread_data *thread_data = macdrv_thread_data();
++    unsigned int flags;
++    int keyc;
++    BOOL repeat = !!(lparam & (1u << 30)), up = !!(lparam & (1u << 31));
++    UINT ret;
++
++    TRACE( "vkey %#x lparam %#x state %p update %p\n", vkey, lparam, state, update );
++
++    if (!state || !thread_data || up) return 0;
++    switch (LOWORD(vkey))
++    {
++    case VK_KANA:
++    case VK_KANJI:
++    case VK_SHIFT:
++    case VK_CONTROL:
++    case VK_CAPITAL:
++    case VK_MENU:
++    case VK_LSHIFT:
++    case VK_RSHIFT:
++    case VK_LCONTROL:
++    case VK_RCONTROL:
++    case VK_LMENU:
++    case VK_RMENU:
++        return 0;
++    }
++
++    flags = thread_data->last_modifiers;
++    if (state[VK_SHIFT] & 0x80) flags |= NX_SHIFTMASK;
++    else flags &= ~(NX_SHIFTMASK | NX_DEVICELSHIFTKEYMASK | NX_DEVICERSHIFTKEYMASK);
++    if (state[VK_CAPITAL] & 0x01) flags |= NX_ALPHASHIFTMASK;
++    else flags &= ~NX_ALPHASHIFTMASK;
++    if (state[VK_CONTROL] & 0x80) flags |= NX_CONTROLMASK;
++    else flags &= ~(NX_CONTROLMASK | NX_DEVICELCTLKEYMASK | NX_DEVICERCTLKEYMASK);
++    if (state[VK_MENU] & 0x80) flags |= NX_COMMANDMASK;
++    else flags &= ~(NX_COMMANDMASK | NX_DEVICELCMDKEYMASK | NX_DEVICERCMDKEYMASK);
++
++    for (keyc = 0; keyc < ARRAY_SIZE(thread_data->keyc2vkey); keyc++)
++        if (thread_data->keyc2vkey[keyc] == LOWORD(vkey)) break;
++    if (keyc >= ARRAY_SIZE(thread_data->keyc2vkey)) return 0;
++
++    ret = macdrv_ime_process_key( keyc, flags, repeat, update );
++    TRACE( "keyc %#x flags %#x -> %u\n", keyc, flags, ret );
++    return ret;
++}
++
++
++/***********************************************************************
+  *              SetIMECompositionRect (MACDRV.@)
+  */
+ BOOL macdrv_SetIMECompositionRect( HWND hwnd, RECT rect )
+diff --git a/dlls/winemac.drv/gdi.c b/dlls/winemac.drv/gdi.c
+--- a/dlls/winemac.drv/gdi.c
++++ b/dlls/winemac.drv/gdi.c
+@@ -289,6 +289,7 @@
+     .pUpdateLayeredWindow = macdrv_UpdateLayeredWindow,
+     .pVkKeyScanEx = macdrv_VkKeyScanEx,
+     .pImeToAsciiEx = macdrv_ImeToAsciiEx,
++    .pImeProcessKey = macdrv_ImeProcessKey,
+     .pNotifyIMEStatus = macdrv_NotifyIMEStatus,
+     .pSetIMECompositionRect = macdrv_SetIMECompositionRect,
+     .pWindowMessage = macdrv_WindowMessage,
+diff --git a/dlls/winemac.drv/macdrv.h b/dlls/winemac.drv/macdrv.h
+--- a/dlls/winemac.drv/macdrv.h
++++ b/dlls/winemac.drv/macdrv.h
+@@ -210,6 +210,7 @@
+ extern void macdrv_UnregisterHotKey(HWND hwnd, UINT modifiers, UINT vkey);
+ extern SHORT macdrv_VkKeyScanEx(WCHAR wChar, HKL hkl);
+ extern UINT macdrv_ImeToAsciiEx(UINT vkey, UINT vsc, const BYTE *state, void *update);
++extern UINT macdrv_ImeProcessKey(UINT vkey, UINT lparam, const BYTE *state, void *update);
+ extern UINT macdrv_MapVirtualKeyEx(UINT wCode, UINT wMapType, HKL hkl);
+ extern INT macdrv_ToUnicodeEx(UINT virtKey, UINT scanCode, const BYTE *lpKeyState,
+                               LPWSTR bufW, int bufW_size, UINT flags, HKL hkl);
+diff --git a/dlls/winemac.drv/macdrv_cocoa.h b/dlls/winemac.drv/macdrv_cocoa.h
+--- a/dlls/winemac.drv/macdrv_cocoa.h
++++ b/dlls/winemac.drv/macdrv_cocoa.h
+@@ -528,6 +528,7 @@
+ extern void macdrv_set_view_backing_size(WineContentView *view, const int backing_size[2]);
+ extern uint32_t macdrv_window_background_color(void);
+ extern bool macdrv_send_keydown_to_input_source(int keyc, unsigned int flags, int repeat, void *update);
++extern int macdrv_ime_process_key(int keyc, unsigned int flags, int repeat, void *update);
+ extern void macdrv_clear_ime_text(void);
+ extern bool macdrv_is_any_wine_window_visible(void);
+ 
+diff --git a/dlls/winemac.drv/cocoa_window.m b/dlls/winemac.drv/cocoa_window.m
+--- a/dlls/winemac.drv/cocoa_window.m
++++ b/dlls/winemac.drv/cocoa_window.m
+@@ -382,6 +382,10 @@
+ 
+ @end
+ 
++
++/* FineWine: set while macdrv_ime_process_key asks the input method about a key (main thread) */
++static BOOL finewine_recording_insert;
++static NSString* finewine_inserted_text;
+ 
+ @implementation WineContentView
+ 
+@@ -793,7 +797,15 @@
+             string = [string string];
+ 
+         if ([string isKindOfClass:[NSString class]])
++        {
++            /* FineWine: what macdrv_ime_process_key compares with the key's own character */
++            if (finewine_recording_insert)
++            {
++                [finewine_inserted_text release];
++                finewine_inserted_text = [string copy];
++            }
+             [self completeText:string];
++        }
+     }
+ 
+     - (void) doCommandBySelector:(SEL)aSelector
+@@ -2234,6 +2246,7 @@
+         enum { kVK_ANSI_A = 0x00, kVK_ANSI_Z = 0x06, kVK_ANSI_X = 0x07, kVK_ANSI_C = 0x08, kVK_ANSI_V = 0x09,
+                kVK_RightCommand = 0x36, kVK_Command = 0x37, kVK_Control = 0x3B };
+         static int enabled = -1;
++        static BOOL converted[0x0A];   /* which of the five keys (by key code) were last pressed as Control combinations */
+         NSUInteger flags = [theEvent modifierFlags], modifiers;
+         uint16_t key = [theEvent keyCode];
+ 
+@@ -2243,10 +2256,21 @@
+             enabled = !(setting && setting[0] == '0');
+         }
+         if (!enabled || left_command_is_ctrl || right_command_is_ctrl) return NO;
++        /* the release of a key this turned into a Control combination, whatever is held by then */
++        if ([theEvent type] != NSEventTypeKeyDown && key < sizeof(converted) && converted[key])
++        {
++            converted[key] = NO;
++            return YES;
++        }
+         if (!(flags & NSEventModifierFlagCommand) || (flags & (NSEventModifierFlagControl | NSEventModifierFlagOption))) return NO;
+         if (key != kVK_ANSI_C && key != kVK_ANSI_V && key != kVK_ANSI_X && key != kVK_ANSI_A && key != kVK_ANSI_Z) return NO;
+-        if ([theEvent type] != NSEventTypeKeyDown) return YES;  /* the release was sent with the press */
+-        if ([theEvent isARepeat]) return YES;
++        /* The release was sent with the press, but only for a press this turned into the Control
++         * combination. A key pressed before Command and released while Command is held (A while
++         * walking, then Command) goes through as an ordinary release; it used to be swallowed,
++         * and the game kept the key held. */
++        if ([theEvent type] != NSEventTypeKeyDown) return NO;
++        if ([theEvent isARepeat]) return converted[key];
++        converted[key] = YES;
+ 
+         modifiers = adjusted_modifiers_for_settings(flags);
+         modifiers &= ~(NSEventModifierFlagCommand | NX_DEVICELCMDKEYMASK | NX_DEVICERCMDKEYMASK);
+@@ -4213,6 +4237,70 @@
+     });
+ 
+     return result;
++}
++
++/***********************************************************************
++ *              macdrv_ime_process_key
++ *
++ * FineWine: hands a key down to the active window's input context, as
++ * macdrv_send_keydown_to_input_source does, before the program sees the key, and says what
++ * the input method did with it:
++ *   0  it did not take it (or there is no window): the key goes to the program as it is
++ *   1  it took it: composition text, a candidate choice, or text other than the key's own
++ *   2  it only typed the key's own character, with no composition before or after, as an
++ *      input method does in its English mode: the key goes to the program as it is, and the
++ *      character reaches it through TranslateMessage like any other key's
++ * What the input method reported goes to update (see post_ime_update), as before.
++ */
++int macdrv_ime_process_key(int keyc, unsigned int flags, int repeat, void *update)
++{
++    __block int ret = 0;
++
++    OnMainThread(^{
++        WineWindow* window = (WineWindow*)[NSApp keyWindow];
++        if (![window isKindOfClass:[WineWindow class]])
++        {
++            window = (WineWindow*)[NSApp mainWindow];
++            if (![window isKindOfClass:[WineWindow class]])
++                window = [[WineApplicationController sharedController] frontWineWindow];
++        }
++
++        if (window)
++        {
++            NSUInteger localFlags = flags;
++            WineContentView* view = [window contentView];
++            CGEventRef c;
++            NSEvent* event;
++            BOOL handled, had_marked = [view hasMarkedText];
++
++            window.ime_update = update;
++            fix_device_modifiers_by_generic(&localFlags);
++
++            c = CGEventCreateKeyboardEvent(NULL, keyc, true);
++            CGEventSetFlags(c, localFlags);
++            CGEventSetIntegerValueField(c, kCGKeyboardEventAutorepeat, repeat);
++            event = [NSEvent eventWithCGEvent:c];
++            CFRelease(c);
++
++            window.commandDone = FALSE;
++            [finewine_inserted_text release];
++            finewine_inserted_text = nil;
++            finewine_recording_insert = TRUE;
++            handled = [[view inputContext] handleEvent:event] && !window.commandDone;
++            finewine_recording_insert = FALSE;
++            window.ime_update = NULL;
++
++            if (!handled) ret = 0;
++            else if (!had_marked && ![view hasMarkedText] && finewine_inserted_text &&
++                     [finewine_inserted_text length] && [finewine_inserted_text isEqualToString:[event characters]])
++                ret = 2;
++            else ret = 1;
++            [finewine_inserted_text release];
++            finewine_inserted_text = nil;
++        }
++    });
++
++    return ret;
+ }
+ 
+ /***********************************************************************
+diff --git a/dlls/winemac.drv/keyboard.c b/dlls/winemac.drv/keyboard.c
+--- a/dlls/winemac.drv/keyboard.c
++++ b/dlls/winemac.drv/keyboard.c
+@@ -1122,7 +1122,9 @@
+ 
+     LIST_FOR_EACH_ENTRY(layout, &layout_list, struct layout, entry)
+     {
+-        if (HIWORD(hkl) == layout->layout_id ? layout->layout_id : layout->lang)
++        /* FineWine: the comparison was read as (HIWORD(hkl) == layout_id) ? layout_id : lang,
++         * true for the first entry, so any change of layout selected the Mac's first input source. */
++        if (layout->enabled && HIWORD(hkl) == (layout->layout_id ? layout->layout_id : layout->lang))
+         {
+             if (macdrv_select_input_source(layout->input_source))
+             {

@@ -295,6 +295,27 @@ else
   else
     fail "could not build tests/runtime/media.c"; tail -n 3 "$WORK/media-build.log"
   fi
+  # Keys with a Chinese input method selected (runtime patch 0061): an input-method keyboard
+  # layout must not turn a game's keys into VK_PROCESSKEY unless the input method takes them.
+  # Run without a display driver in a prefix of its own, so the Mac's input sources are never
+  # touched: with the Chinese layout every key must arrive as it is, with and without
+  # TranslateMessage, with the input method closed and with the window detached from it.
+  if "$MINGW" -O1 -o "$WORK/ime-keys.exe" "$REPO/tests/runtime/ime-keys.c" -limm32 >"$WORK/ime-keys-build.log" 2>&1; then
+    ( export WINEPREFIX="$WORK/ime-prefix"
+      "$RT/bin/wine" wineboot -i </dev/null >/dev/null 2>&1
+      "$RT/bin/wine" reg add 'HKCU\Software\Wine\Drivers' /v Graphics /d null /f </dev/null >/dev/null 2>&1
+      "$RT/bin/wineserver" -w
+      for mode in plain notranslate closed detached; do
+        "$RT/bin/wine" "$WORK/ime-keys.exe" 00000804 "$mode" </dev/null 2>/dev/null | tr -d '\r' | tail -n 1
+      done
+      "$RT/bin/wineserver" -k ) > "$WORK/ime-keys.txt" 2>&1
+    bad="$(grep -v 'got: D57 \(C77 \)\{0,1\}U57 D41 \(C61 \)\{0,1\}U41  first-keydown=57$' "$WORK/ime-keys.txt" || true)"
+    if [ "$(grep -c 'first-keydown=57' "$WORK/ime-keys.txt")" = 4 ] && [ -z "$bad" ]; then
+      pass "with a Chinese input-method layout, keys reach a program as they are unless the input method takes them"
+    else fail "keys with a Chinese input-method layout:"; cat "$WORK/ime-keys.txt" | head -n 4; fi
+  else
+    fail "could not build tests/runtime/ime-keys.c"; tail -n 3 "$WORK/ime-keys-build.log"
+  fi
   # The emulator commits its own memory in the fault handler, also while translated code runs.
   # Registers, vector registers, flags, the x87 stack and MXCSR must come back unchanged from
   # such a fault: 192 threads each call 2048 fresh functions with all of them loaded.

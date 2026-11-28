@@ -172,6 +172,15 @@ This directory does not contain Wine itself — only diffs to be applied to a Wi
 Applied by `scripts/build-finewine-runtime.sh` on top of `patches/ARM` (minus the two x86-only
 kernel32 patches, which cannot be built as ARM64EC), against upstream Wine 11.21.
 
+- `0061-imm32-win32u-winemac-a-key-goes-to-the-input-method-only-when-it-takes-it.patch`: with
+  a Chinese input method selected on the Mac, imm32 claimed every key, so games got
+  `VK_PROCESSKEY` instead of W/A/S/D (HoYoverse games, Palworld). Now a key goes to the input
+  method only while it is open and only when macOS's input method takes it, decided before the
+  program sees the key through a new driver call (`WINE_IME_PROCESS_KEY`, `pImeProcessKey`, driver
+  version 111); English-mode typing goes through as plain keys. Also fixes the precedence bug in
+  `macdrv_ActivateKeyboardLayout` and patch 0022 swallowing releases of keys it had not
+  converted. Tested by `tests/runtime/ime-keys.c`. Write-up:
+  [`docs/project-information/35-keys-with-a-chinese-input-method.md`](../docs/project-information/35-keys-with-a-chinese-input-method.md).
 - `0060-winegstreamer-the-runtime-s-own-gstreamer-plugins.patch`: the runtime now brings
   GStreamer (built by `scripts/build-finewine-deps.sh`, decoding through macOS's own decoders).
   Before GStreamer is initialised, winegstreamer points it at `<runtime>/lib/gstreamer-1.0`,
