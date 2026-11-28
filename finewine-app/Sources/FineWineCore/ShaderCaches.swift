@@ -8,7 +8,8 @@ import Foundation
 /// executable name. DXVK (Direct3D 9 on Vulkan) keeps one per executable, in the prefix when
 /// FineWine starts it and, as DXVK does by itself, next to the executable otherwise. mtld3d
 /// (Direct3D 9 on Metal) keeps `mtld3d_shaders.bin` next to the executable, with no setting to
-/// move it.
+/// move it. GLDirect (OpenGL on Direct3D 9, chosen per program) keeps its compiled effects in
+/// the prefix, and they are also cleared when the runtime changes (`GLDirect.prepareCache`).
 ///
 /// A cache is only ever a shortcut: removing one costs a recompilation the next time a game
 /// runs (stutter while shaders are built again) and nothing else. They are cleared when a
@@ -51,7 +52,8 @@ public struct ShaderCaches {
 
     /// Everything that would be removed for `prefix`, whether or not it exists.
     public func locations(for prefix: Prefix) -> [URL] {
-        var out = [Self.dxvkDirectory(inPrefix: prefix.directory)]
+        // GLDirect's compiled effects (GLD_SHADER_CACHE), for programs that have it on.
+        var out = [Self.dxvkDirectory(inPrefix: prefix.directory), GLDirect.cacheDirectory(inPrefix: prefix.directory)]
         for program in prefix.metadata.programs {
             guard let exe = WindowsPath.macURL(for: program.windowsPath, inPrefix: prefix.directory) else { continue }
             // DXVK by itself: <name without .exe>.dxvk-cache beside the executable

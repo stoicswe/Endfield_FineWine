@@ -691,3 +691,46 @@
 "tools.collect_logs_btn" = "ログを収集…";
 "splash.collecting_logs" = "ログを収集中…";
 "dialog.err_collect_logs" = "ログを収集できませんでした";
+
+/* DualSense controllers (runtime patches 0084-0088) */
+"config.dualsense_card" = "DualSense コントローラ";
+"config.dualsense_footnote" = "これらは、プレフィックスのプログラムがすべて終了した後、次にプレフィックスが起動したときに反映されます。プログラムごとではなく、プレフィックス全体に設定されます。";
+"config.ds_bluetooth_title" = "Bluetooth の DualSense をケーブル接続として見せる";
+"config.ds_bluetooth_desc" = "Sony 独自のコントローラ対応を使うゲームが、USB ケーブル接続のときと同じようにパッドの触覚フィードバックとトリガーを見つけられるようになります。既定ではオフです。";
+"config.ds_xinput_label" = "XInput";
+"config.ds_xinput_detail" = "XInput を使うゲームに DualSense をどう見せるか。ケーブル接続か、「Bluetooth の DualSense をケーブル接続として見せる」が必要です。";
+"ds_xinput.off" = "なし";
+"ds_xinput.rumble" = "振動のみ";
+"ds_xinput.pad" = "パッドを XInput コントローラとして";
+"config.ds_xinput_pad_note" = "XInput コントローラとして見せると、パッドを直接も読み取るゲームには 2 台に見えます。そのゲームでは Steam 入力をオフにしてください。";
+"config.ds_trigger_r2_label" = "R2 トリガーの効果";
+"config.ds_trigger_l2_label" = "L2 トリガーの効果";
+"config.ds_trigger_detail" = "トリガー効果を自分で設定しないゲーム向けです。ケーブル接続か、「Bluetooth の DualSense をケーブル接続として見せる」が必要です。";
+"config.ds_trigger_strength" = "強さ";
+"config.ds_trigger_strength_default" = "既定";
+"ds_trigger.off" = "オフ";
+"ds_trigger.resist" = "抵抗";
+"ds_trigger.weapon" = "武器（途中で抜ける）";
+"ds_trigger.slope" = "だんだん強くなる抵抗";
+"ds_trigger.vibrate" = "振動";
+"ds_trigger.rumble" = "ゲームの振動に合わせて振動";
+"ds_trigger.recoil" = "ゲームの振動に合わせて反動";
+"config.ds_trigger_replace_title" = "ゲーム自身の効果の代わりにこれらを使う";
+"config.ds_trigger_replace_desc" = "ゲームがトリガー効果を設定すると、ゲームが求めるタイミングで、代わりに選んだ効果が再生されます。既定ではオフです。";
+"config.ds_edge_title" = "DualSense Edge を DualSense として見せる";
+"config.ds_edge_desc" = "Edge を知らないゲームや、パッドの音声出力を名前で探すゲーム向けです。既定ではオフです。";
+"config.ds_ds4_title" = "DualSense を DualShock 4 として見せる";
+"config.ds_ds4_desc" = "PlayStation 対応が DualShock 4 しか知らないゲーム向けです（Mortal Kombat 11）。ケーブル接続か、ケーブル接続として見せた Bluetooth が必要です。既定ではオフです。";
+"config.ds_rumble_improved_title" = "改良された振動";
+"config.ds_rumble_improved_desc" = "ゲームの旧式の振動を、新しいゲームが求めるようにパッドの改良された振動として送ります。既定ではオンです。";
+"validation.env_prefix_only" = "「%@」はプレフィックス全体にしか設定できません（プレフィックスの「環境設定」で設定します）。コントローラのドライバとゲームが別々のプログラムでこれを読み取るため、両方が同じ値を見る必要があります。";
+
+/* OpenGL through Direct3D 9 (GLDirect), per program */
+"editor.graphics_card" = "グラフィックス";
+"editor.gldirect_title" = "OpenGL を Direct3D 9 で動かす（GLDirect）";
+"editor.gldirect_desc" = "Call of Duty など Quake III 時代の 32 ビット OpenGL ゲーム向けです。OpenGL を Direct3D 9 と DXVK、つまり Metal の上で動かし、Apple の OpenGL よりずっと速くなります。オンの間、FineWine は GLDirect の opengl32.dll と gldirect.ini をプログラムの隣に置き、オフにすると取り除きます。既定ではオフです。";
+"editor.gldirect_dynamic_note" = "このプログラムは必要な DLL に OpenGL を挙げていませんが、実行中に OpenGL を読み込むことがあります。OpenGL で描画するプログラムにだけオンにしてください。";
+"editor.gldirect_unavailable" = "このプログラムでは使えません。32 ビットのプログラムと、GLDirect と DXVK の Direct3D 9 を含むランタイムが必要です。オフにすると GLDirect のファイルが取り除かれます。";
+"dialog.err_gldirect" = "GLDirect のファイルを更新できませんでした";
+"gldirect.err_foreign_dll" = "「%@」には、FineWine が置いたものではない opengl32.dll がすでにあるため、GLDirect をプログラムの隣に置けません。FineWine はそれを置き換えません。移動するか、このプログラムの「OpenGL を Direct3D 9 で動かす」をオフにしてください。";
+"gldirect.err_runtime_files" = "ランタイムの GLDirect に %@ がありません。GLDirect を含むランタイムを選ぶか、このプログラムの「OpenGL を Direct3D 9 で動かす」をオフにしてください。";

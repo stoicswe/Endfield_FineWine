@@ -82,6 +82,10 @@ winecoreaudio.so builds. Not verified: no controller was connected and no game w
 Bluetooth pad's location ID on this Mac matches, that the writer keeps up over the link, and
 that the haptics play are all unchecked.
 
+
+The shared header include/wine/dualsense_pad.h is listed in include/Makefile.in, as every header
+there must be: without it makedep stops configure ("wine/dualsense_pad.h: No such file").
+
 diff --git a/dlls/winebus.sys/bus_iohid.c b/dlls/winebus.sys/bus_iohid.c
 --- a/dlls/winebus.sys/bus_iohid.c
 +++ b/dlls/winebus.sys/bus_iohid.c
@@ -1888,3 +1892,14 @@ new file mode 100644
 +}
 +
 +#endif /* __WINE_DUALSENSE_PAD_H */
+diff --git a/include/Makefile.in b/include/Makefile.in
+--- a/include/Makefile.in
++++ b/include/Makefile.in
+@@ -1120,6 +1120,7 @@
+ 	wine/dcetypes.idl \
+ 	wine/debug.h \
+ 	wine/dplaysp.h \
++	wine/dualsense_pad.h \
+ 	wine/epm.idl \
+ 	wine/exception.h \
+ 	wine/fil_data.idl \

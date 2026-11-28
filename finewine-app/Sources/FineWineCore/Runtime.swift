@@ -55,6 +55,8 @@ public enum RuntimeCapability: String, CaseIterable, Codable, Sendable {
     case restoreGamma
     /// A scaled Retina display switched to an unscaled mode while a game is full screen.
     case nativeDisplayMode
+    /// DualSense controller settings (runtime patches 0084-0088).
+    case dualSense
 }
 
 /// `runtime.json`: the description of a Wine build FineWine can run programs with. In a

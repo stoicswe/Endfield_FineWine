@@ -93,6 +93,7 @@ out and nothing is passed to the runtime for it.
 | `audioDevicePeriod` | Match the audio device's buffer | `FINEWINE_AUDIO_DEVICE_PERIOD` |
 | `restoreGamma` | Restore game brightness after switching apps | `FINEWINE_RESTORE_GAMMA` |
 | `nativeDisplayMode` | Full screen at the display's own resolution | `FINEWINE_NATIVE_DISPLAY_MODE` |
+| `dualSense` | DualSense controller settings | `FINEWINE_DS_*` |
 
 Settings that are written to the prefix's registry (Windows version, Retina mode, DPI, virtual
 desktop, DLL overrides, the Option keys) work with any Wine and need no capability.
@@ -138,8 +139,35 @@ programs (`{ "dllPath": "lib/gldirect/i386-windows", "overrides": {} }`, holding
 `WINEDLLPATH`: Wine loads a native `opengl32` only from beside the program, so the app copies
 both files there. Its `overrides` stay empty, and the app sets `opengl32=n,b` for that one
 program only; as a runtime-wide override it would send every OpenGL program looking for a
-native `opengl32`. It is meant to be offered only with `dxvk-d3d9`, which must be on in the
-same process. The app does not offer it yet.
+native `opengl32`. It is offered only with `dxvk-d3d9`, which must be on in the same process.
+
+The app offers it as a per-program choice, "OpenGL through Direct3D 9 (GLDirect)", for a
+32-bit x86 executable (one that imports `opengl32.dll`, or any 32-bit one, as a game may load
+OpenGL itself), and only when the runtime has both `gldirect` and `dxvk-d3d9`. With it on, at
+each start:
+
+- `opengl32.dll` and `gldirect.ini` are copied beside the program's `.exe` when they are
+  missing or differ from the runtime's (never into `syswow64`). An `opengl32.dll` already there
+  that is not one FineWine put there, or the runtime's, is never replaced: the start is refused
+  with a message. A `gldirect.ini` the user changed is left as it is. What was placed is
+  recorded in the prefix's `.finewine-gldirect.json`; when the choice is turned off (or the
+  program removed) a file is removed only if it is still what was placed, or the runtime's, and
+  no other program with the choice on uses it.
+- For that program only: `opengl32=n,b` in `WINEDLLOVERRIDES` (unless the user names
+  `opengl32` there), DXVK's Direct3D 9 as for "DXVK (Vulkan)" whatever the prefix's choice
+  (`lib/dxvk` first on `WINEDLLPATH`, `FINEWINE_DXVK_FEATURES=1`, `DXVK_LOG_LEVEL=none`,
+  `DXVK_STATE_CACHE_PATH`), `renderer=no3d` in `WINE_D3D_CONFIG`, and
+  `GLD_SHADER_CACHE=<Windows path of the prefix's .finewine-gldirect-cache>`. The program's own
+  variables keep the last word.
+- That cache is cleared with the prefix's other shader caches, and whenever the runtime (id,
+  version or Wine version) differs from the one it was filled with: GLDirect's compiled effect
+  files are not named by Wine's version.
+
+The `dualSense` settings (`FINEWINE_DS_*`) are read by two processes of the prefix, the
+controller driver (winebus, in winedevice.exe) and the game (winecoreaudio), which must agree;
+the app only sets them for the whole prefix. A program's own variables may not name
+`FINEWINE_DS_*`: the program editor refuses them, and they are left out at launch (the launch
+log says so).
 
 ## Example: a description by itself
 

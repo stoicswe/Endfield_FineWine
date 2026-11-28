@@ -172,6 +172,32 @@ This directory does not contain Wine itself — only diffs to be applied to a Wi
 Applied by `scripts/build-finewine-runtime.sh` on top of `patches/ARM` (minus the two x86-only
 kernel32 patches, which cannot be built as ARM64EC), against upstream Wine 11.21.
 
+- `0090-vkd3d-shader-fx-2-0-effects-with-shaders-compiled-in-a-pass-and-samplers.patch`: Wine's
+  effect compiler writes fx_2_0 effects with shaders compiled in a pass, sampler parameters and
+  `Sampler[n]`/`Texture` states. GLDirect builds its pipeline from such effects and draws with
+  it; run-time `.fx` files of Direct3D 9 games get the same. Tested by `tests/runtime/gl-on-d3d9.c`
+  through GLDirect.
+- `0088-winebus-trigger-effects-in-place-of-the-game-s-and-rumble-flag-0x02-keeps-the-motors.patch`:
+  the chosen trigger effects can replace a game's own (`FINEWINE_DS_TRIGGER_*_REPLACE=on`), and
+  rumble flag 0x02 keeps the motors (MacGameFix 0014, 0016).
+- `0087-winebus-a-dualsense-shown-as-a-dualshock-4.patch`: with `FINEWINE_DS_PAD_AS=dualshock4`
+  a DualSense is a USB DualShock 4 to games whose Sony code knows only that (Mortal Kombat 11;
+  MacGameFix 0013).
+- `0086-winecoreaudio-a-dualsense-edge-shown-as-a-dualsense-has-a-dualsense-s-audio-device.patch`:
+  with `FINEWINE_DS_EDGE=dualsense` an Edge's audio device also carries a DualSense's name
+  (MacGameFix 0012).
+- `0085-winebus-hidclass-xinput-xinput-rumble-and-trigger-effects-on-a-dualsense.patch`:
+  XInput rumble on a DualSense read through the raw HID bus, the pad as an XInput controller
+  (`FINEWINE_DS_XINPUT=rumble|pad`), and trigger effects for games that set none
+  (`FINEWINE_DS_TRIGGER_R2/L2`) (MacGameFix 0006 to 0008).
+- `0084-winebus-winecoreaudio-a-bluetooth-dualsense-shown-as-the-same-pad-on-a-cable.patch`:
+  with `FINEWINE_DS_BLUETOOTH=wired` a Bluetooth DualSense is shown to games as the same pad on
+  a cable, with a haptics output whose sound is sent to the pad over Bluetooth (MacGameFix 0004,
+  0005, 0030). None of 0084 to 0088 was tried with a controller.
+- `0083-winegstreamer-a-vp9-decoder-transform-and-a-webm-byte-stream-handler.patch`: a VP9
+  decoder transform (`CLSID_MSVPxDecoder`) and `.webm`/`.mkv` byte stream handlers, for games
+  that ask before they play (Ninja Gaiden 4; MacGameFix). Not registered for 32-bit programs,
+  whose decoder transforms give no frames yet. Tested by `tests/runtime/media-vp9.c`.
 - `0082-winegstreamer-the-windows-media-reader-s-samples-report-their-length.patch`:
   `INSSBuffer::GetLength` on a Windows Media reader sample was a stub, so a program that asks
   it after `GetBuffer` read every frame as 0 bytes. Found by `tests/runtime/media-wm.c`.

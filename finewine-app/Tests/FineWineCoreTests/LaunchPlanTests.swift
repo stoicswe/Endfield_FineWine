@@ -162,6 +162,33 @@ final class LaunchPlannerTests: XCTestCase {
         XCTAssertEqual(plan.environment["GAME_FLAG"], "1")
     }
 
+    func testAProgramsDualSenseVariablesAreLeftOutAndLogged() throws {
+        var f = Fixture()
+        f.prefix.metadata.settings.dualSenseXInput = .rumble
+        let program = Program(name: "Game", windowsPath: #"C:\Game\Game.exe"#,
+                              environment: [EnvironmentVariable(name: "FINEWINE_DS_XINPUT", value: "pad"),
+                                            EnvironmentVariable(name: "FINEWINE_DS_EDGE", value: "dualsense"),
+                                            EnvironmentVariable(name: "GAME_FLAG", value: "1")])
+        let plan = try f.planner().plan(for: program)
+        XCTAssertEqual(plan.environment["FINEWINE_DS_XINPUT"], "rumble", "the prefix's value, which winebus sees too")
+        XCTAssertNil(plan.environment["FINEWINE_DS_EDGE"])
+        XCTAssertEqual(plan.environment["GAME_FLAG"], "1")
+        XCTAssertEqual(plan.notes.filter { $0.contains("left out") }.count, 2)
+        XCTAssertTrue(plan.notes.contains { $0.contains("FINEWINE_DS_EDGE") })
+        XCTAssertEqual(LaunchPlanner.programVariables(program).dropped, ["FINEWINE_DS_XINPUT", "FINEWINE_DS_EDGE"])
+    }
+
+    func testStartWritesThePlansNotesAtTheTopOfTheLog() throws {
+        let log = FileManager.default.temporaryDirectory.appendingPathComponent("fw-\(UUID().uuidString)/run.log")
+        defer { try? FileManager.default.removeItem(at: log.deletingLastPathComponent()) }
+        let exited = expectation(description: "process exits")
+        let plan = LaunchPlan(executable: URL(fileURLWithPath: "/bin/sh"), arguments: ["-c", "echo logged"], environment: [:],
+                              notes: ["FineWine: a note"])
+        _ = try SystemProcessRunner().start(plan, logFile: log) { _ in exited.fulfill() }
+        wait(for: [exited], timeout: 10)
+        XCTAssertEqual(try String(contentsOf: log, encoding: .utf8), "FineWine: a note\nlogged\n")
+    }
+
     func testProgramPlanFallsBackToThePrefixWhenTheFolderIsMissing() throws {
         let f = Fixture()
         let plan = try f.planner().plan(for: Program(name: "G", windowsPath: #"C:\Missing\g.exe"#))

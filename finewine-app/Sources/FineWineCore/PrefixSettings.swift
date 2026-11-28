@@ -130,6 +130,26 @@ public enum NonUnicodeLanguage: String, Codable, CaseIterable, Sendable {
     }
 }
 
+/// What games that use XInput get of a DualSense (runtime patches 0084-0088, `FINEWINE_DS_XINPUT`).
+public enum DualSenseXInputMode: String, Codable, CaseIterable, Sendable {
+    /// Nothing: XInput games do not see the pad (Wine's own behaviour).
+    case off
+    /// Only the game's vibration reaches the pad.
+    case rumble
+    /// The pad as an XInput controller.
+    case pad
+
+    public var displayName: String { tr("ds_xinput.\(rawValue)") }
+}
+
+/// An effect a DualSense's adaptive trigger plays for games that set none of their own
+/// (`FINEWINE_DS_TRIGGER_R2`, `FINEWINE_DS_TRIGGER_L2`).
+public enum DualSenseTriggerEffect: String, Codable, CaseIterable, Sendable {
+    case off, resist, weapon, slope, vibrate, rumble, recoil
+
+    public var displayName: String { tr("ds_trigger.\(rawValue)") }
+}
+
 /// How Windows synchronisation objects (events, mutexes, semaphores) are implemented.
 /// How a program's full-screen window is presented on the Mac.
 public enum FullScreenMode: String, Codable, CaseIterable, Sendable {
@@ -242,6 +262,27 @@ public struct EnvironmentVariable: Codable, Equatable, Identifiable, Sendable {
         let letters = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_")
         let rest = letters.union(CharacterSet(charactersIn: "0123456789"))
         return letters.contains(first) && name.unicodeScalars.allSatisfy(rest.contains)
+    }
+
+    /// The beginnings of names that are only set for a whole prefix, never for one program.
+    /// The DualSense settings (`FINEWINE_DS_*`) are read in two processes, the controller
+    /// driver (winebus, in winedevice.exe) and the game (winecoreaudio), which must agree.
+    public static let prefixOnlyPrefixes = ["FINEWINE_DS_"]
+
+    /// Whether `name` may only be set for the whole prefix (see `prefixOnlyPrefixes`).
+    public static func isPrefixOnly(_ name: String) -> Bool {
+        let upper = name.uppercased()
+        return prefixOnlyPrefixes.contains { upper.hasPrefix($0) }
+    }
+
+    /// Why the variables of one program cannot be kept as they are: a name that is only set
+    /// for the whole prefix. Empty when nothing is wrong.
+    public static func perProgramProblems(_ variables: [EnvironmentVariable]) -> [String] {
+        var seen = Set<String>()
+        return variables.compactMap { variable in
+            guard isPrefixOnly(variable.name), seen.insert(variable.name).inserted else { return nil }
+            return tr("validation.env_prefix_only", variable.name)
+        }
     }
 }
 
@@ -394,6 +435,33 @@ public struct PrefixSettings: Codable, Equatable, Sendable {
     /// Windows' "Language for non-Unicode programs". See `NonUnicodeLanguage`.
     public var nonUnicodeLanguage: NonUnicodeLanguage = .automatic
 
+    // DualSense controllers (runtime patches 0084-0088, capability `dualSense`). Every
+    // default sets nothing. They are read by the controller driver and the game, once per
+    // process, so a change applies once the prefix's Wine has stopped.
+
+    /// Show a DualSense on Bluetooth as on a cable, so that games using Sony's own support
+    /// find its haptics and triggers (`FINEWINE_DS_BLUETOOTH=wired`). Off by default.
+    public var dualSenseBluetoothAsWired: Bool = false
+    /// What XInput games get of a DualSense (`FINEWINE_DS_XINPUT`). Nothing by default.
+    public var dualSenseXInput: DualSenseXInputMode = .off
+    /// The R2 and L2 trigger effects for games that set none (`FINEWINE_DS_TRIGGER_R2`/`_L2`).
+    public var dualSenseTriggerR2: DualSenseTriggerEffect = .off
+    public var dualSenseTriggerL2: DualSenseTriggerEffect = .off
+    /// Their strengths: 0 is the effect's own default, 1 to 8 a strength of its own.
+    public var dualSenseTriggerR2Strength: Int = 0
+    public var dualSenseTriggerL2Strength: Int = 0
+    public static let dualSenseStrengthRange = 0...8
+    /// Play the chosen trigger effects in place of the game's own (`FINEWINE_DS_TRIGGER_*_REPLACE`).
+    public var dualSenseTriggerReplace: Bool = false
+    /// Show a DualSense Edge as a DualSense (`FINEWINE_DS_EDGE=dualsense`). Off by default.
+    public var dualSenseEdgeAsDualSense: Bool = false
+    /// Show a DualSense as a DualShock 4 (`FINEWINE_DS_PAD_AS=dualshock4`); it overrides
+    /// `dualSenseEdgeAsDualSense`, and the XInput choice "pad" is not offered with it.
+    public var dualSenseAsDualShock4: Bool = false
+    /// A game's old-style rumble sent as the pad's improved rumble. On by default; off sets
+    /// `FINEWINE_DS_RUMBLE_EMULATION=legacy`.
+    public var dualSenseImprovedRumble: Bool = true
+
     /// The PCI ids reported when `reportNvidiaGPU` is on: NVIDIA, and its GeForce RTX 5080.
     public static let reportedGPUVendorID: UInt16 = 0x10DE
     public static let reportedGPUDeviceID: UInt16 = 0x2C02
@@ -466,6 +534,39 @@ public struct PrefixSettings: Codable, Equatable, Sendable {
         nativeDisplayMode = try c.decodeIfPresent(Bool.self, forKey: .nativeDisplayMode) ?? d.nativeDisplayMode
         // An unknown value (from a newer FineWine) falls back to automatic.
         nonUnicodeLanguage = (try? c.decodeIfPresent(NonUnicodeLanguage.self, forKey: .nonUnicodeLanguage)) ?? d.nonUnicodeLanguage
+        dualSenseBluetoothAsWired = try c.decodeIfPresent(Bool.self, forKey: .dualSenseBluetoothAsWired) ?? d.dualSenseBluetoothAsWired
+        // Unknown choices (from a newer FineWine) fall back to off.
+        dualSenseXInput = (try? c.decodeIfPresent(DualSenseXInputMode.self, forKey: .dualSenseXInput)) ?? d.dualSenseXInput
+        dualSenseTriggerR2 = (try? c.decodeIfPresent(DualSenseTriggerEffect.self, forKey: .dualSenseTriggerR2)) ?? d.dualSenseTriggerR2
+        dualSenseTriggerL2 = (try? c.decodeIfPresent(DualSenseTriggerEffect.self, forKey: .dualSenseTriggerL2)) ?? d.dualSenseTriggerL2
+        dualSenseTriggerR2Strength = try c.decodeIfPresent(Int.self, forKey: .dualSenseTriggerR2Strength) ?? d.dualSenseTriggerR2Strength
+        dualSenseTriggerL2Strength = try c.decodeIfPresent(Int.self, forKey: .dualSenseTriggerL2Strength) ?? d.dualSenseTriggerL2Strength
+        dualSenseTriggerReplace = try c.decodeIfPresent(Bool.self, forKey: .dualSenseTriggerReplace) ?? d.dualSenseTriggerReplace
+        dualSenseEdgeAsDualSense = try c.decodeIfPresent(Bool.self, forKey: .dualSenseEdgeAsDualSense) ?? d.dualSenseEdgeAsDualSense
+        dualSenseAsDualShock4 = try c.decodeIfPresent(Bool.self, forKey: .dualSenseAsDualShock4) ?? d.dualSenseAsDualShock4
+        dualSenseImprovedRumble = try c.decodeIfPresent(Bool.self, forKey: .dualSenseImprovedRumble) ?? d.dualSenseImprovedRumble
+    }
+
+    // MARK: DualSense
+
+    /// What the DualSense settings set: nothing at all for the defaults.
+    func dualSenseVariables() -> [(String, String)] {
+        var out: [(String, String)] = []
+        if dualSenseBluetoothAsWired { out.append(("FINEWINE_DS_BLUETOOTH", "wired")) }
+        // Shown as a DualShock 4, the pad is not also an XInput pad (the card disables that
+        // choice; a settings file edited by hand may still have both).
+        let xinput = dualSenseAsDualShock4 && dualSenseXInput == .pad ? .off : dualSenseXInput
+        if xinput != .off { out.append(("FINEWINE_DS_XINPUT", xinput.rawValue)) }
+        for (name, effect, strength) in [("R2", dualSenseTriggerR2, dualSenseTriggerR2Strength),
+                                         ("L2", dualSenseTriggerL2, dualSenseTriggerL2Strength)] where effect != .off {
+            let strength = Self.dualSenseStrengthRange.contains(strength) ? strength : 0
+            out.append(("FINEWINE_DS_TRIGGER_\(name)", strength > 0 ? "\(effect.rawValue)@\(strength)" : effect.rawValue))
+            if dualSenseTriggerReplace { out.append(("FINEWINE_DS_TRIGGER_\(name)_REPLACE", "on")) }
+        }
+        if dualSenseEdgeAsDualSense { out.append(("FINEWINE_DS_EDGE", "dualsense")) }
+        if dualSenseAsDualShock4 { out.append(("FINEWINE_DS_PAD_AS", "dualshock4")) }
+        if !dualSenseImprovedRumble { out.append(("FINEWINE_DS_RUMBLE_EMULATION", "legacy")) }
+        return out
     }
 
     // MARK: Validation
@@ -605,6 +706,7 @@ public struct PrefixSettings: Codable, Equatable, Sendable {
         if has(.audioDevicePeriod), !matchAudioDevicePeriod { out.append(("FINEWINE_AUDIO_DEVICE_PERIOD", "0")) }
         if has(.restoreGamma), !restoreGamma { out.append(("FINEWINE_RESTORE_GAMMA", "0")) }
         if has(.nativeDisplayMode), nativeDisplayMode { out.append(("FINEWINE_NATIVE_DISPLAY_MODE", "1")) }
+        if has(.dualSense) { out += dualSenseVariables() }
         if streamlineLog {
             out.append(("SL_LOG_LEVEL", "2"))       // 2: verbose
             out.append(("SL_LOG_PATH", "C:\\"))

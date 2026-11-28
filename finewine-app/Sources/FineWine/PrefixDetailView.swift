@@ -270,6 +270,8 @@ private struct ProgramEditor: View {
     @State var program: Program
     @State private var arguments: String
     @State private var icon: NSImage?
+    /// Whether "OpenGL through Direct3D 9" is offered for the executable, worked out from it.
+    @State private var glDirectOffer: GLDirect.Offer?
     private let original: Program
 
     init(prefix: Prefix, program: Program) {
@@ -332,6 +334,31 @@ private struct ProgramEditor: View {
         }
     }
 
+    /// "OpenGL through Direct3D 9 (GLDirect)", for a 32-bit program with a runtime that has
+    /// it; shown as well while it is on and no longer offered, so that it can be turned off.
+    @ViewBuilder private var glDirectCard: some View {
+        let offer = glDirectOffer ?? .runtimeLacksIt
+        if offer.isOffered || program.openGLThroughDirect3D9 {
+            Card(title: l10n.tr("editor.graphics_card"), symbol: "display") {
+                Toggle(isOn: $program.openGLThroughDirect3D9) {
+                    Text(l10n.tr("editor.gldirect_title"))
+                    Text(l10n.tr("editor.gldirect_desc"))
+                }
+                .disabled(!offer.isOffered && !program.openGLThroughDirect3D9)
+                switch offer {
+                case .mayLoadOpenGL:
+                    Label(l10n.tr("editor.gldirect_dynamic_note"), systemImage: "info.circle")
+                        .font(.footnote).foregroundStyle(.secondary)
+                case .runtimeLacksIt, .not32Bit:
+                    Label(l10n.tr("editor.gldirect_unavailable"), systemImage: "exclamationmark.triangle")
+                        .font(.footnote).foregroundStyle(.orange)
+                case .importsOpenGL:
+                    EmptyView()
+                }
+            }
+        }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             Text(l10n.tr("editor.title")).font(.title2.weight(.semibold))
@@ -345,9 +372,10 @@ private struct ProgramEditor: View {
                 LabeledField(l10n.tr("editor.args_label"), text: $arguments, prompt: l10n.tr("editor.args_prompt"))
                 LabeledField(l10n.tr("editor.start_in_label"), text: $program.workingDirectory, prompt: l10n.tr("editor.start_in_prompt"))
             }
+            glDirectCard
             Card(title: l10n.tr("editor.environment_card"), symbol: "terminal",
                  footnote: l10n.tr("editor.environment_footnote")) {
-                EnvironmentEditor(variables: $program.environment)
+                EnvironmentEditor(variables: $program.environment, refusesPrefixOnly: true)
             }
             HStack {
                 Spacer()
@@ -361,12 +389,20 @@ private struct ProgramEditor: View {
                 }
                 .fwProminentButton()
                 .keyboardShortcut(.defaultAction)
-                .disabled(program.name.trimmingCharacters(in: .whitespaces).isEmpty || program.windowsPath.isEmpty)
+                .disabled(program.name.trimmingCharacters(in: .whitespaces).isEmpty || program.windowsPath.isEmpty
+                          || !EnvironmentVariable.perProgramProblems(program.environment).isEmpty)
             }
         }
         .padding(22)
         .frame(width: 540)
         .background { Backdrop() }
+        .task(id: program.windowsPath) {
+            let windowsPath = program.windowsPath, prefix = prefix
+            let runtime = try? model.service.runtime(for: prefix)
+            glDirectOffer = await Task.detached(priority: .userInitiated) {
+                GLDirect.offer(forExecutableAt: WindowsPath.macURL(for: windowsPath, inPrefix: prefix.directory), runtime: runtime)
+            }.value
+        }
     }
 }
 
@@ -393,6 +429,13 @@ struct LabeledField: View {
 struct EnvironmentEditor: View {
     @ObservedObject private var l10n = LanguageManager.shared
     @Binding var variables: [EnvironmentVariable]
+    /// For one program's variables: names that are only set for the whole prefix
+    /// (`EnvironmentVariable.isPrefixOnly`) are refused, with the reason under the list.
+    var refusesPrefixOnly = false
+
+    private func isRefused(_ name: String) -> Bool {
+        !name.isEmpty && (!EnvironmentVariable.isValidName(name) || (refusesPrefixOnly && EnvironmentVariable.isPrefixOnly(name)))
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -402,7 +445,7 @@ struct EnvironmentEditor: View {
                         .textFieldStyle(.roundedBorder)
                         .font(.body.monospaced())
                         .frame(width: 190)
-                        .foregroundStyle(variable.name.isEmpty || EnvironmentVariable.isValidName(variable.name) ? Color.primary : Color.red)
+                        .foregroundStyle(isRefused(variable.name) ? Color.red : Color.primary)
                     Text("=").foregroundStyle(.secondary)
                     TextField("value", text: $variable.value)
                         .textFieldStyle(.roundedBorder)
@@ -415,6 +458,13 @@ struct EnvironmentEditor: View {
                     .buttonStyle(.plain)
                     .foregroundStyle(.secondary)
                     .help(l10n.tr("editor.remove_variable"))
+                }
+            }
+            if refusesPrefixOnly {
+                ForEach(EnvironmentVariable.perProgramProblems(variables), id: \.self) { problem in
+                    Label(problem, systemImage: "exclamationmark.triangle")
+                        .font(.footnote).foregroundStyle(.orange)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
             Button {

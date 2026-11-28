@@ -691,3 +691,46 @@
 "tools.collect_logs_btn" = "收集日志…";
 "splash.collecting_logs" = "正在收集日志…";
 "dialog.err_collect_logs" = "无法收集日志";
+
+/* DualSense controllers (runtime patches 0084-0088) */
+"config.dualsense_card" = "DualSense 手柄";
+"config.dualsense_footnote" = "这些设置在容器的所有程序都关闭后、容器下次启动时生效。它们针对整个容器设置，而不是按程序设置。";
+"config.ds_bluetooth_title" = "将蓝牙连接的 DualSense 显示为有线连接";
+"config.ds_bluetooth_desc" = "使用 Sony 自有手柄支持的游戏，会像接上 USB 线时一样找到手柄的触觉反馈和扳机。默认关闭。";
+"config.ds_xinput_label" = "XInput";
+"config.ds_xinput_detail" = "使用 XInput 的游戏能得到 DualSense 的哪些功能。需要有线连接，或开启“将蓝牙连接的 DualSense 显示为有线连接”。";
+"ds_xinput.off" = "无";
+"ds_xinput.rumble" = "仅振动";
+"ds_xinput.pad" = "将手柄作为 XInput 控制器";
+"config.ds_xinput_pad_note" = "作为 XInput 控制器时，同时直接读取手柄的游戏会看到两个手柄。请为该游戏关闭 Steam 输入。";
+"config.ds_trigger_r2_label" = "R2 扳机效果";
+"config.ds_trigger_l2_label" = "L2 扳机效果";
+"config.ds_trigger_detail" = "用于自身不设置扳机效果的游戏。需要有线连接，或开启“将蓝牙连接的 DualSense 显示为有线连接”。";
+"config.ds_trigger_strength" = "强度";
+"config.ds_trigger_strength_default" = "默认";
+"ds_trigger.off" = "关闭";
+"ds_trigger.resist" = "阻力";
+"ds_trigger.weapon" = "武器（中途松脱）";
+"ds_trigger.slope" = "渐强阻力";
+"ds_trigger.vibrate" = "振动";
+"ds_trigger.rumble" = "随游戏振动而振动";
+"ds_trigger.recoil" = "随游戏振动产生后坐力";
+"config.ds_trigger_replace_title" = "用这些效果替代游戏自己的效果";
+"config.ds_trigger_replace_desc" = "游戏设置扳机效果时，会在游戏要求的时刻改为播放所选的效果。默认关闭。";
+"config.ds_edge_title" = "将 DualSense Edge 显示为 DualSense";
+"config.ds_edge_desc" = "用于不认识 Edge，或按名称查找手柄音频输出的游戏。默认关闭。";
+"config.ds_ds4_title" = "将 DualSense 显示为 DualShock 4";
+"config.ds_ds4_desc" = "用于 PlayStation 支持只认识 DualShock 4 的游戏（Mortal Kombat 11）。需要有线连接，或将蓝牙显示为有线连接。默认关闭。";
+"config.ds_rumble_improved_title" = "改进的振动";
+"config.ds_rumble_improved_desc" = "将游戏的旧式振动按新游戏的要求，作为手柄的改进振动发送。默认开启。";
+"validation.env_prefix_only" = "“%@” 只能针对整个容器设置（在容器的“配置”中）：手柄驱动和游戏在不同的程序中读取它，两者必须看到相同的值。";
+
+/* OpenGL through Direct3D 9 (GLDirect), per program */
+"editor.graphics_card" = "图形";
+"editor.gldirect_title" = "通过 Direct3D 9 运行 OpenGL（GLDirect）";
+"editor.gldirect_desc" = "用于 Quake III 时代的 32 位 OpenGL 游戏，例如 Call of Duty：它们的 OpenGL 在 Direct3D 9 和 DXVK 上运行，也就是在 Metal 上运行，比 Apple 的 OpenGL 快得多。开启期间，FineWine 会把 GLDirect 的 opengl32.dll 和 gldirect.ini 放在程序旁边，关闭后再将它们移除。默认关闭。";
+"editor.gldirect_dynamic_note" = "此程序所需的 DLL 中没有列出 OpenGL，但它可能在运行时加载 OpenGL。请只为使用 OpenGL 绘制的程序开启。";
+"editor.gldirect_unavailable" = "此程序无法使用：需要 32 位程序，以及包含 GLDirect 和 DXVK 的 Direct3D 9 的运行时。关闭后会移除 GLDirect 的文件。";
+"dialog.err_gldirect" = "无法更新 GLDirect 的文件";
+"gldirect.err_foreign_dll" = "“%@” 中已经有一个不是 FineWine 放置的 opengl32.dll，因此无法把 GLDirect 放在程序旁边。FineWine 不会替换它。请将它移走，或为此程序关闭“通过 Direct3D 9 运行 OpenGL”。";
+"gldirect.err_runtime_files" = "运行时的 GLDirect 缺少 %@。请选择包含 GLDirect 的运行时，或为此程序关闭“通过 Direct3D 9 运行 OpenGL”。";

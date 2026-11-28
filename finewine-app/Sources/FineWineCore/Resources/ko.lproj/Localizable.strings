@@ -691,3 +691,46 @@
 "tools.collect_logs_btn" = "로그 수집…";
 "splash.collecting_logs" = "로그 수집 중…";
 "dialog.err_collect_logs" = "로그를 수집할 수 없습니다";
+
+/* DualSense controllers (runtime patches 0084-0088) */
+"config.dualsense_card" = "DualSense 컨트롤러";
+"config.dualsense_footnote" = "프리픽스의 모든 프로그램이 종료된 뒤, 프리픽스가 다음에 시작될 때 적용됩니다. 프로그램별이 아니라 프리픽스 전체에 설정됩니다.";
+"config.ds_bluetooth_title" = "Bluetooth DualSense를 케이블 연결로 보이기";
+"config.ds_bluetooth_desc" = "Sony 자체 컨트롤러 지원을 쓰는 게임이 USB 케이블로 연결했을 때처럼 패드의 햅틱과 트리거를 찾을 수 있습니다. 기본값은 꺼짐입니다.";
+"config.ds_xinput_label" = "XInput";
+"config.ds_xinput_detail" = "XInput을 쓰는 게임에 DualSense를 어떻게 보일지 정합니다. 케이블 연결이나 'Bluetooth DualSense를 케이블 연결로 보이기'가 필요합니다.";
+"ds_xinput.off" = "없음";
+"ds_xinput.rumble" = "진동만";
+"ds_xinput.pad" = "패드를 XInput 컨트롤러로";
+"config.ds_xinput_pad_note" = "XInput 컨트롤러로 보이면, 패드를 직접 읽기도 하는 게임에는 두 대로 보입니다. 그 게임에서는 Steam 입력을 끄세요.";
+"config.ds_trigger_r2_label" = "R2 트리거 효과";
+"config.ds_trigger_l2_label" = "L2 트리거 효과";
+"config.ds_trigger_detail" = "트리거 효과를 직접 설정하지 않는 게임용입니다. 케이블 연결이나 'Bluetooth DualSense를 케이블 연결로 보이기'가 필요합니다.";
+"config.ds_trigger_strength" = "세기";
+"config.ds_trigger_strength_default" = "기본값";
+"ds_trigger.off" = "끔";
+"ds_trigger.resist" = "저항";
+"ds_trigger.weapon" = "무기 (중간에 풀림)";
+"ds_trigger.slope" = "점점 커지는 저항";
+"ds_trigger.vibrate" = "진동";
+"ds_trigger.rumble" = "게임의 진동에 맞춰 진동";
+"ds_trigger.recoil" = "게임의 진동에 맞춰 반동";
+"config.ds_trigger_replace_title" = "게임 자체 효과 대신 이 효과 사용";
+"config.ds_trigger_replace_desc" = "게임이 트리거 효과를 설정하면, 게임이 요청하는 순간에 선택한 효과가 대신 재생됩니다. 기본값은 꺼짐입니다.";
+"config.ds_edge_title" = "DualSense Edge를 DualSense로 보이기";
+"config.ds_edge_desc" = "Edge를 모르는 게임이나, 패드의 오디오 출력을 이름으로 찾는 게임용입니다. 기본값은 꺼짐입니다.";
+"config.ds_ds4_title" = "DualSense를 DualShock 4로 보이기";
+"config.ds_ds4_desc" = "PlayStation 지원이 DualShock 4만 아는 게임용입니다(Mortal Kombat 11). 케이블 연결이나 케이블 연결로 보이게 한 Bluetooth가 필요합니다. 기본값은 꺼짐입니다.";
+"config.ds_rumble_improved_title" = "개선된 진동";
+"config.ds_rumble_improved_desc" = "게임의 예전 방식 진동을, 최신 게임이 요청하는 것처럼 패드의 개선된 진동으로 보냅니다. 기본값은 켜짐입니다.";
+"validation.env_prefix_only" = "“%@”은(는) 프리픽스 전체에만 설정할 수 있습니다(프리픽스의 환경설정에서). 컨트롤러 드라이버와 게임이 서로 다른 프로그램에서 이 값을 읽으므로, 둘 다 같은 값을 보아야 합니다.";
+
+/* OpenGL through Direct3D 9 (GLDirect), per program */
+"editor.graphics_card" = "그래픽";
+"editor.gldirect_title" = "Direct3D 9로 OpenGL 실행 (GLDirect)";
+"editor.gldirect_desc" = "Call of Duty 같은 Quake III 시대의 32비트 OpenGL 게임용입니다. OpenGL을 Direct3D 9와 DXVK, 곧 Metal 위에서 실행하여 Apple의 OpenGL보다 훨씬 빠릅니다. 켜져 있는 동안 FineWine이 GLDirect의 opengl32.dll과 gldirect.ini를 프로그램 옆에 두고, 끄면 치웁니다. 기본값은 꺼짐입니다.";
+"editor.gldirect_dynamic_note" = "이 프로그램은 필요한 DLL에 OpenGL을 적어 두지 않았지만, 실행 중에 OpenGL을 불러올 수 있습니다. OpenGL로 그리는 프로그램에만 켜세요.";
+"editor.gldirect_unavailable" = "이 프로그램에서는 쓸 수 없습니다. 32비트 프로그램과, GLDirect 및 DXVK의 Direct3D 9가 있는 런타임이 필요합니다. 끄면 GLDirect 파일이 치워집니다.";
+"dialog.err_gldirect" = "GLDirect 파일을 업데이트할 수 없습니다";
+"gldirect.err_foreign_dll" = "“%@”에 FineWine이 두지 않은 opengl32.dll이 이미 있어, GLDirect를 프로그램 옆에 둘 수 없습니다. FineWine은 그 파일을 바꾸지 않습니다. 다른 곳으로 옮기거나, 이 프로그램의 'Direct3D 9로 OpenGL 실행'을 끄세요.";
+"gldirect.err_runtime_files" = "런타임의 GLDirect에 %@이(가) 없습니다. GLDirect가 있는 런타임을 선택하거나, 이 프로그램의 'Direct3D 9로 OpenGL 실행'을 끄세요.";

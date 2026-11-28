@@ -11,14 +11,18 @@ public struct LaunchPlan: Equatable, Sendable {
     /// leaves a process behind holding its output open (Wine's server, started to stay): the
     /// collecting would wait for that process to end.
     public var discardsOutput: Bool
+    /// Lines FineWine writes at the top of the process's log file before it starts: what it
+    /// did, or left out, for this launch.
+    public var notes: [String]
 
     public init(executable: URL, arguments: [String], environment: [String: String], workingDirectory: URL? = nil,
-                discardsOutput: Bool = false) {
+                discardsOutput: Bool = false, notes: [String] = []) {
         self.executable = executable
         self.arguments = arguments
         self.environment = environment
         self.workingDirectory = workingDirectory
         self.discardsOutput = discardsOutput
+        self.notes = notes
     }
 }
 
@@ -151,15 +155,7 @@ public struct LaunchPlanner {
             env["WINEDLLPATH"] = [path, env["WINEDLLPATH"]].compactMap { $0 }.joined(separator: ":")
             switch direct3D9 {
             case .dxvk:
-                // The runtime's MoltenVK reports the features DXVK will not start without
-                // (Direct3D 9 uses none of them). DXVK's log files, which it would write next
-                // to the game, are off.
-                env["FINEWINE_DXVK_FEATURES"] = "1"
-                env["DXVK_LOG_LEVEL"] = "none"
-                // Its shader cache in the prefix, not next to the game (which may be in a Steam
-                // library): there FineWine can find it to clear it.
-                env["DXVK_STATE_CACHE_PATH"] = WindowsPath.windowsPath(for: ShaderCaches.dxvkDirectory(inPrefix: prefix.directory),
-                                                                       inPrefix: prefix.directory)
+                env.merge(dxvkVariables()) { _, new in new }
             case .mtld3d:
                 // Its logs in the prefix rather than in a folder next to the game. `log.dir` is a
                 // Windows path (mtld3d's d3d9.dll joins it to the executable's folder and asks
@@ -196,6 +192,80 @@ public struct LaunchPlanner {
         if !mtld3dEntries.isEmpty { env[Self.mtld3dConfigVariable] = mtld3dEntries.joined(separator: ";") }
         env["WINEDLLOVERRIDES"] = overrides.joined(separator: ";")
         return env
+    }
+
+    /// What DXVK's Direct3D 9 is started with, beside its folder on `WINEDLLPATH`.
+    func dxvkVariables() -> [String: String] {
+        [
+            // The runtime's MoltenVK reports the features DXVK will not start without
+            // (Direct3D 9 uses none of them). DXVK's log files, which it would write next
+            // to the game, are off.
+            "FINEWINE_DXVK_FEATURES": "1",
+            "DXVK_LOG_LEVEL": "none",
+            // Its shader cache in the prefix, not next to the game (which may be in a Steam
+            // library): there FineWine can find it to clear it.
+            "DXVK_STATE_CACHE_PATH": WindowsPath.windowsPath(for: ShaderCaches.dxvkDirectory(inPrefix: prefix.directory),
+                                                             inPrefix: prefix.directory),
+        ]
+    }
+
+    // MARK: Variables of one program
+
+    /// A program's own variables as they are used: names that are only set for the whole
+    /// prefix (`EnvironmentVariable.isPrefixOnly`, the DualSense settings) are left out, and
+    /// named in `dropped` for the launch log.
+    public static func programVariables(_ program: Program) -> (kept: [EnvironmentVariable], dropped: [String]) {
+        var kept: [EnvironmentVariable] = [], dropped: [String] = []
+        for variable in program.environment {
+            if EnvironmentVariable.isPrefixOnly(variable.name) {
+                if !dropped.contains(variable.name) { dropped.append(variable.name) }
+            } else {
+                kept.append(variable)
+            }
+        }
+        return (kept, dropped)
+    }
+
+    // MARK: GLDirect
+
+    /// Whether the program runs its OpenGL through GLDirect with this runtime.
+    public func usesGLDirect(_ program: Program) -> Bool {
+        GLDirect.isActive(for: program, in: prefix, runtime: runtime)
+    }
+
+    /// What GLDirect adds to the program's environment (`env`, which has the prefix's and the
+    /// program's own variables already, and keeps the last word for them): GLDirect's
+    /// opengl32 beside the program before Wine's, DXVK's Direct3D 9 in the same process
+    /// whatever the prefix's choice for Direct3D 9, no WineD3D renderer, and GLDirect's
+    /// effect cache in the prefix.
+    func addGLDirectEnvironment(to env: inout [String: String]) {
+        guard let dxvk = runtime.direct3D9OnVulkanSpec else { return }
+        let dxvkPath = runtime.root.appendingPathComponent(dxvk.dllPath).path
+        let paths = (env["WINEDLLPATH"] ?? "").split(separator: ":").map(String.init).filter { $0 != dxvkPath && !$0.isEmpty }
+        env["WINEDLLPATH"] = ([dxvkPath] + paths).joined(separator: ":")
+        // With DXVK chosen for the prefix these are set already; a value of the user's stays.
+        for (name, value) in dxvkVariables() where env[name] == nil { env[name] = value }
+        // MTLD3D_CONFIG is for mtld3d, which does not run now.
+        if prefix.metadata.settings.direct3D9Backend == .mtld3d { env.removeValue(forKey: Self.mtld3dConfigVariable) }
+        let existing = env["WINEDLLOVERRIDES"] ?? ""
+        if !Self.overrideNames(existing).contains("opengl32") {
+            env["WINEDLLOVERRIDES"] = [existing, "opengl32=n,b"].filter { !$0.isEmpty }.joined(separator: ";")
+        }
+        let d3d = env["WINE_D3D_CONFIG"] ?? ""
+        if !d3d.lowercased().contains("renderer=") {
+            env["WINE_D3D_CONFIG"] = [d3d, "renderer=no3d"].filter { !$0.isEmpty }.joined(separator: ",")
+        }
+        if env[GLDirect.cacheVariable] == nil {
+            env[GLDirect.cacheVariable] = WindowsPath.windowsPath(for: GLDirect.cacheDirectory(inPrefix: prefix.directory),
+                                                                  inPrefix: prefix.directory)
+        }
+    }
+
+    /// The DLL names a `WINEDLLOVERRIDES` value sets, lower-cased.
+    static func overrideNames(_ value: String) -> Set<String> {
+        Set(value.split(separator: ";").flatMap { entry in
+            entry.split(separator: "=").first.map { $0.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces).lowercased() } } ?? []
+        })
     }
 
     // MARK: mtld3d
@@ -385,7 +455,17 @@ public struct LaunchPlanner {
         if let dir = cwd, !(FileManager.default.fileExists(atPath: dir.path, isDirectory: &isDir) && isDir.boolValue) {
             cwd = nil
         }
-        var env = environment(extra: program.environment)
+        let variables = Self.programVariables(program)
+        var notes = variables.dropped.map {
+            "FineWine: left out \($0) from this program's variables: it is set for the whole prefix only (its Configuration)."
+        }
+        var env = environment(extra: variables.kept)
+        if usesGLDirect(program) {
+            addGLDirectEnvironment(to: &env)
+            notes.append("FineWine: OpenGL through Direct3D 9 (GLDirect) with DXVK")
+        } else if program.openGLThroughDirect3D9 {
+            notes.append("FineWine: OpenGL through Direct3D 9 is on, but not offered for this program with this runtime; Wine's OpenGL is used")
+        }
         if let steamID = steamAppID(for: program) {
             arguments.insert(SteamStandIn.windowsPath, at: 0)
             for name in ["SteamGameId", "SteamAppId"] where env[name] == nil { env[name] = steamID }
@@ -396,9 +476,7 @@ public struct LaunchPlanner {
         for (name, value) in fixes.environment where env[name] == nil { env[name] = value }
         if !fixes.dllOverrides.isEmpty {
             let existing = env["WINEDLLOVERRIDES"] ?? ""
-            let named = Set(existing.split(separator: ";").flatMap { entry in
-                entry.split(separator: "=").first.map { $0.split(separator: ",").map { $0.lowercased() } } ?? []
-            })
+            let named = Self.overrideNames(existing)
             let added = fixes.dllOverrides.sorted { $0.key < $1.key }
                 .filter { !named.contains($0.key.lowercased()) }.map { "\($0.key)=\($0.value)" }
             if !added.isEmpty { env["WINEDLLOVERRIDES"] = ([existing] + added).filter { !$0.isEmpty }.joined(separator: ";") }
@@ -414,7 +492,7 @@ public struct LaunchPlanner {
         for (name, value) in dpiAwareEnvironment(for: program) where env[name] == nil { env[name] = value }
         if let memoryTraceFolder { env[Self.memoryTraceVariable] = memoryTraceFolder.path }
         return LaunchPlan(executable: try wine(), arguments: arguments,
-                          environment: env, workingDirectory: cwd ?? prefix.directory)
+                          environment: env, workingDirectory: cwd ?? prefix.directory, notes: notes)
     }
 
     /// Runs any executable or installer from the Mac filesystem inside the prefix.

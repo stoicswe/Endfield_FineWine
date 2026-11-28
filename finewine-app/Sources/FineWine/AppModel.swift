@@ -799,7 +799,11 @@ final class AppModel: ObservableObject {
             replace(updated)
             // Keep the shortcut's name in step with the program's.
             if program.shortcutPath != nil { createShortcut(for: program.id, in: updated) }
-        } catch { show(error, title: tr("dialog.err_prog_save")) }
+        } catch { show(error, title: tr("dialog.err_prog_save")); return }
+        // GLDirect's files beside the program: placed when the choice was turned on, taken
+        // away when it was turned off.
+        do { try service.syncGLDirect(for: program.id, in: updated) }
+        catch { show(error, title: tr("dialog.err_gldirect")) }
     }
 
     func removeProgram(_ program: Program, from prefix: Prefix) {

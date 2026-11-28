@@ -562,7 +562,19 @@ extension PrefixService {
         let shim = bridge.appendingPathComponent("overlay-shim.dylib")
         if FileManager.default.fileExists(atPath: shim.path) { env[SteamRun.overlayShimVariable] = shim.path }
         return LaunchPlan(executable: base.executable, arguments: arguments, environment: env,
-                          workingDirectory: run.executable.deletingLastPathComponent())
+                          workingDirectory: run.executable.deletingLastPathComponent(), notes: base.notes)
+    }
+
+    /// What `runForSteam` starts: `steamLaunchPlan`, after GLDirect's files beside the game were
+    /// brought in line with the program's choice (and its cache with the runtime), as
+    /// `launch(programID:in:)` does. A foreign opengl32.dll there stops the start.
+    public func steamStartPlan(for run: SteamRun, program: Program, in prefix: Prefix) throws -> LaunchPlan {
+        let planner = try planner(for: prefix)
+        let glDirect = try GLDirect.sync(program, in: prefix, runtime: planner.runtime)
+        if planner.usesGLDirect(program) { GLDirect.prepareCache(inPrefix: prefix.directory, runtime: planner.runtime) }
+        var plan = try steamLaunchPlan(for: run, program: program, in: prefix)
+        plan.notes = glDirect.notes + plan.notes
+        return plan
     }
 
     /// Holds the watcher that shuts a prefix down when this process dies.
@@ -616,7 +628,7 @@ extension PrefixService {
         keepDesktopInPrefix(prefix)
         refreshEmulator(in: prefix, from: runtime)
 
-        let plan = try steamLaunchPlan(for: run, program: program, in: prefix)
+        let plan = try steamStartPlan(for: run, program: program, in: prefix)
         // Steam's Stop button ends this process, not the Windows game it started, which
         // would keep running. A watcher outlives this process and ends the game with it.
         let watcher = run.verb == .waitForExitAndRun

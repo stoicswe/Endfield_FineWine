@@ -17,11 +17,15 @@ public struct Program: Codable, Equatable, Identifiable, Sendable {
     /// A Windows file to take the icon from in place of the executable's own: what the
     /// installer's shortcut named, when it named one.
     public var iconPath: String?
+    /// Run the program's OpenGL 1.x on Direct3D 9 with GLDirect (and DXVK): for 32-bit OpenGL
+    /// games of the Quake III era. See `GLDirect`. Off by default.
+    public var openGLThroughDirect3D9: Bool
 
     public init(id: UUID = UUID(), name: String, windowsPath: String, arguments: [String] = [],
                 workingDirectory: String = "", environment: [EnvironmentVariable] = [],
-                shortcutPath: String? = nil, iconPath: String? = nil) {
+                shortcutPath: String? = nil, iconPath: String? = nil, openGLThroughDirect3D9: Bool = false) {
         self.iconPath = iconPath
+        self.openGLThroughDirect3D9 = openGLThroughDirect3D9
         self.id = id
         self.name = name
         self.windowsPath = windowsPath
@@ -29,6 +33,20 @@ public struct Program: Codable, Equatable, Identifiable, Sendable {
         self.workingDirectory = workingDirectory
         self.environment = environment
         self.shortcutPath = shortcutPath
+    }
+
+    // Decoded field by field so a program saved by an older FineWine still loads.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        name = try c.decode(String.self, forKey: .name)
+        windowsPath = try c.decode(String.self, forKey: .windowsPath)
+        arguments = try c.decodeIfPresent([String].self, forKey: .arguments) ?? []
+        workingDirectory = try c.decodeIfPresent(String.self, forKey: .workingDirectory) ?? ""
+        environment = try c.decodeIfPresent([EnvironmentVariable].self, forKey: .environment) ?? []
+        shortcutPath = try c.decodeIfPresent(String.self, forKey: .shortcutPath)
+        iconPath = try c.decodeIfPresent(String.self, forKey: .iconPath)
+        openGLThroughDirect3D9 = try c.decodeIfPresent(Bool.self, forKey: .openGLThroughDirect3D9) ?? false
     }
 }
 

@@ -67,6 +67,24 @@ Contents: [What it does](#what-it-does) · [Build](#build) ·
   macOS styling for Windows controls, Mac-style app icons, the Mac's open and save panels for
   Windows file dialogs, Option-as-Alt, the language for
   non-Unicode programs, DLL overrides, environment variables and Wine debug channels.
+- **DualSense controllers** (a runtime with patches 0084-0088). For the whole prefix, never per
+  program: a Bluetooth DualSense shown as on a cable, what XInput games get of the pad (nothing,
+  vibration only, or the pad as an XInput controller), R2 and L2 trigger effects with a strength
+  for games that set none (optionally in place of the game's own), a DualSense Edge shown as a
+  DualSense, a DualSense shown as a DualShock 4, and improved rumble, which is on by default.
+  Every other default sets nothing. They apply once the prefix's Wine has stopped. The
+  controller driver and the game read them in different processes, so a program's own
+  variables may not set `FINEWINE_DS_*` (the program editor refuses them, and a launch leaves
+  them out and says so in its log); the prefix's variables can set the extra ones
+  (`FINEWINE_DS_MOTOR_POWER`, `FINEWINE_DS_RUMBLE`, the haptics gains).
+- **OpenGL through Direct3D 9 (GLDirect).** A program's own choice, in its editor, for 32-bit
+  OpenGL games of the Quake III era such as Call of Duty and United Offensive, offered when the
+  runtime has GLDirect and DXVK's Direct3D 9. While it is on, GLDirect's `opengl32.dll` and
+  `gldirect.ini` are put beside the program's `.exe` at each start, and that program alone gets
+  `opengl32=n,b`, DXVK's Direct3D 9 and GLDirect's effect cache in the prefix. An
+  `opengl32.dll` already there that is not FineWine's is never replaced: the start is refused.
+  Turned off, the files go again if they are still what FineWine put there. See
+  [36-fixes-from-siliconium-and-macgamefix.md](../docs/project-information/36-fixes-from-siliconium-and-macgamefix.md).
 - **Collecting logs.** "Collect Logs…" (a prefix's Tools, its right-click menu, a program's
   Diagnostics menu) puts what a bug report needs into one zip file: FineWine's launch logs, the
   logs the Windows programs wrote themselves, crash reports of Wine processes, the prefix's
@@ -174,7 +192,7 @@ A native ARM64 Wine with everything a game needs beside it, built by the scripts
 
 | Layer | What it does | Built by | Our changes |
 |---|---|---|---|
-| **Wine 11.21** | The Windows environment, as native ARM64 code | `build-finewine-runtime.sh` | [`patches/runtime`](../patches/runtime) (82 patches) |
+| **Wine 11.21** | The Windows environment, as native ARM64 code | `build-finewine-runtime.sh` | [`patches/runtime`](../patches/runtime) (89 patches) |
 | **FEX** | Runs x64 and 32-bit Windows code inside Wine's ARM64 processes (`xtajit64.dll` and the ARM64EC library; `xtajit.dll` for 32-bit); no Rosetta | `build-fex.sh` | [`patches/fex`](../patches/fex) |
 | **DXMT** | Direct3D 10 and 11 on Metal, and NVIDIA's NGX (DLSS) as MetalFX | `build-dxmt.sh` | [`patches/dxmt`](../patches/dxmt) |
 | **MoltenVK** | Vulkan on Metal; Direct3D 12 reaches it through Wine's vkd3d | `MVK_FLAVOR=finewine build-moltenvk.sh` | [`patches/moltenvk`](../patches/moltenvk): ray tracing, MetalFX |

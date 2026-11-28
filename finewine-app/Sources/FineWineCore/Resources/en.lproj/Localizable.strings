@@ -733,3 +733,46 @@
 "tools.collect_logs_btn" = "Collect Logs…";
 "splash.collecting_logs" = "Collecting logs…";
 "dialog.err_collect_logs" = "The logs couldn't be collected";
+
+/* DualSense controllers (runtime patches 0084-0088) */
+"config.dualsense_card" = "DualSense controller";
+"config.dualsense_footnote" = "These apply the next time the prefix starts, after all its programs have closed. They are set for the whole prefix, not per program.";
+"config.ds_bluetooth_title" = "Show a Bluetooth DualSense as on a cable";
+"config.ds_bluetooth_desc" = "Games that use Sony's own controller support then find the pad's haptics and triggers as on a USB cable. Off by default.";
+"config.ds_xinput_label" = "XInput";
+"config.ds_xinput_detail" = "What games that use XInput get of a DualSense. Needs a cable, or Show a Bluetooth DualSense as on a cable.";
+"ds_xinput.off" = "Nothing";
+"ds_xinput.rumble" = "Vibration only";
+"ds_xinput.pad" = "The pad as an XInput controller";
+"config.ds_xinput_pad_note" = "As an XInput controller, a game that also reads the pad directly sees it twice. Turn Steam Input off for the game.";
+"config.ds_trigger_r2_label" = "R2 trigger effect";
+"config.ds_trigger_l2_label" = "L2 trigger effect";
+"config.ds_trigger_detail" = "For games that set no trigger effects of their own. Needs a cable, or Show a Bluetooth DualSense as on a cable.";
+"config.ds_trigger_strength" = "Strength";
+"config.ds_trigger_strength_default" = "Default";
+"ds_trigger.off" = "Off";
+"ds_trigger.resist" = "Resistance";
+"ds_trigger.weapon" = "Weapon (gives way)";
+"ds_trigger.slope" = "Rising resistance";
+"ds_trigger.vibrate" = "Vibration";
+"ds_trigger.rumble" = "Vibrates with the game's rumble";
+"ds_trigger.recoil" = "Recoil with the game's rumble";
+"config.ds_trigger_replace_title" = "Use these effects in place of the game's own";
+"config.ds_trigger_replace_desc" = "When a game sets a trigger effect, the chosen one plays instead, at the moments the game asks. Off by default.";
+"config.ds_edge_title" = "Show a DualSense Edge as a DualSense";
+"config.ds_edge_desc" = "For games that do not know the Edge, or look for the pad's audio output by name. Off by default.";
+"config.ds_ds4_title" = "Show a DualSense as a DualShock 4";
+"config.ds_ds4_desc" = "For games whose PlayStation support knows only the DualShock 4 (Mortal Kombat 11). Needs a cable, or Bluetooth shown as on a cable. Off by default.";
+"config.ds_rumble_improved_title" = "Improved rumble";
+"config.ds_rumble_improved_desc" = "Sends a game's old-style rumble as the pad's improved rumble, as newer games ask for it. On by default.";
+"validation.env_prefix_only" = "“%@” can only be set for the whole prefix, in its Configuration: the controller driver and the game read it in different programs, and both must see the same value.";
+
+/* OpenGL through Direct3D 9 (GLDirect), per program */
+"editor.graphics_card" = "Graphics";
+"editor.gldirect_title" = "OpenGL through Direct3D 9 (GLDirect)";
+"editor.gldirect_desc" = "For 32-bit OpenGL games of the Quake III era, such as Call of Duty: their OpenGL runs on Direct3D 9 and DXVK, so on Metal, which is much faster than Apple's OpenGL. While this is on, FineWine puts GLDirect's opengl32.dll and gldirect.ini beside the program, and takes them away when it is turned off. Off by default.";
+"editor.gldirect_dynamic_note" = "This program does not name OpenGL among the DLLs it needs, but it may load OpenGL while it runs. Turn this on only for a program that draws with OpenGL.";
+"editor.gldirect_unavailable" = "Not available for this program: it needs a 32-bit program and a runtime with GLDirect and DXVK's Direct3D 9. Turn it off to take GLDirect's files away.";
+"dialog.err_gldirect" = "GLDirect's files couldn't be updated";
+"gldirect.err_foreign_dll" = "There is already an opengl32.dll in “%@” that FineWine did not put there, so GLDirect can't be placed beside the program. FineWine does not replace it. Move it away, or turn off OpenGL through Direct3D 9 for this program.";
+"gldirect.err_runtime_files" = "The runtime's GLDirect is missing %@. Choose a runtime that has GLDirect, or turn off OpenGL through Direct3D 9 for this program.";

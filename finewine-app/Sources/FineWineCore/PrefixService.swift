@@ -157,6 +157,8 @@ public struct PrefixService {
         defer { wineAheadGate.release(prefix.id) }
         if let plan = try? planner(for: prefix).killPlan() { _ = try? runner.run(plan) }
         try shortcuts.removeAll(prefixID: prefix.id)
+        // GLDirect's files beside programs outside the prefix folder would be left behind.
+        GLDirect.removeAll(in: prefix, runtime: try? runtime(for: prefix))
         try prefixes.delete(prefix)
     }
 
@@ -302,10 +304,20 @@ public struct PrefixService {
     @discardableResult
     public func removeProgram(id: UUID, from prefix: Prefix) throws -> Prefix {
         try shortcuts.remove(programID: id)
+        GLDirect.removeAll(for: id, in: prefix, runtime: try? runtime(for: prefix))
         var updated = prefix
         updated.metadata.programs.removeAll { $0.id == id }
         try prefixes.save(updated)
         return updated
+    }
+
+    /// Brings GLDirect's files beside a program in line with its choice, after the program was
+    /// edited: placed when it was turned on, removed when it was turned off. Throws when a
+    /// foreign `opengl32.dll` is in the way.
+    @discardableResult
+    public func syncGLDirect(for programID: UUID, in prefix: Prefix) throws -> GLDirect.Outcome {
+        guard let program = prefix.program(id: programID) else { return GLDirect.Outcome() }
+        return try GLDirect.sync(program, in: prefix, runtime: try? runtime(for: prefix))
     }
 
     // MARK: Shortcuts
@@ -413,7 +425,12 @@ public struct PrefixService {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             traceFolder = folder
         }
-        let plan = try planner.plan(for: program, memoryTraceFolder: traceFolder)
+        // GLDirect's two files beside the program while its choice is on, gone when it is off.
+        // A foreign opengl32.dll there stops the start before anything runs.
+        let glDirect = try GLDirect.sync(program, in: prefix, runtime: planner.runtime)
+        if planner.usesGLDirect(program) { GLDirect.prepareCache(inPrefix: prefix.directory, runtime: planner.runtime) }
+        var plan = try planner.plan(for: program, memoryTraceFolder: traceFolder)
+        plan.notes = glDirect.notes + plan.notes
         if planner.startsWineAhead {
             if planner.sharesWarmServer(plan) {
                 // Wine stays ready after the program, for the next start (a game that starts
