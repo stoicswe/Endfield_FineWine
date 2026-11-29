@@ -249,6 +249,15 @@
 "config.report_nvidia_desc" = "Windows 프로그램에 GPU를 %@(이름 및 PCI ID)로 속여 보고합니다. 대다수 게임은 NVIDIA 그래픽 카드를 감지해야만 DLSS 설정을 활성화합니다.";
 "config.d3d9_label" = "Direct3D 9 이하";
 "config.d3d9_note" = "“%@” 런타임에는 %@이(가) 포함되어 있지 않으므로, 지원 런타임을 선택할 때까지 Direct3D 9 게임에는 WineD3D가 사용됩니다.";
+"config.vulkan_driver_label" = "Vulkan 드라이버";
+"config.vulkan_driver_detail" = "Vulkan 및 Direct3D 12 프로그램이 화면을 그릴 때 쓰는 드라이버입니다. 프리픽스의 모든 프로그램이 같은 드라이버를 써야 하므로, 변경 전 실행 중인 프로그램을 모두 닫으십시오.";
+"config.kosmickrisp_needs_macos" = "KosmicKrisp는 macOS %@ 이상이 필요하므로, 이 Mac에서는 MoltenVK가 사용됩니다.";
+"config.kosmickrisp_runtime_lacks" = "“%@” 런타임에는 KosmicKrisp가 포함되어 있지 않으므로, 지원 런타임을 선택할 때까지 MoltenVK가 사용됩니다.";
+"config.kosmickrisp_pinned_game" = "%@은(는) MoltenVK로 유지됩니다. 프리픽스의 모든 프로그램이 같은 드라이버를 쓰므로, 이 프리픽스에서는 MoltenVK가 사용됩니다.";
+"config.kosmickrisp_limits" = "KosmicKrisp에서는 Vulkan 및 Direct3D 12 프로그램에서 다음 기능이 아직 작동하지 않습니다: MetalFX를 통한 DLSS, MetalFX 업스케일링, FineWine의 레이 트레이싱, “NVIDIA GPU로 보고”. DXMT로 실행되는 Direct3D 10/11 프로그램은 영향을 받지 않습니다.";
+"config.d3d12_label" = "Direct3D 12";
+"config.vkd3d_proton_needs_kosmickrisp" = "vkd3d-proton은 Vulkan 드라이버가 KosmicKrisp일 때만 작동하므로, KosmicKrisp가 사용될 때까지 Direct3D 12 프로그램에는 Wine의 vkd3d가 사용됩니다.";
+"config.vkd3d_proton_runtime_lacks" = "“%@” 런타임에는 vkd3d-proton이 포함되어 있지 않으므로, 지원 런타임을 선택할 때까지 Direct3D 12 프로그램에는 Wine의 vkd3d가 사용됩니다.";
 "config.fullscreen_label" = "전체 화면 방식";
 "config.fullscreen_detail" = "전체 화면 창 표시 방식입니다. '독립 Space 공간' 모드는 상단 메뉴 막대 호출, 데스크탑 스와이프 및 알림 배너 수신이 가능합니다.";
 "config.native_display_mode_title" = "디스플레이 본래 해상도로 전체 화면";
@@ -420,7 +429,15 @@
 "d3d9backend.wined3d_desc" = "Wine 자체의 Direct3D를 OpenGL로 사용합니다. 기본값입니다.";
 "d3d9backend.dxvk_desc" = "오래된 Direct3D 게임을 OpenGL 대신 DXVK와 Vulkan을 통해 Metal에서 실행합니다. 더 빨라질 수 있으며, 이 게임들에서 Metal HUD와 MetalFX 업스케일링을 쓸 수 있습니다. 실험적 기능: 화면이 잘못 그려지거나 시작되지 않는 게임에서는 다른 방식을 선택하십시오.";
 "d3d9backend.mtld3d_desc" = "Direct3D 9 게임을 Metal로 직접 그립니다. 다른 두 방식보다 훨씬 빠른 경우가 많으며, Siliconium은 고전 Call of Duty에서 150~160fps를 측정했습니다. 새로운 방식이므로 화면이 잘못 그려지는 게임에서는 다른 방식을 선택하십시오.";
-"backend.scope_note" = "Direct3D 9, 10, 11의 렌더링 방식을 선택합니다. Direct3D 12 및 Vulkan은 MoltenVK를 통해 항상 지원됩니다.";
+"vulkandriver.moltenvk" = "MoltenVK";
+"vulkandriver.kosmickrisp" = "KosmicKrisp";
+"vulkandriver.moltenvk_desc" = "MoltenVK: FineWine이 지금까지 써 온 Metal 기반 Vulkan입니다. 기본값입니다.";
+"vulkandriver.kosmickrisp_desc" = "KosmicKrisp: Mesa의 새로운 Metal용 Vulkan 드라이버로, MoltenVK에 없는 Vulkan 기능을 갖추고 있습니다. vkd3d-proton에 필요합니다. 새로운 방식이므로 화면이 잘못 그려지거나 시작되지 않는 게임에서는 MoltenVK를 선택하십시오.";
+"d3d12backend.vkd3d" = "vkd3d (내장)";
+"d3d12backend.vkd3d_proton" = "vkd3d-proton";
+"d3d12backend.vkd3d_desc" = "Wine 자체의 Direct3D 12입니다. 기본값입니다.";
+"d3d12backend.vkd3d_proton_desc" = "Proton의 Direct3D 12로, Wine의 vkd3d로는 시작되지 않는 최신 게임을 위한 것입니다(GPU가 Shader Model 6.5나 resource binding tier 3을 지원하지 않는다고 표시하는 게임 등). 64비트 프로그램용이며, 32비트 프로그램은 Wine의 vkd3d를 그대로 씁니다. 새로운 방식이므로 화면이 잘못 그려지거나 시작되지 않는 게임에서는 다른 방식을 선택하십시오.";
+"backend.scope_note" = "Direct3D 9, 10, 11의 렌더링 방식을 선택합니다. Direct3D 12 및 Vulkan은 아래에서 선택한 Vulkan 드라이버를 통해 항상 지원됩니다.";
 
 /* Full Screen Modes */
 "fullscreen.space" = "Mac 전체 화면 (독립 Space 공간)";

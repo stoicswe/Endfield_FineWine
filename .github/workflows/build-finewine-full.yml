@@ -8,7 +8,9 @@
 #   MoltenVK (FineWine flavour) · the llvm-mingw compiler · Wine with patches/runtime (its
 #   Windows side for ARM64, x64 and 32-bit x86) · FEX (twice: for x64 and for 32-bit programs) ·
 #   DXMT (which needs LLVM 15, built once and cached; its Windows DLLs for 64-bit and for 32-bit
-#   programs) · FineWine.app with the lot inside
+#   programs) · KosmicKrisp (the second Vulkan driver, for macOS 26 and later) and vkd3d-proton
+#   (the second Direct3D 12, which needs it), when the runner can build and load the driver ·
+#   FineWine.app with the lot inside
 #
 # Every source it downloads is pinned to an exact commit in finewine-sources.lock, and the
 # build stops if what it fetched is not that; Homebrew's tools are checked by major version.
@@ -117,8 +119,10 @@ jobs:
         run: |
           set -euo pipefail
           # The runtime's script installs what Wine needs; these are for FEX, DXMT, DXVK (whose
-          # shaders glslang compiles), MoltenVK and mtld3d's Mac side (rust).
-          brew install cmake ninja meson glslang rust
+          # shaders glslang compiles), MoltenVK and mtld3d's Mac side (rust). KosmicKrisp's
+          # build uses meson, ninja, cmake and glslang too, Homebrew's LLVM and pkgconf (both
+          # installed by the runtime's script below) and zstd, which LLVM's libraries ask for.
+          brew install cmake ninja meson glslang rust zstd
           ./scripts/build-finewine-runtime.sh deps
 
       # DXMT compiles its shaders with Apple's Metal compiler, which recent Xcodes download
@@ -194,6 +198,11 @@ jobs:
           FINEWINE_COMMIT: ${{ github.sha }}
           SKIP_TESTS: "1"     # see the note at the top; the unit tests ran above
           SKIP_ARCHIVE: "1"   # the runtime ships inside the app here, not as its own archive
+          # KosmicKrisp and vkd3d-proton are built when the runner can (macOS 26 or later), and
+          # left out with a note when their build fails: its last step loads the driver and
+          # creates a Vulkan device on Metal, which a virtual machine may not manage. The
+          # runtime is complete without them. "Verify the bundle" says which it was.
+          KOSMICKRISP: "try"
         run: |
           set -euo pipefail
           if [ -z "${FINEWINE_VERSION:-}" ]; then unset FINEWINE_VERSION; fi
@@ -239,6 +248,24 @@ jobs:
             [ ! -e "$RT/$stray" ] || fail "the runtime in the app has a stray $stray"
           done
           ls "$RT"/lib/libMoltenVK*.dylib >/dev/null 2>&1 || fail "the runtime in the app has no MoltenVK"
+          # KosmicKrisp and vkd3d-proton are optional (see KOSMICKRISP above), but never half there.
+          if grep -q '"vulkan-kosmickrisp"' "$RT/runtime.json"; then
+            [ -f "$RT/lib/kosmickrisp/libvulkan_kosmickrisp.dylib" ] || fail "runtime.json lists KosmicKrisp, but the driver is not in the app"
+            echo "KOSMICKRISP_IN=yes" >> "$GITHUB_ENV"
+          else
+            echo "::notice::This build has no KosmicKrisp: MoltenVK is its only Vulkan driver."
+            echo "KOSMICKRISP_IN=no" >> "$GITHUB_ENV"
+          fi
+          if grep -q '"vkd3d-proton-d3d12"' "$RT/runtime.json"; then
+            for part in lib/vkd3d-proton/aarch64-windows/d3d12.dll lib/vkd3d-proton/aarch64-windows/d3d12core.dll; do
+              [ -e "$RT/$part" ] || fail "runtime.json lists vkd3d-proton, but the app is missing $part"
+            done
+            grep -q '"vulkan-kosmickrisp"' "$RT/runtime.json" || fail "the runtime has vkd3d-proton without KosmicKrisp, which it needs"
+            echo "VKD3D_PROTON_IN=yes" >> "$GITHUB_ENV"
+          else
+            echo "::notice::This build has no vkd3d-proton: Direct3D 12 is Wine's own."
+            echo "VKD3D_PROTON_IN=no" >> "$GITHUB_ENV"
+          fi
           lipo -archs "$RT/bin/wine" | grep -qw arm64 || fail "the runtime's loader is not arm64"
           echo "bundle OK: $(du -sh "$APP" | cut -f1)"
 
@@ -310,6 +337,7 @@ jobs:
             echo "- Version: \`${APP_VER:-not built}\` (\`$SHORT_SHA\`)"
             [ ! -f finewine-app/test.log ] || echo "- Unit tests: $(grep -E 'Executed [0-9]+ tests' finewine-app/test.log | tail -n 1 | sed 's/^[[:space:]]*//')"
             echo "- Runtime smoke check on this runner: ${{ steps.smoke.outcome }}"
+            echo "- KosmicKrisp in the runtime: ${KOSMICKRISP_IN:-not built}; vkd3d-proton: ${VKD3D_PROTON_IN:-not built}"
             echo "- The runtime's own checks (scripts/test-finewine-runtime.sh) are not run in CI; run them on a Mac."
             echo "- Ad-hoc signed: right-click → Open on first launch."
           } >> "$GITHUB_STEP_SUMMARY"

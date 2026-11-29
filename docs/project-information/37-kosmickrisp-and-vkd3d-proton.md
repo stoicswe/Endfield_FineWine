@@ -329,6 +329,67 @@ Nothing in this plan was built or run beyond the spike. Statements about what vk
 
 **Done when:** Checkpoint A: vulkan-upscale.c passes on KosmicKrisp with the live switch. Checkpoint B: the NGX-level Vulkan test and dlss-d3d12.c pass in the vkd3d-proton mode. Checkpoint C: upscaling visibly active in Control Resonant.
 
+## Phase 6, packaging and suite (2026-11-29)
+
+The app settings are a separate part of this phase; this is the build and test side.
+
+**Packaging.** `scripts/build-finewine-runtime.sh package` starts from an empty folder, so, as
+for FEX and DXMT, it puts the two parts back when their builds exist:
+`scripts/build-kosmickrisp.sh runtime` (a new step: only the copy of the staged driver into
+`lib/kosmickrisp` and the `vulkan-kosmickrisp` entry, with no need for the sources or
+Homebrew's LLVM) and `scripts/build-vkd3d-proton.sh install`. vkd3d-proton goes in only
+together with KosmicKrisp. `KOSMICKRISP=0` leaves both out. `scripts/build-finewine.sh` builds
+both after GLDirect when the Mac can (`scripts/build-kosmickrisp.sh host`: macOS 26 or later
+and Homebrew's LLVM at the locked major version); otherwise it prints a note and the runtime
+is packaged without the two entries, which the app shows as the choices greyed out.
+`KOSMICKRISP=1` makes that an error, `KOSMICKRISP=try` (used by the CI workflow) also turns a
+failed build into a note.
+
+**The macOS check.** `scripts/lib/check-runtime-compat.sh <runtime>` is now what `package` and
+`build-finewine.sh` run: everything in `bin` and `lib` against macOS 15.0 except
+`lib/kosmickrisp` (`check-macos-compat.sh` gained `--skip`), `lib/kosmickrisp` against 26.0,
+and no Mach-O file outside that folder linked to `libvulkan_kosmickrisp.dylib` (load commands,
+weak ones included; win32u.so only has the file name as text, to open it when asked). Mesa's
+three weak `pthread_mutexattr_*` imports are listed in `scripts/lib/macos-gated-apis.txt` with
+the reason, and `build-kosmickrisp.sh` uses the same check instead of a list of its own.
+
+**Suite.** `scripts/test-finewine-runtime.sh` has a KosmicKrisp section (skipped with a line
+when the runtime has no `lib/kosmickrisp` or macOS is older than 26; the vkd3d-proton part
+skipped when the runtime has no `lib/vkd3d-proton`). The checks on KosmicKrisp run in a prefix
+of their own, `pfxkk`, whose every process has `FINEWINE_VULKAN_DRIVER=kosmickrisp`; the
+fall-back check and the MoltenVK half of the layered-API check run in the first prefix.
+Result in the trial runtime `build/finewine-runtime-kk` (Apple M3, macOS 27.3), each as ARM64
+and x64:
+
+| Check | Result |
+|---|---|
+| A driver path that does not exist: MoltenVK, with the error line and "finewine: Vulkan driver: MoltenVK" | ok |
+| `vulkan-layered-api.c` on MoltenVK and on KosmicKrisp | ok |
+| Vulkan device on KosmicKrisp ("finewine: Vulkan driver: KosmicKrisp") | ok, Apple M3 (Vulkan 1.4.368) |
+| Window present for 2 s (x64 only, as the upscaling check), normal and at render size 75% | ok: 199 and 233 frames, picture 480x300, screen 1134x736 of 1512x982 |
+| `d3d12-clear.c` on Wine's vkd3d + KosmicKrisp | ok |
+| `d3d12-caps.c` on vkd3d-proton | ok: feature level 11_1, shader model 6.5, resource binding tier 3 |
+| `d3d12-clear.c` on vkd3d-proton behind Wine's DXGI and behind DXMT's | ok, vkd3d-proton's log names its build in each run |
+| `d3d12-dxil-draw.c` on vkd3d-proton | ok: 7 checks, none skipped |
+
+The window check cannot see whether a present was called suboptimal (the test program accepts
+it); it requires at least 20 frames a second and the 75% screen. The whole suite has not been
+run with this section in it: only the section, cut out of the script into a scratch runner.
+
+**Found while checking.** In the trial runtime `win32u.so`, `winemac.so` and `winevulkan.so`
+are built for macOS 27.3, not 15.0: they were rebuilt by hand with `make` in
+`build/finewine-runtime-build` without `MACOSX_DEPLOYMENT_TARGET=15.0`, which the build script
+exports. The same files sit in the build tree, newer than their sources, so the script's
+`build` step will not make them again by itself and `package` then stops at the macOS check
+(as it should). Before the next real package: remove those three modules' object files and
+`.so` files in the build tree (or touch their sources) and run
+`scripts/build-finewine-runtime.sh build`.
+
+**Not done or not checked.** A real `package` run and a full `build-finewine.sh` run with the
+new steps (only their code paths, on a scratch copy of the trial runtime); the CI workflow
+(a virtual machine may not be able to run the driver's load test, hence `KOSMICKRISP=try`
+there; it also needs network access to Mesa's GitLab and to PyPI); macOS 15 itself.
+
 ## Decisions on the plan's open questions (user, 2026-11-29)
 
 - **Mesa patches ported from Mach9's fork may be carried** (MIT; LLM-generated upstream of Mach9).

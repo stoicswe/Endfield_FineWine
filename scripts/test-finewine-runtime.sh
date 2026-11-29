@@ -32,6 +32,10 @@
 #   6b. gives the Dock a program's largest icon, drawn as a Mac app icon (tests/runtime/app-icon.c)
 #   6c. with FINEWINE_TEST_ACTIVATE=1 (it switches apps three times): switching to a program does
 #      not make Wine read the displays again when they have not changed (tests/runtime/idle-window.c)
+#   6d. with KosmicKrisp in the runtime and on macOS 26 or later: a Vulkan device and a window
+#      through KosmicKrisp, the fall back to MoltenVK, Direct3D 12 through Wine's vkd3d on it, and,
+#      with vkd3d-proton in the runtime, what that offers, renders and presents on KosmicKrisp
+#      (tests/runtime/vulkan-layered-api.c, d3d12-caps.c, d3d12-dxil-draw.c and the tests of 5)
 #   7. boots a second prefix with MSync on
 # Wine writes .update-timestamp as soon as a prefix is set up; the registry files only appear
 # when its server exits, so they are not a usable marker. No windows or dialogs are shown. Exit status is 0 only if every check passes.
@@ -1585,6 +1589,217 @@ else
   else
     fail "could not build tests/runtime/file-dialogs.c"; tail -n 3 "$WORK/fd-build.log"
   fi
+fi
+
+# KosmicKrisp, the runtime's second Vulkan driver (runtime patch 0095; macOS 26 and later), and
+# vkd3d-proton, the second Direct3D 12, which needs it (runtime patches 0096 and 0097,
+# docs/project-information/37-kosmickrisp-and-vkd3d-proton.md). A prefix uses one Vulkan driver
+# for all its programs (Wine's server keeps the GPU's ids from the first one), so everything on
+# KosmicKrisp runs in a prefix of its own, and what must give MoltenVK runs in the first prefix.
+# FINEWINE_DLSS is never set here: KosmicKrisp would misread the request. A small window appears
+# twice for two seconds.
+KK_LIB="$RT/lib/kosmickrisp/libvulkan_kosmickrisp.dylib"
+KK_MACOS="$(sw_vers -productVersion 2>/dev/null)"
+if [ ! -f "$KK_LIB" ]; then
+  echo "  - KosmicKrisp checks skipped: this runtime has no lib/kosmickrisp (scripts/build-kosmickrisp.sh all)"
+elif ! [ "${KK_MACOS%%.*}" -ge 26 ] 2>/dev/null; then
+  echo "  - KosmicKrisp checks skipped: the driver needs macOS 26 or later, and this Mac has macOS ${KK_MACOS:-of an unknown version}"
+else
+  kk_archs="ARM64"; kk_count=1
+  [ "$have_x64" = 1 ] && { kk_archs="ARM64 and x64"; kk_count=2; }
+  kk_programs(){ # test [libs...] -> the test's programs, built now if an earlier check did not
+    local t="$1" list=""; shift
+    [ -f "$WORK/$t-arm64.exe" ] || build_arm64 "$WORK/$t-arm64.exe" "$REPO/tests/runtime/$t.c" "$@"
+    [ -f "$WORK/$t-arm64.exe" ] && list="$WORK/$t-arm64.exe"
+    if [ "$have_x64" = 1 ]; then
+      [ -f "$WORK/$t-x64.exe" ] || "$MINGW" -O1 -o "$WORK/$t-x64.exe" "$REPO/tests/runtime/$t.c" "$@" >>"$WORK/gfx-build.log" 2>&1
+      [ -f "$WORK/$t-x64.exe" ] && list="$list $WORK/$t-x64.exe"
+    fi
+    echo "$list"
+  }
+  # program [variable=value...] -> the program's output and what Wine and the Direct3D layer say
+  kk_run(){ local exe="$1"; shift; env "$@" "$RT/bin/wine" "$exe" </dev/null 2>&1 | tr -d '\r'; }
+  kk_built(){ # source file, programs... -> fails the check unless every program was built
+    local src="$1"; shift
+    [ $# = "$kk_count" ] && return 0
+    fail "could not build tests/runtime/$src"; tail -n 3 "$WORK/gfx-build.log"; return 1
+  }
+  D3D12_LIBS="-ld3d12 -ldxgi -ldxguid -luuid"
+  kk_device="$(kk_programs vulkan-device)"
+  kk_layered="$(kk_programs vulkan-layered-api)"
+  # shellcheck disable=SC2086
+  kk_clear="$(kk_programs d3d12-clear $D3D12_LIBS)"
+  # shellcheck disable=SC2086
+  kk_built vulkan-device.c $kk_device || kk_device=""
+  # shellcheck disable=SC2086
+  kk_built vulkan-layered-api.c $kk_layered || kk_layered=""
+  # shellcheck disable=SC2086
+  kk_built d3d12-clear.c $kk_clear || kk_clear=""
+
+  # In the first prefix, which is on MoltenVK: a driver that cannot be loaded leaves the
+  # program on MoltenVK with one line that says so, and the question vkd3d-proton asks a driver
+  # about what it is layered on (runtime patch 0097) is answered there too.
+  export WINEPREFIX="$WORK/pfx1"
+  unset WINEDLLPATH FINEWINE_VULKAN_DRIVER
+  bad=""
+  for exe in $kk_device; do
+    out="$(kk_run "$exe" WINEDEBUG=fixme-all FINEWINE_VULKAN_DRIVER=kosmickrisp FINEWINE_VULKAN_DRIVER_PATH=/nonexistent/libvulkan_kosmickrisp.dylib \
+           | grep -a 'finewine: \|using MoltenVK\|^gpu: \|^vulkan-device: ')"
+    was="$bad"
+    case "$out" in *"vulkan-device: ok"*) ;; *) bad="$bad $(basename "$exe" .exe)" ;; esac
+    case "$out" in *"finewine: Vulkan driver: MoltenVK"*) ;; *) bad="$bad $(basename "$exe" .exe)(MoltenVK not named)" ;; esac
+    case "$out" in *"Failed to load KosmicKrisp"*"using MoltenVK"*) ;; *) bad="$bad $(basename "$exe" .exe)(no error line)" ;; esac
+    case "$out" in *"Vulkan driver: KosmicKrisp"*) bad="$bad $(basename "$exe" .exe)(KosmicKrisp named)" ;; esac
+    [ "$was" = "$bad" ] || echo "$out" | tail -n 4 | cut -c1-200
+  done
+  if [ -n "$kk_device" ] && [ -z "$bad" ]; then pass "a KosmicKrisp library that cannot be loaded leaves the program on MoltenVK, with a line that says so: $kk_archs"
+  elif [ -n "$kk_device" ]; then fail "falling back from KosmicKrisp to MoltenVK:$bad"; fi
+  bad=""
+  for exe in $kk_layered; do
+    out="$(kk_run "$exe" | grep -a '^gpu: \|^layered APIs\|^  [0-9]*: \|^vulkan-layered-api: ')"
+    case "$out" in *"vulkan-layered-api: ok"*) ;; *) bad="$bad $(basename "$exe" .exe)/MoltenVK"; echo "$out" | tail -n 2 ;; esac
+  done
+
+  # Everything else in a prefix that is on KosmicKrisp from its first program on.
+  export WINEPREFIX="$WORK/pfxkk" FINEWINE_VULKAN_DRIVER=kosmickrisp
+  if "$RT/bin/wine" wineboot --init </dev/null >"$WORK/kk-boot.log" 2>&1 && [ -f "$WINEPREFIX/.update-timestamp" ]; then
+    for exe in $kk_layered; do
+      out="$(kk_run "$exe" | grep -a 'finewine: \|^gpu: \|^layered APIs\|^  [0-9]*: \|^vulkan-layered-api: ')"
+      case "$out" in *"Vulkan driver: KosmicKrisp"*"vulkan-layered-api: ok"*) ;; *) bad="$bad $(basename "$exe" .exe)/KosmicKrisp"; echo "$out" | tail -n 2 ;; esac
+    done
+    if [ -n "$kk_layered" ] && [ -z "$bad" ]; then pass "a Vulkan driver asked what it is layered on, the way vkd3d-proton asks, answers on MoltenVK and on KosmicKrisp: $kk_archs"
+    elif [ -n "$kk_layered" ]; then fail "asking a Vulkan driver what it is layered on failed for:$bad"; fi
+
+    bad=""; kk_gpu=""
+    for exe in $kk_device; do
+      out="$(kk_run "$exe" | grep -a 'finewine: \|^gpu: \|^vulkan-device: ')"
+      case "$out" in *"finewine: Vulkan driver: KosmicKrisp"*"vulkan-device: ok"*) kk_gpu="$(echo "$out" | sed -n 's/^gpu: //p' | tail -n 1)" ;;
+        *) bad="$bad $(basename "$exe" .exe)"; echo "$out" | tail -n 3 ;; esac
+    done
+    if [ -n "$kk_device" ] && [ -z "$bad" ]; then pass "Vulkan device through KosmicKrisp when the prefix asks for it ($kk_gpu): $kk_archs"
+    elif [ -n "$kk_device" ]; then fail "Vulkan device through KosmicKrisp failed for:$bad"; fi
+
+    # A window presented to for two seconds, then the same with a smaller render size (runtime
+    # patch 0040), where the screen programs see shrinks and the picture is stretched to the
+    # window (patches/kosmickrisp/0005). The program ends with an error when acquiring or
+    # presenting fails; it does not tell whether the driver called a swap chain suboptimal.
+    if [ ! -x "$MINGW" ] || [ ! -f "$UPVKH/vulkan/vulkan_core.h" ]; then
+      echo "  - presenting to a window through KosmicKrisp not checked: no llvm-mingw, or no Vulkan headers from the MoltenVK build"
+    elif [ ! -f "$WORK/vulkan-upscale.exe" ] \
+         && ! "$MINGW" -O1 -I"$UPVKH" -o "$WORK/vulkan-upscale.exe" "$REPO/tests/runtime/vulkan-upscale.c" -luser32 -lgdi32 >"$WORK/kk-upscale-build.log" 2>&1; then
+      fail "could not build tests/runtime/vulkan-upscale.c"; tail -n 3 "$WORK/kk-upscale-build.log"
+    else
+      env FINEWINE_GAME_PRESENCE=0 "$RT/bin/wine" "$WORK/vulkan-upscale.exe" 2 >"$WORK/kk-up.log" 2>&1 </dev/null
+      # a render size: the display's modes are set up when Wine's server starts
+      "$RT/bin/wineserver" -k 2>/dev/null; "$RT/bin/wineserver" -w 2>/dev/null
+      env FINEWINE_GAME_PRESENCE=0 FINEWINE_RENDER_SCALE=75 "$RT/bin/wine" "$WORK/vulkan-upscale.exe" 2 >"$WORK/kk-up-size.log" 2>&1 </dev/null
+      "$RT/bin/wineserver" -k 2>/dev/null; "$RT/bin/wineserver" -w 2>/dev/null
+      kk_line='s/.*vulkan-upscale: ok frames \([0-9]*\) extent \([0-9]*x[0-9]*\) screen \([0-9]*\)x\([0-9]*\).*/\1 \2 \3 \4/p'
+      base="$(tr -d '\r' <"$WORK/kk-up.log" | sed -n "$kk_line")"
+      sized="$(tr -d '\r' <"$WORK/kk-up-size.log" | sed -n "$kk_line")"
+      bad=""
+      grep -aq 'finewine: Vulkan driver: KosmicKrisp' "$WORK/kk-up.log" || bad="$bad not-KosmicKrisp"
+      grep -aq 'finewine: Vulkan driver: KosmicKrisp' "$WORK/kk-up-size.log" || bad="$bad not-KosmicKrisp(render size)"
+      if [ -n "$base" ] && [ -n "$sized" ]; then
+        # shellcheck disable=SC2086
+        set -- $base $sized   # frames, picture size, screen width, screen height; twice
+        # At least 20 frames a second: a swap chain made again for every frame does not get there.
+        [ "$1" -ge 40 ] || bad="$bad slow($1 frames in 2 s)"
+        [ "$5" -ge 40 ] || bad="$bad slow-at-render-size($5 frames in 2 s)"
+        # 75% of the screen in each direction, to within a few pixels of rounding
+        [ $(( $7 * 100 - $3 * 75 )) -gt -1700 ] && [ $(( $7 * 100 - $3 * 75 )) -lt 1700 ] \
+          && [ $(( $8 * 100 - $4 * 75 )) -gt -1700 ] && [ $(( $8 * 100 - $4 * 75 )) -lt 1700 ] || bad="$bad render-size($7x$8 of $3x$4)"
+        if [ -z "$bad" ]; then pass "a window is presented to through KosmicKrisp ($1 frames in 2 s, picture $2), and with a render size of 75% ($5 frames, picture $6, screen $7x$8 of $3x$4)"
+        else fail "presenting to a window through KosmicKrisp:$bad"; fi
+      else
+        fail "presenting to a window through KosmicKrisp:$bad the program did not finish (normal: '${base:-no result}', render size: '${sized:-no result}')"
+        grep -ah 'finewine: \|vulkan-upscale' "$WORK/kk-up.log" "$WORK/kk-up-size.log" | tail -n 6
+      fi
+    fi
+
+    # Direct3D 12 with Wine's own vkd3d, as in every prefix, but on KosmicKrisp.
+    bad=""
+    for exe in $kk_clear; do
+      out="$(kk_run "$exe" | grep -a 'finewine: \|^adapter\|^d3d12-clear: ')"
+      case "$out" in *"Vulkan driver: KosmicKrisp"*"d3d12-clear: ok"*) ;; *) bad="$bad $(basename "$exe" .exe)"; echo "$out" | tail -n 2 ;; esac
+      case "$out" in *"adapter: Apple "*"vendor 106b"*) ;; *) bad="$bad $(basename "$exe" .exe)(adapter)" ;; esac
+    done
+    if [ -n "$kk_clear" ] && [ -z "$bad" ]; then pass "Direct3D 12 (Apple GPU reported, render, read back, swap chains, present) through Wine's vkd3d on KosmicKrisp: $kk_archs"
+    elif [ -n "$kk_clear" ]; then fail "Direct3D 12 through Wine's vkd3d on KosmicKrisp failed for:$bad"; fi
+
+    # vkd3d-proton: chosen by its folder coming first on WINEDLLPATH, with no DLL overrides, for
+    # 64-bit programs. That it is the one in use is read from its own log (a line names its
+    # build), which Wine's vkd3d does not write.
+    if [ ! -f "$RT/lib/vkd3d-proton/aarch64-windows/d3d12core.dll" ]; then
+      echo "  - vkd3d-proton checks skipped: this runtime has no lib/vkd3d-proton (scripts/build-vkd3d-proton.sh all)"
+    else
+      mkdir -p "$WORK/vkd3d-proton-cache"
+      kk_proton(){ # program [dll path] -> its output and vkd3d-proton's log
+        kk_run "$1" WINEDLLPATH="${2:-$RT/lib/vkd3d-proton}" VKD3D_DEBUG=info VKD3D_SHADER_CACHE_PATH="$WORK/vkd3d-proton-cache"
+      }
+      # What games check before they start: Shader Model 6.5 and resource binding tier 3 are
+      # what Wine's vkd3d does not offer (6.0 and, on MoltenVK, tier 1).
+      # shellcheck disable=SC2086
+      kk_caps="$(kk_programs d3d12-caps $D3D12_LIBS)"
+      bad=""; said=""
+      # shellcheck disable=SC2086
+      kk_built d3d12-caps.c $kk_caps || kk_caps=""
+      for exe in $kk_caps; do
+        out="$(kk_proton "$exe")"
+        sm="$(echo "$out" | sed -n 's/^highest shader model: \([0-9]*\)\.\([0-9]*\)$/\1 \2/p')"
+        tier="$(echo "$out" | sed -n 's/^resource binding tier: \([0-9]*\)$/\1/p')"
+        level="$(echo "$out" | sed -n 's/^maximum feature level: \([0-9_]*\) .*/\1/p')"
+        # shellcheck disable=SC2086
+        set -- ${sm:-0 0}
+        case "$out" in *"d3d12-caps: ok"*) ;; *) bad="$bad $(basename "$exe" .exe)"; echo "$out" | grep -a '^d3d12-caps\|^D3D12CreateDevice' | tail -n 2 ;; esac
+        case "$out" in *"vkd3d-proton - build:"*) ;; *) bad="$bad $(basename "$exe" .exe)(not vkd3d-proton)" ;; esac
+        [ "$1" -gt 6 ] || { [ "$1" = 6 ] && [ "$2" -ge 5 ]; } || bad="$bad $(basename "$exe" .exe)(shader model $1.$2)"
+        [ "${tier:-0}" -ge 3 ] || bad="$bad $(basename "$exe" .exe)(resource binding tier ${tier:-not said})"
+        said="feature level $level, shader model $1.$2, resource binding tier $tier"
+      done
+      if [ -n "$kk_caps" ] && [ -z "$bad" ]; then pass "vkd3d-proton on KosmicKrisp offers what newer games ask for ($said): $kk_archs"
+      elif [ -n "$kk_caps" ]; then fail "what vkd3d-proton on KosmicKrisp offers:$bad"; fi
+
+      # The same render, read back, swap chains and presents as above, with vkd3d-proton behind
+      # Wine's DXGI (runtime patch 0096) and behind DXMT's, which hands Direct3D 12 on to Wine's.
+      bad=""; kk_fronts="Wine's DXGI"
+      [ -f "$RT/lib/dxmt/aarch64-windows/d3d11.dll" ] && kk_fronts="Wine's DXGI and DXMT's"
+      for exe in $kk_clear; do
+        for mode in builtin dxmt; do
+          [ "$mode" = dxmt ] && [ ! -f "$RT/lib/dxmt/aarch64-windows/d3d11.dll" ] && continue
+          path="$RT/lib/vkd3d-proton"; [ "$mode" = dxmt ] && path="$RT/lib/vkd3d-proton:$RT/lib/dxmt"
+          out="$(kk_proton "$exe" "$path" | grep -a 'finewine: \|vkd3d-proton - build:\|^adapter\|^waitable\|^d3d12-clear: ')"
+          case "$out" in *"d3d12-clear: ok"*) ;; *) bad="$bad $(basename "$exe" .exe)/$mode"; echo "$out" | tail -n 2 | cut -c1-200 ;; esac
+          case "$out" in *"vkd3d-proton - build:"*) ;; *) bad="$bad $(basename "$exe" .exe)/$mode(not vkd3d-proton)" ;; esac
+          case "$out" in *"Vulkan driver: KosmicKrisp"*) ;; *) bad="$bad $(basename "$exe" .exe)/$mode(not KosmicKrisp)" ;; esac
+          case "$out" in *"adapter: Apple "*"vendor 106b"*) ;; *) bad="$bad $(basename "$exe" .exe)/$mode(adapter)" ;; esac
+        done
+      done
+      if [ -n "$kk_clear" ] && [ -z "$bad" ]; then pass "Direct3D 12 (Apple GPU reported, render, read back, swap chains, waitable present) through vkd3d-proton on KosmicKrisp, behind $kk_fronts: $kk_archs"
+      elif [ -n "$kk_clear" ]; then fail "Direct3D 12 through vkd3d-proton on KosmicKrisp failed for:$bad"; fi
+
+      # Shader Model 6 shaders (DXIL), drawn and computed off screen and compared with known
+      # numbers: the translation in vkd3d-proton and the driver's own shader compiler.
+      # shellcheck disable=SC2086
+      kk_dxil="$(kk_programs d3d12-dxil-draw $D3D12_LIBS)"
+      bad=""; said=""
+      # shellcheck disable=SC2086
+      kk_built d3d12-dxil-draw.c $kk_dxil || kk_dxil=""
+      for exe in $kk_dxil; do
+        out="$(kk_proton "$exe" | grep -a 'vkd3d-proton - build:\|^draw, \|^compute, \|^d3d12-dxil-draw: ')"
+        case "$out" in *"d3d12-dxil-draw: ok"*) ;; *) bad="$bad $(basename "$exe" .exe)"; echo "$out" | grep -a 'FAILED\|failed' | head -n 4 | cut -c1-200 ;; esac
+        case "$out" in *"vkd3d-proton - build:"*) ;; *) bad="$bad $(basename "$exe" .exe)(not vkd3d-proton)" ;; esac
+        said="$(echo "$out" | grep -ac '^\(draw\|compute\), .*: ok$') checks, $(echo "$out" | grep -ac ': skipped') skipped"
+      done
+      if [ -n "$kk_dxil" ] && [ -z "$bad" ]; then pass "Shader Model 6 shaders draw and compute the right numbers through vkd3d-proton on KosmicKrisp ($said): $kk_archs"
+      elif [ -n "$kk_dxil" ]; then fail "Shader Model 6 shaders through vkd3d-proton on KosmicKrisp failed for:$bad"; fi
+    fi
+  else
+    fail "a prefix on KosmicKrisp could not be created (see below)"; tail -n 5 "$WORK/kk-boot.log"
+  fi
+  "$RT/bin/wineserver" -k 2>/dev/null; "$RT/bin/wineserver" -w 2>/dev/null
+  unset FINEWINE_VULKAN_DRIVER WINEDLLPATH
+  export WINEPREFIX="$WORK/pfx1"
 fi
 
 export WINEPREFIX="$WORK/pfx2" WINEMSYNC=1 WINEDEBUG=-all

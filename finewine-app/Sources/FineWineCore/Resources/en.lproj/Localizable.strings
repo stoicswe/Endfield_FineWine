@@ -249,6 +249,15 @@
 "config.report_nvidia_desc" = "Tells Windows programs the GPU is an %@, by name and by id. Most games only show DLSS options on an NVIDIA GPU. Leave it off for games with NVIDIA-specific code paths you do not want.";
 "config.d3d9_label" = "Direct3D 9 and older";
 "config.d3d9_note" = "“%@” doesn't include %@, so Direct3D 9 games will use WineD3D until a runtime that has it is chosen.";
+"config.vulkan_driver_label" = "Vulkan driver";
+"config.vulkan_driver_detail" = "What Vulkan and Direct3D 12 programs draw through. Every program in a prefix must use the same driver, so stop running programs before changing it.";
+"config.kosmickrisp_needs_macos" = "KosmicKrisp needs macOS %@ or later, so programs use MoltenVK on this Mac.";
+"config.kosmickrisp_runtime_lacks" = "“%@” doesn't include KosmicKrisp, so programs use MoltenVK until a runtime that has it is chosen.";
+"config.kosmickrisp_pinned_game" = "%@ stays on MoltenVK, and every program in a prefix uses the same driver, so this prefix uses MoltenVK.";
+"config.kosmickrisp_limits" = "Not working with KosmicKrisp yet, for Vulkan and Direct3D 12 programs: DLSS through MetalFX, MetalFX upscaling, FineWine's ray tracing and “Report an NVIDIA GPU”. Direct3D 10 and 11 programs on DXMT are not affected.";
+"config.d3d12_label" = "Direct3D 12";
+"config.vkd3d_proton_needs_kosmickrisp" = "vkd3d-proton only works with KosmicKrisp as the Vulkan driver, so Direct3D 12 programs use Wine's vkd3d until KosmicKrisp is in use.";
+"config.vkd3d_proton_runtime_lacks" = "“%@” doesn't include vkd3d-proton, so Direct3D 12 programs use Wine's vkd3d until a runtime that has it is chosen.";
 "config.fullscreen_label" = "Full screen";
 "config.fullscreen_detail" = "How a game's full-screen window is shown. With its own Space the menu bar appears at the top edge, a swipe goes back to the desktop, and notifications show over the game.";
 "config.native_display_mode_title" = "Full screen at the display's own resolution";
@@ -420,7 +429,15 @@
 "d3d9backend.wined3d_desc" = "Wine's own Direct3D, on OpenGL. The default.";
 "d3d9backend.dxvk_desc" = "Runs older Direct3D games on Metal through DXVK and Vulkan instead of OpenGL. It can be faster, and the Metal HUD and MetalFX upscaling then work in those games. Experimental: some games draw wrongly or do not start with it; choose another if one does.";
 "d3d9backend.mtld3d_desc" = "Draws Direct3D 9 games with Metal directly, often much faster than the other two: Siliconium measured 150 to 160 fps in the classic Call of Duty games. New: if a game draws wrongly, choose another.";
-"backend.scope_note" = "This chooses how Direct3D 9, 10 and 11 are drawn. Direct3D 12 and Vulkan are always available, through MoltenVK.";
+"vulkandriver.moltenvk" = "MoltenVK";
+"vulkandriver.kosmickrisp" = "KosmicKrisp";
+"vulkandriver.moltenvk_desc" = "MoltenVK: Vulkan on Metal, as FineWine has always had it. The default.";
+"vulkandriver.kosmickrisp_desc" = "KosmicKrisp: Mesa's newer Vulkan driver for Metal, with Vulkan features MoltenVK lacks; vkd3d-proton needs it. New: if a game draws wrongly or does not start, choose MoltenVK.";
+"d3d12backend.vkd3d" = "vkd3d (built in)";
+"d3d12backend.vkd3d_proton" = "vkd3d-proton";
+"d3d12backend.vkd3d_desc" = "Wine's own Direct3D 12. The default.";
+"d3d12backend.vkd3d_proton_desc" = "Proton's Direct3D 12, for newer games that Wine's vkd3d cannot start (a game may say the GPU lacks Shader Model 6.5 or resource binding tier 3). For 64-bit programs; 32-bit ones keep Wine's vkd3d. New: if a game draws wrongly or does not start, choose the other.";
+"backend.scope_note" = "This chooses how Direct3D 9, 10 and 11 are drawn. Direct3D 12 and Vulkan are always available, through the Vulkan driver chosen below.";
 
 /* Full Screen Modes */
 "fullscreen.space" = "Mac full screen (its own Space)";

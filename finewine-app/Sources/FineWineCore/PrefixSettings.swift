@@ -36,7 +36,8 @@ public enum GraphicsBackend: String, Codable, CaseIterable, Sendable {
     }
 
     /// What the choice covers, for showing under the picker. Direct3D 12 and Vulkan are not
-    /// part of it: a FineWine runtime always provides both through MoltenVK.
+    /// part of it: a FineWine runtime always provides both, through the prefix's Vulkan driver
+    /// (`VulkanDriver`).
     public static var scopeNote: String { tr("backend.scope_note") }
 }
 

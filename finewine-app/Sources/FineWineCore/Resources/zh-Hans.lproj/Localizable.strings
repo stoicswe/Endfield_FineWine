@@ -249,6 +249,15 @@
 "config.report_nvidia_desc" = "向 Windows 程序汇报 GPU 为 %@（名称与硬件 ID）。多数游戏仅在检测到 NVIDIA 显卡时才开放 DLSS 选项。";
 "config.d3d9_label" = "Direct3D 9 及更早版本";
 "config.d3d9_note" = "“%@” 不包含 %@，在切换到包含它的运行时之前，Direct3D 9 游戏将使用 WineD3D。";
+"config.vulkan_driver_label" = "Vulkan 驱动";
+"config.vulkan_driver_detail" = "Vulkan 和 Direct3D 12 程序绘制画面所用的驱动。同一容器中的所有程序必须使用相同的驱动，修改此项前请先关闭运行中的程序。";
+"config.kosmickrisp_needs_macos" = "KosmicKrisp 需要 macOS %@ 或更高版本，因此在这台 Mac 上程序将使用 MoltenVK。";
+"config.kosmickrisp_runtime_lacks" = "“%@” 不包含 KosmicKrisp，在切换到包含它的运行时之前，程序将使用 MoltenVK。";
+"config.kosmickrisp_pinned_game" = "%@ 保持使用 MoltenVK，而同一容器中的所有程序使用相同的驱动，因此此容器使用 MoltenVK。";
+"config.kosmickrisp_limits" = "使用 KosmicKrisp 时，以下功能暂不适用于 Vulkan 和 Direct3D 12 程序：通过 MetalFX 桥接 DLSS、MetalFX 放大、FineWine 的光线追踪，以及“伪装报告为 NVIDIA GPU”。通过 DXMT 运行的 Direct3D 10/11 程序不受影响。";
+"config.d3d12_label" = "Direct3D 12";
+"config.vkd3d_proton_needs_kosmickrisp" = "vkd3d-proton 只能在 Vulkan 驱动为 KosmicKrisp 时工作，因此在使用 KosmicKrisp 之前，Direct3D 12 程序将使用 Wine 自带的 vkd3d。";
+"config.vkd3d_proton_runtime_lacks" = "“%@” 不包含 vkd3d-proton，在切换到包含它的运行时之前，Direct3D 12 程序将使用 Wine 自带的 vkd3d。";
 "config.fullscreen_label" = "全屏模式";
 "config.fullscreen_detail" = "全屏呈现方式。“独立 Space 空间”模式可在顶部边缘调出菜单栏、轻扫切回桌面，且通知横幅可正常显示。";
 "config.native_display_mode_title" = "以显示器原生分辨率全屏";
@@ -420,7 +429,15 @@
 "d3d9backend.wined3d_desc" = "Wine 自带的 Direct3D，基于 OpenGL。默认选项。";
 "d3d9backend.dxvk_desc" = "让较旧的 Direct3D 游戏经由 DXVK 和 Vulkan 在 Metal 上运行，而不是 OpenGL。可能更快，并且这些游戏可以使用 Metal HUD 和 MetalFX 放大。实验性功能：如果游戏画面异常或无法启动，请改选其他方式。";
 "d3d9backend.mtld3d_desc" = "直接用 Metal 绘制 Direct3D 9 游戏，通常比另外两种快得多：Siliconium 在经典《使命召唤》中测得 150 至 160 fps。这是新方式，如果游戏画面异常，请改选其他方式。";
-"backend.scope_note" = "选择 Direct3D 9、10 和 11 的渲染后端。Direct3D 12 与 Vulkan 始终通过 MoltenVK 原生可用。";
+"vulkandriver.moltenvk" = "MoltenVK";
+"vulkandriver.kosmickrisp" = "KosmicKrisp";
+"vulkandriver.moltenvk_desc" = "MoltenVK：基于 Metal 的 Vulkan，FineWine 一直使用的方式。默认选项。";
+"vulkandriver.kosmickrisp_desc" = "KosmicKrisp：Mesa 较新的 Metal 版 Vulkan 驱动，具备 MoltenVK 没有的 Vulkan 功能；vkd3d-proton 需要它。这是新方式，如果游戏画面异常或无法启动，请改选 MoltenVK。";
+"d3d12backend.vkd3d" = "vkd3d (内置)";
+"d3d12backend.vkd3d_proton" = "vkd3d-proton";
+"d3d12backend.vkd3d_desc" = "Wine 自带的 Direct3D 12。默认选项。";
+"d3d12backend.vkd3d_proton_desc" = "Proton 的 Direct3D 12，适用于 Wine 自带的 vkd3d 无法启动的较新游戏（游戏可能提示 GPU 不支持 Shader Model 6.5 或 resource binding tier 3）。仅用于 64 位程序；32 位程序仍使用 Wine 自带的 vkd3d。这是新方式，如果游戏画面异常或无法启动，请改选另一种。";
+"backend.scope_note" = "选择 Direct3D 9、10 和 11 的渲染后端。Direct3D 12 与 Vulkan 始终可用，经由下方所选的 Vulkan 驱动。";
 
 /* Full Screen Modes */
 "fullscreen.space" = "Mac 原生全屏 (独立 Space 空间)";

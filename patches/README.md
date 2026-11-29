@@ -172,6 +172,36 @@ This directory does not contain Wine itself — only diffs to be applied to a Wi
 Applied by `scripts/build-finewine-runtime.sh` on top of `patches/ARM` (minus the two x86-only
 kernel32 patches, which cannot be built as ARM64EC), against upstream Wine 11.21.
 
+- `0097-winevulkan-the-vulkan-properties-inside-a-layered-api-entry-reach-the-driver.patch`:
+  a program that asks a Vulkan driver what it is layered on (VK_KHR_maintenance7, with
+  `VkPhysicalDeviceLayeredApiVulkanPropertiesKHR` chained to a list entry) died with
+  "Exception 0xc0000005 in Unix call": winevulkan's copy of the chain left the type and chain
+  of the embedded `VkPhysicalDeviceProperties2` uninitialized and followed that pointer on the
+  way back. ARM64, x64 and 32-bit, on MoltenVK and on KosmicKrisp alike; vkd3d-proton's
+  D3D12CreateDevice failed this way. `make_vulkan` now treats such an embedded structure as
+  input; the six generated lines are added to `vulkan_thunks.c` by hand (only `winevulkan.so`
+  changes). Test: `tests/runtime/vulkan-layered-api.c`.
+- `0096-dxgi-swap-chains-for-vkd3d-proton-queues.patch`: vkd3d-proton ships no DXGI, and a
+  swap chain for one of its command queues can only be made through an interface the queue
+  answers (`IDXGIVkSwapChainFactory`). Wine's DXGI did not know it and called Wine's own vkd3d
+  on a foreign object. `CreateSwapChainForHwnd` now asks for that interface first and wraps
+  the presenter it gets in an `IDXGISwapChain4` (new `vkd3d_proton_swapchain.c`): back
+  buffers, presents, resizing, frame latency and its waitable object, colour space and frame
+  statistics go to the presenter; full-screen state goes through wined3d's swap chain state,
+  so FineWine's display mode emulation applies. Every other device takes the path it took
+  before. The same sources build `winedxgi.dll`, so it works behind DXMT's DXGI too. Tested by
+  `tests/runtime/d3d12-clear.c` with both; full-screen mode has not been run.
+- `0095-win32u-winemac-a-second-vulkan-driver-chosen-per-process.patch`:
+  `FINEWINE_VULKAN_DRIVER=kosmickrisp` makes a process use KosmicKrisp, Mesa's Vulkan driver on
+  Metal (macOS 26 and later), in place of MoltenVK; unset, empty or `moltenvk` is MoltenVK
+  exactly as before. win32u drives the driver through its ICD entry points, without the Vulkan
+  loader, from `<runtime>/lib/kosmickrisp/libvulkan_kosmickrisp.dylib` (or
+  `FINEWINE_VULKAN_DRIVER_PATH`, for tests). A driver that is missing or does not load gives
+  one error line and MoltenVK; a line "finewine: Vulkan driver: KosmicKrisp" (or MoltenVK)
+  says which one the process got. winemac accepts the driver's surface extension, and one
+  win32u call that used a Vulkan 1.1 name on a 1.0 instance uses the extension's name. The
+  driver must be the same for every process of a prefix, and `FINEWINE_DLSS` must not be set
+  with KosmicKrisp. See docs/project-information/37 and the `kosmickrisp/` section below.
 - `0094-ntdll-arm64ec-x64-debug-registers-are-kept-and-read-back.patch`: an x64 program's
   debug registers (Dr0-Dr3, Dr6, Dr7) are kept per thread, sanitized as Windows does, and read
   back through GetThreadContext and in exception contexts, kept in the thread's own TEB (no lock);
@@ -821,3 +851,105 @@ the crates its `unix/Cargo.lock` pins); the DLLs are the release's.
   other process. With a built `mtld3d.so` the script also installs the release's
   `i386-windows` DLLs.
 
+## `kosmickrisp/` — KosmicKrisp, the runtime's second Vulkan driver
+
+Applied by `scripts/build-kosmickrisp.sh` to Mesa at the commit in `finewine-sources.lock`
+(`MESA_*`), in name order. Only the KosmicKrisp driver (Vulkan on Metal) is built, for arm64
+and macOS 26.0 and later; it goes into the runtime as
+`lib/kosmickrisp/libvulkan_kosmickrisp.dylib`, and a prefix uses it with
+`FINEWINE_VULKAN_DRIVER=kosmickrisp` (runtime patch 0095). MoltenVK stays the default. The
+first three patches close the gaps that kept vkd3d-proton from creating a device or offering
+Shader Model 6.2 and above; they are ported from Mach9's Mesa fork (github.com/athei/mesa,
+branch `macos-patched`; MIT, as Mesa; LLM-generated upstream of Mach9 and carried by the
+user's decision). See docs/project-information/37.
+
+- `0001-kk-transform-feedback.patch`: VK_EXT_transform_feedback, which vkd3d-proton will not
+  create a device without ("Lacking support for transform feedback") and Direct3D stream
+  output is built on. It runs through the driver's geometry shader emulation: buffer and
+  counter bindings, stream queries and draws from a byte count. From Mach9 441644ace, with six
+  hunks placed by hand for the locked commit.
+
+- `0002-kk-single-texel-alignment-for-texel-buffer-views.patch`: vkd3d-proton also refuses a
+  device unless texel buffer views may start at any element. Metal wants the offset aligned
+  (16 bytes), so a view is created at the aligned offset below and shaders add the texels in
+  between; `maxTexelBufferElements` is 15 lower. From Mach9 b5b1758ff, unchanged.
+
+- `0003-kk-denormal-preserve-and-flush-to-zero-for-32-bit-floats.patch`: vkd3d-proton offers
+  Shader Model 6.2 and above only with denormal controls for 32-bit floats. They are now
+  reported, and a shader that asks for either mode gets the operations Metal treats otherwise
+  done in software (new `kk_nir_lower_denorm.c`). The 16-bit preserve flag is Mach9's claim
+  and was not checked. From Mach9 6be324baa, with three hunks placed by hand.
+
+- `0004-kk-transform-feedback-counter-copies-run-in-order.patch`: FineWine's fix on top of
+  0001. Stopping transform feedback into a counter buffer and resuming from it lost the
+  position, and a byte-count draw drew a wrong number of vertices: the counter copies are
+  compute dispatches, which Metal 4 runs in no fixed order without a barrier between them.
+  Barriers are added around them. Found and checked with a native test (30 runs of 30).
+
+- `0005-wsi-metal-a-swapchain-that-is-not-the-size-of-its-layer-is-stretched.patch`:
+  FineWine's change to Mesa's Metal window code. A swap chain smaller than its layer (a render
+  size below 100%, an emulated display mode) was already stretched to the window by Core
+  Animation, but the driver said it supports no scaling and returned `VK_SUBOPTIMAL_KHR` from
+  every present (712 of 712 at render size 75%), which makes a program create its swap chain
+  again after every frame. It now reports stretching, honours the request for it, and
+  presents without that result (0 of 713). Checked with `tests/runtime/vulkan-upscale.c`.
+
+## `vkd3d-proton/` — vkd3d-proton, Direct3D 12 on KosmicKrisp
+
+Applied by `scripts/build-vkd3d-proton.sh` to vkd3d-proton at the commit in
+`finewine-sources.lock` (`VKD3D_PROTON_*`), built as ARM64X with its own `build-arm64x.txt`.
+It is the prefix setting "Direct3D 12 backend" beside Wine's vkd3d, for prefixes on
+KosmicKrisp: `d3d12.dll` and `d3d12core.dll` in the runtime's `lib/vkd3d-proton`, used when
+that folder comes first on `WINEDLLPATH`. Wine's DXGI presents its swap chains (runtime patch
+0096). Patches 0001 to 0008 are the eight commits of Mach9's vkd3d-proton
+(github.com/athei/vkd3d-proton, branch `macos-patched`, by Alexander Theißen; LGPL 2.1 or
+later, as vkd3d-proton), applied with no change to the code; 0009 is FineWine's.
+
+- `0001-vkd3d-null-descriptors-are-written-with-a-type-each-mutable-set-can-hold.patch`: a
+  null descriptor was written with the type asked for into every bindless set, also into sets
+  whose mutable type list does not contain it. KosmicKrisp sizes mutable descriptors by that
+  list, so the write overran its slot and overwrote the neighbour.
+
+- `0002-vkd3d-typed-descriptors-of-raw-buffer-views-stop-at-maxtexelbufferelements.patch`: the
+  typed view written beside a raw or structured buffer view was created at full size even
+  above the driver's limit; Metal refuses such a texture buffer with an assertion that ends
+  the process (Jurassic World Evolution 2, a structured view over a 2 GB buffer). It is now
+  clamped to the limit.
+
+- `0003-vkd3d-the-back-buffer-index-restarts-from-0-on-every-changeproperties.patch`:
+  `GetCurrentBackBufferIndex` returns 0 after every successful `ResizeBuffers`, as on Windows,
+  also when nothing changed.
+
+- `0004-vkd3d-presents-to-a-minimized-window-are-paced-not-reported-as-occluded.patch`:
+  `Present` to a minimized window returned `DXGI_STATUS_OCCLUDED` and queued nothing, so a
+  game waiting on its frame latency handle waited for ever and others drew as fast as they
+  could. Presents are now always queued, and paced by the refresh rate when there is no swap
+  chain to show them.
+
+- `0005-vkd3d-the-internal-frame-latency-wait-in-present-has-a-deadline.patch`: `Present`
+  could block for ever when the program signals a fence only after more presents. Each
+  `Present` now waits one second at most and carries the counts it could not take over to the
+  next.
+
+- `0006-vkd3d-the-frame-latency-handle-is-released-when-the-gpu-has-finished-a-present.patch`:
+  the waitable object was released once a frame was on screen, which on KosmicKrisp comes late
+  enough that a game at frame latency 1 got one frame every four refreshes (about 30 a
+  second). A second thread now releases it when the GPU has finished the present, as Windows
+  does at the flip. The figures are Mach9's; FineWine has not measured them.
+
+- `0007-vkd3d-the-driver-id-of-the-api-below-is-taken-only-from-a-layer-on-vulkan.patch`: the
+  driver ID of "the Vulkan driver below" was read also when the driver is layered on Metal and
+  left it alone; under Wine it then came back as left-over memory, and the device was treated
+  as an AMD driver. It is taken only when the layer below is Vulkan.
+
+- `0008-vkd3d-objects-are-exported-only-when-the-win32-external-extensions-are-there.patch`: a
+  shared committed resource or fence called an export function that is a null pointer without
+  the Win32 external memory and semaphore extensions, which Wine's Mac driver does not offer
+  (an Unreal Engine 5 game with an embedded browser crashed in `CreateCommittedResource`). The
+  resource is now created as an ordinary one; only sharing it fails.
+
+- `0009-vkd3d-the-vulkan-properties-of-the-api-below-are-asked-for-only-from-a-layer-on-vulkan.patch`:
+  FineWine's. The query of patch 0007 crashed inside winevulkan before any of vkd3d-proton's
+  checks ran (the bug runtime patch 0097 fixes). The first query now chains only the list; a
+  second one asks for the Vulkan properties when the layer below is Vulkan. Kept so that
+  vkd3d-proton does not depend on the runtime's fix.
