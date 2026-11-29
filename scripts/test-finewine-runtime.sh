@@ -459,6 +459,40 @@ else
   else
     fail "could not build tests/runtime/flush-buffers.c"; tail -n 3 "$WORK/flush-buffers-build.log"
   fi
+  # The x86 features FEX offers (runtime patch 0092: the CPU's ARM features from macOS): SSE4.2,
+  # POPCNT, AES and PCLMULQDQ are reported and give the known answers, x64 and 32-bit.
+  if "$MINGW" -O1 -o "$WORK/x86-features-x64.exe" "$REPO/tests/runtime/x86-features.c" >"$WORK/x86-features-build.log" 2>&1 \
+     && "$REPO/build/llvm-mingw/bin/i686-w64-mingw32-clang" -O1 -o "$WORK/x86-features-x86.exe" "$REPO/tests/runtime/x86-features.c" >>"$WORK/x86-features-build.log" 2>&1; then
+    one="$("$RT/bin/wine" "$WORK/x86-features-x64.exe" </dev/null 2>/dev/null | tr -d '\r' | tail -n 1)"
+    two="$("$RT/bin/wine" "$WORK/x86-features-x86.exe" </dev/null 2>/dev/null | tr -d '\r' | tail -n 1)"
+    case "$one|$two" in "x86-features: ok"*"|x86-features: ok"*) pass "x86 programs see SSE4.2, POPCNT, AES and PCLMULQDQ, and they compute correctly: x64 and 32-bit" ;;
+      *) fail "x86 features (x64: '$one', 32-bit: '$two')" ;; esac
+  else
+    fail "could not build tests/runtime/x86-features.c"; tail -n 3 "$WORK/x86-features-build.log"
+  fi
+  # The prefix setting "Hide the hypervisor flag" (FEX_HIDEHYPERVISORBIT=1) hides the bit and
+  # the hypervisor leaves from 0x40000000 (FEX patch 0016); without it both name FEX.
+  if "$MINGW" -O1 -o "$WORK/cpu-identity-x64.exe" "$REPO/tests/runtime/cpu-identity.c" >"$WORK/cpu-identity-build.log" 2>&1 \
+     && "$REPO/build/llvm-mingw/bin/i686-w64-mingw32-clang" -O1 -o "$WORK/cpu-identity-x86.exe" "$REPO/tests/runtime/cpu-identity.c" >>"$WORK/cpu-identity-build.log" 2>&1; then
+    got=""
+    for exe in cpu-identity-x64 cpu-identity-x86; do
+      got="$got $(FEX_HIDEHYPERVISORBIT=1 "$RT/bin/wine" "$WORK/$exe.exe" </dev/null 2>/dev/null | tr -d '\r' | tail -n 1 | sed 's/^cpu-identity: //')"
+      got="$got/$(FEX_HIDEHYPERVISORBIT=0 "$RT/bin/wine" "$WORK/$exe.exe" </dev/null 2>/dev/null | tr -d '\r' | tail -n 1 | sed 's/^cpu-identity: //')"
+    done
+    if [ "$got" = " hidden/shown FEXIFEXIEMU hidden/shown FEXIFEXIEMU" ]; then pass "\"Hide the hypervisor flag\" hides the bit and the hypervisor leaves; without it both name FEX: x64 and 32-bit"
+    else fail "hypervisor identity (hidden/shown, x64 then 32-bit):$got"; fi
+  else
+    fail "could not build tests/runtime/cpu-identity.c"; tail -n 3 "$WORK/cpu-identity-build.log"
+  fi
+  # x64 debug registers are kept per thread and read back as on Windows (runtime patch 0094):
+  # copy protection writes them and checks.
+  if "$MINGW" -O1 -o "$WORK/debug-registers.exe" "$REPO/tests/runtime/debug-registers.c" >"$WORK/debug-registers-build.log" 2>&1; then
+    out="$("$RT/bin/wine" "$WORK/debug-registers.exe" </dev/null 2>/dev/null | tr -d '\r')"
+    case "$out" in *"debug-registers: ok"*) pass "x64 debug registers are kept per thread and read back, in exception contexts too" ;;
+      *) fail "debug registers: $(printf '%s' "$out" | tail -n 3 | tr '\n' ' ')" ;; esac
+  else
+    fail "could not build tests/runtime/debug-registers.c"; tail -n 3 "$WORK/debug-registers-build.log"
+  fi
   # The prefix setting "Faster x87 maths" (FEX_X87REDUCEDPRECISION=1): x87 arithmetic is done
   # with 80 bits without it and with 64 with it, for x64 and 32-bit programs.
   if "$MINGW" -O1 -o "$WORK/x87p-x64.exe" "$REPO/tests/runtime/x87-precision.c" >"$WORK/x87p-build.log" 2>&1 \
@@ -674,6 +708,10 @@ fi
 # a few seconds.
 MINGWA="$REPO/build/llvm-mingw/bin/aarch64-w64-mingw32-clang"
 if [ -x "$MINGWA" ] && "$MINGWA" -O1 -mwindows -o "$WORK/CoolGame.exe" "$REPO/tests/runtime/tray.c" -lshell32 >"$WORK/tray-build.log" 2>&1; then
+  # The tray item is made by explorer.exe, which writes the FINEWINE_TRAY_LOG line to the
+  # output of whichever program started it. So no Wine may still be running in the prefix from
+  # the checks before (the dialog answerer's leaves explorer behind): this program starts it.
+  perl -e 'alarm 30; exec @ARGV' "$RT/bin/wineserver" -w 2>/dev/null || "$RT/bin/wineserver" -k 2>/dev/null
   ( FINEWINE_TRAY_LOG=1 FINEWINE_APP_NAME="Cool Game Deluxe" FINEWINE_APP_EXE=coolgame.exe \
       "$RT/bin/wine" "$WORK/CoolGame.exe" 7 </dev/null >"$WORK/tray.log" 2>&1 ) &
   sleep 5

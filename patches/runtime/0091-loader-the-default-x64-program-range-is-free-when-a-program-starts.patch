@@ -1,0 +1,111 @@
+loader: the default x64 program range is free when a program starts
+
+Call of Duty: Infinite Warfare sometimes did not start: "wine: failed to create main module for
+iw7_ship.exe, status c0000018" (STATUS_CONFLICTING_ADDRESSES), and the next start worked.
+iw7_ship.exe has no relocations, so it can only be loaded at its own base, 0x140000000, the
+default of Microsoft's linker for x64 programs, and it needs 195 MB from there.
+
+On macOS for Apple silicon that range is above the 4 GB __PAGEZERO, in the area where macOS
+also puts a program's first libraries and memory. Wine reserves whatever is still free in the
+low 8 GB when ntdll starts (virtual_init), but before that, before main runs at all, macOS's
+allocator has made a 16K block ("Malloc Metadata") at a random address in that area. It was
+seen anywhere from about 0x11d000000 to 0x15c000000. When it falls inside the program's range,
+the program cannot be loaded. With a test program of the same size and base, one start in
+twenty failed; the upstream Mac loader avoids this with a section that reserves the low 8 GB,
+which an arm64 binary cannot have below its 4 GB __PAGEZERO.
+
+Now the loader looks at 0x140000000 to 0x160000000 (the first 512 MB above the default base)
+before anything else. If anything is mapped there it starts itself again (execv of its own
+path, with the same arguments), which puts the allocator's block somewhere else. It does so
+at most 16 times, counted in FINEWINE_LOADER_RESTARTS. The variable is removed on every path
+that goes on without a restart (the range free, the 16 tries used up, an exec that failed), so
+that programs started from there count from 0 and still check; when it gives up it says so on
+stderr and the start goes on as before. The block falls in the range on about 40% of starts, so
+that many starts restart once, at about 7 ms each (the loader links only libSystem). Only on
+macOS for Apple silicon.
+
+Programs with relocations are not affected: Wine puts them elsewhere when their base is
+taken. Programs whose fixed image reaches past 0x160000000 can still fail the same way.
+
+diff --git a/loader/main.c b/loader/main.c
+--- a/loader/main.c
++++ b/loader/main.c
+@@ -37,9 +37,68 @@
+ #ifdef __APPLE__
+ # include <mach-o/dyld.h>
+ #endif
++#if defined(__APPLE__) && defined(__aarch64__)
++# include <mach/mach.h>
++# include <mach/mach_vm.h>
++#endif
+ 
+ #include "main.h"
+ 
++#if defined(__APPLE__) && defined(__aarch64__)
++
++/* An x64 program built without relocations can only be loaded at its own base, and nearly all
++ * of them use the compiler's default, 0x140000000. On macOS for Apple silicon that is above the
++ * 4 GB __PAGEZERO, in the area where the system also puts the program's first libraries and
++ * memory. Wine reserves what is still free there when ntdll starts, but macOS's allocator has
++ * by then made a 16K block of its own at a random address in it (it exists before main runs;
++ * seen from about 0x11d000000 to 0x15c000000), and when the block falls inside the program's
++ * range the program cannot be loaded: "failed to create main module", c0000018 (Call of Duty:
++ * Infinite Warfare's 195 MB iw7_ship.exe, about one start in twenty).
++ *
++ * So the loader looks at that range before anything else. If anything is mapped there it
++ * starts itself again: the block's place is random for each start. At most 16 times, counted
++ * in FINEWINE_LOADER_RESTARTS, which is removed again once the range is free so that programs
++ * this one starts count from 0. The range is the first 512 MB above the default base. The
++ * block falls in it on about 40% of starts, so that many starts restart once (about 7 ms). */
++static void keep_default_exe_range_free( char **argv )
++{
++    static const mach_vm_address_t start = 0x140000000, end = 0x160000000;
++    mach_vm_address_t addr = start;
++    mach_vm_size_t size = 0;
++    vm_region_basic_info_data_64_t info;
++    mach_msg_type_number_t count = VM_REGION_BASIC_INFO_COUNT_64;
++    mach_port_t object = MACH_PORT_NULL;
++    char path[PATH_MAX], tries_str[16];
++    uint32_t path_size = sizeof(path);
++    const char *tries_env = getenv( "FINEWINE_LOADER_RESTARTS" );
++    int tries = tries_env ? atoi( tries_env ) : 0;
++    kern_return_t kr;
++
++    kr = mach_vm_region( mach_task_self(), &addr, &size, VM_REGION_BASIC_INFO_64,
++                         (vm_region_info_t)&info, &count, &object );
++    if (object != MACH_PORT_NULL) mach_port_deallocate( mach_task_self(), object );
++    if (kr != KERN_SUCCESS || addr >= end)
++    {
++        unsetenv( "FINEWINE_LOADER_RESTARTS" );
++        return;
++    }
++    /* The counter is removed on every path that goes on without a restart, so that programs
++     * started from here count from 0 and still check. */
++    if (tries >= 16 || _NSGetExecutablePath( path, &path_size ))
++    {
++        unsetenv( "FINEWINE_LOADER_RESTARTS" );
++        fprintf( stderr, "wine: 0x%llx-0x%llx still in use after %d restarts\n",
++                 (unsigned long long)start, (unsigned long long)end, tries );
++        return;
++    }
++    snprintf( tries_str, sizeof(tries_str), "%d", tries + 1 );
++    setenv( "FINEWINE_LOADER_RESTARTS", tries_str, 1 );
++    execv( path, argv );
++    unsetenv( "FINEWINE_LOADER_RESTARTS" );
++}
++
++#endif
++
+ #if defined(__APPLE__) && defined(__x86_64__) && !defined(HAVE_WINE_PRELOADER)
+ 
+ /* Not using the preloader on x86_64:
+@@ -179,6 +238,9 @@
+ {
+     void *handle;
+ 
++#if defined(__APPLE__) && defined(__aarch64__)
++    keep_default_exe_range_free( argv );
++#endif
+     init_reserved_areas();
+ 
+     if ((handle = try_dlopen( get_self_exe() )) ||

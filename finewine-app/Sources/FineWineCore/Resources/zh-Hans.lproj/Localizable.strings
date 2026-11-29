@@ -275,7 +275,7 @@
 "config.sync_label" = "同步机制";
 "config.sync_detail" = "Windows 事件、互斥锁与信号量的底层调度方式。";
 "config.hide_hypervisor_title" = "隐藏虚拟化/虚拟机标记 (Hypervisor)";
-"config.hide_hypervisor_desc" = "x64 模拟器默认会通过 CPU 标记表明身份，导致部分反作弊及反虚拟机游戏误判而拒绝启动。默认开启以伪装隐藏。";
+"config.hide_hypervisor_desc" = "x64 模拟器会通过 CPU 向程序表明身份：虚拟机设置的标记，以及 CPU 虚拟机信息中它自己的名称。拒绝在虚拟机中运行的游戏因此不肯启动，尽管 Mac 并不是虚拟机。此设置会隐藏这两者。默认开启；需要知道自己处于模拟中的程序请关闭它。";
 "config.zero_pages_title" = "读取未使用的内存不计入占用";
 "config.zero_pages_desc" = "在 macOS 上，内存只要被读取就会计入程序的占用，即使从未写入过。像反作弊那样会读取自身全部内存的游戏，因此会多占用许多 GB。开启后，这类读取不再计入占用；每块内存的首次写入会略慢。默认开启；如果程序出现异常，请关闭。";
 "config.compact_records_title" = "压缩模拟器记录";

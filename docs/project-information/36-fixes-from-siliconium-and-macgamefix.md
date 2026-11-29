@@ -1,7 +1,7 @@
 # Fixes taken over from Siliconium and MacGameFix
 
 Status on 2026-11-28: **built and tested with the runtime's test programs; not tried with any
-game.** (Second round the same day: patches 0073 to 0082, DXMT 0010 to 0014, mtld3d, FFmpeg, GLDirect.) Two other projects run Windows games on Apple silicon and publish their fixes:
+game.** (Later rounds the same day: patches 0073 to 0090, DXMT 0010 to 0014, mtld3d, FFmpeg, Ogg, GLDirect, DualSense, the dialog answerer.) Two other projects run Windows games on Apple silicon and publish their fixes:
 
 - [Siliconium](https://github.com/sirdankdabs/siliconium) (MIT): Call of Duty games, on its
   own x86-64 Wine under Rosetta 2.
@@ -63,8 +63,31 @@ and clang then does their floating-point arithmetic with SSE already (checked in
 
 MacGameFix's other Direct3D 12 and display cases were checked against this Wine and are not
 bugs here (monitor enumeration, a root signature without RTS0), or belong to D3DMetal. The
-rest of the DualSense series (Bluetooth shown as a cable, adaptive triggers, XInput mapping,
-DualSense Edge, DualShock 4) is not ported yet.
+rest of the DualSense series is in runtime patches 0084 to 0088, below.
+
+## DualSense controllers (runtime patches 0084 to 0088)
+
+The rest of MacGameFix's series, with its options as the prefix settings in the new
+"DualSense controller" card (variables `FINEWINE_DS_*`, set for the whole prefix; a program's
+own variables may not set them, because the HID side and the audio side must agree):
+
+- a Bluetooth DualSense shown to games as the same pad on a cable, with its haptics sent over
+  Bluetooth (0084);
+- XInput rumble, or the pad as an XInput controller, and trigger effects for games that set
+  none (0085); effects in place of the game's own, and rumble flag 0x02 (0088);
+- a DualSense Edge shown as a DualSense, also by its audio device's name (0086);
+- a DualSense shown as a DualShock 4, for games whose Sony code knows only that (0087).
+
+All off by default, except an improved rumble emulation for old-style rumble on a wired pad
+(on; "Improved rumble" turns it off). **Not tried with a controller:** none was connected.
+
+## VP9 and WebM in Media Foundation (runtime patch 0083), Ogg
+
+A VP9 decoder transform (`CLSID_MSVPxDecoder`) and `.webm`/`.mkv` byte stream handlers are
+registered, for games that ask before they play (Ninja Gaiden 4). Not for 32-bit programs:
+there the decoder transforms give no frames yet. Ogg, Vorbis and Theora come from libogg
+1.3.6, libvorbis 1.3.7 and libtheora 1.2.0 (xiph.org, pinned in `finewine-sources.lock`) with
+GStreamer's own plugins.
 
 ## New prefix settings
 
@@ -155,7 +178,10 @@ through FEX, as FineWine's is.
 - `d3d9-draw.c` through mtld3d, x64 and 32-bit, with mtld3d's log as proof that it drew.
 - `media-wm.c`: WMV and WebM clips through Media Foundation, IWMSyncReader and the WMV and
   WMA decoder DMOs (ARM64 and x64).
-- `gl-on-d3d9.c`: on Wine's OpenGL, and through GLDirect (a note until GLDirect draws).
+- `gl-on-d3d9.c`: on Wine's OpenGL, and through GLDirect on DXVK (32-bit).
+- `media-vp9.c`: the VP9 decoder transform and the `.webm`/`.mkv` handlers (ARM64 and x64; none
+  for 32-bit); `media-wm.c` with a `.ogg` and a `.ogv` made by `make-ogg.c`.
+- `dialog-answerer.c`: the answers to Call of Duty's start-up questions, in an x64 program.
 
 Not covered by any test: raw mouse movement and gamma (both need real input and a display),
 rumble on a real controller, the d3d9 change (needs a window and a GPU), and every game named
@@ -163,8 +189,9 @@ above.
 
 ## OpenGL games through Direct3D 9 (GLDirect)
 
-Status on 2026-11-28: **built; not run.** It cannot draw on FineWine's Wine yet: see
-"What is missing in Wine" below.
+Status on 2026-11-28: **draws in `tests/runtime/gl-on-d3d9.c` through DXVK since runtime patch
+0090; offered per program in the app; not tried with a game.** "What is missing in Wine" below
+says what 0090 had to add.
 
 Old OpenGL games such as Call of Duty (2003) and United Offensive are slow on Apple's OpenGL,
 which waits for the GPU at each of the many small vertex-buffer updates such a game makes in
@@ -207,7 +234,12 @@ by the app for the chosen program only (see `docs/finewine-runtime-format.md`).
 Licences: GLDirect (SciTech Software), Mesa 6.0 and Siliconium's changes are all MIT. The
 three notices are in `runtime-extras/gldirect/LICENSE.txt`, which the install copies.
 
-### What is missing in Wine
+### What is missing in Wine (fixed by runtime patch 0090)
+
+Patch 0090 teaches vkd3d-shader's fx_2_0 writer shaders compiled in a pass (or taken from a
+shader parameter or a constant array element of the right kind), sampler parameters with their
+states, and the `Sampler[n]`/`Texture` states. Still not written: numeric states set from
+parameters or expressions (preshaders). What was found before it:
 
 GLDirect writes a Direct3D effect (HLSL text) for every OpenGL state it meets and builds it
 with `D3DXCreateEffect`. Siliconium's cache instead compiles it with `D3DCompile(..., "fx_2_0")`
@@ -352,7 +384,8 @@ buffers); they have not been read under Wine yet.
 
 ## Call of Duty's start-up questions (app, dialog answerer)
 
-Status on 2026-11-28: **built; the unit tests pass; not run in Wine, not tried with a game.**
+Status on 2026-11-28: **built; the unit tests and `tests/runtime/dialog-answerer.c` pass (an x64
+program inside Wine); not tried with a game.**
 
 Call of Duty games up to WWII ask in Windows message boxes, before they read their settings,
 "Set Optimal Settings?" (or "Recommended Settings Updated") and, after a start that did not end
@@ -463,21 +496,56 @@ quitting, a move right after a game, a program with `WINEMSYNC=0`, duplicating, 
 external drive, and removing or regenerating a runtime. Quitting with a program open now always waits the
 five seconds of grace before Wine is ended with `wineserver -k`, because the server stays.
 
+## Call of Duty: Infinite Warfare (runtime patches 0091 to 0094, FEX patch 0016)
+
+**Found while getting the Steam version of Infinite Warfare to start. It does not play yet: as of
+the last test it quit about a second after its first frame, before 0094.** Each of these makes
+FineWine behave as Windows does; none of them works around the game's copy protection.
+
+- **0091, the program's own address range.** `iw7_ship.exe` has no relocations and must load at
+  0x140000000. macOS's allocator sometimes put a small block in that range before Wine started
+  ("failed to create main module", c0000018). The loader now restarts itself (at most 16 times)
+  when that range is taken; about 40% of starts restart once, about 7 ms each.
+- **0092, the processor's features.** On macOS Wine reported no ARM ID registers, so FEX offered
+  x64 programs no SSE4.2, AES, PCLMULQDQ or SHA and used no atomics instructions. They are now
+  read from macOS (`hw.optional.arm.*`). FEAT_AFP and FEAT_RPRES are left out on purpose: AFP made
+  calls between x64 and ARM64EC code 4-5 times slower, and RPRES without AFP turned RCPPS and
+  RSQRTPS into 8-bit estimates. Test: `tests/runtime/x86-features.c`.
+- **FEX 0016, the emulator's name.** With "Hide the hypervisor flag" on, CPUID leaf 0x40000000
+  still answered "FEXIFEXIEMU". The setting now hides those leaves too.
+  Test: `tests/runtime/cpu-identity.c`.
+- **0093, a diagnostic.** With `WINEDEBUG=+seh`, illegal and privileged instruction exceptions
+  log their 16 code bytes (the game's code is decrypted only while it runs).
+- **0094, debug registers.** A program run by FEX that wrote its debug registers with
+  SetThreadContext read zeros back; on Windows it reads back what it wrote, and the game's copy
+  protection writes and checks them. Exception contexts also lacked the segment and debug-register
+  flags Windows gives (0x10000b instead of 0x10001f). Both now match Windows. The registers are
+  kept, not programmed into the processor, so they never fire: the same as CodeWeavers' Wine under
+  Rosetta, where Siliconium plays this game. That differs from Siliconium's own debug-register
+  patches (under "Left out"), which make breakpoints fire to get past checks.
+  Test: `tests/runtime/debug-registers.c`.
+
+What the traces showed before 0094: the game is not crashing. It shuts down in order (exit code
+0) with no window message, error or Direct3D failure, and leaves its "did not quit properly"
+marker behind, so the next start asks about safe mode. Everything else the copy protection is
+known to read (the debug port, object and flags, NtClose on a bad handle, the PEB and heap flags,
+the kernel debugger information, how long a handled exception takes) already matched Windows.
+
 ## Still to do
 
-- **Windows Media and VP9 video:** a VP9 decoder transform and a `.webm` handler registered with
-  Media Foundation, for games that ask before they play; reading the Ogg files under Wine (the
-  suite's test); trying it with a game.
-- **OpenGL games through Direct3D 9 (GLDirect):** built, but it does not draw until Wine's effect
-  compiler writes fx_2_0 shaders and samplers; then the app setting.
-- **DualSense controllers:** the rest of MacGameFix's series (Bluetooth shown as a cable,
-  adaptive triggers, XInput mapping, Edge, DualShock 4), behind controller settings.
-- **Call of Duty's start-up questions:** run the runtime test (`tests/runtime/dialog-answerer.c`)
-  and try a game; Black Ops 4 (Battle.net) is not wired up; titles in languages other than the
-  eight in the list are not answered.
+- **Try it with games:** every fix on this page is tested only with FineWine's test programs.
+- **Infinite Warfare:** try it after 0094. If it still quits a second after its first frame, the
+  Steam overlay library the Steam bridge loads into every game, even with the overlay off, is the
+  next thing to rule out (Siliconium starts the game without it).
+- **32-bit decoder transforms:** in 32-bit programs the VP9 decoder transform and the WMV
+  decoder DMO give no frames ("wg_sample ... still in use").
+- **DualSense:** try each setting with a pad on a cable and on Bluetooth.
+- **Call of Duty's start-up questions:** Black Ops 4 (Battle.net) is not wired up; titles in
+  languages other than the eight in the list are not answered.
 - **Starting Wine ahead of time:** try it by hand in the app (selection, a launch, Apply, quitting,
   a move or duplicate right after a game, a program with `WINEMSYNC=0`, an external drive,
   removing a runtime), and time a real game; then decide whether it should be on by default.
+- The effect compiler still writes no preshaders (numeric states set from parameters).
 
 ## Left out
 

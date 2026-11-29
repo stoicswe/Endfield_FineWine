@@ -172,6 +172,26 @@ This directory does not contain Wine itself — only diffs to be applied to a Wi
 Applied by `scripts/build-finewine-runtime.sh` on top of `patches/ARM` (minus the two x86-only
 kernel32 patches, which cannot be built as ARM64EC), against upstream Wine 11.21.
 
+- `0094-ntdll-arm64ec-x64-debug-registers-are-kept-and-read-back.patch`: an x64 program's
+  debug registers (Dr0-Dr3, Dr6, Dr7) are kept per thread, sanitized as Windows does, and read
+  back through GetThreadContext and in exception contexts, kept in the thread's own TEB (no lock);
+  before, a write reported success and read back zeros. Exception contexts also carry CONTEXT_SEGMENTS and CONTEXT_DEBUG_REGISTERS, as
+  on Windows. They do not fire (as under Rosetta). Found needed for Call of Duty: Infinite
+  Warfare, whose copy protection writes and checks them. Test: `tests/runtime/debug-registers.c`.
+- `0093-ntdll-the-bytes-of-an-illegal-instruction-in-the-seh-trace.patch`: with
+  `WINEDEBUG=+seh`, illegal and privileged instruction exceptions also log the 16 bytes at the
+  faulting address, for code that is only decrypted while it runs. A diagnostic only.
+- `0092-ntdll-the-cpu-s-arm-features-from-macos-for-fex-and-programs.patch`: the ARM ID
+  registers (`CP 4030` and the rest under `CentralProcessor`) are made from macOS's
+  `hw.optional.arm.FEAT_*`; on macOS they were all 0. FEX then reported no SSE4.2, AES,
+  PCLMULQDQ or SHA to x86 programs and did atomics with retry loops. FEAT_AFP is left out on
+  purpose (FPCR switches at every x64/ARM64EC call cost 4-5x on calls). Tested by
+  `tests/runtime/x86-features.c`.
+- `0091-loader-the-default-x64-program-range-is-free-when-a-program-starts.patch`: an x64
+  program without relocations must load at 0x140000000, and macOS's allocator sometimes put a
+  block of its own there before Wine started ("failed to create main module", c0000018; Call
+  of Duty: Infinite Warfare, about one start in twenty). The loader now starts itself again
+  when anything is mapped in 0x140000000-0x160000000, at most 16 times.
 - `0090-vkd3d-shader-fx-2-0-effects-with-shaders-compiled-in-a-pass-and-samplers.patch`: Wine's
   effect compiler writes fx_2_0 effects with shaders compiled in a pass, sampler parameters and
   `Sampler[n]`/`Texture` states. GLDirect builds its pipeline from such effects and draws with
@@ -606,6 +626,10 @@ Applied by `scripts/build-fex.sh` to FEX at the commit pinned in `finewine-sourc
 FEX's Windows ARM64EC build is installed in the runtime as `xtajit64.dll`, and its WOW64 build
 (for 32-bit programs) as `xtajit.dll`.
 
+- `0016-cpuid-hidden-hypervisor-bit-hides-the-hypervisor-leaves-too.patch`: with
+  `FEX_HIDEHYPERVISORBIT=1` (the prefix setting "Hide the hypervisor flag", on by default) the
+  hypervisor leaves from 0x40000000 answer zeros too; they named FEX ("FEXIFEXIEMU") to checks
+  for a virtual machine whatever the bit said. Tested by `tests/runtime/cpu-identity.c`.
 - `0015-windows-the-processor-count-wine-reports-and-finewine-s-names-for-wine-s-exports.patch`:
   FEX replaced the processor count Wine reports with its own plus one, so x64 and 32-bit
   programs saw one processor too many (9 on an 8-core Mac); Wine's count is kept, which also

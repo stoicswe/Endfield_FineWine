@@ -275,7 +275,7 @@
 "config.sync_label" = "同步機制";
 "config.sync_detail" = "Windows 事件、互斥鎖與號誌的底層調度方式。";
 "config.hide_hypervisor_title" = "隱藏虛擬化/虛擬機器旗標 (Hypervisor)";
-"config.hide_hypervisor_desc" = "x64 模擬器預設會透過 CPU 旗標宣告自身為虛擬機器，導致部分反作弊及反虛擬機器遊戲誤判而拒絕啟動。預設開啟以隱藏旗標。";
+"config.hide_hypervisor_desc" = "x64 模擬器會透過 CPU 向程式表明身分：虛擬機器設定的旗標，以及 CPU 虛擬機器資訊中它自己的名稱。拒絕在虛擬機器中執行的遊戲因此不肯啟動，儘管 Mac 並不是虛擬機器。此設定會隱藏這兩者。預設開啟；需要知道自己處於模擬中的程式請關閉它。";
 "config.zero_pages_title" = "讀取未使用的記憶體不計入用量";
 "config.zero_pages_desc" = "在 macOS 上，記憶體只要被讀取就會計入程式的用量，即使從未寫入過。像反作弊那樣會讀取自身全部記憶體的遊戲，因此會多佔用許多 GB。開啟後，這類讀取不再計入用量；每塊記憶體的首次寫入會略慢。預設開啟；如果程式出現異常，請關閉。";
 "config.compact_records_title" = "壓縮模擬器記錄";
