@@ -1,0 +1,874 @@
+winebus: a DualSense shown as a DualShock 4
+
+Some games' Sony code knows only the DualShock 4. MacGameFix found that Mortal Kombat 11 plays
+with a DualSense and never vibrates: its rumble goes to a 2017 libScePad, which opens a USB
+DualShock 4 and nothing else.
+
+With FINEWINE_DS_PAD_AS=dualshock4, a DualSense or DualSense Edge on a cable, or over
+Bluetooth shown as wired (FINEWINE_DS_BLUETOOTH=wired, patch 0084), is a USB DualShock 4 to
+the game: 054C:05C4, "Wireless Controller", the pad's own version number, and the DualShock 4
+descriptor ViGEmBus gives its virtual pad. dualshock4.h translates both ways, laid out as
+Linux's hid-playstation.c lays out both pads:
+
+- The pad's input 0x01 becomes the DualShock 4's: sticks, buttons, PS and the touchpad click,
+  a 6-bit counter, triggers, the timestamp divided by 16, gyro and accelerometer unscaled, the
+  battery, and one touch point with Y scaled from 1080 to 942. Mute and the Edge's extra
+  buttons have nowhere to go.
+- The game's output 0x05 becomes the pad's 0x02: the motors (kept through a report that sets
+  only the light bar, as a DualShock 4 keeps them) and the light bar. A blink is not played.
+  From there it goes the way of any 0x02 a game writes (patches 0084 and 0085).
+- Feature reports are answered here and never reach the pad, whose ids mean other things:
+  0x02 from the pad's own calibration (its 0x05, read once), 0x12 and 0x81 from its address
+  (its 0x09), 0xa3 as ViGEmBus answers it (hardware 0x3100), other declared ids with zeros.
+  Every set is acknowledged and dropped.
+
+It takes precedence over FINEWINE_DS_EDGE=dualsense. XInput gets at most its rumble:
+FINEWINE_DS_XINPUT=rumble keeps patch 0085's collection, its feature report moved from 0x04,
+which the DualShock 4 declares, to 0x07; FINEWINE_DS_XINPUT=pad is not applied, as the game
+would read the pad twice. MacGameFix took the rumble setting for a DualShock 4 only from a
+game's own settings file; here the settings are the prefix's and apply as they are. Over
+Bluetooth such a pad gets no haptics output. A Bluetooth pad without
+FINEWINE_DS_BLUETOOTH=wired is left as it is.
+
+From MacGameFix's Wine 11.21 engine patch 0013-winebus-dualshock4.patch. MacGameFix is a GPL-3
+project; the Wine code it changes is LGPL-2.1-or-later. MacGameFix reports Mortal Kombat 11's
+libScePad opening the pad and rumbling it, on a cable and over Bluetooth.
+
+Verified: winebus.so builds for arm64 macOS. MacGameFix's host test of the translations
+(engine/tests/dualshock4/dualshock4_test.c), built with the Mac's clang against this
+dualshock4.h, passes its 125 checks. Not verified: no controller was connected and no game was
+run.
+
+diff --git a/dlls/winebus.sys/bus_iohid.c b/dlls/winebus.sys/bus_iohid.c
+--- a/dlls/winebus.sys/bus_iohid.c
++++ b/dlls/winebus.sys/bus_iohid.c
+@@ -143,6 +143,8 @@
+ static struct list device_list = LIST_INIT(device_list);
+ static const struct bus_options *options;
+ 
++#include "dualshock4.h"
++
+ struct iohid_device
+ {
+     struct unix_device unix_device;
+@@ -153,6 +155,7 @@
+     BOOL edge;          /* a DualSense Edge, whatever the game is shown */
+     BOOL as_standard;   /* an Edge the game is shown as the standard pad */
+     BOOL bt_raw;        /* either pad on Bluetooth, not shown as wired: it takes no wired output report */
++    BOOL ds4;           /* either pad shown to the game as a DualShock 4: see dualshock4.h */
+     int xinput;         /* XINPUT_RUMBLE or XINPUT_PAD: see xinput_endpoint_head */
+     unsigned int location;
+     BYTE trigger_kind[2], trigger_strength[2], trigger_step[2]; /* R2, L2: see pad_triggers */
+@@ -162,6 +165,14 @@
+     const char *model;
+     BOOL told_motors, told_triggers, told_power, told_xinput;
+     BOOL rumble_improved;  /* the pad takes the improved rumble emulation; see pad_rumble_improved */
++    /* pad_as=dualshock4: the DualShock 4's report counter, the motors it keeps,
++     * and the pad's own calibration (feature 0x05) and address (0x09), read once,
++     * that its feature reports are answered from */
++    BYTE ds4_counter;
++    struct ds4_output_state ds4_output;
++    BYTE ds4_calibration[64], ds4_pairing[64];
++    CFIndex ds4_calibration_length, ds4_pairing_length;
++    BOOL told_ds4_output, told_ds4_blink;
+ };
+ 
+ /* From MacGameFix: a DualSense or DualSense Edge on Bluetooth, shown to games as
+@@ -262,6 +273,7 @@
+     IOHIDDeviceRef device;
+     BOOL edge;           /* shown to the game as an Edge */
+     BOOL physical_edge;  /* an Edge, however it is shown */
++    BOOL no_haptics;     /* shown as a pad that has none, a DualShock 4: see bt_pad_start */
+     DWORD location;
+     pthread_t writer, receiver;
+     pthread_mutex_t lock;
+@@ -781,7 +793,10 @@
+     IOHIDDeviceGetReport(pad->device, kIOHIDReportTypeFeature, 0x05, calibration, &length);
+     pad->input_at = mach_absolute_time();
+     pad->quit = FALSE;
+-    bt_pad_listen(pad);
++    /* A pad shown as a DualShock 4 gets no socket, so winecoreaudio.so shows no
++     * haptics output for it: a DualShock 4 has no haptics, and a game that knows
++     * only that pad never plays any. The writer still plays rumble=haptics. */
++    if (!pad->no_haptics) bt_pad_listen(pad);
+     pad->running = !pthread_create(&pad->writer, NULL, bt_writer, pad);
+     if (pad->sock >= 0 && (!pad->running || pthread_create(&pad->receiver, NULL, bt_receiver, pad)))
+     {
+@@ -876,6 +891,14 @@
+             usb[0] = 0x01;
+             memcpy(usb + 1, report + 2, 63);
+             pad_triggers_follow(impl, usb, sizeof(usb));
++            if (impl->ds4)
++            {
++                BYTE ds4[DS4_INPUT_SIZE];
++
++                ds4_input_from_dualsense(usb, ds4, impl->ds4_counter++);
++                bus_event_queue_input_report(&event_queue, iface, ds4, sizeof(ds4));
++                return;
++            }
+             bus_event_queue_input_report(&event_queue, iface, usb, sizeof(usb));
+             return;
+         }
+@@ -884,6 +907,18 @@
+     {
+         pad_triggers_follow(impl, report, report_length);
+     }
++    /* Shown as a DualShock 4, the pad's full report becomes that pad's, after
++     * the triggers have read it in the pad's own layout; the DualShock 4's
++     * descriptor declares no other input report. */
++    if (impl->ds4)
++    {
++        BYTE ds4[DS4_INPUT_SIZE];
++
++        if (result != kIOReturnSuccess || report_length < 64 || report[0] != 0x01) return;
++        ds4_input_from_dualsense(report, ds4, impl->ds4_counter++);
++        bus_event_queue_input_report(&event_queue, iface, ds4, sizeof(ds4));
++        return;
++    }
+     bus_event_queue_input_report(&event_queue, iface, report, report_length);
+ }
+ 
+@@ -918,6 +953,25 @@
+ 
+         impl->rumble_improved = impl->edge || firmware >= 0x0224;
+         if (impl->bt) impl->bt->rumble_improved = impl->rumble_improved;
++    }
++    /* What the DualShock 4's feature reports 0x02, 0x12 and 0x81 are answered
++     * from, read once from the pad itself: its calibration (0x05, 41 bytes) and
++     * its address (0x09, 20 bytes), each with its id at byte 0. */
++    if (impl->ds4)
++    {
++        impl->ds4_calibration[0] = 0x05;
++        impl->ds4_calibration_length = 41;
++        if (IOHIDDeviceGetReport(impl->device, kIOHIDReportTypeFeature, 0x05, impl->ds4_calibration,
++                                 &impl->ds4_calibration_length) || impl->ds4_calibration[0] != 0x05)
++            impl->ds4_calibration_length = 0;
++        impl->ds4_pairing[0] = 0x09;
++        impl->ds4_pairing_length = 20;
++        if (IOHIDDeviceGetReport(impl->device, kIOHIDReportTypeFeature, 0x09, impl->ds4_pairing,
++                                 &impl->ds4_pairing_length) || impl->ds4_pairing[0] != 0x09)
++            impl->ds4_pairing_length = 0;
++        pad_log("the %s's calibration %s and its address %s, for the DualShock 4's feature reports\n", impl->model,
++                impl->ds4_calibration_length ? "read" : "not read (a DualShock 4's stands in)",
++                impl->ds4_pairing_length ? "read" : "not read (a fixed one stands in)");
+     }
+     IOHIDDeviceRegisterInputReportCallback(impl->device, impl->buffer, length, handle_IOHIDDeviceIOHIDReportCallback, iface);
+     if (impl->bt) bt_pad_start(impl->bt);
+@@ -1266,6 +1320,9 @@
+ #define XINPUT_OUTPUT_ID  0x03
+ #define XINPUT_FEATURE_ID 0x04
+ #define XINPUT_INPUT_ID   0x06
++/* A pad shown as a DualShock 4 declares feature 0x04 itself, so its collection
++ * for xinput takes 0x07, which the DualShock 4's descriptor leaves free. */
++#define XINPUT_FEATURE_ID_DS4 0x07
+ #include "psh_hid_macros.h"
+ static const BYTE xinput_endpoint_head[] =
+ {
+@@ -1344,8 +1401,13 @@
+     const BYTE *base = CFDataGetBytePtr(data);
+     UINT size = CFDataGetLength(data), extra = 0;
+ 
+-    if (impl->bt || impl->as_standard)
++    if (impl->ds4)
+     {
++        base = ds4_usb_descriptor;
++        size = sizeof(ds4_usb_descriptor);
++    }
++    else if (impl->bt || impl->as_standard)
++    {
+         BOOL edge = impl->bt ? impl->bt->edge : FALSE;
+ 
+         base = edge ? ds_edge_usb_descriptor : ds_usb_descriptor;
+@@ -1398,6 +1460,18 @@
+         memcpy(at, xinput_haptics_collection, sizeof(xinput_haptics_collection));
+         at += sizeof(xinput_haptics_collection);
+         memcpy(at, xinput_endpoint_tail, sizeof(xinput_endpoint_tail));
++        if (impl->ds4)
++        {
++            /* The feature report id of both haptics collections, REPORT_ID(1, 0x04),
++             * found item by item. */
++            UINT i = size, end = size + extra;
++
++            while (i + 1 < end)
++            {
++                if (buffer[i] == 0x85 && buffer[i + 1] == XINPUT_FEATURE_ID) buffer[i + 1] = XINPUT_FEATURE_ID_DS4;
++                i += 1 + ((buffer[i] & 3) == 3 ? 4 : (buffer[i] & 3));
++            }
++        }
+     }
+     return STATUS_SUCCESS;
+ }
+@@ -1439,7 +1513,9 @@
+     if (report != copy) memcpy(copy, report, length);
+     copy[1] = (copy[1] & ~0x01) | 0x02;
+     copy[39] |= 0x04;
+-    if (from_game && impl->edge && !impl->as_standard)
++    /* The doubling answers SDL 2's half strength to a pad it sees as an Edge;
++     * a game shown a DualShock 4 sees none. */
++    if (from_game && impl->edge && !impl->as_standard && !impl->ds4)
+         for (i = 3; i <= 4; i++) copy[i] = copy[i] >= 0x80 ? 0xff : copy[i] * 2;
+     return copy;
+ }
+@@ -1449,10 +1525,40 @@
+     IOReturn result;
+     struct iohid_device *impl = impl_from_unix_device(iface);
+ 
+-    BYTE *report = packet->reportBuffer, copy[64], motors[64];
++    BYTE *report = packet->reportBuffer, copy[64], motors[64], translated[64];
+     UINT length = packet->reportBufferLen;
+     BOOL output, from_game;
+ 
++    /* A game that sees a DualShock 4 writes its output 0x05, the only one that
++     * pad declares: it becomes the pad's own 0x02 (see ds4_output_to_dualsense),
++     * written by the game, and from here on goes as any 0x02 the game writes:
++     * the rumble emulation, the motor power, the chosen trigger effects, and
++     * over Bluetooth the writer. */
++    if (impl->ds4 && !(impl->xinput && packet->reportId == XINPUT_OUTPUT_ID))
++    {
++        if (packet->reportId != DS4_OUTPUT_ID || length < 2 || report[0] != DS4_OUTPUT_ID)
++        {
++            io->Information = packet->reportBufferLen;
++            io->Status = STATUS_SUCCESS;
++            return;
++        }
++        if (ds4_output_to_dualsense(report, length, translated, impl->edge ? 64 : 48, &impl->ds4_output) &&
++            !impl->told_ds4_blink)
++        {
++            impl->told_ds4_blink = TRUE;
++            pad_log("observed: the game blinks the %s's light bar (on %u, off %u, in 10 ms); a DualSense cannot, "
++                    "so it stays lit\n", impl->model, length > 10 ? report[9] : 0, length > 10 ? report[10] : 0);
++        }
++        if (!impl->told_ds4_output)
++        {
++            impl->told_ds4_output = TRUE;
++            pad_log("observed: the game writes to the %s as a DualShock 4 (output 0x05, flags 0x%02x)\n",
++                    impl->model, report[1]);
++        }
++        report = translated;
++        length = impl->edge ? 64 : 48;
++    }
++
+     /* What xinput writes to the collection added for it: the rumble and the
+      * buzz intensity, 16 bits each, which become the pad's output report 0x02
+      * with only the motors valid (flag0 0x01|0x02: rumble as a legacy pad, not
+@@ -1473,11 +1579,20 @@
+         motors[1] = 0x03;
+         motors[3] = buzz >> 8;
+         motors[4] = rumble >> 8;
++        /* Shown as a DualShock 4, the game's own 0x05 resends the motors it last
++         * set with every light bar write: they are XInput's from now on, so the
++         * two do not undo each other. */
++        if (impl->ds4)
++        {
++            impl->ds4_output.motors[0] = motors[3];
++            impl->ds4_output.motors[1] = motors[4];
++            impl->ds4_output.motors_set = 1;
++        }
+         report = motors;
+         length = impl->edge && !impl->as_standard ? 64 : 48;
+     }
+     output = impl->sony && length >= 48 && report[0] == 0x02 &&
+-             (packet->reportId == 0x02 || report == motors);
++             (packet->reportId == 0x02 || report == motors || report == translated);
+     /* Said before any copy is made: whether the game wrote it, or XInput did. */
+     from_game = report != motors;
+ 
+@@ -1520,11 +1635,14 @@
+          * standard DualSense and never for an Edge, which then stays at its own
+          * stored reduction. With motor_power=full an Edge gets the standard
+          * pad's 0x00 in every report (over Bluetooth, the writer claims it in
+-         * every report it sends), and a lower value a game writes is replaced. */
+-        if (pad_option("motor_power=full") && (impl->edge || (report[2] & 0x40)))
++         * every report it sends), and a lower value a game writes is replaced.
++         * A pad shown as a DualShock 4 gets it too, Edge or not: the game's
++         * output 0x05 has no motor power, so nothing else would claim it on a
++         * cable. */
++        if (pad_option("motor_power=full") && (impl->edge || impl->ds4 || (report[2] & 0x40)))
+         {
+             if (report != copy) memcpy(copy, report, length);
+-            if (impl->edge && !impl->bt) copy[2] |= 0x40;
++            if ((impl->edge || impl->ds4) && !impl->bt) copy[2] |= 0x40;
+             copy[37] = 0;
+             report = copy;
+         }
+@@ -1559,11 +1677,38 @@
+     IOReturn ret;
+     CFIndex report_length = packet->reportBufferLen;
+     struct iohid_device *impl = impl_from_unix_device(iface);
++
++    /* A DualShock 4's feature reports are answered here, never by the pad: its
++     * ids mean other things to a DualSense (see ds4_feature_reply). The
++     * collection added for xinput has its own, 0x07, answered below. */
++    if (impl->ds4 && !(impl->xinput && packet->reportId == XINPUT_FEATURE_ID_DS4))
++    {
++        BYTE reply[64];
++        UINT size = ds4_feature_reply(packet->reportId, impl->ds4_calibration, impl->ds4_calibration_length,
++                                      impl->ds4_pairing, impl->ds4_pairing_length, reply, sizeof(reply));
++
++        if (!size || size > sizeof(reply))
++        {
++            io->Information = 0;
++            io->Status = STATUS_UNSUCCESSFUL;
++            return;
++        }
++        if (packet->reportBufferLen < size)
++        {
++            io->Information = 0;
++            io->Status = STATUS_BUFFER_TOO_SMALL;
++            return;
++        }
++        memcpy(packet->reportBuffer, reply, size);
++        io->Information = size;
++        io->Status = STATUS_SUCCESS;
++        return;
++    }
+ 
+     /* The waveforms of the collection added for xinput, answered here: rumble,
+      * then buzz, each with its duration (0: until changed, as XInputSetState
+      * means it) and a cutoff of a second, as winebus answers for its own pads. */
+-    if (impl->xinput && packet->reportId == XINPUT_FEATURE_ID)
++    if (impl->xinput && packet->reportId == (impl->ds4 ? XINPUT_FEATURE_ID_DS4 : XINPUT_FEATURE_ID))
+     {
+         static const USHORT waveforms[2] = {HID_USAGE_HAPTICS_WAVEFORM_RUMBLE, HID_USAGE_HAPTICS_WAVEFORM_BUZZ};
+         BYTE *out = packet->reportBuffer;
+@@ -1576,7 +1721,7 @@
+             return;
+         }
+         memset(out, 0, 17);
+-        out[0] = XINPUT_FEATURE_ID;
++        out[0] = packet->reportId;
+         for (i = 0; i < 2; i++)
+         {
+             BYTE *entry = out + 1 + 8 * i;
+@@ -1609,8 +1754,19 @@
+     IOReturn result;
+     struct iohid_device *impl = impl_from_unix_device(iface);
+ 
++    /* What a game sets in a DualShock 4 (0x14, say, which Mortal Kombat 11's
++     * libScePad sets with 17 bytes) is acknowledged and kept from the pad,
++     * whose same ids mean other things: 0x08 is where a DualSense's radio is
++     * turned off. */
++    if (impl->ds4 && !(impl->xinput && packet->reportId == XINPUT_FEATURE_ID_DS4))
++    {
++        io->Information = packet->reportBufferLen;
++        io->Status = STATUS_SUCCESS;
++        return;
++    }
++
+     /* The collection added for xinput keeps nothing. */
+-    if (impl->xinput && packet->reportId == XINPUT_FEATURE_ID)
++    if (impl->xinput && packet->reportId == (impl->ds4 ? XINPUT_FEATURE_ID_DS4 : XINPUT_FEATURE_ID))
+     {
+         io->Information = packet->reportBufferLen;
+         io->Status = STATUS_SUCCESS;
+@@ -1756,7 +1912,8 @@
+     struct iohid_device *impl;
+     USAGE_AND_PAGE usages;
+     CFStringRef str;
+-    BOOL bt_wired, bt_raw, as_standard = FALSE;
++    BOOL bt_wired, bt_raw, as_standard = FALSE, as_ds4 = FALSE;
++    DWORD physical_pid;
+ 
+     usages.UsagePage = CFNumberToDWORD(IOHIDDeviceGetProperty(IOHIDDevice, CFSTR(kIOHIDPrimaryUsagePageKey)));
+     usages.Usage = CFNumberToDWORD(IOHIDDeviceGetProperty(IOHIDDevice, CFSTR(kIOHIDPrimaryUsageKey)));
+@@ -1809,11 +1966,35 @@
+     str = IOHIDDeviceGetProperty(IOHIDDevice, CFSTR(kIOHIDSerialNumberKey));
+     if (str) CFStringToWSTR(str, desc.serialnumber, ARRAY_SIZE(desc.serialnumber));
+ 
++    /* The pad it is, whatever the game is shown: everything that drives the pad
++     * itself (the Bluetooth writer, the triggers, the motor power, the logs)
++     * goes by this. */
++    physical_pid = desc.pid;
++
++    /* With pad_as=dualshock4 either pad is a USB DualShock 4 to the game, on a
++     * cable or over Bluetooth shown as wired, its reports translated both ways
++     * (dualshock4.h): for titles whose Sony code knows only that pad. Never a
++     * Bluetooth bus type: Wine would then expect the DualShock 4's Bluetooth
++     * reports from it (HIDRAW_FIXUP_DUALSHOCK_BT, main.c). It wins over
++     * edge=dualsense. */
++    if (desc.vid == SONY_VID && (desc.pid == DUALSENSE_PID || desc.pid == DS_EDGE_PID) &&
++        (bt_wired || desc.bus_type == BUS_TYPE_USB) && pad_option("pad_as=dualshock4"))
++    {
++        static const WCHAR ds4[] = {'W','i','r','e','l','e','s','s',' ','C','o','n','t','r','o','l','l','e','r',0};
++        desc.pid = DS4_PID;
++        memcpy(desc.product, ds4, sizeof(ds4));
++        as_ds4 = TRUE;
++    }
++    else if (desc.vid == SONY_VID && (desc.pid == DUALSENSE_PID || desc.pid == DS_EDGE_PID) &&
++             desc.bus_type == BUS_TYPE_BLUETOOTH && pad_option("pad_as=dualshock4"))
++        pad_log("pad_as=dualshock4 is not applied to the Bluetooth %s at location %08x: it needs a cable, or "
++                "FINEWINE_DS_BLUETOOTH=wired\n", desc.pid == DS_EDGE_PID ? "DualSense Edge" : "DualSense", (unsigned int)desc.index);
++
+     /* With edge=dualsense an Edge is the standard pad to the game, on a cable or
+      * over Bluetooth shown as wired: its product ID, name, descriptor and output
+      * size, as PR #90's bridge offered (NOTPROTON_PAD_AS=dualsense) for titles
+      * whose Sony library does not know the Edge. */
+-    if (desc.vid == SONY_VID && desc.pid == DS_EDGE_PID && (bt_wired || desc.bus_type == BUS_TYPE_USB) &&
++    if (!as_ds4 && desc.vid == SONY_VID && desc.pid == DS_EDGE_PID && (bt_wired || desc.bus_type == BUS_TYPE_USB) &&
+         pad_option("edge=dualsense"))
+     {
+         static const WCHAR standard[] = {'D','u','a','l','S','e','n','s','e',' ','W','i','r','e','l','e','s','s',' ',
+@@ -1836,22 +2017,42 @@
+     list_add_tail(&device_list, &impl->unix_device.entry);
+     impl->device = IOHIDDevice;
+     impl->buffer = NULL;
+-    impl->bt = bt_wired ? bt_pad_create(IOHIDDevice, desc.pid, desc.index, desc.pid == DS_EDGE_PID || as_standard) : NULL;
+-    impl->sony = desc.vid == SONY_VID && (desc.pid == DUALSENSE_PID || desc.pid == DS_EDGE_PID);
+-    impl->edge = impl->sony && (desc.pid == DS_EDGE_PID || as_standard);
++    impl->bt = bt_wired ? bt_pad_create(IOHIDDevice, desc.pid, desc.index, physical_pid == DS_EDGE_PID) : NULL;
++    if (impl->bt) impl->bt->no_haptics = as_ds4;
++    impl->sony = desc.vid == SONY_VID && (physical_pid == DUALSENSE_PID || physical_pid == DS_EDGE_PID);
++    impl->edge = impl->sony && physical_pid == DS_EDGE_PID;
+     impl->as_standard = as_standard;
+     impl->bt_raw = impl->sony && bt_raw;
++    impl->ds4 = as_ds4;
+     impl->location = desc.index;
+-    impl->model = as_standard ? "DualSense Edge (shown as a DualSense)" : desc.pid == DS_EDGE_PID ? "DualSense Edge" : "DualSense";
++    impl->model = as_ds4 ? (impl->edge ? "DualSense Edge (shown as a DualShock 4)" : "DualSense (shown as a DualShock 4)")
++                  : as_standard ? "DualSense Edge (shown as a DualSense)" : impl->edge ? "DualSense Edge" : "DualSense";
+     if (impl->bt)
+         pad_log("the Bluetooth %s at location %08x is shown as wired\n", impl->model, (unsigned int)desc.index);
+-    /* Not for a Bluetooth pad not shown as wired: XInput's motors go in the wired
+-     * output 0x02, which such a pad does not act on, and with xinput=pad a game
+-     * would see the pad twice for nothing. */
+-    impl->xinput = !impl->sony || impl->bt_raw ? 0 : pad_option("xinput=rumble") ? XINPUT_RUMBLE : pad_option("xinput=pad") ? XINPUT_PAD : 0;
++    if (as_ds4)
++        pad_log("the %s at location %08x is shown to the game as a USB DualShock 4 (054C:%04X)\n", impl->model,
++                (unsigned int)desc.index, DS4_PID);
++    /* A pad shown as a DualShock 4 takes XInput's motors (xinput=rumble), as a
++     * game that reads its pad through Sony's code and rumbles through XInput
++     * needs: Crysis 2 Remastered shows PlayStation prompts through its ps4pad and
++     * sent no rumble to the DualShock 4 (2026-10-22). Never the pad itself as an
++     * XInput controller: the game would read it twice. Not for a Bluetooth pad
++     * not shown as wired either: XInput's motors go in the wired output 0x02,
++     * which such a pad does not act on, and with xinput=pad a game would see the
++     * pad twice for nothing. */
++    impl->xinput = !impl->sony || impl->bt_raw ? 0
++                 : as_ds4 ? (pad_option("xinput=rumble") ? XINPUT_RUMBLE : 0)
++                 : pad_option("xinput=rumble") ? XINPUT_RUMBLE : pad_option("xinput=pad") ? XINPUT_PAD : 0;
++    /* MacGameFix takes xinput=rumble for a DualShock 4 only from the game's own
++     * settings file: the second collection gives the pad the id "&Col01", which
++     * Mortal Kombat 11 was measured without. FineWine's settings are the
++     * prefix's, chosen for its games, so the setting applies as it is. */
+     if (impl->bt_raw && pad_value("xinput")[0] && !pad_option("xinput=off"))
+         pad_log("FINEWINE_DS_XINPUT is not applied to the Bluetooth %s at location %08x: it needs a cable, or "
+                 "FINEWINE_DS_BLUETOOTH=wired\n", impl->model, (unsigned int)desc.index);
++    if (as_ds4 && pad_option("xinput=pad"))
++        pad_log("xinput=pad is not applied to the %s: a pad shown as a DualShock 4 takes XInput's rumble at most\n",
++                impl->model);
+     if (impl->xinput == XINPUT_RUMBLE) pad_log("XInput's vibration goes to the %s's motors\n", impl->model);
+     if (impl->xinput == XINPUT_PAD) pad_log("the %s is an XInput controller, its vibration on the motors\n", impl->model);
+ 
+diff --git a/dlls/winebus.sys/dualshock4.h b/dlls/winebus.sys/dualshock4.h
+new file mode 100644
+--- /dev/null
++++ b/dlls/winebus.sys/dualshock4.h
+@@ -0,0 +1,408 @@
++/*
++ * A DualSense or DualSense Edge shown to a game as a USB DualShock 4, from
++ * MacGameFix (FINEWINE_DS_PAD_AS=dualshock4)
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ *
++ * The DualShock 4's report descriptor and its canned feature reports 0x02,
++ * 0x12 and 0xa3 below are ViGEmBus's (sys/Ds4Pdo.cpp), which carries this
++ * notice:
++ *
++ *   Virtual Gamepad Emulation Framework - Windows kernel-mode bus driver
++ *
++ *   BSD 3-Clause License
++ *
++ *   Copyright (c) 2018-2022, Nefarius Software Solutions e.U. and Contributors
++ *   All rights reserved.
++ *
++ *   Redistribution and use in source and binary forms, with or without
++ *   modification, are permitted provided that the following conditions are met:
++ *
++ *   1. Redistributions of source code must retain the above copyright notice, this
++ *      list of conditions and the following disclaimer.
++ *
++ *   2. Redistributions in binary form must reproduce the above copyright notice,
++ *      this list of conditions and the following disclaimer in the documentation
++ *      and/or other materials provided with the distribution.
++ *
++ *   3. Neither the name of the copyright holder nor the names of its
++ *      contributors may be used to endorse or promote products derived from
++ *      this software without specific prior written permission.
++ *
++ *   THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
++ *   AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
++ *   IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
++ *   DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
++ *   FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
++ *   DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
++ *   SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
++ *   CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
++ *   OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
++ *   OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
++ */
++
++/* Some games' Sony code knows only the DualShock 4: Mortal Kombat 11's 2017
++ * libScePad opens a USB DualShock 4 (054C:05C4 or 09CC) and nothing else, and
++ * that is where the game sends its rumble. With pad_as=dualshock4 a DualSense
++ * or an Edge is shown to such a game as a USB DualShock 4, and its reports are
++ * translated both ways here: the pad's input 0x01 becomes the DualShock 4's
++ * 0x01, the game's output 0x05 becomes the pad's 0x02, and the DualShock 4's
++ * feature reports are answered from what the pad says of itself.
++ *
++ * The layouts are Linux's, drivers/hid/hid-playstation.c (struct
++ * dualsense_input_report, dualsense_output_report_common,
++ * dualshock4_input_report_common, dualshock4_input_report_usb,
++ * dualshock4_touch_report and dualshock4_output_report_common, and the
++ * DS_* and DS4_* report ids and sizes). Byte offsets below count the report
++ * id as byte 0.
++ *
++ * Plain C, with no Wine types, so that a host test can compile it alone
++ * (MacGameFix's engine/tests/dualshock4 does). */
++
++#ifndef __WINEBUS_DUALSHOCK4_H
++#define __WINEBUS_DUALSHOCK4_H
++
++#include <stddef.h>
++#include <stdint.h>
++#include <string.h>
++
++#define DS4_PID            0x05c4  /* DualShock 4 [CUH-ZCT1x]: every title whose code was read accepts it */
++#define DS4_INPUT_ID       0x01
++#define DS4_INPUT_SIZE     64
++#define DS4_OUTPUT_ID      0x05
++#define DS4_OUTPUT_SIZE    32
++#define DS4_TOUCHPAD_HEIGHT 942    /* the DualSense's is 1080; both are 1920 wide */
++#define DS_TOUCHPAD_HEIGHT  1080
++
++/* What ds4_output_to_dualsense found in the game's report that a DualSense
++ * cannot do. */
++#define DS4_OUTPUT_BLINK   0x01
++
++/* ViGEmBus's DualShock 4 descriptor, 467 bytes, the one its virtual 054C:05C4
++ * hands Windows: input 0x01 of 64 bytes (X, Y, Z, Rz sticks, a hat, 14
++ * buttons, a 6-bit counter, Rx and Ry triggers and 54 vendor bytes), output
++ * 0x05 of 32 and the DualShock 4's feature reports. It has what Mortal Kombat
++ * 11's libScePad checks a descriptor for, as read from its code: input 64
++ * bytes, feature 0xa3 of 49, no Bluetooth feature 0x06, an unsigned X axis. */
++static const uint8_t ds4_usb_descriptor[] =
++{
++    0x05, 0x01, 0x09, 0x05, 0xa1, 0x01, 0x85, 0x01, 0x09, 0x30, 0x09, 0x31,
++    0x09, 0x32, 0x09, 0x35, 0x15, 0x00, 0x26, 0xff, 0x00, 0x75, 0x08, 0x95,
++    0x04, 0x81, 0x02, 0x09, 0x39, 0x15, 0x00, 0x25, 0x07, 0x35, 0x00, 0x46,
++    0x3b, 0x01, 0x65, 0x14, 0x75, 0x04, 0x95, 0x01, 0x81, 0x42, 0x65, 0x00,
++    0x05, 0x09, 0x19, 0x01, 0x29, 0x0e, 0x15, 0x00, 0x25, 0x01, 0x75, 0x01,
++    0x95, 0x0e, 0x81, 0x02, 0x06, 0x00, 0xff, 0x09, 0x20, 0x75, 0x06, 0x95,
++    0x01, 0x15, 0x00, 0x25, 0x7f, 0x81, 0x02, 0x05, 0x01, 0x09, 0x33, 0x09,
++    0x34, 0x15, 0x00, 0x26, 0xff, 0x00, 0x75, 0x08, 0x95, 0x02, 0x81, 0x02,
++    0x06, 0x00, 0xff, 0x09, 0x21, 0x95, 0x36, 0x81, 0x02, 0x85, 0x05, 0x09,
++    0x22, 0x95, 0x1f, 0x91, 0x02, 0x85, 0x04, 0x09, 0x23, 0x95, 0x24, 0xb1,
++    0x02, 0x85, 0x02, 0x09, 0x24, 0x95, 0x24, 0xb1, 0x02, 0x85, 0x08, 0x09,
++    0x25, 0x95, 0x03, 0xb1, 0x02, 0x85, 0x10, 0x09, 0x26, 0x95, 0x04, 0xb1,
++    0x02, 0x85, 0x11, 0x09, 0x27, 0x95, 0x02, 0xb1, 0x02, 0x85, 0x12, 0x06,
++    0x02, 0xff, 0x09, 0x21, 0x95, 0x0f, 0xb1, 0x02, 0x85, 0x13, 0x09, 0x22,
++    0x95, 0x16, 0xb1, 0x02, 0x85, 0x14, 0x06, 0x05, 0xff, 0x09, 0x20, 0x95,
++    0x10, 0xb1, 0x02, 0x85, 0x15, 0x09, 0x21, 0x95, 0x2c, 0xb1, 0x02, 0x06,
++    0x80, 0xff, 0x85, 0x80, 0x09, 0x20, 0x95, 0x06, 0xb1, 0x02, 0x85, 0x81,
++    0x09, 0x21, 0x95, 0x06, 0xb1, 0x02, 0x85, 0x82, 0x09, 0x22, 0x95, 0x05,
++    0xb1, 0x02, 0x85, 0x83, 0x09, 0x23, 0x95, 0x01, 0xb1, 0x02, 0x85, 0x84,
++    0x09, 0x24, 0x95, 0x04, 0xb1, 0x02, 0x85, 0x85, 0x09, 0x25, 0x95, 0x06,
++    0xb1, 0x02, 0x85, 0x86, 0x09, 0x26, 0x95, 0x06, 0xb1, 0x02, 0x85, 0x87,
++    0x09, 0x27, 0x95, 0x23, 0xb1, 0x02, 0x85, 0x88, 0x09, 0x28, 0x95, 0x22,
++    0xb1, 0x02, 0x85, 0x89, 0x09, 0x29, 0x95, 0x02, 0xb1, 0x02, 0x85, 0x90,
++    0x09, 0x30, 0x95, 0x05, 0xb1, 0x02, 0x85, 0x91, 0x09, 0x31, 0x95, 0x03,
++    0xb1, 0x02, 0x85, 0x92, 0x09, 0x32, 0x95, 0x03, 0xb1, 0x02, 0x85, 0x93,
++    0x09, 0x33, 0x95, 0x0c, 0xb1, 0x02, 0x85, 0xa0, 0x09, 0x40, 0x95, 0x06,
++    0xb1, 0x02, 0x85, 0xa1, 0x09, 0x41, 0x95, 0x01, 0xb1, 0x02, 0x85, 0xa2,
++    0x09, 0x42, 0x95, 0x01, 0xb1, 0x02, 0x85, 0xa3, 0x09, 0x43, 0x95, 0x30,
++    0xb1, 0x02, 0x85, 0xa4, 0x09, 0x44, 0x95, 0x0d, 0xb1, 0x02, 0x85, 0xa5,
++    0x09, 0x45, 0x95, 0x15, 0xb1, 0x02, 0x85, 0xa6, 0x09, 0x46, 0x95, 0x15,
++    0xb1, 0x02, 0x85, 0xf0, 0x09, 0x47, 0x95, 0x3f, 0xb1, 0x02, 0x85, 0xf1,
++    0x09, 0x48, 0x95, 0x3f, 0xb1, 0x02, 0x85, 0xf2, 0x09, 0x49, 0x95, 0x0f,
++    0xb1, 0x02, 0x85, 0xa7, 0x09, 0x4a, 0x95, 0x01, 0xb1, 0x02, 0x85, 0xa8,
++    0x09, 0x4b, 0x95, 0x01, 0xb1, 0x02, 0x85, 0xa9, 0x09, 0x4c, 0x95, 0x08,
++    0xb1, 0x02, 0x85, 0xaa, 0x09, 0x4e, 0x95, 0x01, 0xb1, 0x02, 0x85, 0xab,
++    0x09, 0x4f, 0x95, 0x39, 0xb1, 0x02, 0x85, 0xac, 0x09, 0x50, 0x95, 0x39,
++    0xb1, 0x02, 0x85, 0xad, 0x09, 0x51, 0x95, 0x0b, 0xb1, 0x02, 0x85, 0xae,
++    0x09, 0x52, 0x95, 0x01, 0xb1, 0x02, 0x85, 0xaf, 0x09, 0x53, 0x95, 0x02,
++    0xb1, 0x02, 0x85, 0xb0, 0x09, 0x54, 0x95, 0x3f, 0xb1, 0x02, 0xc0,
++};
++
++/* ViGEmBus's feature report 0xa3, firmware information: built "Aug  3 2013"
++ * at "07:01:12", hardware version 0x3100 (bytes 35 and 36, little-endian) and
++ * firmware 0x0049 (bytes 41 and 42). Mortal Kombat 11's libScePad reads the
++ * hardware version from bytes 35 and 36 and gives up on a pad under 0x3100
++ * (a jb at 0x1800027bc). */
++static const uint8_t ds4_firmware_info[49] =
++{
++    0xa3, 0x41, 0x75, 0x67, 0x20, 0x20, 0x33, 0x20,
++    0x32, 0x30, 0x31, 0x33, 0x00, 0x00, 0x00, 0x00,
++    0x00, 0x30, 0x37, 0x3a, 0x30, 0x31, 0x3a, 0x31,
++    0x32, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
++    0x00, 0x00, 0x01, 0x00, 0x31, 0x03, 0x00, 0x00,
++    0x00, 0x49, 0x00, 0x05, 0x00, 0x00, 0x80, 0x03,
++    0x00,
++};
++
++/* ViGEmBus's feature report 0x02, a DualShock 4's motion calibration, for when
++ * the pad's own cannot be read. */
++static const uint8_t ds4_canned_calibration[37] =
++{
++    0x02, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x87,
++    0x22, 0x7b, 0xdd, 0xb2, 0x22, 0x47, 0xdd, 0xbd,
++    0x22, 0x43, 0xdd, 0x1c, 0x02, 0x1c, 0x02, 0x7f,
++    0x1e, 0x2e, 0xdf, 0x60, 0x1f, 0x4c, 0xe0, 0x3a,
++    0x1d, 0xc6, 0xde, 0x08, 0x00,
++};
++
++/* ViGEmBus's feature report 0x12 before it puts its own addresses in: the
++ * pad's address at bytes 1-6, then 0x08 0x25 0x00, then the host's at 10-15. */
++static const uint8_t ds4_canned_pairing[16] =
++{
++    0x12, 0x8b, 0x09, 0x07, 0x6d, 0x66, 0x1c, 0x08,
++    0x25, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
++};
++
++/* The length of report `id` of one kind (main item tag 0x80 input, 0x90 output
++ * or 0xb0 feature) in a descriptor with report ids, id byte included; 0 when
++ * the descriptor declares no such report. Push and pop are not followed: the
++ * descriptor here has none. */
++static inline unsigned int ds4_report_length(const uint8_t *desc, size_t size, uint8_t kind, uint8_t id)
++{
++    unsigned int bits = 0, report_size = 0, report_count = 0, value, n;
++    int current = -1, found = 0;
++    size_t i = 0;
++
++    while (i < size)
++    {
++        uint8_t prefix = desc[i];
++
++        if (prefix == 0xfe)  /* a long item: its data size is the next byte */
++        {
++            if (i + 1 >= size) break;
++            i += 3 + desc[i + 1];
++            continue;
++        }
++        n = (prefix & 3) == 3 ? 4 : (prefix & 3);
++        if (i + 1 + n > size) break;
++        value = 0;
++        while (n--) value |= (unsigned int)desc[i + 1 + n] << (8 * n);
++        switch (prefix & 0xfc)
++        {
++        case 0x74: report_size = value; break;
++        case 0x94: report_count = value; break;
++        case 0x84: current = (int)value; break;
++        case 0x80: case 0x90: case 0xb0:
++            if ((prefix & 0xfc) == kind && current == id)
++            {
++                bits += report_size * report_count;
++                found = 1;
++            }
++            break;
++        }
++        i += 1 + ((prefix & 3) == 3 ? 4 : (prefix & 3));
++    }
++    return found ? 1 + (bits + 7) / 8 : 0;
++}
++
++/* The pad's input report 0x01 (64 bytes: on a cable as it comes, over
++ * Bluetooth as bus_iohid.c makes it of 0x31) as a DualShock 4's 0x01 (64).
++ * `counter` counts the reports; its low 6 bits are the DualShock 4's own
++ * counter, under the PS and touchpad buttons.
++ *
++ *   DualSense                         DualShock 4
++ *   1-4 LX LY RX RY                   1-4 the same
++ *   5, 6 L2, R2 (analog)              8, 9
++ *   8 hat and face buttons            5, the same bits
++ *   9 L1 R1 L2 R2 Create Options L3 R3   6, the same bits (Create is Share)
++ *   10 bit 0 PS, bit 1 touchpad       7, with the counter in bits 2-7; mute and
++ *                                     the Edge's Fn and back buttons have nowhere to go
++ *   16-21 gyro, 22-27 accelerometer   13-18, 19-24, the raw values unscaled
++ *   28-31 timestamp, le32, 1/3 us     10-11, le16, 16/3 us: divided by 16
++ *   32 (SDL: temperature)             12, sensor temperature
++ *   33-36, 37-40 two touch points     33 one touch report, 34 its stamp, 35-42 the
++ *                                     points, Y scaled from 1080 to 942
++ *   53 battery level, charge state    30 level, bit 4 the cable
++ *
++ * The gyro and accelerometer values are copied as the sensors give them, not
++ * rescaled. A reader turns them into degrees a second and g with the pad's
++ * calibration, and the DualShock 4's feature report 0x02 carries the
++ * DualSense's own 0x05 (see ds4_feature_reply), which Linux parses at the same
++ * offsets for both pads (dualshock4_get_calibration_data,
++ * dualsense_get_calibration_data). When that read failed, ViGEmBus's
++ * DualShock 4 calibration stands in, and the raw DualSense values are read
++ * with it.
++ */
++static inline void ds4_input_from_dualsense(const uint8_t ds[64], uint8_t ds4[64], uint8_t counter)
++{
++    uint8_t level = ds[53] & 0x0f, charge = ds[53] >> 4;
++    uint32_t stamp;
++    unsigned int i, y;
++
++    memset(ds4, 0, DS4_INPUT_SIZE);
++    ds4[0] = DS4_INPUT_ID;
++    memcpy(ds4 + 1, ds + 1, 4);
++    ds4[5] = ds[8];
++    ds4[6] = ds[9];
++    ds4[7] = (ds[10] & 0x03) | (uint8_t)((counter & 0x3f) << 2);
++    ds4[8] = ds[5];
++    ds4[9] = ds[6];
++    stamp = (ds[28] | (ds[29] << 8) | (ds[30] << 16) | ((uint32_t)ds[31] << 24)) / 16;
++    ds4[10] = stamp & 0xff;
++    ds4[11] = (stamp >> 8) & 0xff;
++    ds4[12] = ds[32];
++    memcpy(ds4 + 13, ds + 16, 12);
++
++    /* The DualSense's charge state (hid-playstation.c, dualsense_parse_report):
++     * 0 on battery, 1 charging, 2 full, 0xa and 0xb a voltage or temperature
++     * error, 0xf a charge error. The DualShock 4's (dualshock4_parse_report):
++     * the level 0-10 alone on battery; with the cable bit, 0-10 charging, 11
++     * full, 14 not charging for voltage or temperature, 15 a charge error. */
++    if (level > 10) level = 10;
++    switch (charge)
++    {
++    case 0x0: ds4[30] = level; break;
++    case 0x1: ds4[30] = 0x10 | level; break;
++    case 0x2: ds4[30] = 0x10 | 11; break;
++    case 0xa:
++    case 0xb: ds4[30] = 0x10 | 14; break;
++    default:  ds4[30] = 0x10 | 15; break;
++    }
++    /* Byte 31 stays 0: its bit 2 says a wireless adapter lost its pad, and SDL
++     * drops a report that has it. */
++
++    ds4[33] = 1;
++    ds4[34] = counter;
++    for (i = 0; i < 2; i++)
++    {
++        const uint8_t *from = ds + 33 + 4 * i;
++        uint8_t *to = ds4 + 35 + 4 * i;
++
++        y = ((from[2] >> 4) | (from[3] << 4)) * DS4_TOUCHPAD_HEIGHT / DS_TOUCHPAD_HEIGHT;
++        to[0] = from[0];  /* the contact: bit 7 set when the finger is up, on both pads */
++        to[1] = from[1];
++        to[2] = (from[2] & 0x0f) | (uint8_t)((y & 0x0f) << 4);
++        to[3] = (uint8_t)(y >> 4);
++    }
++    /* The two touch reports not sent, their contacts up, as ViGEmBus's own
++     * empty report has them. */
++    ds4[44] = ds4[48] = ds4[53] = ds4[57] = 0x80;
++}
++
++/* What the game last set that a DualShock 4 keeps until it is set again. */
++struct ds4_output_state
++{
++    uint8_t motors[2];  /* right (the light one), left (the heavy one) */
++    int motors_set;
++};
++
++/* The game's output report 0x05 (32 bytes) as the pad's 0x02, `ds_length`
++ * bytes (48 for a DualSense, 64 for an Edge).
++ *
++ *   DualShock 4                       DualSense
++ *   1 flag0: 0x01 motors              1 flag0 0x01|0x02, as a pad that rumbles the
++ *                                     old way (bus_iohid.c gives it the improved one
++ *                                     where the pad takes it)
++ *   4, 5 right (light), left (heavy)  3, 4
++ *   1 flag0: 0x02 light bar           2 flag1 0x04
++ *   6-8 red, green, blue              45-47
++ *   1 flag0: 0x04 blink, 9-10 times   nothing: a DualSense has no blink
++ *
++ * A DualShock 4 keeps its motors when a report sets only the light bar, while
++ * a DualSense report without a rumble bit ends the rumble; so once the game
++ * has set the motors every report carries them, as the DualShock 4 would still
++ * be running them. Returns DS4_OUTPUT_BLINK when the game asked for a blink
++ * with a time that is not 0. */
++static inline unsigned int ds4_output_to_dualsense(const uint8_t *ds4, size_t length, uint8_t *ds, size_t ds_length,
++                                                   struct ds4_output_state *state)
++{
++    uint8_t flags = length > 1 ? ds4[1] : 0;
++
++    memset(ds, 0, ds_length);
++    ds[0] = 0x02;
++    if ((flags & 0x01) && length > 5)
++    {
++        state->motors[0] = ds4[4];
++        state->motors[1] = ds4[5];
++        state->motors_set = 1;
++    }
++    if (state->motors_set)
++    {
++        ds[1] |= 0x03;
++        ds[3] = state->motors[0];
++        ds[4] = state->motors[1];
++    }
++    if ((flags & 0x02) && length > 8 && ds_length > 47)
++    {
++        ds[2] |= 0x04;
++        ds[45] = ds4[6];
++        ds[46] = ds4[7];
++        ds[47] = ds4[8];
++    }
++    /* Blink times of 0 and 0 are a steady light on a DualShock 4: Linux writes
++     * them to stop the blinking (hid-playstation.c, dualshock4_led_set_brightness)
++     * and SDL sets flag 0x04 for every pad it does not know as Sony's. */
++    return ((flags & 0x04) && length > 10 && (ds4[9] || ds4[10])) ? DS4_OUTPUT_BLINK : 0;
++}
++
++/* The DualShock 4's feature report `id`, answered from what the pad says of
++ * itself: `calibration` is the pad's feature report 0x05 and `pairing` its
++ * 0x09, each as read (id at byte 0), or NULL. Returns the report's length as
++ * the descriptor declares it, and writes it to `out` when `size` holds it; 0
++ * for an id the descriptor does not declare.
++ *
++ *   0x02 calibration (37 bytes): bytes 1-34 are the DualSense's 0x05 bytes
++ *        1-34, which Linux parses in the same order for both (gyro biases,
++ *        pitch, yaw and roll plus and minus, speed plus and minus, accelerometer
++ *        x, y, z plus and minus, little-endian 16 bits each)
++ *   0x12 pairing (16 bytes): the pad's address at bytes 1-6, little-endian as
++ *        in the DualSense's 0x09, then ViGEmBus's 0x08 0x25 0x00; the host's
++ *        address at 10-15 is left 0
++ *   0x81 (7 bytes): the pad's address again, at bytes 1-6
++ *   0xa3 firmware information (49 bytes): ViGEmBus's
++ *   any other declared id: zeros after the id */
++static inline unsigned int ds4_feature_reply(uint8_t id, const uint8_t *calibration, size_t calibration_length,
++                                             const uint8_t *pairing, size_t pairing_length, uint8_t *out, size_t size)
++{
++    static const uint8_t none[6];
++    unsigned int length = ds4_report_length(ds4_usb_descriptor, sizeof(ds4_usb_descriptor), 0xb0, id);
++    const uint8_t *address = ds4_canned_pairing + 1;
++
++    if (!length || size < length) return length;
++    /* An address of zeros is no address: SDL gives up on such a pad. */
++    if (pairing && pairing_length >= 7 && pairing[0] == 0x09 && memcmp(pairing + 1, none, 6)) address = pairing + 1;
++    memset(out, 0, length);
++    out[0] = id;
++    switch (id)
++    {
++    case 0x02:
++        /* The last two bytes, which neither Linux nor SDL reads, are ViGEmBus's. */
++        memcpy(out, ds4_canned_calibration, length);
++        if (calibration && calibration_length >= 35 && calibration[0] == 0x05) memcpy(out + 1, calibration + 1, 34);
++        break;
++    case 0x12:
++        memcpy(out, ds4_canned_pairing, 10);
++        memcpy(out + 1, address, 6);
++        break;
++    case 0x81:
++        memcpy(out + 1, address, 6);
++        break;
++    case 0xa3:
++        memcpy(out, ds4_firmware_info, length);
++        break;
++    }
++    return length;
++}
++
++#endif /* __WINEBUS_DUALSHOCK4_H */

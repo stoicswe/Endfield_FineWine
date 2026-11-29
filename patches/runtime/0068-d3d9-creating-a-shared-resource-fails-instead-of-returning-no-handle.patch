@@ -1,0 +1,179 @@
+d3d9: creating a shared resource fails instead of returning no handle
+
+A D3D9Ex device asked for a new shared resource (a non-NULL share handle pointer holding NULL)
+created an ordinary resource, returned D3D_OK and left the handle NULL: resource sharing is not
+implemented. A program that trusts the result uses that NULL. Nioh, Nioh 2 and Persona 5
+Strikers ask for a shared render target for their video and crash on their video thread a few
+instructions later (found by MacGameFix).
+
+Now such a request fails with D3DERR_NOTAVAILABLE, for textures (2D, cube, volume), vertex and
+index buffers, render targets, depth stencil surfaces and offscreen plain surfaces, including
+the Ex variants. Telling the program no lets it take its unshared path, as it does on Windows
+when sharing is not possible; a handle that does not exist does not.
+
+The other side: some programs ask for a handle just in case, never use it, and treat a failed
+create as fatal. ANGLE's D3D9 backend is one (it asks for a share handle for every pbuffer
+surface on an Ex device and fails the surface if the create fails), so old CEF or Chromium
+builds that fall back to it can lose offscreen surfaces. For those, FINEWINE_D3D9_SHARED_FAIL=0
+(read once per process) brings back the old answer: D3D_OK and no handle.
+
+What stays as it was:
+
+- A non-Ex device still returns E_NOTIMPL for any share handle, as Windows XP does and the
+  d3d9 tests expect.
+- Passing in an existing handle (*shared_handle not NULL) to open a resource still gives an
+  ordinary, unshared resource with a FIXME: failing there would break programs that work today
+  with a resource that simply does not share its content.
+- System memory textures and surfaces that pass user memory through the share handle are not
+  changed.
+
+Not tried with the games: that they take an unshared path when told no is what MacGameFix
+expects, not something measured here.
+
+diff --git a/dlls/d3d9/device.c b/dlls/d3d9/device.c
+--- a/dlls/d3d9/device.c
++++ b/dlls/d3d9/device.c
+@@ -1439,6 +1439,35 @@
+     wined3d_mutex_lock();
+     wined3d_device_get_gamma_ramp(device->wined3d_device, swapchain, (struct wined3d_gamma_ramp *)ramp);
+     wined3d_mutex_unlock();
++}
++
++/* Resource sharing is not implemented. A caller that passes in a handle made
++ * elsewhere gets an unshared resource, as before. A caller that asks for a new
++ * handle (*shared_handle is NULL) is refused: answering D3D_OK with a NULL
++ * handle makes callers crash when they use it, while a failure lets them take
++ * their unshared path. */
++static BOOL d3d9_check_shared_handle(const HANDLE *shared_handle)
++{
++    static LONG refuse = -1;
++
++    /* FINEWINE_D3D9_SHARED_FAIL=0, read once, brings back the old answer for
++     * programs that ask for a handle they never use and treat failure as fatal. */
++    if (refuse == -1)
++    {
++        char value[8];
++        DWORD len = GetEnvironmentVariableA("FINEWINE_D3D9_SHARED_FAIL", value, sizeof(value));
++
++        InterlockedCompareExchange(&refuse, !(len == 1 && value[0] == '0'), -1);
++    }
++
++    if (!*shared_handle && refuse)
++    {
++        FIXME("Resource sharing not implemented, refusing to create a shared resource.\n");
++        return FALSE;
++    }
++
++    FIXME("Resource sharing not implemented, *shared_handle %p.\n", *shared_handle);
++    return TRUE;
+ }
+ 
+ static HRESULT WINAPI d3d9_device_CreateTexture(IDirect3DDevice9Ex *iface,
+@@ -1476,7 +1505,8 @@
+                 WARN("Trying to create a shared texture in pool %#x.\n", pool);
+                 return D3DERR_INVALIDCALL;
+             }
+-            FIXME("Resource sharing not implemented, *shared_handle %p.\n", *shared_handle);
++            if (!d3d9_check_shared_handle(shared_handle))
++                return D3DERR_NOTAVAILABLE;
+         }
+     }
+ 
+@@ -1541,7 +1571,8 @@
+             WARN("Trying to create a shared volume texture in pool %#x.\n", pool);
+             return D3DERR_INVALIDCALL;
+         }
+-        FIXME("Resource sharing not implemented, *shared_handle %p.\n", *shared_handle);
++        if (!d3d9_check_shared_handle(shared_handle))
++            return D3DERR_NOTAVAILABLE;
+     }
+ 
+     if (!(object = calloc(1, sizeof(*object))))
+@@ -1587,7 +1618,8 @@
+             WARN("Trying to create a shared cube texture in pool %#x.\n", pool);
+             return D3DERR_INVALIDCALL;
+         }
+-        FIXME("Resource sharing not implemented, *shared_handle %p.\n", *shared_handle);
++        if (!d3d9_check_shared_handle(shared_handle))
++            return D3DERR_NOTAVAILABLE;
+     }
+ 
+     if (!(object = calloc(1, sizeof(*object))))
+@@ -1641,7 +1673,8 @@
+             WARN("Trying to create a shared vertex buffer in pool %#x.\n", pool);
+             return D3DERR_NOTAVAILABLE;
+         }
+-        FIXME("Resource sharing not implemented, *shared_handle %p.\n", *shared_handle);
++        if (!d3d9_check_shared_handle(shared_handle))
++            return D3DERR_NOTAVAILABLE;
+     }
+ 
+     if (!(object = calloc(1, sizeof(*object))))
+@@ -1685,7 +1718,8 @@
+             WARN("Trying to create a shared index buffer in pool %#x.\n", pool);
+             return D3DERR_NOTAVAILABLE;
+         }
+-        FIXME("Resource sharing not implemented, *shared_handle %p.\n", *shared_handle);
++        if (!d3d9_check_shared_handle(shared_handle))
++            return D3DERR_NOTAVAILABLE;
+     }
+ 
+     if (!(object = calloc(1, sizeof(*object))))
+@@ -1804,7 +1838,8 @@
+             return E_NOTIMPL;
+         }
+ 
+-        FIXME("Resource sharing not implemented, *shared_handle %p.\n", *shared_handle);
++        if (!d3d9_check_shared_handle(shared_handle))
++            return D3DERR_NOTAVAILABLE;
+     }
+ 
+     if (lockable)
+@@ -1836,7 +1871,8 @@
+             return E_NOTIMPL;
+         }
+ 
+-        FIXME("Resource sharing not implemented, *shared_handle %p.\n", *shared_handle);
++        if (!d3d9_check_shared_handle(shared_handle))
++            return D3DERR_NOTAVAILABLE;
+     }
+ 
+     if (discard)
+@@ -2168,7 +2204,8 @@
+                 WARN("Trying to create a shared surface in pool %#x.\n", pool);
+                 return D3DERR_INVALIDCALL;
+             }
+-            FIXME("Resource sharing not implemented, *shared_handle %p.\n", *shared_handle);
++            if (!d3d9_check_shared_handle(shared_handle))
++                return D3DERR_NOTAVAILABLE;
+         }
+     }
+ 
+@@ -4379,8 +4416,8 @@
+         return D3DERR_INVALIDCALL;
+     }
+ 
+-    if (shared_handle)
+-        FIXME("Resource sharing not implemented, *shared_handle %p.\n", *shared_handle);
++    if (shared_handle && !d3d9_check_shared_handle(shared_handle))
++        return D3DERR_NOTAVAILABLE;
+ 
+     if (lockable)
+         access |= WINED3D_RESOURCE_ACCESS_MAP_R | WINED3D_RESOURCE_ACCESS_MAP_W;
+@@ -4418,13 +4455,13 @@
+         return D3DERR_INVALIDCALL;
+     }
+ 
+-    if (shared_handle)
+-        FIXME("Resource sharing not implemented, *shared_handle %p.\n", *shared_handle);
++    *surface = NULL;
++    if (shared_handle && !d3d9_check_shared_handle(shared_handle))
++        return D3DERR_NOTAVAILABLE;
+ 
+     if (discard)
+         flags |= WINED3D_TEXTURE_CREATE_DISCARD;
+ 
+-    *surface = NULL;
+     return d3d9_device_create_surface(device, flags, wined3dformat_from_d3dformat(format),
+             wined3d_multisample_type_from_d3d(multisample_type), multisample_quality, usage & WINED3DUSAGE_MASK,
+             WINED3D_BIND_DEPTH_STENCIL, WINED3D_RESOURCE_ACCESS_GPU, width, height, NULL, surface);

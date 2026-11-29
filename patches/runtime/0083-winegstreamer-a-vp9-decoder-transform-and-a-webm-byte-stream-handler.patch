@@ -1,0 +1,310 @@
+winegstreamer: a VP9 decoder transform and a .webm byte stream handler
+
+MacGameFix found two things missing on Wine for games with VP9 .webm cutscenes. Games such
+as Ninja Gaiden 4 ask MFTEnumEx for a video decoder that takes MFVideoFormat_VP90 before
+they play, and quit when there is none (Ninja Gaiden 4 calls exit(-1) on a black screen).
+And no byte stream handler was registered for .webm, so a player that looks a file up by
+its extension or MIME type (MFGetSupportedMimeTypes, or the registry) finds nothing, while
+the same file opened through the source resolver still works (it falls back to the GStreamer
+handler). FineWine has the decoders since FFmpeg came in through GStreamer's libav plugin
+(avdec_vp9, avdec_vp8) and matroskademux; only the declarations were missing.
+
+- A VP9 decoder transform in winegstreamer, on wg_transform like the H.264 decoder. It takes
+  MFVideoFormat_VP90 and MFVideoFormat_VP80 and gives NV12, YV12, IYUV, I420 or YUY2. It is
+  made only when GStreamer can turn video/x-vp9 into I420. VP80 is offered only when
+  GStreamer can also turn video/x-vp8 into I420; otherwise the decoder takes VP9 only.
+  wg_media_type gives VP90 and VP80 the caps video/x-vp9 and video/x-vp8. In FineWine
+  wg_transform picks vp9parse and avdec_vp9 for VP9.
+- Its CLSID is CLSID_MSVPxDecoder, {E3AAF548-C9A4-4C6E-234D-5ADA374B0000}, from Wine's
+  mfidl.idl: the CLSID of Microsoft's VP9 Video Extensions decoder. Windows has it only when
+  that package is installed; its flags and name there were not checked. Games that make the
+  decoder by that CLSID get ours. MacGameFix's notes say winevideo registers its port of
+  Proton's decoder under the same CLSID. Proton itself adds VP90 to the WMV decoder instead;
+  that was not taken, so the WMV decoder is unchanged.
+- winegstreamer's DllRegisterServer registers it with MFTRegister as a video decoder, sync,
+  named "VP9 Video Decoder MFT". Wine's MFTEnumEx does not pass that name on to games. A
+  failed MFTRegister is only a warning, so the DirectShow registration after it still runs.
+  The 32-bit winegstreamer does not register it (see below), so 32-bit programs find no VP9
+  decoder, as before.
+- winegstreamer.rgs registers Wine's GStreamer byte stream handler
+  ({317DF618-5E5A-468A-9F15-D827A9A08162}) for .webm, .mkv, .mka, .mk3d, video/webm,
+  audio/webm, video/x-matroska and audio/x-matroska. mfplat already fell back to that
+  handler for an unknown extension; now the types are also listed for games that ask first.
+
+H.264, HEVC and AAC are not touched: the H.264 decoder, the MPEG-4 handler (mfmp4srcsnk) and
+the AAC decoder are as before. mfplat and mf are not changed.
+
+What games get: a game that reads a .webm through the source reader gets raw video. Wine's
+GStreamer media source decodes inside the source with decodebin (here matroskademux,
+vp9parse, avdec_vp9), so the source reader's native video type is I420 and the new decoder
+is not used. The decoder is for games that only ask for it, and for games with their own
+demuxer that feed it compressed frames. With DisableGstByteStreamHandler set, the FFmpeg
+demuxers give compressed VP9 and the topology loader may now pick this decoder; that was not
+tried.
+
+Checked with tests/runtime/media-vp9.c on ARM64 and x64: MFTEnumEx finds the decoder
+(CLSID_MSVPxDecoder), it takes VP90 320x240 in and NV12 out, the .webm and .mkv keys name the
+GStreamer handler, MFGetSupportedMimeTypes lists video/webm, the source resolver opens a
+.webm by its path (that worked before this patch too), and the frames of a VP9 IVF file and
+of a VP8 IVF file through the decoder each give a 320x240 NV12 frame.
+
+32-bit programs: in a test build that registered the decoder for 32-bit programs too, it was
+found and made but gave no frames ("wg_sample ... still in use" errors). The WMV decoder DMO
+gives no frames in 32-bit programs the same way without this patch. Other decoders were not
+tried in 32-bit programs. A decoder that takes input and never gives a frame could leave a
+game on a black screen, where finding no decoder lets it take its own way out, so the 32-bit
+side does not register it until 32-bit decoding works. Not tried with any game, nor with VP9
+profile 2 (10-bit) or with VP9 alpha.
+diff --git a/dlls/winegstreamer/main.c b/dlls/winegstreamer/main.c
+--- a/dlls/winegstreamer/main.c
++++ b/dlls/winegstreamer/main.c
+@@ -1100,6 +1100,21 @@
+ 
+ HRESULT WINAPI DllRegisterServer(void)
+ {
++#ifndef __i386__
++    MFT_REGISTER_TYPE_INFO vp9_decoder_mft_inputs[] =
++    {
++        {MFMediaType_Video, MFVideoFormat_VP90},
++        {MFMediaType_Video, MFVideoFormat_VP80},
++    };
++    MFT_REGISTER_TYPE_INFO vp9_decoder_mft_outputs[] =
++    {
++        {MFMediaType_Video, MFVideoFormat_NV12},
++        {MFMediaType_Video, MFVideoFormat_YV12},
++        {MFMediaType_Video, MFVideoFormat_IYUV},
++        {MFMediaType_Video, MFVideoFormat_I420},
++        {MFMediaType_Video, MFVideoFormat_YUY2},
++    };
++#endif
+     IFilterMapper2 *mapper;
+     HRESULT hr;
+ 
+@@ -1108,6 +1123,19 @@
+     if (FAILED(hr = __wine_register_resources()))
+         return hr;
+ 
++    /* Games ask Media Foundation for a VP9 decoder before they play a .webm
++     * cutscene, and stop when there is none. Register ours under the CLSID
++     * of Microsoft's VP9 Video Extensions decoder. Not for 32-bit programs:
++     * there it takes input but gives no frames yet, and a game that finds no
++     * decoder at least takes its own way out. */
++#ifndef __i386__
++    if (FAILED(hr = MFTRegister(CLSID_MSVPxDecoder, MFT_CATEGORY_VIDEO_DECODER,
++            (WCHAR *)L"VP9 Video Decoder MFT", MFT_ENUM_FLAG_SYNCMFT,
++            ARRAY_SIZE(vp9_decoder_mft_inputs), vp9_decoder_mft_inputs,
++            ARRAY_SIZE(vp9_decoder_mft_outputs), vp9_decoder_mft_outputs, NULL)))
++        WARN("Failed to register the VP9 decoder MFT, hr %#lx.\n", hr);
++#endif
++
+     if (FAILED(hr = CoCreateInstance(&CLSID_FilterMapper2, NULL, CLSCTX_INPROC_SERVER,
+             &IID_IFilterMapper2, (void **)&mapper)))
+         return hr;
+@@ -1130,6 +1158,8 @@
+     if (FAILED(hr = __wine_unregister_resources()))
+         return hr;
+ 
++    MFTUnregister(CLSID_MSVPxDecoder);
++
+     if (FAILED(hr = CoCreateInstance(&CLSID_FilterMapper2, NULL, CLSCTX_INPROC_SERVER,
+             &IID_IFilterMapper2, (void **)&mapper)))
+         return hr;
+diff --git a/dlls/winegstreamer/mfplat.c b/dlls/winegstreamer/mfplat.c
+--- a/dlls/winegstreamer/mfplat.c
++++ b/dlls/winegstreamer/mfplat.c
+@@ -136,6 +136,7 @@
+     { &CLSID_wg_aac_decoder, &aac_decoder_create },
+     { &CLSID_wg_h264_decoder, &h264_decoder_create },
+     { &CLSID_wg_h264_encoder, &h264_encoder_create },
++    { &CLSID_MSVPxDecoder, &vp9_decoder_create },
+ };
+ 
+ HRESULT mfplat_get_class_object(REFCLSID rclsid, REFIID riid, void **obj)
+diff --git a/dlls/winegstreamer/gst_private.h b/dlls/winegstreamer/gst_private.h
+--- a/dlls/winegstreamer/gst_private.h
++++ b/dlls/winegstreamer/gst_private.h
+@@ -182,6 +182,7 @@
+ HRESULT aac_decoder_create(REFIID riid, void **ret);
+ HRESULT h264_decoder_create(REFIID riid, void **ret);
+ HRESULT h264_encoder_create(REFIID riid, void **ret);
++HRESULT vp9_decoder_create(REFIID riid, void **ret);
+ 
+ extern const GUID MFAudioFormat_RAW_AAC;
+ 
+diff --git a/dlls/winegstreamer/video_decoder.c b/dlls/winegstreamer/video_decoder.c
+--- a/dlls/winegstreamer/video_decoder.c
++++ b/dlls/winegstreamer/video_decoder.c
+@@ -1747,7 +1747,73 @@
+     decoder->wg_transform_attrs.allow_format_change = TRUE;
+ 
+     TRACE("Created h264 transform %p.\n", &decoder->IMFTransform_iface);
++
++    hr = IMFTransform_QueryInterface(&decoder->IMFTransform_iface, riid, out);
++    IMFTransform_Release(&decoder->IMFTransform_iface);
++    return hr;
++}
++
++static const GUID *const vp9_decoder_input_types[] =
++{
++    &MFVideoFormat_VP90,
++    &MFVideoFormat_VP80,
++};
++
++HRESULT vp9_decoder_create(REFIID riid, void **out)
++{
++    const MFVIDEOFORMAT output_format =
++    {
++        .dwSize = sizeof(MFVIDEOFORMAT),
++        .videoInfo = {.dwWidth = 1920, .dwHeight = 1080},
++        .guidFormat = MFVideoFormat_I420,
++    };
++    const MFVIDEOFORMAT input_format =
++    {
++        .dwSize = sizeof(MFVIDEOFORMAT),
++        .videoInfo = {.dwWidth = 1920, .dwHeight = 1080},
++        .guidFormat = MFVideoFormat_VP90,
++    };
++    const MFVIDEOFORMAT vp8_input_format =
++    {
++        .dwSize = sizeof(MFVIDEOFORMAT),
++        .videoInfo = {.dwWidth = 1920, .dwHeight = 1080},
++        .guidFormat = MFVideoFormat_VP80,
++    };
++    UINT input_type_count = ARRAY_SIZE(vp9_decoder_input_types);
++    struct video_decoder *decoder;
++    HRESULT hr;
+ 
++    TRACE("riid %s, out %p.\n", debugstr_guid(riid), out);
++
++    if (FAILED(hr = check_video_transform_support(&input_format, &output_format)))
++    {
++        ERR_(winediag)("GStreamer doesn't support VP9 decoding, please install appropriate plugins\n");
++        return hr;
++    }
++
++    /* VP80 is the last input type: offer it only when GStreamer can decode it. */
++    if (FAILED(check_video_transform_support(&vp8_input_format, &output_format)))
++    {
++        WARN("GStreamer can't decode VP8, the decoder takes VP9 only.\n");
++        input_type_count--;
++    }
++
++    if (FAILED(hr = video_decoder_create_with_types(vp9_decoder_input_types, input_type_count,
++            video_decoder_output_types, ARRAY_SIZE(video_decoder_output_types), NULL, &decoder)))
++        return hr;
++
++    decoder->input_info.dwFlags = MFT_INPUT_STREAM_WHOLE_SAMPLES | MFT_INPUT_STREAM_SINGLE_SAMPLE_PER_BUFFER
++            | MFT_INPUT_STREAM_FIXED_SAMPLE_SIZE;
++    decoder->input_info.cbSize = 0x1000;
++    decoder->output_info.dwFlags = MFT_OUTPUT_STREAM_WHOLE_SAMPLES | MFT_OUTPUT_STREAM_SINGLE_SAMPLE_PER_BUFFER
++            | MFT_OUTPUT_STREAM_FIXED_SAMPLE_SIZE;
++    decoder->output_info.cbSize = 1920 * 1088 * 2;
++
++    decoder->wg_transform_attrs.output_plane_align = 15;
++    decoder->wg_transform_attrs.allow_format_change = TRUE;
++
++    TRACE("Created vp9 transform %p.\n", &decoder->IMFTransform_iface);
++
+     hr = IMFTransform_QueryInterface(&decoder->IMFTransform_iface, riid, out);
+     IMFTransform_Release(&decoder->IMFTransform_iface);
+     return hr;
+diff --git a/dlls/winegstreamer/wg_media_type.c b/dlls/winegstreamer/wg_media_type.c
+--- a/dlls/winegstreamer/wg_media_type.c
++++ b/dlls/winegstreamer/wg_media_type.c
+@@ -335,6 +335,13 @@
+     gst_caps_set_simple(caps, "parsed", G_TYPE_BOOLEAN, TRUE, NULL);
+ }
+ 
++static void init_caps_from_video_vpx(GstCaps *caps, const MFVIDEOFORMAT *format, UINT format_size,
++        const char *mime_type)
++{
++    gst_structure_remove_field(gst_caps_get_structure(caps, 0), "format");
++    gst_structure_set_name(gst_caps_get_structure(caps, 0), mime_type);
++}
++
+ static void init_caps_from_video_subtype(GstCaps *caps, const GUID *subtype, const void *format, UINT format_size)
+ {
+     if (IsEqualGUID(subtype, &MFVideoFormat_CVID))
+@@ -355,6 +362,10 @@
+         return init_caps_from_video_indeo(caps, format, format_size);
+     if (IsEqualGUID(subtype, &MEDIASUBTYPE_MPEG1Payload))
+         return init_caps_from_video_mpeg(caps, format, format_size);
++    if (IsEqualGUID(subtype, &MFVideoFormat_VP90))
++        return init_caps_from_video_vpx(caps, format, format_size, "video/x-vp9");
++    if (IsEqualGUID(subtype, &MFVideoFormat_VP80))
++        return init_caps_from_video_vpx(caps, format, format_size, "video/x-vp8");
+ 
+     GST_FIXME("Unsupported subtype " WG_GUID_FORMAT, WG_GUID_ARGS(*subtype));
+ }
+diff --git a/dlls/winegstreamer/winegstreamer_classes.idl b/dlls/winegstreamer/winegstreamer_classes.idl
+--- a/dlls/winegstreamer/winegstreamer_classes.idl
++++ b/dlls/winegstreamer/winegstreamer_classes.idl
+@@ -102,7 +102,14 @@
+ coclass wg_h264_encoder {}
+ 
+ [
++    helpstring("VP9 Video Decoder MFT"),
+     threading(both),
++    uuid(e3aaf548-c9a4-4c6e-234d-5ada374b0000)
++]
++coclass wg_vp9_decoder {}
++
++[
++    threading(both),
+     uuid(1f302877-aaab-40a3-b9e0-9f48daf35bc8)
+ ]
+ coclass wg_mp3_sink_factory {}
+diff --git a/dlls/winegstreamer/winegstreamer.rgs b/dlls/winegstreamer/winegstreamer.rgs
+--- a/dlls/winegstreamer/winegstreamer.rgs
++++ b/dlls/winegstreamer/winegstreamer.rgs
+@@ -12,3 +12,50 @@
+         }
+     }
+ }
++HKLM
++{
++    NoRemove 'Software'
++    {
++        NoRemove 'Microsoft'
++        {
++            NoRemove 'Windows Media Foundation'
++            {
++                NoRemove 'ByteStreamHandlers'
++                {
++                    '.webm'
++                    {
++                        val '{317df618-5e5a-468a-9f15-d827a9a08162}' = s 'GStreamer WebM and Matroska Byte Stream Handler'
++                    }
++                    '.mkv'
++                    {
++                        val '{317df618-5e5a-468a-9f15-d827a9a08162}' = s 'GStreamer WebM and Matroska Byte Stream Handler'
++                    }
++                    '.mka'
++                    {
++                        val '{317df618-5e5a-468a-9f15-d827a9a08162}' = s 'GStreamer WebM and Matroska Byte Stream Handler'
++                    }
++                    '.mk3d'
++                    {
++                        val '{317df618-5e5a-468a-9f15-d827a9a08162}' = s 'GStreamer WebM and Matroska Byte Stream Handler'
++                    }
++                    'video/webm'
++                    {
++                        val '{317df618-5e5a-468a-9f15-d827a9a08162}' = s 'GStreamer WebM and Matroska Byte Stream Handler'
++                    }
++                    'audio/webm'
++                    {
++                        val '{317df618-5e5a-468a-9f15-d827a9a08162}' = s 'GStreamer WebM and Matroska Byte Stream Handler'
++                    }
++                    'video/x-matroska'
++                    {
++                        val '{317df618-5e5a-468a-9f15-d827a9a08162}' = s 'GStreamer WebM and Matroska Byte Stream Handler'
++                    }
++                    'audio/x-matroska'
++                    {
++                        val '{317df618-5e5a-468a-9f15-d827a9a08162}' = s 'GStreamer WebM and Matroska Byte Stream Handler'
++                    }
++                }
++            }
++        }
++    }
++}

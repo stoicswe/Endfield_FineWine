@@ -1,0 +1,136 @@
+winemac: the gamma ramp comes back after Cmd-Tab (FINEWINE_RESTORE_GAMMA)
+
+Ported from Siliconium's wine-winemac-reapply-gamma patch (SIL_REAPPLY_GAMMA=1 there).
+
+When a full-screen program has the displays captured, Command-Tab away releases them, and
+macOS then puts its own gamma back. That part is right. But the program does not set its
+ramp again when it comes back, since on Windows the ramp stays. Call of Duty, whose lighting
+doubles the picture through the ramp, came back at half brightness.
+
+Now the Mac driver keeps the last ramp the program set through SetDeviceGammaRamp (only when
+setting it worked, so nothing is kept with AllowSetGamma off) and applies it again when the
+program becomes active and when it captures the displays for a full-screen window. Only a ramp
+this process set is ever applied; a program that never set one leaves the Mac's gamma alone.
+Leaving the program works as before: releasing the displays and the process exiting still
+put the Mac's own gamma back, and nothing is applied while the program is inactive.
+
+On by default. FINEWINE_RESTORE_GAMMA=0 (read once when the driver starts) turns it off.
+
+diff --git a/dlls/winemac.drv/cocoa_app.m b/dlls/winemac.drv/cocoa_app.m
+--- a/dlls/winemac.drv/cocoa_app.m
++++ b/dlls/winemac.drv/cocoa_app.m
+@@ -1363,7 +1363,12 @@
+             if (anyFullscreen)
+             {
+                 if ([self areDisplaysCaptured] || CGCaptureAllDisplays() == CGDisplayNoErr)
++                {
++                    /* FineWine: capturing may come after the Mac's gamma was put back */
++                    if (!displaysCapturedForFullscreen)
++                        macdrv_reapply_gamma();
+                     displaysCapturedForFullscreen = TRUE;
++                }
+             }
+             else if (displaysCapturedForFullscreen)
+             {
+@@ -3069,6 +3074,9 @@
+         // movement deltas are invalidated.  Make sure the next mouse move event
+         // starts over from an absolute baseline.
+         forceNextMouseMoveAbsolute = TRUE;
++
++        /* FineWine: the program's gamma ramp, if it set one (see display.c) */
++        macdrv_reapply_gamma();
+     }
+ 
+     - (void)applicationDidResignActive:(NSNotification *)notification
+diff --git a/dlls/winemac.drv/display.c b/dlls/winemac.drv/display.c
+--- a/dlls/winemac.drv/display.c
++++ b/dlls/winemac.drv/display.c
+@@ -991,6 +991,35 @@
+ done:
+     free(red);
+     return ret;
++}
++
++/* FineWine: the ramp the program set last is applied again when it becomes active, unless
++   FINEWINE_RESTORE_GAMMA=0 (restore_gamma). Releasing the captured displays (Command-Tab
++   away from a full-screen program) puts the Mac's own gamma back, but the program does not
++   set its ramp again when it comes back, since on Windows the ramp stays. Call of Duty, whose
++   lighting doubles the picture through the ramp, came back at half brightness. Only a ramp
++   this process set is applied, and leaving the program still restores the Mac's gamma as
++   before: releasing the displays and the process exiting both do. */
++static pthread_mutex_t saved_gamma_lock = PTHREAD_MUTEX_INITIALIZER;
++static CGGammaValue saved_gamma[3 * 256];
++static int saved_gamma_entries;
++
++void macdrv_reapply_gamma(void)
++{
++    CGError err;
++
++    if (!restore_gamma) return;
++
++    pthread_mutex_lock(&saved_gamma_lock);
++    if (saved_gamma_entries)
++    {
++        err = CGSetDisplayTransferByTable(CGMainDisplayID(), saved_gamma_entries, saved_gamma,
++                                          saved_gamma + saved_gamma_entries,
++                                          saved_gamma + 2 * saved_gamma_entries);
++        if (err != kCGErrorSuccess)
++            WARN("failed to set display gamma table again: %d\n", err);
++    }
++    pthread_mutex_unlock(&saved_gamma_lock);
+ }
+ 
+ /***********************************************************************
+@@ -1029,6 +1058,15 @@
+     err = CGSetDisplayTransferByTable(CGMainDisplayID(), win_entries, red, green, blue);
+     if (err != kCGErrorSuccess)
+         WARN("failed to set display gamma table: %d\n", err);
++    else if (win_entries <= 256)
++    {
++        pthread_mutex_lock(&saved_gamma_lock);
++        memcpy(saved_gamma, red, win_entries * sizeof(red[0]));
++        memcpy(saved_gamma + win_entries, green, win_entries * sizeof(red[0]));
++        memcpy(saved_gamma + 2 * win_entries, blue, win_entries * sizeof(red[0]));
++        saved_gamma_entries = win_entries;
++        pthread_mutex_unlock(&saved_gamma_lock);
++    }
+ 
+ done:
+     free(red);
+diff --git a/dlls/winemac.drv/macdrv_cocoa.h b/dlls/winemac.drv/macdrv_cocoa.h
+--- a/dlls/winemac.drv/macdrv_cocoa.h
++++ b/dlls/winemac.drv/macdrv_cocoa.h
+@@ -117,6 +117,8 @@
+ extern bool retina_on;       /* Whether Retina mode is currently active (enabled and display is in default mode). */
+ extern bool enable_app_nap;
+ extern bool raw_mouse;
++extern bool restore_gamma;
++extern void macdrv_reapply_gamma(void);
+ 
+ static inline CGRect cgrect_mac_from_win(CGRect rect)
+ {
+diff --git a/dlls/winemac.drv/macdrv_main.c b/dlls/winemac.drv/macdrv_main.c
+--- a/dlls/winemac.drv/macdrv_main.c
++++ b/dlls/winemac.drv/macdrv_main.c
+@@ -55,6 +55,7 @@
+ bool retina_enabled = false;
+ bool enable_app_nap = false;
+ bool raw_mouse = false;
++bool restore_gamma = true;
+ 
+ pthread_key_t macdrv_thread_data_key = 0;
+ UINT64 app_icon_callback = 0;
+@@ -375,6 +376,13 @@
+     {
+         const char *value = getenv("FINEWINE_RAW_MOUSE");
+         raw_mouse = value && !strcmp(value, "1");
++    }
++
++    /* FineWine: FINEWINE_RESTORE_GAMMA=0 turns off putting the program's gamma ramp back
++       when it becomes active again. See macdrv_reapply_gamma in display.c. */
++    {
++        const char *value = getenv("FINEWINE_RESTORE_GAMMA");
++        restore_gamma = !(value && !strcmp(value, "0"));
+     }
+ 
+     if (appkey) NtClose(appkey);

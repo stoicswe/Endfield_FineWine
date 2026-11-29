@@ -290,6 +290,138 @@ else
     what="AAC sound"; [ -n "$clip" ] && what="AAC sound and H.264 video"
     if [ -z "$bad" ]; then pass "media playback: $what decoded through Media Foundation, ARM64 and x64"
     else fail "media playback:$bad"; fi
+    # The media source's video samples carry 2D buffers, as on Windows (runtime patch 0067;
+    # Metal Gear Solid: Peace Walker crashed asking for one).
+    if [ -n "$clip" ] \
+       && "$MINGW" -O1 -municode -o "$WORK/media2d-x64.exe" "$REPO/tests/runtime/media-2d-buffer.c" -lmfplat -lmfuuid -lole32 >"$WORK/media2d-build.log" 2>&1 \
+       && "$MINGWA_CS" -O1 -municode -o "$WORK/media2d-arm64.exe" "$REPO/tests/runtime/media-2d-buffer.c" -lmfplat -lmfuuid -lole32 >>"$WORK/media2d-build.log" 2>&1; then
+      bad=""
+      for arch in arm64 x64; do
+        for fmt in nv12 i420; do
+          out="$("$RT/bin/wine" "$WORK/media2d-$arch.exe" "Z:$clip" $fmt </dev/null 2>/dev/null | tr -d '\r' | tail -n 1)"
+          case "$out" in "media-2d-buffer: ok $fmt 320x240 "*) ;; *) bad="$bad $arch $fmt: '$out';" ;; esac
+        done
+      done
+      if [ -z "$bad" ]; then pass "media source video samples carry 2D buffers (NV12 and I420), ARM64 and x64"
+      else fail "media source 2D buffers:$bad"; fi
+    elif [ -n "$clip" ]; then
+      fail "could not build tests/runtime/media-2d-buffer.c"; tail -n 3 "$WORK/media2d-build.log"
+    fi
+    # Windows Media and WebM (FFmpeg through GStreamer's libav plugin, ASF through asfdemux):
+    # WMV2 video with WMA2 sound in an ASF file and VP9 video with Opus sound in a WebM file, read
+    # through Media Foundation's source reader; the WMV also through Windows Media's synchronous
+    # reader (IWMSyncReader, older games' cutscenes), and its compressed samples through the WMV
+    # and WMA decoder DMOs (a game's own DirectShow graph, as in Nioh), for ARM64 and x64 programs.
+    # The clips are made with ffmpeg (Homebrew's), and the check is skipped without it. Each run
+    # has a time limit: a stalled pipeline would otherwise wait in ReadSample for ever.
+    if [ -f "$RT/lib/gstreamer-1.0/libgstlibav.dylib" ] && command -v ffmpeg >/dev/null 2>&1 \
+       && "$MINGW" -O1 -municode -o "$WORK/media-wm-x64.exe" "$REPO/tests/runtime/media-wm.c" -lmfplat -lmfreadwrite -lmfuuid -lole32 >"$WORK/media-wm-build.log" 2>&1 \
+       && "$MINGWA_CS" -O1 -municode -o "$WORK/media-wm-arm64.exe" "$REPO/tests/runtime/media-wm.c" -lmfplat -lmfreadwrite -lmfuuid -lole32 >>"$WORK/media-wm-build.log" 2>&1; then
+      ffmpeg -loglevel error -y -f lavfi -i testsrc=size=320x240:rate=30 -f lavfi -i sine=frequency=440:sample_rate=44100 -t 2 \
+          -pix_fmt yuv420p -c:v wmv2 -b:v 400k -c:a wmav2 -b:a 96k -ac 2 "$WORK/clip.wmv" >/dev/null 2>&1 || true
+      ffmpeg -loglevel error -y -f lavfi -i testsrc=size=320x240:rate=30 -f lavfi -i sine=frequency=440:sample_rate=48000 -t 2 \
+          -pix_fmt yuv420p -c:v libvpx-vp9 -b:v 400k -deadline realtime -cpu-used 8 -c:a libopus -b:a 96k "$WORK/clip.webm" >/dev/null 2>&1 || true
+      # perl's alarm stands in for `timeout`, which macOS does not have.
+      wm(){ perl -e 'alarm 90; exec @ARGV' "$RT/bin/wine" "$WORK/media-wm-$1.exe" "$2" "Z:$3" </dev/null 2>/dev/null | tr -d '\r' | tail -n 1
+            pkill -f "media-wm-$1.exe" 2>/dev/null || true; }
+      bad=""
+      for arch in arm64 x64; do
+        for clip in "$WORK/clip.wmv" "$WORK/clip.webm"; do
+          [ -f "$clip" ] || { bad="$bad no ${clip##*.} clip could be made;"; continue; }
+          out="$(wm "$arch" mf "$clip")"
+          case "$out" in "media-wm: mf audio=0 "*) bad="$bad $arch ${clip##*.}: '$out';" ;; "media-wm: mf audio="*" video=320x240 115200") ;; *) bad="$bad $arch ${clip##*.}: '$out';" ;; esac
+        done
+        if [ -f "$WORK/clip.wmv" ]; then
+          out="$(wm "$arch" wmsync "$WORK/clip.wmv")"
+          case "$out" in "media-wm: wmsync audio=0 "*|*" 0") bad="$bad $arch wmsync: '$out';" ;; "media-wm: wmsync audio="*" video=320x240 "*) ;; *) bad="$bad $arch wmsync: '$out';" ;; esac
+          out="$(wm "$arch" dmo "$WORK/clip.wmv")"
+          case "$out" in "media-wm: dmo audio=0 "*) bad="$bad $arch dmo: '$out';" ;; "media-wm: dmo audio="*" video=320x240 115200") ;; *) bad="$bad $arch dmo: '$out';" ;; esac
+        fi
+      done
+      if [ -z "$bad" ]; then pass "media playback: WMV2/WMA2 (ASF) and VP9/Opus (WebM) decoded through Media Foundation, the WMV through IWMSyncReader and through the WMV and WMA decoder DMOs, ARM64 and x64"
+      else fail "Windows Media and WebM playback:$bad"; fi
+      # VP9 declarations (runtime patch 0083): a VP9 decoder MFT found by MFTEnumEx, the .webm and
+      # .mkv byte stream handler keys and video/webm in MFGetSupportedMimeTypes, raw VP9 and VP8
+      # frames (IVF) through the decoder, ARM64 and x64. Opening the .webm by its path is also
+      # checked, but that worked before 0083 (the resolver falls back to the GStreamer handler).
+      # 32-bit programs must find no VP9 decoder: there wg_transform decoders give no frames yet.
+      if "$MINGW" -O1 -municode -o "$WORK/media-vp9-x64.exe" "$REPO/tests/runtime/media-vp9.c" -lmfplat -lmfreadwrite -lmfuuid -lole32 -ladvapi32 >"$WORK/media-vp9-build.log" 2>&1 \
+         && "$MINGWA_CS" -O1 -municode -o "$WORK/media-vp9-arm64.exe" "$REPO/tests/runtime/media-vp9.c" -lmfplat -lmfreadwrite -lmfuuid -lole32 -ladvapi32 >>"$WORK/media-vp9-build.log" 2>&1; then
+        [ -x "$MINGW32_CS" ] && "$MINGW32_CS" -O1 -municode -o "$WORK/media-vp9-x86.exe" "$REPO/tests/runtime/media-vp9.c" -lmfplat -lmfreadwrite -lmfuuid -lole32 -ladvapi32 >>"$WORK/media-vp9-build.log" 2>&1
+        [ -f "$WORK/clip.webm" ] && ffmpeg -loglevel error -y -i "$WORK/clip.webm" -c:v copy -an -f ivf "$WORK/clip.ivf" >/dev/null 2>&1 || true
+        ffmpeg -loglevel error -y -f lavfi -i testsrc=size=320x240:rate=30 -t 2 -c:v libvpx -b:v 300k -f ivf "$WORK/clip-vp8.ivf" >/dev/null 2>&1 || true
+        bad=""
+        [ -f "$WORK/clip.webm" ] && [ -f "$WORK/clip.ivf" ] && [ -f "$WORK/clip-vp8.ivf" ] || bad=" no webm/ivf clip could be made (libvpx or libopus missing in ffmpeg?);"
+        if [ -z "$bad" ]; then
+          for arch in arm64 x64; do
+            out="$(perl -e 'alarm 120; exec @ARGV' "$RT/bin/wine" "$WORK/media-vp9-$arch.exe" "Z:$WORK/clip.webm" "Z:$WORK/clip.ivf" "Z:$WORK/clip-vp8.ivf" </dev/null 2>/dev/null | tr -d '\r' | tail -n 1)"
+            pkill -f "media-vp9-$arch.exe" 2>/dev/null || true
+            case "$out" in "media-vp9: ok mft=MSVPx webm=I420 frame=320x240 "*" vp8=320x240 "*) ;; *) bad="$bad $arch: '$out';" ;; esac
+          done
+          if [ -f "$WORK/media-vp9-x86.exe" ]; then
+            out="$(perl -e 'alarm 120; exec @ARGV' "$RT/bin/wine" "$WORK/media-vp9-x86.exe" </dev/null 2>/dev/null | tr -d '\r' | tail -n 1)"
+            pkill -f "media-vp9-x86.exe" 2>/dev/null || true
+            case "$out" in "media-vp9: FAILED MFTEnumEx found no VP90 decoder"*) ;; *) bad="$bad x86 (should find no decoder): '$out';" ;; esac
+          fi
+        fi
+        if [ -z "$bad" ]; then pass "VP9: Media Foundation lists a VP9 decoder (CLSID_MSVPxDecoder) and .webm/.mkv handlers, and VP9 and VP8 frames decode through it, ARM64 and x64; 32-bit programs find none"
+        else fail "VP9 decoder and .webm handler:$bad"; fi
+      else
+        fail "could not build tests/runtime/media-vp9.c"; tail -n 3 "$WORK/media-vp9-build.log"
+      fi
+    elif [ ! -f "$RT/lib/gstreamer-1.0/libgstlibav.dylib" ]; then
+      printf '  - %s\n' "Windows Media and WebM playback: this runtime has no FFmpeg (GStreamer's libav plugin), not checked"
+    elif ! command -v ffmpeg >/dev/null 2>&1; then
+      printf '  - %s\n' "Windows Media and WebM playback: no ffmpeg to make the clips with, not checked"
+    else
+      fail "could not build tests/runtime/media-wm.c"; tail -n 3 "$WORK/media-wm-build.log"
+    fi
+    # Ogg (GStreamer's oggdemux, vorbisdec and theoradec, on libogg, libvorbis and libtheora): a
+    # .ogg with Vorbis sound and a .ogv with Theora video and Vorbis sound, read through Media
+    # Foundation's source reader for ARM64 and x64 programs. Homebrew's ffmpeg has no Theora
+    # encoder (no libtheora, no libvorbis), so tests/runtime/make-ogg.c makes both files on the
+    # Mac with the GStreamer of build/finewine-deps, whose vorbis and theora plugins carry the
+    # encoders; the check is skipped without that folder. Its GStreamer registry is a file of
+    # its own in $WORK, so the user's is not touched.
+    # The deps folder is looked for where build-finewine-deps.sh puts it, BUILD_DIR included.
+    # media-wm.c is built again under other names so the pkill patterns stay apart from the
+    # Windows Media block's.
+    OGG_DEPS="${BUILD_DIR:-$REPO/build}/finewine-deps"
+    if [ -f "$RT/lib/gstreamer-1.0/libgstogg.dylib" ] && [ -f "$RT/lib/gstreamer-1.0/libgstvorbis.dylib" ] \
+       && [ -f "$RT/lib/gstreamer-1.0/libgsttheora.dylib" ]; then
+      if [ -f "$OGG_DEPS/lib/gstreamer-1.0/libgsttheora.dylib" ] && command -v pkg-config >/dev/null 2>&1 \
+         && /usr/bin/clang -O1 -o "$WORK/make-ogg" "$REPO/tests/runtime/make-ogg.c" \
+              $(PKG_CONFIG_LIBDIR="$OGG_DEPS/lib/pkgconfig" PKG_CONFIG_PATH= pkg-config --cflags --libs gstreamer-1.0 gstreamer-app-1.0) \
+              -Wl,-rpath,"$OGG_DEPS/lib" >"$WORK/make-ogg-build.log" 2>&1 \
+         && "$MINGW" -O1 -municode -o "$WORK/media-ogg-x64.exe" "$REPO/tests/runtime/media-wm.c" -lmfplat -lmfreadwrite -lmfuuid -lole32 >>"$WORK/make-ogg-build.log" 2>&1 \
+         && "$MINGWA_CS" -O1 -municode -o "$WORK/media-ogg-arm64.exe" "$REPO/tests/runtime/media-wm.c" -lmfplat -lmfreadwrite -lmfuuid -lole32 >>"$WORK/make-ogg-build.log" 2>&1; then
+        bad=""
+        if ! GST_REGISTRY_1_0="$WORK/make-ogg-registry.bin" GST_PLUGIN_SYSTEM_PATH_1_0="$OGG_DEPS/lib/gstreamer-1.0" GST_PLUGIN_PATH_1_0= \
+               perl -e 'alarm 120; exec @ARGV' "$WORK/make-ogg" "$WORK/clip.ogg" "$WORK/clip.ogv" 2>/dev/null | grep -q '^make-ogg: ok'; then
+          bad=" make-ogg could not make the files;"
+        else
+          # perl's alarm stands in for `timeout`, which macOS does not have.
+          og(){ perl -e 'alarm 90; exec @ARGV' "$RT/bin/wine" "$WORK/media-ogg-$1.exe" mf "Z:$2" </dev/null 2>/dev/null | tr -d '\r' | tail -n 1
+                pkill -f "media-ogg-$1.exe" 2>/dev/null || true; }
+          for arch in arm64 x64; do
+            out="$(og "$arch" "$WORK/clip.ogg")"
+            case "$out" in "media-wm: mf audio=0 "*) bad="$bad $arch ogg: '$out';" ;; "media-wm: mf audio="*" video=0x0 0") ;; *) bad="$bad $arch ogg: '$out';" ;; esac
+            out="$(og "$arch" "$WORK/clip.ogv")"
+            case "$out" in "media-wm: mf audio=0 "*) bad="$bad $arch ogv: '$out';" ;; "media-wm: mf audio="*" video=320x240 115200") ;; *) bad="$bad $arch ogv: '$out';" ;; esac
+          done
+        fi
+        if [ -z "$bad" ]; then pass "media playback: Vorbis (.ogg) and Theora with Vorbis (.ogv) decoded through Media Foundation, ARM64 and x64"
+        else fail "Ogg playback:$bad"; fi
+      elif [ ! -f "$OGG_DEPS/lib/gstreamer-1.0/libgsttheora.dylib" ]; then
+        printf '  - %s\n' "Ogg playback: no finewine-deps with Theora in ${BUILD_DIR:-build} to make the files with, not checked"
+      elif ! command -v pkg-config >/dev/null 2>&1; then
+        printf '  - %s\n' "Ogg playback: no pkg-config to build tests/runtime/make-ogg.c with, not checked"
+      else
+        fail "could not build tests/runtime/make-ogg.c or media-wm.c"; tail -n 3 "$WORK/make-ogg-build.log"
+      fi
+    else
+      printf '  - %s\n' "Ogg playback: this runtime has no Ogg, Vorbis or Theora plugins, not checked"
+    fi
   elif [ ! -f "$RT/lib/wine/aarch64-unix/winegstreamer.so" ]; then
     printf '  - %s\n' "media playback: this runtime has no GStreamer, not checked"
   else
@@ -315,6 +447,155 @@ else
     else fail "keys with a Chinese input-method layout:"; cat "$WORK/ime-keys.txt" | head -n 4; fi
   else
     fail "could not build tests/runtime/ime-keys.c"; tail -n 3 "$WORK/ime-keys-build.log"
+  fi
+  # Concurrent FlushProcessWriteBuffers, an OVERLAPPED whose status crosses 16 bytes, and a
+  # timer set as far ahead as it goes (runtime patch 0062), as x64 and 32-bit programs.
+  if "$MINGW" -O1 -o "$WORK/flush-buffers-x64.exe" "$REPO/tests/runtime/flush-buffers.c" >"$WORK/flush-buffers-build.log" 2>&1 \
+     && "$REPO/build/llvm-mingw/bin/i686-w64-mingw32-clang" -O1 -o "$WORK/flush-buffers-x86.exe" "$REPO/tests/runtime/flush-buffers.c" >>"$WORK/flush-buffers-build.log" 2>&1; then
+    one="$("$RT/bin/wine" "$WORK/flush-buffers-x64.exe" </dev/null 2>/dev/null | tr -d '\r' | tail -n 1)"
+    two="$("$RT/bin/wine" "$WORK/flush-buffers-x86.exe" </dev/null 2>/dev/null | tr -d '\r' | tail -n 1)"
+    case "$one|$two" in "flush-buffers: ok"*"|flush-buffers: ok"*) pass "concurrent FlushProcessWriteBuffers, an OVERLAPPED across 16 bytes and far timers: x64 and 32-bit" ;;
+      *) fail "flush-buffers (x64: '$one', 32-bit: '$two')" ;; esac
+  else
+    fail "could not build tests/runtime/flush-buffers.c"; tail -n 3 "$WORK/flush-buffers-build.log"
+  fi
+  # The x86 features FEX offers (runtime patch 0092: the CPU's ARM features from macOS): SSE4.2,
+  # POPCNT, AES and PCLMULQDQ are reported and give the known answers, x64 and 32-bit.
+  if "$MINGW" -O1 -o "$WORK/x86-features-x64.exe" "$REPO/tests/runtime/x86-features.c" >"$WORK/x86-features-build.log" 2>&1 \
+     && "$REPO/build/llvm-mingw/bin/i686-w64-mingw32-clang" -O1 -o "$WORK/x86-features-x86.exe" "$REPO/tests/runtime/x86-features.c" >>"$WORK/x86-features-build.log" 2>&1; then
+    one="$("$RT/bin/wine" "$WORK/x86-features-x64.exe" </dev/null 2>/dev/null | tr -d '\r' | tail -n 1)"
+    two="$("$RT/bin/wine" "$WORK/x86-features-x86.exe" </dev/null 2>/dev/null | tr -d '\r' | tail -n 1)"
+    case "$one|$two" in "x86-features: ok"*"|x86-features: ok"*) pass "x86 programs see SSE4.2, POPCNT, AES and PCLMULQDQ, and they compute correctly: x64 and 32-bit" ;;
+      *) fail "x86 features (x64: '$one', 32-bit: '$two')" ;; esac
+  else
+    fail "could not build tests/runtime/x86-features.c"; tail -n 3 "$WORK/x86-features-build.log"
+  fi
+  # The prefix setting "Hide the hypervisor flag" (FEX_HIDEHYPERVISORBIT=1) hides the bit and
+  # the hypervisor leaves from 0x40000000 (FEX patch 0016); without it both name FEX.
+  if "$MINGW" -O1 -o "$WORK/cpu-identity-x64.exe" "$REPO/tests/runtime/cpu-identity.c" >"$WORK/cpu-identity-build.log" 2>&1 \
+     && "$REPO/build/llvm-mingw/bin/i686-w64-mingw32-clang" -O1 -o "$WORK/cpu-identity-x86.exe" "$REPO/tests/runtime/cpu-identity.c" >>"$WORK/cpu-identity-build.log" 2>&1; then
+    got=""
+    for exe in cpu-identity-x64 cpu-identity-x86; do
+      got="$got $(FEX_HIDEHYPERVISORBIT=1 "$RT/bin/wine" "$WORK/$exe.exe" </dev/null 2>/dev/null | tr -d '\r' | tail -n 1 | sed 's/^cpu-identity: //')"
+      got="$got/$(FEX_HIDEHYPERVISORBIT=0 "$RT/bin/wine" "$WORK/$exe.exe" </dev/null 2>/dev/null | tr -d '\r' | tail -n 1 | sed 's/^cpu-identity: //')"
+    done
+    if [ "$got" = " hidden/shown FEXIFEXIEMU hidden/shown FEXIFEXIEMU" ]; then pass "\"Hide the hypervisor flag\" hides the bit and the hypervisor leaves; without it both name FEX: x64 and 32-bit"
+    else fail "hypervisor identity (hidden/shown, x64 then 32-bit):$got"; fi
+  else
+    fail "could not build tests/runtime/cpu-identity.c"; tail -n 3 "$WORK/cpu-identity-build.log"
+  fi
+  # x64 debug registers are kept per thread and read back as on Windows (runtime patch 0094):
+  # copy protection writes them and checks.
+  if "$MINGW" -O1 -o "$WORK/debug-registers.exe" "$REPO/tests/runtime/debug-registers.c" >"$WORK/debug-registers-build.log" 2>&1; then
+    out="$("$RT/bin/wine" "$WORK/debug-registers.exe" </dev/null 2>/dev/null | tr -d '\r')"
+    case "$out" in *"debug-registers: ok"*) pass "x64 debug registers are kept per thread and read back, in exception contexts too" ;;
+      *) fail "debug registers: $(printf '%s' "$out" | tail -n 3 | tr '\n' ' ')" ;; esac
+  else
+    fail "could not build tests/runtime/debug-registers.c"; tail -n 3 "$WORK/debug-registers-build.log"
+  fi
+  # The prefix setting "Faster x87 maths" (FEX_X87REDUCEDPRECISION=1): x87 arithmetic is done
+  # with 80 bits without it and with 64 with it, for x64 and 32-bit programs.
+  if "$MINGW" -O1 -o "$WORK/x87p-x64.exe" "$REPO/tests/runtime/x87-precision.c" >"$WORK/x87p-build.log" 2>&1 \
+     && "$REPO/build/llvm-mingw/bin/i686-w64-mingw32-clang" -O1 -o "$WORK/x87p-x86.exe" "$REPO/tests/runtime/x87-precision.c" >>"$WORK/x87p-build.log" 2>&1; then
+    got=""
+    for exe in x87p-x64 x87p-x86; do
+      got="$got $("$RT/bin/wine" "$WORK/$exe.exe" </dev/null 2>/dev/null | tr -d '\r' | tail -n 1 | sed 's/^x87-precision: //')"
+      got="$got/$(FEX_X87REDUCEDPRECISION=1 "$RT/bin/wine" "$WORK/$exe.exe" </dev/null 2>/dev/null | tr -d '\r' | tail -n 1 | sed 's/^x87-precision: //')"
+    done
+    if [ "$got" = " 80/64 80/64" ]; then pass "x87 arithmetic has 80 bits, and 64 with \"Faster x87 maths\": x64 and 32-bit"
+    else fail "x87 precision (plain/reduced, x64 then 32-bit):$got"; fi
+  else
+    fail "could not build tests/runtime/x87-precision.c"; tail -n 3 "$WORK/x87p-build.log"
+  fi
+  # IPv4 options on a dual-stack IPv6 socket (runtime patch 0063), and the switch that turns that off.
+  if "$MINGW" -O1 -o "$WORK/dualstack-sockopt.exe" "$REPO/tests/runtime/dualstack-sockopt.c" -lws2_32 >"$WORK/dualstack-build.log" 2>&1; then
+    one="$("$RT/bin/wine" "$WORK/dualstack-sockopt.exe" </dev/null 2>/dev/null | tr -d '\r' | tail -n 1)"
+    two="$(FINEWINE_DUALSTACK_IPV4_OPTIONS=0 "$RT/bin/wine" "$WORK/dualstack-sockopt.exe" off </dev/null 2>/dev/null | tr -d '\r' | tail -n 1)"
+    case "$one|$two" in "dualstack-sockopt: ok|dualstack-sockopt: ok (switched off)") pass "IP_TTL, IP_DONTFRAGMENT, IP_MULTICAST_TTL/LOOP on a dual-stack IPv6 socket (and the switch)" ;;
+      *) fail "dual-stack IPv4 options (on: '$one', off: '$two')" ;; esac
+  else
+    fail "could not build tests/runtime/dualstack-sockopt.c"; tail -n 3 "$WORK/dualstack-build.log"
+  fi
+  # CredEnumerateW finds a credential only the prefix's registry has (runtime patch 0064).
+  if "$MINGW" -O1 -o "$WORK/cred-enumerate.exe" "$REPO/tests/runtime/cred-enumerate.c" -ladvapi32 >"$WORK/cred-enumerate-build.log" 2>&1; then
+    out="$("$RT/bin/wine" "$WORK/cred-enumerate.exe" </dev/null 2>/dev/null | tr -d '\r' | tail -n 1)"
+    case "$out" in "cred-enumerate: ok "*) pass "CredEnumerateW finds a registry credential the Mac's keychain does not match (Xbox sign-in)" ;;
+      *) fail "CredEnumerateW: '$out'" ;; esac
+  else
+    fail "could not build tests/runtime/cred-enumerate.c"; tail -n 3 "$WORK/cred-enumerate-build.log"
+  fi
+  # Functions games and launchers ask for (runtime patch 0065), x64 and 32-bit.
+  if "$MINGW" -O1 -o "$WORK/missing-functions.exe" "$REPO/tests/runtime/missing-functions.c" -lcfgmgr32 >"$WORK/missing-functions-build.log" 2>&1 \
+     && "$REPO/build/llvm-mingw/bin/i686-w64-mingw32-clang" -O1 -o "$WORK/missing-functions32.exe" "$REPO/tests/runtime/missing-functions.c" -lcfgmgr32 >>"$WORK/missing-functions-build.log" 2>&1; then
+    a="$("$RT/bin/wine" "$WORK/missing-functions.exe" </dev/null 2>/dev/null | tr -d '\r' | tail -n 1)"
+    b="$("$RT/bin/wine" "$WORK/missing-functions32.exe" </dev/null 2>/dev/null | tr -d '\r' | tail -n 1)"
+    case "$a|$b" in "missing-functions: ok "*"|missing-functions: ok "*) pass "SetThreadIdealProcessorEx, FindPackagesByPackageFamily, GetPointerDevice and CM_DRP_ENUMERATOR_NAME answer as on Windows" ;;
+      *) fail "missing functions: x64: '$a'; 32-bit: '$b'" ;; esac
+  else
+    fail "could not build tests/runtime/missing-functions.c"; tail -n 3 "$WORK/missing-functions-build.log"
+  fi
+  # IDWriteFontSet::GetMatchingFonts by family (runtime patch 0066): GPUI programs (Zed, the
+  # Swofty launcher) found none of their fonts and never opened a window.
+  if "$MINGW" -O1 -o "$WORK/dwrite-matching.exe" "$REPO/tests/runtime/dwrite-matching.c" -ldwrite >"$WORK/dwrite-matching-build.log" 2>&1; then
+    out="$("$RT/bin/wine" "$WORK/dwrite-matching.exe" </dev/null 2>/dev/null | tr -d '\r')"
+    case "$out" in *"dwrite-matching: ok"*) pass "DirectWrite finds a font set's fonts by family, weight, stretch and style" ;;
+      *) fail "dwrite font set matching:"; echo "$out" | tail -n 5 ;; esac
+  else
+    fail "could not build tests/runtime/dwrite-matching.c"; tail -n 3 "$WORK/dwrite-matching-build.log"
+  fi
+  # XInputSetState without a controller (runtime patch 0069: rumble is sent from a thread of its own).
+  if "$MINGW" -O1 -o "$WORK/xinput-rumble.exe" "$REPO/tests/runtime/xinput-rumble.c" >"$WORK/xinput-rumble-build.log" 2>&1; then
+    out="$("$RT/bin/wine" "$WORK/xinput-rumble.exe" </dev/null 2>/dev/null | tr -d '\r')"
+    case "$out" in *"xinput-rumble: ok"*) pass "XInputSetState return codes and rumble thread start-up (no controller needed)" ;;
+      *) fail "xinput-rumble printed: $out" ;; esac
+  else
+    fail "could not build tests/runtime/xinput-rumble.c"; tail -n 3 "$WORK/xinput-rumble-build.log"
+  fi
+  # A playback stream's period and buffer cover the device's own buffer, also at another rate
+  # (runtime patch 0072). Only silence is played.
+  if "$MINGW" -O1 -o "$WORK/audio-period.exe" "$REPO/tests/runtime/audio-period.c" -lole32 >"$WORK/audio-period-build.log" 2>&1; then
+    out="$("$RT/bin/wine" "$WORK/audio-period.exe" </dev/null 2>/dev/null | tr -d '\r' | tail -n 1)"
+    case "$out" in
+      "audio-period: no output device") printf '  - %s\n' "audio period not checked: this Mac has no output device" ;;
+      "audio-period: ok rate "*) pass "a playback stream's period and buffer cover the device's buffer ($out)" ;;
+      *) fail "audio-period: $out" ;;
+    esac
+  else
+    fail "could not build tests/runtime/audio-period.c"; tail -n 3 "$WORK/audio-period-build.log"
+  fi
+  # A GPU's 32-bit memory size is MemorySize = min(qwMemorySize, 4 GB - 1), never 0 (runtime
+  # patch 0073), and image conversions to 64bppRGBA (0074).
+  if "$MINGW" -O1 -o "$WORK/gpu-memory-size.exe" "$REPO/tests/runtime/gpu-memory-size.c" -ladvapi32 -luser32 >"$WORK/gpu-mem-build.log" 2>&1 \
+     && "$MINGW" -O1 -o "$WORK/wic-64bpp.exe" "$REPO/tests/runtime/wic-64bpp.c" -lole32 -lwindowscodecs -luuid >>"$WORK/gpu-mem-build.log" 2>&1; then
+    one="$("$RT/bin/wine" "$WORK/gpu-memory-size.exe" </dev/null 2>/dev/null | tr -d '\r' | tail -n 1)"
+    two="$("$RT/bin/wine" "$WORK/wic-64bpp.exe" </dev/null 2>/dev/null | tr -d '\r' | tail -n 1)"
+    case "$one" in "gpu-memory-size: ok"*) pass "a GPU's 32-bit memory size in the registry is its size cut to 32 bits" ;; *) fail "gpu-memory-size: '$one'" ;; esac
+    case "$two" in "wic-64bpp: ok"*) pass "image conversions to 64bppRGBA (32bppBGRA, 16bppGray, the support check)" ;; *) fail "wic-64bpp: '$two'" ;; esac
+  else
+    fail "could not build tests/runtime/gpu-memory-size.c or wic-64bpp.c"; tail -n 3 "$WORK/gpu-mem-build.log"
+  fi
+  # InternetGetConnectedState answers from a kept result, not a full adapter scan per call (runtime patch 0075).
+  if "$MINGW" -O1 -o "$WORK/netstate.exe" "$REPO/tests/runtime/netstate.c" >"$WORK/netstate-build.log" 2>&1; then
+    out="$("$RT/bin/wine" "$WORK/netstate.exe" </dev/null 2>/dev/null | tr -d '\r' | tail -n 1)"
+    case "$out" in
+      "netstate: ok slow "*) fail "InternetGetConnectedState answer not kept: '$out'" ;;
+      "netstate: ok "*) pass "InternetGetConnectedState answers quickly and the same each time, also after a refresh and an unload ($out)" ;;
+      *) fail "InternetGetConnectedState: '$out'" ;; esac
+  else
+    fail "could not build tests/runtime/netstate.c"; tail -n 3 "$WORK/netstate-build.log"
+  fi
+  # Audio outputs listed through SetupAPI, and XAudio2 opening the one asked for (runtime patches
+  # 0078 to 0080). Plays nothing.
+  if "$MINGW" -O1 -o "$WORK/audio-endpoints.exe" "$REPO/tests/runtime/audio-endpoints.c" -lole32 -lsetupapi >"$WORK/audio-endpoints-build.log" 2>&1; then
+    out="$("$RT/bin/wine" "$WORK/audio-endpoints.exe" </dev/null 2>/dev/null | tr -d '\r' | tail -n 1)"
+    case "$out" in
+      "audio-endpoints: no output device") printf '  - %s\n' "audio endpoints not checked: this Mac has no output device" ;;
+      "audio-endpoints: ok "*", 0 with a driver container"*) pass "audio outputs are listed through SetupAPI and XAudio2 opens the one named ($out)"; printf '  - %s\n' "USB audio container (patch 0080) not checked: no USB audio device plugged in" ;;
+      "audio-endpoints: ok "*) pass "audio outputs are listed through SetupAPI and XAudio2 opens the one named ($out)" ;;
+      *) fail "audio-endpoints: $out" ;;
+    esac
+  else
+    fail "could not build tests/runtime/audio-endpoints.c"; tail -n 3 "$WORK/audio-endpoints-build.log"
   fi
   # The emulator commits its own memory in the fault handler, also while translated code runs.
   # Registers, vector registers, flags, the x87 stack and MXCSR must come back unchanged from
@@ -404,10 +685,33 @@ else
     fail "could not build tests/runtime/steam-probe.c"; tail -n 3 "$WORK/steam-build.log"
   fi
 fi
+# The dialog answerer (runtime-extras/dialog-answerer): Call of Duty's start-up questions are
+# answered in an x64 program, and other message boxes are left alone. Four small boxes appear briefly.
+ANSWERER="$RT/lib/finewine/dialog-answerer/aarch64-windows/finewine-dialog-answerer.exe"
+if [ ! -f "$ANSWERER" ]; then
+  echo "  - dialog answerer check skipped: not in this runtime (scripts/build-dialog-answerer.sh)"
+elif "$MINGW" -O1 -o "$WORK/dialog-answerer-test.exe" "$REPO/tests/runtime/dialog-answerer.c" -luser32 >"$WORK/dialog-build.log" 2>&1; then
+  ( "$RT/bin/wine" "$ANSWERER" --wait 60 --grace 2 dialog-answerer-test.exe </dev/null >"$WORK/dialog-answers.txt" 2>/dev/null ) &
+  apid=$!
+  out="$("$RT/bin/wine" "$WORK/dialog-answerer-test.exe" </dev/null 2>/dev/null | tr -d '\r' | tail -n 1)"
+  n=0; while kill -0 "$apid" 2>/dev/null && [ "$n" -lt 20 ]; do sleep 1; n=$((n+1)); done
+  if kill -0 "$apid" 2>/dev/null; then kill "$apid" 2>/dev/null; stayed=" (the answerer did not end after the program)"; else stayed=""; fi
+  answers="$(grep -c '^dialog-answerer: answered' "$WORK/dialog-answers.txt" || true)"
+  case "$out|$answers$stayed" in
+    "dialog-answerer: ok|3") pass "dialog answerer: No to safe mode and optimal settings, Yes to the requirements warning, other boxes left alone, and it ended with the program" ;;
+    *) fail "dialog answerer: '$out', $answers answers$stayed"; tail -n 4 "$WORK/dialog-answers.txt" ;;
+  esac
+else
+  fail "could not build tests/runtime/dialog-answerer.c"; tail -n 3 "$WORK/dialog-build.log"
+fi
 # What macOS calls a program, and its tray icon. A small window and a menu bar item appear for
 # a few seconds.
 MINGWA="$REPO/build/llvm-mingw/bin/aarch64-w64-mingw32-clang"
 if [ -x "$MINGWA" ] && "$MINGWA" -O1 -mwindows -o "$WORK/CoolGame.exe" "$REPO/tests/runtime/tray.c" -lshell32 >"$WORK/tray-build.log" 2>&1; then
+  # The tray item is made by explorer.exe, which writes the FINEWINE_TRAY_LOG line to the
+  # output of whichever program started it. So no Wine may still be running in the prefix from
+  # the checks before (the dialog answerer's leaves explorer behind): this program starts it.
+  perl -e 'alarm 30; exec @ARGV' "$RT/bin/wineserver" -w 2>/dev/null || "$RT/bin/wineserver" -k 2>/dev/null
   ( FINEWINE_TRAY_LOG=1 FINEWINE_APP_NAME="Cool Game Deluxe" FINEWINE_APP_EXE=coolgame.exe \
       "$RT/bin/wine" "$WORK/CoolGame.exe" 7 </dev/null >"$WORK/tray.log" 2>&1 ) &
   sleep 5
@@ -502,9 +806,12 @@ build_arm64(){ # output source [libs...]
     -I"$OBJ/include" -L"$RT/lib/wine/aarch64-windows" -mconsole -o "$out" "$src" "$@" >>"$WORK/gfx-build.log" 2>&1
 }
 have_x64=0; [ -x "$MINGW" ] && [ -f "$RT/lib/wine/aarch64-windows/xtajit64.dll.winestub" ] && have_x64=1
-for t in vulkan-device d3d12-clear; do
-  libs=""; [ "$t" = d3d12-clear ] && libs="-ld3d12 -ldxgi -ldxguid -luuid"
+for t in vulkan-device d3d12-clear d3d12-guards; do
+  libs=""; case "$t" in d3d12-*) libs="-ld3d12 -ldxgi -ldxguid -luuid" ;; esac
   label="Vulkan device"; [ "$t" = d3d12-clear ] && label="Direct3D 12 (Apple GPU reported, render, read back, swap chain, present)"
+  # Answers games rely on (runtime patch 0081): monitor enumeration, one memory node, a
+  # compute-only 1_0_CORE device, the destruction notifier.
+  [ "$t" = d3d12-guards ] && label="Direct3D 12 and DXGI answers games rely on (monitor enumeration, one memory node, 1_0_CORE device, destruction notifier)"
   # shellcheck disable=SC2086
   build_arm64 "$WORK/$t-arm64.exe" "$REPO/tests/runtime/$t.c" $libs || { fail "could not build tests/runtime/$t.c for ARM64"; continue; }
   exes="$WORK/$t-arm64.exe"
@@ -1166,6 +1473,52 @@ elif "$MINGW32" -O1 -o "$WORK/suite32.exe" "$REPO/tests/runtime/suite32.c" -luse
       fi
     else
       fail "could not build the Direct3D 9 format test"
+    fi
+    # The same drawing on mtld3d, Direct3D 9 straight to Metal (scripts/build-mtld3d.sh): mtld3d
+    # writes a log per process into mtld3d-logs beside the program, which shows that it, not
+    # WineD3D, drew. The 32-bit run goes through patches/mtld3d (the memory window).
+    if [ -f "$RT/lib/mtld3d/aarch64-windows/d3d9.dll" ]; then
+      bad=""
+      for exe in d3d9draw-x64 d3d9draw-32; do
+        [ "$exe" = d3d9draw-32 ] && [ ! -f "$RT/lib/mtld3d/i386-windows/d3d9.dll" ] && { printf '  - %s\n' "mtld3d for 32-bit programs not installed (no built mtld3d.so)"; continue; }
+        before="$(ls "$WORK/mtld3d-logs/$exe-"*.log 2>/dev/null | wc -l | tr -d ' ')"
+        out="$(WINEDLLPATH="$RT/lib/mtld3d" perl -e 'alarm 90; exec @ARGV' "$RT/bin/wine" "$WORK/$exe.exe" </dev/null 2>"$WORK/$exe-mtld3d.err" | tr -d '\r' | tail -n 1)"
+        pkill -f "$exe.exe" 2>/dev/null || true
+        after="$(ls "$WORK/mtld3d-logs/$exe-"*.log 2>/dev/null | wc -l | tr -d ' ')"
+        if [ "$out" != "d3d9-draw: ok" ] || [ "$after" -le "$before" ]; then
+          bad="$bad $exe: '$out' (logs $before -> $after);"; grep -v '^\[mvk-\|^\t' "$WORK/$exe-mtld3d.err" | tail -n 4
+          cp "$WORK/$exe-mtld3d.err" "$REPO/build/mtld3d-suite-$exe.err" 2>/dev/null || true
+        fi
+      done
+      if [ -z "$bad" ]; then pass "Direct3D 9 on Metal (mtld3d) draws and presents: x64 and 32-bit"
+      else fail "Direct3D 9 on Metal (mtld3d):$bad"; fi
+    else
+      printf '  - %s\n' "Direct3D 9 on Metal not checked: the runtime has no mtld3d (scripts/build-mtld3d.sh)"
+    fi
+    # OpenGL 1.x on Direct3D 9 (GLDirect, scripts/build-gldirect.sh): a textured triangle with
+    # fog and an alpha test, read back with glReadPixels. On Wine's own OpenGL this is a real
+    # check, and it checks the test itself. Through GLDirect (beside the program, where Wine
+    # takes a native opengl32 from) and DXVK's Direct3D 9 it needs runtime patch 0090 (fx_2_0
+    # shaders and samplers in Wine's effect compiler).
+    # no3d keeps WineD3D's OpenGL renderer from starting on GLDirect.
+    if "$MINGW32" -O1 -o "$WORK/glod3d9-32.exe" "$REPO/tests/runtime/gl-on-d3d9.c" -lopengl32 -lgdi32 >>"$WORK/d3d9-32-build.log" 2>&1; then
+      out="$(last "$WORK/glod3d9-32.exe")"
+      case "$out" in "gl-on-d3d9: ok "*) pass "OpenGL 1.x texture, fog and alpha test on Wine's OpenGL (32-bit)" ;;
+        *) fail "OpenGL 1.x texture, fog and alpha test on Wine's OpenGL: '$out'" ;; esac
+      gld="$RT/lib/gldirect/i386-windows"
+      if [ -f "$gld/opengl32.dll" ] && [ -f "$RT/lib/dxvk/i386-windows/d3d9.dll" ]; then
+        mkdir -p "$WORK/gldirect"
+        cp "$WORK/glod3d9-32.exe" "$gld/opengl32.dll" "$gld/gldirect.ini" "$WORK/gldirect/"
+        out="$(WINEDLLOVERRIDES="$WINEDLLOVERRIDES;opengl32=n,b" WINE_D3D_CONFIG=renderer=no3d WINEDLLPATH="$RT/lib/dxvk:$RT/lib/dxmt" FINEWINE_DXVK_FEATURES=1 DXVK_LOG_LEVEL=none last "$WORK/gldirect/glod3d9-32.exe")"
+        case "$out" in
+          "gl-on-d3d9: ok GLDirect"*) pass "OpenGL 1.x through GLDirect on DXVK (32-bit): ${out#gl-on-d3d9: ok }" ;;
+          *) fail "OpenGL 1.x through GLDirect on DXVK (32-bit): '$out'" ;;
+        esac
+      else
+        printf '  - %s\n' "OpenGL 1.x through GLDirect not checked: this runtime has no lib/gldirect or no DXVK"
+      fi
+    else
+      fail "could not build tests/runtime/gl-on-d3d9.c"
     fi
     one="$(last "$WORK/glo-x64.exe")"; two="$(last "$WORK/glo-32.exe")"
     case "$one|$two" in "gl-buffer-offsets: ok|gl-buffer-offsets: ok") pass "OpenGL arguments that are an address or a buffer offset: x64 and 32-bit" ;;

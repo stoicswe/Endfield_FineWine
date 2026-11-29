@@ -1,0 +1,31 @@
+winegstreamer: the Windows Media reader's samples report their length
+
+INSSBuffer::GetLength on a sample from Windows Media's reader (IWMSyncReader::GetNextSample,
+and the samples IWMReader hands to a callback) was a stub that returned E_NOTIMPL and left the
+length unset. GetBufferAndLength already gave the length, so a program that uses it played,
+but one that asks GetLength after GetBuffer got nothing: FineWine's test of WMV playback
+through IWMSyncReader read every decoded frame and sound sample as 0 bytes. GetLength now
+returns the sample's length, as GetBufferAndLength does.
+
+Found by tests/runtime/media-wm.c (wmsync mode) once FFmpeg made WMV decodable.
+
+diff --git a/dlls/winegstreamer/wm_reader.c b/dlls/winegstreamer/wm_reader.c
+--- a/dlls/winegstreamer/wm_reader.c
++++ b/dlls/winegstreamer/wm_reader.c
+@@ -288,8 +288,14 @@
+ 
+ static HRESULT WINAPI buffer_GetLength(INSSBuffer *iface, DWORD *size)
+ {
+-    FIXME("iface %p, size %p, stub!\n", iface, size);
+-    return E_NOTIMPL;
++    struct buffer *buffer = impl_from_INSSBuffer(iface);
++
++    TRACE("buffer %p, size %p.\n", buffer, size);
++
++    if (!size)
++        return E_INVALIDARG;
++    *size = buffer->size;
++    return S_OK;
+ }
+ 
+ static HRESULT WINAPI buffer_SetLength(INSSBuffer *iface, DWORD size)

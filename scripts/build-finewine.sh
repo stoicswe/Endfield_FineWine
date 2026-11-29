@@ -10,12 +10,16 @@
 #      twice, for 64-bit and for 32-bit programs)
 #      and DXVK's Direct3D 9 (the setting "Direct3D 9 and    scripts/build-dxvk.sh all
 #      older on Vulkan"), also for both
+#      and mtld3d (Direct3D 9 on Metal)                    scripts/build-mtld3d.sh all
+#      and GLDirect (OpenGL 1.x on Direct3D 9, for         scripts/build-gldirect.sh all
+#      32-bit OpenGL games; not offered by the app yet)
 #   6. the runtime checks                                    scripts/test-finewine-runtime.sh
 #   7. the runtime's release archive                         scripts/build-finewine-runtime.sh archive
 #   8. FineWine.app, with the runtime inside it              finewine-app/scripts/build-app.sh
 #
 # The order matters: the runtime's packaging picks MoltenVK up and needs the compiler from
-# step 2 for the Steam stand-in; FEX, DXMT and DXVK install themselves into the packaged runtime.
+# step 2 for the Steam stand-in; FEX, DXMT, DXVK and GLDirect install themselves into the
+# packaged runtime.
 # A failure stops the script. The runtime in build/finewine-runtime is only replaced once the
 # new one has been built.
 #
@@ -68,6 +72,12 @@ if [ "$TARGET" != "app" ]; then
   log "5/8 DXMT"
   "$REPO/scripts/build-dxmt.sh" all
   "$REPO/scripts/build-dxvk.sh" all
+  # mtld3d, Direct3D 9 on Metal: the project's release for the Windows side, its Mac side built
+  # here with patches/mtld3d so that 32-bit programs work in the runtime's memory window.
+  "$REPO/scripts/build-mtld3d.sh" all
+  # GLDirect, OpenGL 1.x on Direct3D 9 for 32-bit OpenGL games. It draws since runtime patch
+  # 0090 taught Wine's effect compiler GLDirect's effects (docs/project-information/36-*.md).
+  "$REPO/scripts/build-gldirect.sh" all
   # The runtime runs ARM64, x64 and 32-bit programs. Each script above skips the 32-bit part
   # with a note when a piece it needs is missing; here, where everything was just built, a
   # missing part is an error.
@@ -75,7 +85,9 @@ if [ "$TARGET" != "app" ]; then
               lib/wine/i386-windows/ntdll.dll lib/wine/i386-windows/winemetal.dll \
               lib/dxmt/aarch64-windows/d3d11.dll lib/dxmt/i386-windows/d3d11.dll \
               lib/dxvk/aarch64-windows/d3d9.dll lib/dxvk/i386-windows/d3d9.dll \
-              lib/wine/aarch64-unix/winemetal.so \
+              lib/mtld3d/aarch64-windows/d3d9.dll lib/mtld3d/i386-windows/d3d9.dll lib/wine/aarch64-unix/mtld3d.so \
+              lib/wine/aarch64-windows/mtld3d.dll lib/wine/i386-windows/mtld3d.dll \
+              lib/wine/aarch64-unix/winemetal.so lib/gldirect/i386-windows/opengl32.dll \
               lib/steam-bridge/wine/lsteamclient.dll lib/steam-bridge/wine/i386-windows/lsteamclient.dll \
               lib/steam-bridge/wine/aarch64-unix/lsteamclient.so; do
     [ -e "$REPO/build/finewine-runtime/$part" ] || { echo "ERROR: the runtime is missing $part" >&2; exit 1; }

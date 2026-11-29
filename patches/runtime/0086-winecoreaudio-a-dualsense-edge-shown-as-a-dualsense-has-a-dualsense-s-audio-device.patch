@@ -1,0 +1,76 @@
+winecoreaudio: a DualSense Edge shown as a DualSense has a DualSense's audio device
+
+With FINEWINE_DS_EDGE=dualsense (patch 0084) winebus.sys shows a DualSense Edge to games as a
+standard DualSense. Its audio device on a cable still had the name macOS gives it, "DualSense
+Edge Wireless Controller", and the Edge's product id in its model. Some games look for the
+pad's output by its name: MacGameFix saw NINJA GAIDEN 4 read every output's name.
+
+With the setting, winecoreaudio now names a wired Edge's output and microphone "DualSense
+Wireless Controller", and gives them the DualSense's product id in the model UID, which Wine
+builds the endpoint's instance id from. A Bluetooth pad's output already had those from patch
+0084. The UID, and with it the container (patch 0080), is not changed. The setting is checked
+before the device, so without it nothing more is asked of CoreAudio than before.
+
+The setting is read in the game's process, from the same environment variable winebus.sys
+reads in winedevice.exe; FineWine sets both from the prefix's settings, so both name the pad
+alike.
+
+From MacGameFix's Wine 11.21 engine patch 0012-winecoreaudio-edge-output-name.patch. MacGameFix
+is a GPL-3 project; the Wine code it changes is LGPL-2.1-or-later.
+
+Verified: winecoreaudio.so builds. Not verified: no DualSense Edge was connected and no game
+was run.
+
+diff --git a/dlls/winecoreaudio.drv/dualsense_bt.h b/dlls/winecoreaudio.drv/dualsense_bt.h
+--- a/dlls/winecoreaudio.drv/dualsense_bt.h
++++ b/dlls/winecoreaudio.drv/dualsense_bt.h
+@@ -239,6 +239,32 @@
+     /* No preferred layout, so Wine counts the four channels and calls them quad,
+      * as Windows has the wired pad. */
+     return kAudioHardwareUnknownPropertyError;
++}
++
++static BOOL mgf_wired_pad(AudioDeviceID device, BOOL *edge);
++
++/* An Edge shown to the game as a standard DualSense (FINEWINE_DS_EDGE=dualsense)
++ * is one on a cable as well: its audio device, output and microphone, has the
++ * DualSense's name and product id there too, as a Bluetooth pad's output has
++ * from mgf_scan.
++ * A game can look for the pad's output by its name: under NotProton's bridge
++ * NINJA GAIDEN 4 read every output's name and vibrated, the bridge's output
++ * being "DualSense Wireless Controller (Bluetooth Bridge)", a text the macOS
++ * name of an Edge's, "DualSense Edge Wireless Controller", does not hold.
++ * Every process of a prefix has the same setting as winebus.so, so that both
++ * show the same pad and every process writes mmdevapi the same name. */
++static BOOL mgf_edge_as_dualsense(AudioObjectID id)
++{
++    static LONG logged;
++    char value[16];
++    BOOL edge;
++
++    mgf_value("edge", value, sizeof(value));
++    if (strcmp(value, "dualsense")) return FALSE;
++    if (!mgf_wired_pad(id, &edge) || !edge) return FALSE;
++    if (!__atomic_exchange_n(&logged, 1, __ATOMIC_RELAXED))
++        pad_log("the wired DualSense Edge's audio device is named as a DualSense's (edge=dualsense)\n");
++    return TRUE;
+ }
+ 
+ static OSStatus mgf_AudioObjectGetPropertyDataSize(AudioObjectID id, const AudioObjectPropertyAddress *addr,
+@@ -305,6 +331,16 @@
+         *size = sizeof(UInt32);
+         return noErr;
+     }
++    if ((addr->mSelector == kAudioObjectPropertyName || addr->mSelector == kAudioDevicePropertyModelUID) &&
++        *size >= sizeof(CFStringRef) && mgf_edge_as_dualsense(id))
++    {
++        /* The caller releases it, as it would CoreAudio's. The model's ids make
++         * the endpoint's instance id, as for a Bluetooth pad's output. */
++        *(CFStringRef *)data = CFStringCreateWithCString(NULL, addr->mSelector == kAudioObjectPropertyName ?
++                "DualSense Wireless Controller" : "DualSense Wireless Controller:054C:0CE6", kCFStringEncodingUTF8);
++        *size = sizeof(CFStringRef);
++        return noErr;
++    }
+     return AudioObjectGetPropertyData(id, addr, qsize, q, size, data);
+ }
+ 

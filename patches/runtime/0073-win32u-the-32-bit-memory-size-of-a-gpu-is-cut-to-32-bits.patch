@@ -1,0 +1,34 @@
+win32u: the 32-bit memory size of a GPU is cut to 32 bits
+
+win32u writes each GPU's memory size to the display class key twice: as
+HardwareInformation.qwMemorySize, a 64-bit value, and as HardwareInformation.MemorySize, a
+32-bit one. The 32-bit one was cut with ULONG_MAX. win32u.so is built for the Mac, where
+ULONG_MAX is 64 bits, so nothing was cut and the cast to ULONG kept only the low 32 bits. A
+size of 4 GiB or more was written as its size modulo 4 GiB, and a size that is an exact
+multiple of 4 GiB as 0. On the Mac the size is the device-local heap size that MoltenVK
+reports. On Apple silicon that is usually the Metal working-set size, a part of the Mac's
+memory, which is seldom an exact multiple of 4 GiB, so the 0 shows up only on some Macs; a
+wrong, too small size shows up on any Mac where it is 4 GiB or more. It now uses MAXDWORD, as
+Windows does, and any GPU of 4 GiB or more reports 0xffffffff.
+
+This comes from Siliconium (kit/patches/battlenet/wine-win32u-memory-size.patch), which found
+it with Battle.net and Black Ops 4. A search of dlls/win32u, dlls/winemac.drv and
+dlls/ntdll/unix found no other ULONG_MAX, LONG_MAX or LONG_MIN used for a Windows 32-bit
+value. tests/runtime/gpu-memory-size.c reads both values of every GPU and checks that
+MemorySize is min(qwMemorySize, 0xffffffff) and not 0. It tells the fixed runtime from the
+unfixed one only when the size is 4 GiB or more; when it is not, it prints a note saying so.
+It has not been run against the runtime, and it is not known whether Battle.net now gets
+further.
+
+diff --git a/dlls/win32u/sysparams.c b/dlls/win32u/sysparams.c
+--- a/dlls/win32u/sysparams.c
++++ b/dlls/win32u/sysparams.c
+@@ -1662,7 +1662,7 @@
+     set_reg_value( hkey, dac_typeW, REG_SZ, ramdacW, sizeof(ramdacW) );
+ 
+     set_reg_value( hkey, qw_memory_sizeW, REG_QWORD, &memory_size, sizeof(memory_size) );
+-    value = (ULONG)min( memory_size, (ULONGLONG)ULONG_MAX );
++    value = (ULONG)min( memory_size, (ULONGLONG)MAXDWORD );
+     set_reg_value( hkey, memory_sizeW, REG_DWORD, &value, sizeof(value) );
+ 
+     set_reg_ascii_value( hkey, "DriverVersion", driver_vendor_to_version( pci->vendor ) );

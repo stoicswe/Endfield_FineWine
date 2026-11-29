@@ -20,6 +20,9 @@ final class RunningProgramsTests: XCTestCase {
         XCTAssertEqual(RunningPrograms.names(commands: Array(commands.prefix(3)), programs: programs), [])
         // an installer opened from Finder shows its Mac path
         XCTAssertEqual(RunningPrograms.names(commands: ["/Users/me/Downloads/Game Setup.exe /S", "/bin/zsh -c x"], programs: []), ["Game Setup"])
+        // the dialog answerer beside a game is FineWine's, not the user's
+        let answerer = "/Applications/FineWine.app/Contents/Resources/Runtime/lib/finewine/dialog-answerer/aarch64-windows/finewine-dialog-answerer.exe BlackOps3.exe"
+        XCTAssertEqual(RunningPrograms.names(commands: [answerer], programs: []), [])
     }
 
     func testAGameListedThroughItsLauncherIsNamedByItsFolder() {

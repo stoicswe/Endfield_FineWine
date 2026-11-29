@@ -1,0 +1,163 @@
+winecoreaudio: the device's own buffer size when it is longer than Wine's period
+
+Core Audio takes a playback stream's data in blocks of the device's buffer size. When that
+block is longer than the stream's period, the program is woken less often than the device
+takes data, and every few blocks there is nothing left to take. The sound crackles. This was
+reported on Bluetooth and other 44.1 kHz devices, whose 512-frame block is 11.6 ms.
+
+Siliconium fixed this in a CrossOver-based Wine, where GetDevicePeriod always said 10 ms, by
+having it report the device's buffer instead (first for Black Ops only, then for every game;
+the two Black Ops patches are only the narrower first steps of the same change). Wine 11.21
+already does this: GetDevicePeriod reports the device's buffer, and shared streams use that
+period. So a stream at the device's own rate, such as one made with the mix format, already
+asks for the right size and is not changed by this patch. What was left:
+
+- The device's buffer size is counted in the device's frames, but it was asked for in the
+  stream's frames. A 48 kHz stream on a 44.1 kHz device asked for 557 frames, which is
+  12.6 ms against an 11.6 ms period, and every later stream then saw the longer period. It
+  is now converted to the device's rate.
+- A stream moved to a new output device (patch 0041) asks the new device for a buffer of its
+  period in the new device's frames. Before, a stream from 48 kHz speakers asked a 44.1 kHz
+  Bluetooth device for 480 frames, 10.9 ms against a 10 ms period. The period itself stays,
+  as the program already has it and writes that much each time it is woken; if the new
+  device's smallest buffer is longer, this is only logged.
+- After the buffer size is set it is read back, as a device need not take it. If a shared
+  playback stream that is being made finds the block still longer than its period (by more
+  than the rounding to device frames), it gets that block as its period, and its buffer stays
+  three periods long, as mmdevapi asks for. This is a safety net: it is not known whether any
+  Mac device refuses the size. An exclusive stream keeps the period it asked for.
+
+The period asked for is no longer cut to the device's largest buffer; only the size asked of
+the device is. GetDevicePeriod is not changed. Capture streams are not changed.
+FINEWINE_AUDIO_DEVICE_PERIOD=0 turns all of this off (Siliconium's switch was
+SIL_COREAUDIO_HAL_PERIOD=0). tests/runtime/audio-period.c reports the periods and buffer sizes
+of a stream at the device's rate and one at another rate, and plays half a second of silence.
+Whether this removes the crackle that was reported has not been heard on real hardware.
+
+diff --git a/dlls/winecoreaudio.drv/coreaudio.c b/dlls/winecoreaudio.drv/coreaudio.c
+--- a/dlls/winecoreaudio.drv/coreaudio.c
++++ b/dlls/winecoreaudio.drv/coreaudio.c
+@@ -1242,6 +1242,69 @@
+     }
+ 
+     *n_samples_per_sec = rate;
++    return S_OK;
++}
++
++/* FineWine: a playback stream's period and the device's buffer.
++ *
++ * Core Audio hands a playback stream its data in blocks of the device's buffer size. When that
++ * block is longer than the stream's period, the program is woken less often than the device
++ * takes data, and every few blocks there is nothing left to take: the sound crackles.
++ *
++ * GetDevicePeriod already reports the device's block, so a stream at the device's own rate
++ * already asks for the right size. The buffer size is counted in the device's frames, though,
++ * and it was asked for in the stream's: a 48 kHz stream on a 44.1 kHz device asked for a block
++ * about 9% longer than its period. It is now converted, here and when the stream moves to
++ * another device. After it is set it is read back. If the device did not take it and its block
++ * is still longer, a shared stream that is being made gets that block as its period (the
++ * program reads the period and the buffer size after this). That last part is a safety net;
++ * it is not known whether any Mac device does this. FINEWINE_AUDIO_DEVICE_PERIOD=0 turns it
++ * off. */
++static BOOL use_device_period(void)
++{
++    const char *env = getenv("FINEWINE_AUDIO_DEVICE_PERIOD");
++
++    return !env || env[0] != '0';
++}
++
++/* may_grow: the stream's period can still change (the stream is being made). When it can not
++ * (the stream is being moved to another device), the device's buffer is only set to match. */
++static HRESULT set_device_period_for_stream(struct coreaudio_stream *stream, AudioDeviceID dev_id,
++                                            BOOL may_grow)
++{
++    unsigned int min_frames, max_frames, dev_frames, rate;
++    REFERENCE_TIME dev_period;
++    HRESULT hr;
++
++    if (FAILED(hr = get_device_sample_rate(dev_id, eRender, &rate)) || !rate)
++        return FAILED(hr) ? hr : E_FAIL;
++    if (FAILED(hr = get_device_period_frame_range(dev_id, eRender, &min_frames, &max_frames)))
++        return hr;
++
++    dev_frames = muldiv(stream->period, rate, 10000000);
++    dev_frames = max(min_frames, min(dev_frames, max_frames));
++    if (FAILED(hr = set_device_period_frame_size(dev_id, eRender, dev_frames)))
++        return hr;
++
++    if (FAILED(get_device_period_frame_size(dev_id, eRender, &dev_frames)))
++        return S_OK;
++    /* rounding the period to the device's frames can make the block up to half a device frame
++     * longer; that alone is not a longer block */
++    dev_period = muldiv(dev_frames, 10000000, rate);
++    if (dev_period <= stream->period + 5000000 / rate + 1)
++        return S_OK;
++
++    if (!may_grow || stream->share != AUDCLNT_SHAREMODE_SHARED || dev_period > 5000000)
++    {
++        WARN("device buffer of %u frames (%s) is longer than the period %s\n", dev_frames,
++             wine_dbgstr_longlong(dev_period), wine_dbgstr_longlong(stream->period));
++        return S_OK;
++    }
++
++    TRACE("period %s grows to the device buffer of %u frames (%s)\n",
++          wine_dbgstr_longlong(stream->period), dev_frames, wine_dbgstr_longlong(dev_period));
++    stream->period_frames = ((UINT64)dev_frames * stream->fmt->nSamplesPerSec + rate - 1) / rate;
++    stream->period = muldiv(stream->period_frames, 10000000, stream->fmt->nSamplesPerSec);
+     return S_OK;
+ }
+ 
+@@ -1307,8 +1370,11 @@
+         goto failed;
+     if(AudioUnitInitialize(unit) != noErr) goto failed;
+ 
+-    /* the size of the device's buffer, as when the stream was made; not every device takes it */
+-    if(SUCCEEDED(get_device_period_frame_range(dev_id, eRender, &min_frames, &max_frames)))
++    /* the size of the device's buffer, as when the stream was made; not every device takes it.
++     * The program has the stream's period already, so it stays as it is. */
++    if(use_device_period())
++        set_device_period_for_stream(stream, dev_id, FALSE);
++    else if(SUCCEEDED(get_device_period_frame_range(dev_id, eRender, &min_frames, &max_frames)))
+         set_device_period_frame_size(dev_id, eRender, max(min_frames, min(stream->period_frames, max_frames)));
+ 
+     /* The old unit stops asking for data before anything it looks at is changed; the new one
+@@ -1426,6 +1492,7 @@
+ {
+     struct create_stream_params *params = args;
+     unsigned int min_period_frames, max_period_frames;
++    REFERENCE_TIME asked_period = 0;
+     struct coreaudio_stream *stream;
+     AURenderCallbackStruct input;
+     OSStatus sc;
+@@ -1461,14 +1528,27 @@
+                                                               &max_period_frames)))
+         goto end;
+ 
+-    stream->period_frames = max(min_period_frames, min(stream->period_frames, max_period_frames));
+-    stream->period = muldiv(stream->period_frames, 10000000, stream->fmt->nSamplesPerSec);
+-    if (FAILED(params->result = set_device_period_frame_size(stream->dev_id, stream->flow, stream->period_frames)))
+-        goto end;
++    if (stream->flow == eRender && use_device_period())
++    {
++        stream->period = muldiv(stream->period_frames, 10000000, stream->fmt->nSamplesPerSec);
++        asked_period = stream->period;
++        if (FAILED(params->result = set_device_period_for_stream(stream, stream->dev_id, TRUE)))
++            goto end;
++    }
++    else
++    {
++        stream->period_frames = max(min_period_frames, min(stream->period_frames, max_period_frames));
++        stream->period = muldiv(stream->period_frames, 10000000, stream->fmt->nSamplesPerSec);
++        if (FAILED(params->result = set_device_period_frame_size(stream->dev_id, stream->flow, stream->period_frames)))
++            goto end;
++    }
+ 
+     stream->bufsize_frames = muldiv(params->duration, stream->fmt->nSamplesPerSec, 10000000);
+     if(params->share == AUDCLNT_SHAREMODE_EXCLUSIVE)
+         stream->bufsize_frames -= stream->bufsize_frames % stream->period_frames;
++    else if(asked_period && stream->period > asked_period && stream->bufsize_frames < 3 * stream->period_frames)
++        /* three periods, as mmdevapi asks for a shared stream, of the period that grew */
++        stream->bufsize_frames = 3 * stream->period_frames;
+ 
+     if(!(stream->unit = get_audiounit(stream->flow, stream->dev_id))){
+         params->result = AUDCLNT_E_DEVICE_INVALIDATED;

@@ -47,6 +47,16 @@ public enum RuntimeCapability: String, CaseIterable, Codable, Sendable {
     /// Proton's compatibility switches (heap behaviour, processor limit, hidden Wine exports…;
     /// runtime patch 0058), which the per-game fixes and two prefix settings use.
     case compatSwitches
+    /// Raw mouse movement for games that capture the cursor (runtime patch 0070).
+    case rawMouse
+    /// The audio device's own buffer size when it is longer than Wine's period (runtime patch 0072).
+    case audioDevicePeriod
+    /// A game's gamma ramp put back after Cmd-Tab (runtime patch 0071).
+    case restoreGamma
+    /// A scaled Retina display switched to an unscaled mode while a game is full screen.
+    case nativeDisplayMode
+    /// DualSense controller settings (runtime patches 0084-0088).
+    case dualSense
 }
 
 /// `runtime.json`: the description of a Wine build FineWine can run programs with. In a
@@ -242,6 +252,21 @@ public struct WineRuntime: Equatable, Identifiable, Sendable {
         return FileManager.default.fileExists(atPath: url.path) ? url : nil
     }
 
+    /// Where the dialog answerer is in a runtime, for each kind of Windows program, the one the
+    /// app prefers first: the ARM64 one runs without the x64 emulator.
+    public static let dialogAnswererPaths = [
+        "lib/finewine/dialog-answerer/aarch64-windows/finewine-dialog-answerer.exe",
+        "lib/finewine/dialog-answerer/x86_64-windows/finewine-dialog-answerer.exe",
+        "lib/finewine/dialog-answerer/i386-windows/finewine-dialog-answerer.exe",
+    ]
+
+    /// The program that answers a game's start-up questions (`GameFixes.startupDialogExecutables`),
+    /// if this runtime has it.
+    public var dialogAnswerer: URL? {
+        Self.dialogAnswererPaths.lazy.map { self.root.appendingPathComponent($0) }
+            .first { FileManager.default.fileExists(atPath: $0.path) }
+    }
+
     public var wineserverBinary: URL? { executable(named: manifest.server, defaults: Self.serverBinaryNames) }
 
     /// Whether this folder is CrossOver's (or a part of it) and not a Wine build of its own.
@@ -307,6 +332,19 @@ public struct WineRuntime: Equatable, Identifiable, Sendable {
     /// Where the runtime keeps DXVK's Direct3D 9, if it has it: what the prefix setting
     /// "Direct3D 9 and older on Vulkan" needs.
     public var direct3D9OnVulkanSpec: GraphicsBackendSpec? { manifest.graphics[Self.direct3D9OnVulkanKey] }
+    /// The entry for mtld3d, Direct3D 9 straight to Metal (scripts/build-mtld3d.sh).
+    public static let direct3D9OnMetalKey = "mtld3d-d3d9"
+
+    /// Where the runtime keeps what draws Direct3D 9 for `backend`, if it has it; nil for
+    /// WineD3D, which is Wine's own and needs no entry.
+    public func direct3D9Spec(for backend: Direct3D9Backend) -> GraphicsBackendSpec? {
+        backend.runtimeKey.flatMap { manifest.graphics[$0] }
+    }
+
+    /// Whether the prefix setting can choose `backend` with this runtime.
+    public func offers(_ backend: Direct3D9Backend) -> Bool {
+        backend == .wined3d || direct3D9Spec(for: backend) != nil
+    }
 }
 
 /// Finds, adds and removes runtimes.

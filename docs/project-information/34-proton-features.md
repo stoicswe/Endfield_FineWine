@@ -140,18 +140,83 @@ Proton's video and audio support runs on GStreamer with FFmpeg. FineWine's runti
 GStreamer at all, so Media Foundation and DirectShow could open nothing.
 
 The runtime now includes GStreamer 1.24.4 and GLib 2.78, built from the sources in CrossOver's
-archive, with **macOS's own decoders** in place of FFmpeg (GStreamer's applemedia plugin, on
-VideoToolbox and AudioToolbox). Only the plugins playback needs are built: about 30 plugins,
-5.6 MB, plus the libraries.
+archive. What a Mac can decode is decoded by **macOS itself** (GStreamer's applemedia plugin,
+on VideoToolbox and AudioToolbox). What it cannot is decoded by **FFmpeg 6.1.6**, through
+GStreamer's libav plugin, built with only the decoders games' videos need (LGPL 2.1, no GPL
+parts). ASF files, the container of WMV and WMA, are split by asfdemux from gst-plugins-ugly
+(its only plugin that is built). Ogg files, with Vorbis sound and Theora video, go through
+GStreamer's own plugins (oggdemux, vorbisdec, theoradec) on **libogg 1.3.6, libvorbis 1.3.7 and
+libtheora 1.2.0**, built from Xiph.org's release archives (BSD-style licences). About 36
+plugins, plus the libraries; FFmpeg adds about 4.5 MB, the Xiph.org libraries and their three
+plugins about 1.8 MB.
 
-| Plays | Does not play |
+The table says which decoder is meant for each format. Only H.264 and AAC have been played
+under Wine so far; the rest was checked with the dependencies' GStreamer on its own (see
+below), or not at all where it says so.
+
+| Format | Decoded by | Checked |
+|---|---|---|
+| H.264 video, AAC audio | macOS | under Wine |
+| HEVC video, MP3 audio | macOS | no |
+| MPEG-2 video | macOS's hardware decoder when the Mac has one, else FFmpeg (inside the media source only, see below) | no: Apple silicon may have no MPEG-2 hardware decoder |
+| WMV 8 (WMV2), WMA 2 | FFmpeg | GStreamer alone |
+| WMV 7 and 9 (WMV1, WMV3), VC-1, WMA 1, WMA Pro, Lossless and Voice | FFmpeg | WMA 1 with GStreamer alone; the rest no (no encoder to make a clip) |
+| VP8 and VP9 video, Opus audio | FFmpeg | GStreamer alone |
+| MPEG-1 video, MPEG-4 Part 2 (DivX, Xvid), Microsoft MPEG-4 v1-v3, H.263 | FFmpeg | GStreamer alone (not H.263) |
+| Indeo 2-5, Cinepak, Microsoft Video 1, Microsoft RLE (old AVI cutscenes) | FFmpeg | Cinepak and Video 1 with GStreamer alone; Indeo no (no encoder) |
+| MS and IMA ADPCM | GStreamer (adpcmdec) | GStreamer alone |
+| Vorbis audio, Theora video (`.ogg` music, `.ogv` cutscenes) | GStreamer (vorbisdec, theoradec, on libvorbis and libtheora) | GStreamer alone |
+| GSM 6.10, QuickTime IMA ADPCM, PCM, A-law, mu-law | FFmpeg or GStreamer | PCM only |
+| Containers: ASF (WMV, WMA), MP4/MOV, Matroska and WebM, AVI, MPEG-TS/PS, FLV, WAV, Ogg | GStreamer | ASF, MP4, WebM, AVI, MPEG-PS and Ogg with GStreamer alone |
+
+| Does not play | Why |
 |---|---|
-| H.264 and HEVC video, AAC and MP3 audio, PCM | WMV and WMA, Bink, VP8/VP9, Theora, Vorbis: macOS has no decoder for them, and FFmpeg is not included |
-| MP4/MOV, Matroska, AVI, MPEG-TS/PS, FLV, WAV containers | ASF (the WMV container) |
+| Bink | Games decode it themselves with RAD's own DLL, not through Windows. |
+| AV1 | gst-libav leaves FFmpeg's AV1 decoder out; it was not built. |
 
-Many older games ship WMV or Bink video, so this is a first step, not Proton's coverage.
-Adding FFmpeg (through GStreamer's libav plugin) is what would close the gap; it is a large
-build and a licensing choice, and was not done.
+In Wine 11.21 there are two ways from a file to a decoder:
+
+- **Inside the media source.** Media Foundation's source reader and Windows Media's
+  IWMSyncReader open the file with a parser that puts a GStreamer decodebin behind every
+  compressed stream, so what they hand out is already decoded (WMV and WMA as well as VP9 and
+  Opus). decodebin tries the decoders in rank order and moves to the next one when a decoder
+  refuses the stream.
+- **Through a decoder of its own.** A game that builds its own graph uses Media Foundation's
+  WMV and WMA decoder transforms or the matching DMOs: DirectShow's ASF reader feeding the WMV
+  decoder DMO (Nioh), an IMFTransform made directly, XAudio2's xWMA, a WM reader set to
+  compressed samples, and the Video for Windows Indeo codec (ir50_32). These go through Wine's
+  wg_transform, which takes the first GStreamer element of rank MARGINAL or above that takes
+  the format and has no second choice when that one fails. The WMV decoder checks this when it
+  is made: Wine refuses to make it when GStreamer cannot turn WMV3 into I420.
+
+Which decoder a file gets is decided by GStreamer's ranks: FFmpeg has no H.264, HEVC, AAC or
+MP3 decoder in this build, so it never competes with macOS for them, and for MPEG-2 macOS's
+hardware decoder ranks above FFmpeg's. For Ogg there is no choice to make: oggdemux, vorbisdec
+and theoradec have rank primary, and gst-libav has no Vorbis or Theora decoder (it leaves
+FFmpeg's out on purpose, for these). The vorbis and theora plugins also carry GStreamer's
+encoders (gst-plugins-base builds both halves or neither), so libvorbisenc and libtheoraenc
+come along; nothing in Wine uses them. Media Foundation has no handler registered for `.ogg`
+or `.ogv`; its resolver should then fall back to the GStreamer media source (read in Wine 11.21's
+code, not yet run), and DirectShow's GStreamer source filter should take any file (not
+checked). gst-libav offers no FFmpeg demuxer for a container
+GStreamer splits itself. The FFmpeg 6.1 series, not a newer one: gst-libav 1.24.4 does not
+build against FFmpeg 7 or newer.
+
+Wine's other FFmpeg user, winedmo (a media source on FFmpeg alone, chosen with
+`HKCU\Software\Wine\MediaFoundation` `DisableGstByteStreamHandler=1`), finds the same
+libraries when Wine is configured after the dependencies are built; FFmpeg's ASF, Matroska,
+AVI, MP4, WAV, MPEG and MP3 demuxers are in the build for it. GStreamer stays the default.
+
+The licences of every library the runtime carries from build/finewine-deps (GLib with PCRE2,
+libffi, proxy-libintl and gvdb; GStreamer and its plugins; FFmpeg; GnuTLS, Nettle and GMP;
+FreeType; SDL2) are in `<runtime>/share/finewine/licenses`, with `SOURCES.txt` naming each
+source archive, its address and checksum. FFmpeg's folder also says how it was configured.
+The sources are not attached to a release yet (see Still to do).
+
+Packaging (and `archive`) stops when a Mac-side file in the runtime still names a library in
+Homebrew or the build folder. The runtime built before FFmpeg was added has a winedmo.so
+linked to Homebrew's FFmpeg; Wine has to be configured and built again before it can be
+packaged.
 
 Wine is told where the runtime's plugins are by itself (patch 0060), so no variable has to be
 set, and a GStreamer the Mac happens to have is not mixed in.
@@ -159,15 +224,38 @@ set, and a GStreamer the Mac happens to have is not mixed in.
 - **Checked:** `tests/runtime/media.c` opens an MP4 with H.264 video and AAC audio through
   Media Foundation's source reader and gets a decoded 320x240 frame and decoded sound, as an
   ARM64 and as an x64 program; and an AAC file alone.
-- **Not checked:** a game's video, DirectShow, 32-bit programs, HEVC, long files, seeking.
+- **Checked outside Wine:** the dependencies' GStreamer, on its own (decodebin), decodes WMV2
+  with WMA2 in ASF, VP9 with Opus and VP8 in WebM, MS MPEG-4 v3 and MPEG-4 Part 2 with WMA1 in
+  AVI, Cinepak with IMA ADPCM and Microsoft Video 1 with MS ADPCM in AVI, and MPEG-1, each with
+  the decoder expected (avdec_wmv2, avdec_vp9, adpcmdec and so on), and an H.264/AAC MP4 still
+  through vtdec_hw and atdec. avdec_indeo2-5, avdec_cinepak, avdec_msvideo1 and avdec_msrle
+  are registered.
+- **Written, not yet run with Wine:** `tests/runtime/media-wm.c` reads a WMV (WMV2 and WMA2)
+  and a WebM (VP9 and Opus) through Media Foundation's source reader, the WMV through Windows
+  Media's IWMSyncReader as well, and the WMV's compressed samples through the WMV and WMA
+  decoder DMOs (the wg_transform way, which Nioh uses).
+- **Not checked:** a game's video, a DirectShow graph, 32-bit programs, HEVC, MPEG-2, WMV3 and
+  VC-1 and Indeo (no encoder to make a clip with), long files, seeking.
 
-Three small sources GLib needs are not in CrossOver's archive and are fetched when the
-dependencies are built: PCRE2 10.42, proxy-libintl 0.4 and gvdb, each pinned in GLib's own
-build files.
+Four small sources GLib needs are not in CrossOver's archive and are fetched when the
+dependencies are built: PCRE2 10.42, libffi, proxy-libintl 0.4 and gvdb, each pinned in GLib's
+own build files (libffi by branch only).
 
 ## Still to do
 
-- FFmpeg-backed formats (WMV, WMA, Bink, VP9) for media playback.
+- Media playback: configure and build Wine again so that winedmo.so links the runtime's
+  FFmpeg (packaging refuses the Homebrew-linked one), then run `tests/runtime/media-wm.c` (all
+  three modes, and the Ogg files from `tests/runtime/make-ogg.c`) with the runtime, and try a
+  game's WMV, VP9, Indeo and Theora videos and its Ogg music.
+- Attach the source archives (CrossOver's, FFmpeg's, Nettle's, SDL2's, Xiph.org's) to each runtime
+  release, so the sources are offered from the same place as the libraries, as FFmpeg's
+  legal checklist advises; today SOURCES.txt points at the upstream addresses only.
+- MPEG-2 on Apple silicon: find out whether vtdec_hw takes it. If it refuses, decodebin moves
+  on to FFmpeg, but a decoder transform (wg_transform) would not.
+- Media Foundation has no VP9 decoder transform registered and no `.webm` handler (MacGameFix
+  found both); a game that asks for them before playing still stops. Opening a `.webm` by
+  name should work: Wine 11.21's resolver falls back to GStreamer for an extension it has no
+  handler for (read in its code; the suite's test checks it once it runs).
 - A controller test with real hardware.
 - The three single-game cases that reach deeper (Darksiders' audio, .NET assembly search, a
   fake network adapter for Forza Horizon 4).

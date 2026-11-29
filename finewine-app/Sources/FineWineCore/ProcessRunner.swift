@@ -37,6 +37,13 @@ public struct SystemProcessRunner: ProcessRunning {
 
     public func run(_ plan: LaunchPlan) throws -> ProcessResult {
         let process = process(for: plan)
+        if plan.discardsOutput {
+            process.standardOutput = FileHandle.nullDevice
+            process.standardError = FileHandle.nullDevice
+            try process.run()
+            process.waitUntilExit()
+            return ProcessResult(status: process.terminationStatus, output: "")
+        }
         let pipe = Pipe()
         process.standardOutput = pipe
         process.standardError = pipe
@@ -55,6 +62,7 @@ public struct SystemProcessRunner: ProcessRunning {
                                                     withIntermediateDirectories: true)
             FileManager.default.createFile(atPath: logFile.path, contents: nil)
             handle = try FileHandle(forWritingTo: logFile)
+            if !plan.notes.isEmpty { try? handle?.write(contentsOf: Data((plan.notes.joined(separator: "\n") + "\n").utf8)) }
         }
         process.standardOutput = handle ?? FileHandle.nullDevice
         process.standardError = handle ?? FileHandle.nullDevice

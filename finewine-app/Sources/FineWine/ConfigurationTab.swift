@@ -210,11 +210,15 @@ struct ConfigurationTab: View {
                     Text(l10n.tr("config.report_nvidia_desc", PrefixSettings.reportedGPUName))
                 }
                 .disabled(lacks(.gpuIdentity))
-                Toggle(isOn: $draft.legacyDirect3DOnVulkan) {
-                    Text(l10n.tr("config.d3d9_vulkan_title"))
-                    Text(l10n.tr("config.d3d9_vulkan_desc"))
+                Row(label: l10n.tr("config.d3d9_label"), detail: draft.direct3D9Backend.summary) {
+                    Picker(l10n.tr("config.d3d9_label"), selection: $draft.direct3D9Backend) {
+                        ForEach(Direct3D9Backend.allCases, id: \.self) { backend in
+                            Text(backend.displayName).tag(backend)
+                                .disabled(selectedRuntime.map { !$0.offers(backend) } ?? false)
+                        }
+                    }
+                    .labelsHidden().fixedSize()
                 }
-                .disabled(selectedRuntime.map { $0.direct3D9OnVulkanSpec == nil } ?? false)
                 Row(label: l10n.tr("config.fullscreen_label"), detail: l10n.tr("config.fullscreen_detail")) {
                     Picker(l10n.tr("config.fullscreen_label"), selection: $draft.fullScreenMode) {
                         ForEach(FullScreenMode.allCases, id: \.self) { Text($0.displayName).tag($0) }
@@ -222,16 +226,30 @@ struct ConfigurationTab: View {
                     .labelsHidden().fixedSize()
                 }
                 .disabled(lacks(.fullScreenModes))
+                Toggle(isOn: $draft.nativeDisplayMode) {
+                    Text(l10n.tr("config.native_display_mode_title"))
+                    Text(l10n.tr("config.native_display_mode_desc"))
+                }
+                .disabled(lacks(.nativeDisplayMode))
                 Toggle(isOn: $draft.roundedWindows) {
                     Text(l10n.tr("config.rounded_windows_title"))
                     Text(l10n.tr("config.rounded_windows_desc"))
                 }
                 .disabled(lacks(.roundedWindows))
+                Toggle(isOn: $draft.restoreGamma) {
+                    Text(l10n.tr("config.restore_gamma_title"))
+                    Text(l10n.tr("config.restore_gamma_desc"))
+                }
+                .disabled(lacks(.restoreGamma))
                 Toggle(isOn: $draft.gameMode) {
                     Text(l10n.tr("config.game_mode_title"))
                     Text(l10n.tr("config.game_mode_desc"))
                 }
                 .disabled(lacks(.gameMode))
+                Toggle(isOn: $draft.startWineAhead) {
+                    Text(l10n.tr("config.start_wine_ahead_title"))
+                    Text(l10n.tr("config.start_wine_ahead_desc"))
+                }
                 Toggle(isOn: $draft.steamForHoYoverse) {
                     Text(l10n.tr("config.hoyoverse_steam_title"))
                     Text(l10n.tr("config.hoyoverse_steam_desc"))
@@ -286,6 +304,18 @@ struct ConfigurationTab: View {
                     Text(l10n.tr("config.compact_records_desc"))
                 }
                 .disabled(lacks(.emulator))
+                Divider()
+                Toggle(isOn: $draft.fastX87) {
+                    Text(l10n.tr("config.fast_x87_title"))
+                    Text(l10n.tr("config.fast_x87_desc"))
+                }
+                .disabled(lacks(.emulator))
+                Divider()
+                Toggle(isOn: $draft.matchAudioDevicePeriod) {
+                    Text(l10n.tr("config.audio_period_title"))
+                    Text(l10n.tr("config.audio_period_desc"))
+                }
+                .disabled(lacks(.audioDevicePeriod))
             }
 
             Card(title: l10n.tr("config.appearance_card"), symbol: "paintbrush",
@@ -311,7 +341,15 @@ struct ConfigurationTab: View {
             Card(title: l10n.tr("config.keyboard_card"), symbol: "keyboard") {
                 Toggle(l10n.tr("config.left_opt_alt"), isOn: $draft.leftOptionIsAlt)
                 Toggle(l10n.tr("config.right_opt_alt"), isOn: $draft.rightOptionIsAlt)
+                Divider()
+                Toggle(isOn: $draft.rawMouse) {
+                    Text(l10n.tr("config.raw_mouse_title"))
+                    Text(l10n.tr("config.raw_mouse_desc"))
+                }
+                .disabled(lacks(.rawMouse))
             }
+
+            dualSenseCard
 
             Card(title: l10n.tr("config.dll_overrides_card"), symbol: "puzzlepiece.extension",
                  footnote: l10n.tr("config.dll_overrides_footnote")) {
@@ -366,6 +404,83 @@ struct ConfigurationTab: View {
         }
     }
 
+    /// The DualSense settings (runtime patches 0084-0088), for the whole prefix.
+    private var dualSenseCard: some View {
+        Card(title: l10n.tr("config.dualsense_card"), symbol: "gamecontroller",
+             footnote: l10n.tr("config.dualsense_footnote")) {
+            Toggle(isOn: $draft.dualSenseBluetoothAsWired) {
+                Text(l10n.tr("config.ds_bluetooth_title"))
+                Text(l10n.tr("config.ds_bluetooth_desc"))
+            }
+            .disabled(lacks(.dualSense))
+            Divider()
+            Row(label: l10n.tr("config.ds_xinput_label"), detail: l10n.tr("config.ds_xinput_detail")) {
+                Picker(l10n.tr("config.ds_xinput_label"), selection: $draft.dualSenseXInput) {
+                    ForEach(DualSenseXInputMode.allCases, id: \.self) { mode in
+                        Text(mode.displayName).tag(mode)
+                            .disabled(mode == .pad && draft.dualSenseAsDualShock4)
+                    }
+                }
+                .labelsHidden().fixedSize()
+            }
+            .disabled(lacks(.dualSense))
+            if draft.dualSenseXInput == .pad {
+                Label(l10n.tr("config.ds_xinput_pad_note"), systemImage: "info.circle")
+                    .font(.footnote).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Divider()
+            triggerRow(label: l10n.tr("config.ds_trigger_r2_label"),
+                       effect: $draft.dualSenseTriggerR2, strength: $draft.dualSenseTriggerR2Strength)
+            triggerRow(label: l10n.tr("config.ds_trigger_l2_label"),
+                       effect: $draft.dualSenseTriggerL2, strength: $draft.dualSenseTriggerL2Strength)
+            Toggle(isOn: $draft.dualSenseTriggerReplace) {
+                Text(l10n.tr("config.ds_trigger_replace_title"))
+                Text(l10n.tr("config.ds_trigger_replace_desc"))
+            }
+            .disabled(lacks(.dualSense))
+            Divider()
+            Toggle(isOn: $draft.dualSenseEdgeAsDualSense) {
+                Text(l10n.tr("config.ds_edge_title"))
+                Text(l10n.tr("config.ds_edge_desc"))
+            }
+            .disabled(lacks(.dualSense) || draft.dualSenseAsDualShock4)
+            Toggle(isOn: $draft.dualSenseAsDualShock4) {
+                Text(l10n.tr("config.ds_ds4_title"))
+                Text(l10n.tr("config.ds_ds4_desc"))
+            }
+            .disabled(lacks(.dualSense))
+            .onChange(of: draft.dualSenseAsDualShock4) { _, on in
+                // As a DualShock 4 the pad is not also an XInput controller.
+                if on, draft.dualSenseXInput == .pad { draft.dualSenseXInput = .off }
+            }
+            Divider()
+            Toggle(isOn: $draft.dualSenseImprovedRumble) {
+                Text(l10n.tr("config.ds_rumble_improved_title"))
+                Text(l10n.tr("config.ds_rumble_improved_desc"))
+            }
+            .disabled(lacks(.dualSense))
+        }
+    }
+
+    private func triggerRow(label: String, effect: Binding<DualSenseTriggerEffect>, strength: Binding<Int>) -> some View {
+        Row(label: label, detail: l10n.tr("config.ds_trigger_detail")) {
+            HStack(spacing: 8) {
+                Picker(label, selection: effect) {
+                    ForEach(DualSenseTriggerEffect.allCases, id: \.self) { Text($0.displayName).tag($0) }
+                }
+                .labelsHidden().fixedSize()
+                Picker(l10n.tr("config.ds_trigger_strength"), selection: strength) {
+                    Text(l10n.tr("config.ds_trigger_strength_default")).tag(0)
+                    ForEach(1...8, id: \.self) { Text("\($0)").tag($0) }
+                }
+                .fixedSize()
+                .disabled(effect.wrappedValue == .off)
+            }
+        }
+        .disabled(lacks(.dualSense))
+    }
+
     private var syncNote: String? {
         draft.syncMode == .msync
             ? l10n.tr("config.msync_note")
@@ -373,11 +488,16 @@ struct ConfigurationTab: View {
     }
 
     private var graphicsNote: String? {
-        guard draft.graphicsBackend != .wined3d, let runtime = selectedRuntime else { return nil }
-        if runtime.graphicsSpec(for: draft.graphicsBackend) == nil {
-            return l10n.tr("config.graphics_note", runtime.name, draft.graphicsBackend.rawValue.uppercased())
+        guard let runtime = selectedRuntime else { return nil }
+        var notes: [String] = []
+        if draft.graphicsBackend != .wined3d, runtime.graphicsSpec(for: draft.graphicsBackend) == nil {
+            notes.append(l10n.tr("config.graphics_note", runtime.name, draft.graphicsBackend.rawValue.uppercased()))
         }
-        return nil
+        // A Direct3D 9 choice kept from another runtime, which this one lacks.
+        if !runtime.offers(draft.direct3D9Backend) {
+            notes.append(l10n.tr("config.d3d9_note", runtime.name, draft.direct3D9Backend.displayName))
+        }
+        return notes.isEmpty ? nil : notes.joined(separator: "\n")
     }
 
     private func applyBar(problems: [String]) -> some View {

@@ -40,6 +40,45 @@ public enum GraphicsBackend: String, Codable, CaseIterable, Sendable {
     public static var scopeNote: String { tr("backend.scope_note") }
 }
 
+/// What draws Direct3D 9 and older: Wine's own Direct3D on OpenGL, DXVK on Vulkan (and Metal
+/// through MoltenVK), or mtld3d, which translates Direct3D 9 to Metal itself. The last two come
+/// with the runtime: `runtimeKey` is their entry in `runtime.json`'s graphics list, and a
+/// runtime without it leaves Direct3D 9 to WineD3D.
+public enum Direct3D9Backend: String, Codable, CaseIterable, Sendable {
+    /// WineD3D on Apple's OpenGL; needs nothing from the runtime.
+    case wined3d
+    /// DXVK's Direct3D 9 on the runtime's MoltenVK (scripts/build-dxvk.sh).
+    case dxvk
+    /// mtld3d, Direct3D 9 straight to Metal (scripts/build-mtld3d.sh).
+    case mtld3d
+
+    public var displayName: String {
+        switch self {
+        case .wined3d: return tr("d3d9backend.wined3d")
+        case .dxvk: return tr("d3d9backend.dxvk")
+        case .mtld3d: return tr("d3d9backend.mtld3d")
+        }
+    }
+
+    /// What the choice does, for showing under the picker.
+    public var summary: String {
+        switch self {
+        case .wined3d: return tr("d3d9backend.wined3d_desc")
+        case .dxvk: return tr("d3d9backend.dxvk_desc")
+        case .mtld3d: return tr("d3d9backend.mtld3d_desc")
+        }
+    }
+
+    /// The runtime's graphics entry this needs; nil for WineD3D, which every Wine has.
+    public var runtimeKey: String? {
+        switch self {
+        case .wined3d: return nil
+        case .dxvk: return WineRuntime.direct3D9OnVulkanKey
+        case .mtld3d: return WineRuntime.direct3D9OnMetalKey
+        }
+    }
+}
+
 /// The language Windows programs that are not Unicode are run in: Windows' "Language for
 /// non-Unicode programs". It picks the ANSI code page their text goes through (932 Shift-JIS,
 /// 936 GBK, 949 for Korean, 950 Big5) and the region formats; Wine's own interface keeps the
@@ -89,6 +128,26 @@ public enum NonUnicodeLanguage: String, Codable, CaseIterable, Sendable {
         case .korean: return 949
         }
     }
+}
+
+/// What games that use XInput get of a DualSense (runtime patches 0084-0088, `FINEWINE_DS_XINPUT`).
+public enum DualSenseXInputMode: String, Codable, CaseIterable, Sendable {
+    /// Nothing: XInput games do not see the pad (Wine's own behaviour).
+    case off
+    /// Only the game's vibration reaches the pad.
+    case rumble
+    /// The pad as an XInput controller.
+    case pad
+
+    public var displayName: String { tr("ds_xinput.\(rawValue)") }
+}
+
+/// An effect a DualSense's adaptive trigger plays for games that set none of their own
+/// (`FINEWINE_DS_TRIGGER_R2`, `FINEWINE_DS_TRIGGER_L2`).
+public enum DualSenseTriggerEffect: String, Codable, CaseIterable, Sendable {
+    case off, resist, weapon, slope, vibrate, rumble, recoil
+
+    public var displayName: String { tr("ds_trigger.\(rawValue)") }
 }
 
 /// How Windows synchronisation objects (events, mutexes, semaphores) are implemented.
@@ -204,6 +263,27 @@ public struct EnvironmentVariable: Codable, Equatable, Identifiable, Sendable {
         let rest = letters.union(CharacterSet(charactersIn: "0123456789"))
         return letters.contains(first) && name.unicodeScalars.allSatisfy(rest.contains)
     }
+
+    /// The beginnings of names that are only set for a whole prefix, never for one program.
+    /// The DualSense settings (`FINEWINE_DS_*`) are read in two processes, the controller
+    /// driver (winebus, in winedevice.exe) and the game (winecoreaudio), which must agree.
+    public static let prefixOnlyPrefixes = ["FINEWINE_DS_"]
+
+    /// Whether `name` may only be set for the whole prefix (see `prefixOnlyPrefixes`).
+    public static func isPrefixOnly(_ name: String) -> Bool {
+        let upper = name.uppercased()
+        return prefixOnlyPrefixes.contains { upper.hasPrefix($0) }
+    }
+
+    /// Why the variables of one program cannot be kept as they are: a name that is only set
+    /// for the whole prefix. Empty when nothing is wrong.
+    public static func perProgramProblems(_ variables: [EnvironmentVariable]) -> [String] {
+        var seen = Set<String>()
+        return variables.compactMap { variable in
+            guard isPrefixOnly(variable.name), seen.insert(variable.name).inserted else { return nil }
+            return tr("validation.env_prefix_only", variable.name)
+        }
+    }
 }
 
 public struct VirtualDesktop: Codable, Equatable, Sendable {
@@ -268,11 +348,17 @@ public struct PrefixSettings: Codable, Equatable, Sendable {
     /// ids. The memory stays what it is. Games only offer DLSS on an NVIDIA adapter, so they
     /// need this to show the option; it is off by default because it is not the truth.
     public var reportNvidiaGPU: Bool = false
-    /// Run Direct3D 9 and older on Vulkan, so on Metal through MoltenVK, instead of on WineD3D
-    /// and Apple's OpenGL: with DXVK's Direct3D 9, which the runtime has to ship (LaunchPlan
-    /// puts it in place). What only exists for Metal then reaches those games: the Metal HUD
-    /// and MetalFX upscaling. Off by default, as it has been tried with few games.
-    public var legacyDirect3DOnVulkan: Bool = false
+    /// What draws Direct3D 9 and older (see `Direct3D9Backend`); LaunchPlan puts DXVK's or
+    /// mtld3d's `d3d9.dll` in place when the runtime has it. WineD3D by default: the other two
+    /// have been tried with few games.
+    public var direct3D9Backend: Direct3D9Backend = .wined3d {
+        didSet { legacyDirect3DOnVulkan = direct3D9Backend == .dxvk }
+    }
+    /// The setting `direct3D9Backend` replaced ("Direct3D 9 and older on Vulkan"), kept equal to
+    /// `direct3D9Backend == .dxvk` and still written: an older FineWine reading a newer file then
+    /// keeps DXVK where it was chosen (and, as it re-saves only the keys it knows, writes this
+    /// one back, which is how the choice survives it). mtld3d reads as off there: WineD3D.
+    public private(set) var legacyDirect3DOnVulkan: Bool = false
 
     /// How full-screen windows are presented. A Space of their own by default, so that a game
     /// behaves like a Mac game.
@@ -320,11 +406,61 @@ public struct PrefixSettings: Codable, Equatable, Sendable {
     /// Games known to need one of Proton's compatibility switches get it by themselves
     /// (`GameFixes`, by Steam app id).
     public var gameFixes: Bool = true
+    /// Wine is started when the prefix is selected and stays ready for two minutes after its
+    /// last program closed, so that Wine itself starts sooner (about 2.5 seconds, measured with
+    /// an empty program). Off by default until it has been tried by hand in the app.
+    public var startWineAhead: Bool = false
     /// Programs do not find Wine's own functions in ntdll, for the ones that refuse to run
     /// on Wine. Off by default: a program that works does not need it.
     public var hideWineExports: Bool = false
+    /// Mouse movement reaches a game as raw motion while it has captured the cursor, so that
+    /// every movement of a fast mouse counts (runtime patch 0070, `FINEWINE_RAW_MOUSE`). For
+    /// shooters; off by default.
+    public var rawMouse: Bool = false
+    /// Have the x64 emulator work out x87 floating point with 64-bit instead of 80-bit
+    /// precision (`FEX_X87REDUCEDPRECISION`): faster for older 32-bit games, with rare
+    /// rendering glitches possible. Off by default.
+    public var fastX87: Bool = false
+    /// Use the audio device's own buffer size when it is longer than Wine's period (runtime
+    /// patch 0072), which stops crackling with Bluetooth headphones and some audio
+    /// interfaces. On by default; off sets `FINEWINE_AUDIO_DEVICE_PERIOD=0`.
+    public var matchAudioDevicePeriod: Bool = true
+    /// Put a game's gamma ramp (its brightness) back when it is returned to with Cmd-Tab
+    /// (runtime patch 0071). On by default; off sets `FINEWINE_RESTORE_GAMMA=0`.
+    public var restoreGamma: Bool = true
+    /// While a game is full screen, a Retina display set to a scaled resolution is switched to
+    /// a mode it draws without scaling, and back when the game leaves full screen or another
+    /// app comes forward (`FINEWINE_NATIVE_DISPLAY_MODE`). Off by default.
+    public var nativeDisplayMode: Bool = false
     /// Windows' "Language for non-Unicode programs". See `NonUnicodeLanguage`.
     public var nonUnicodeLanguage: NonUnicodeLanguage = .automatic
+
+    // DualSense controllers (runtime patches 0084-0088, capability `dualSense`). Every
+    // default sets nothing. They are read by the controller driver and the game, once per
+    // process, so a change applies once the prefix's Wine has stopped.
+
+    /// Show a DualSense on Bluetooth as on a cable, so that games using Sony's own support
+    /// find its haptics and triggers (`FINEWINE_DS_BLUETOOTH=wired`). Off by default.
+    public var dualSenseBluetoothAsWired: Bool = false
+    /// What XInput games get of a DualSense (`FINEWINE_DS_XINPUT`). Nothing by default.
+    public var dualSenseXInput: DualSenseXInputMode = .off
+    /// The R2 and L2 trigger effects for games that set none (`FINEWINE_DS_TRIGGER_R2`/`_L2`).
+    public var dualSenseTriggerR2: DualSenseTriggerEffect = .off
+    public var dualSenseTriggerL2: DualSenseTriggerEffect = .off
+    /// Their strengths: 0 is the effect's own default, 1 to 8 a strength of its own.
+    public var dualSenseTriggerR2Strength: Int = 0
+    public var dualSenseTriggerL2Strength: Int = 0
+    public static let dualSenseStrengthRange = 0...8
+    /// Play the chosen trigger effects in place of the game's own (`FINEWINE_DS_TRIGGER_*_REPLACE`).
+    public var dualSenseTriggerReplace: Bool = false
+    /// Show a DualSense Edge as a DualSense (`FINEWINE_DS_EDGE=dualsense`). Off by default.
+    public var dualSenseEdgeAsDualSense: Bool = false
+    /// Show a DualSense as a DualShock 4 (`FINEWINE_DS_PAD_AS=dualshock4`); it overrides
+    /// `dualSenseEdgeAsDualSense`, and the XInput choice "pad" is not offered with it.
+    public var dualSenseAsDualShock4: Bool = false
+    /// A game's old-style rumble sent as the pad's improved rumble. On by default; off sets
+    /// `FINEWINE_DS_RUMBLE_EMULATION=legacy`.
+    public var dualSenseImprovedRumble: Bool = true
 
     /// The PCI ids reported when `reportNvidiaGPU` is on: NVIDIA, and its GeForce RTX 5080.
     public static let reportedGPUVendorID: UInt16 = 0x10DE
@@ -372,7 +508,12 @@ public struct PrefixSettings: Codable, Equatable, Sendable {
         macAppearance = try c.decodeIfPresent(Bool.self, forKey: .macAppearance) ?? d.macAppearance
         dlssThroughMetalFX = try c.decodeIfPresent(Bool.self, forKey: .dlssThroughMetalFX) ?? d.dlssThroughMetalFX
         reportNvidiaGPU = try c.decodeIfPresent(Bool.self, forKey: .reportNvidiaGPU) ?? d.reportNvidiaGPU
-        legacyDirect3DOnVulkan = try c.decodeIfPresent(Bool.self, forKey: .legacyDirect3DOnVulkan) ?? d.legacyDirect3DOnVulkan
+        // A prefix saved before the choice existed had DXVK on or off; an unknown choice (from a
+        // newer FineWine) falls back to what the older key says.
+        let onVulkan = try c.decodeIfPresent(Bool.self, forKey: .legacyDirect3DOnVulkan) ?? false
+        direct3D9Backend = (try? c.decodeIfPresent(Direct3D9Backend.self, forKey: .direct3D9Backend))
+            ?? (onVulkan ? .dxvk : d.direct3D9Backend)
+        legacyDirect3DOnVulkan = direct3D9Backend == .dxvk
         gameMode = try c.decodeIfPresent(Bool.self, forKey: .gameMode) ?? d.gameMode
         steamForHoYoverse = try c.decodeIfPresent(Bool.self, forKey: .steamForHoYoverse) ?? d.steamForHoYoverse
         roundedWindows = try c.decodeIfPresent(Bool.self, forKey: .roundedWindows) ?? d.roundedWindows
@@ -384,9 +525,48 @@ public struct PrefixSettings: Codable, Equatable, Sendable {
         macFileDialogs = try c.decodeIfPresent(Bool.self, forKey: .macFileDialogs) ?? d.macFileDialogs
         starRailWorkarounds = try c.decodeIfPresent(Bool.self, forKey: .starRailWorkarounds) ?? d.starRailWorkarounds
         gameFixes = try c.decodeIfPresent(Bool.self, forKey: .gameFixes) ?? d.gameFixes
+        startWineAhead = try c.decodeIfPresent(Bool.self, forKey: .startWineAhead) ?? d.startWineAhead
         hideWineExports = try c.decodeIfPresent(Bool.self, forKey: .hideWineExports) ?? d.hideWineExports
+        rawMouse = try c.decodeIfPresent(Bool.self, forKey: .rawMouse) ?? d.rawMouse
+        fastX87 = try c.decodeIfPresent(Bool.self, forKey: .fastX87) ?? d.fastX87
+        matchAudioDevicePeriod = try c.decodeIfPresent(Bool.self, forKey: .matchAudioDevicePeriod) ?? d.matchAudioDevicePeriod
+        restoreGamma = try c.decodeIfPresent(Bool.self, forKey: .restoreGamma) ?? d.restoreGamma
+        nativeDisplayMode = try c.decodeIfPresent(Bool.self, forKey: .nativeDisplayMode) ?? d.nativeDisplayMode
         // An unknown value (from a newer FineWine) falls back to automatic.
         nonUnicodeLanguage = (try? c.decodeIfPresent(NonUnicodeLanguage.self, forKey: .nonUnicodeLanguage)) ?? d.nonUnicodeLanguage
+        dualSenseBluetoothAsWired = try c.decodeIfPresent(Bool.self, forKey: .dualSenseBluetoothAsWired) ?? d.dualSenseBluetoothAsWired
+        // Unknown choices (from a newer FineWine) fall back to off.
+        dualSenseXInput = (try? c.decodeIfPresent(DualSenseXInputMode.self, forKey: .dualSenseXInput)) ?? d.dualSenseXInput
+        dualSenseTriggerR2 = (try? c.decodeIfPresent(DualSenseTriggerEffect.self, forKey: .dualSenseTriggerR2)) ?? d.dualSenseTriggerR2
+        dualSenseTriggerL2 = (try? c.decodeIfPresent(DualSenseTriggerEffect.self, forKey: .dualSenseTriggerL2)) ?? d.dualSenseTriggerL2
+        dualSenseTriggerR2Strength = try c.decodeIfPresent(Int.self, forKey: .dualSenseTriggerR2Strength) ?? d.dualSenseTriggerR2Strength
+        dualSenseTriggerL2Strength = try c.decodeIfPresent(Int.self, forKey: .dualSenseTriggerL2Strength) ?? d.dualSenseTriggerL2Strength
+        dualSenseTriggerReplace = try c.decodeIfPresent(Bool.self, forKey: .dualSenseTriggerReplace) ?? d.dualSenseTriggerReplace
+        dualSenseEdgeAsDualSense = try c.decodeIfPresent(Bool.self, forKey: .dualSenseEdgeAsDualSense) ?? d.dualSenseEdgeAsDualSense
+        dualSenseAsDualShock4 = try c.decodeIfPresent(Bool.self, forKey: .dualSenseAsDualShock4) ?? d.dualSenseAsDualShock4
+        dualSenseImprovedRumble = try c.decodeIfPresent(Bool.self, forKey: .dualSenseImprovedRumble) ?? d.dualSenseImprovedRumble
+    }
+
+    // MARK: DualSense
+
+    /// What the DualSense settings set: nothing at all for the defaults.
+    func dualSenseVariables() -> [(String, String)] {
+        var out: [(String, String)] = []
+        if dualSenseBluetoothAsWired { out.append(("FINEWINE_DS_BLUETOOTH", "wired")) }
+        // Shown as a DualShock 4, the pad is not also an XInput pad (the card disables that
+        // choice; a settings file edited by hand may still have both).
+        let xinput = dualSenseAsDualShock4 && dualSenseXInput == .pad ? .off : dualSenseXInput
+        if xinput != .off { out.append(("FINEWINE_DS_XINPUT", xinput.rawValue)) }
+        for (name, effect, strength) in [("R2", dualSenseTriggerR2, dualSenseTriggerR2Strength),
+                                         ("L2", dualSenseTriggerL2, dualSenseTriggerL2Strength)] where effect != .off {
+            let strength = Self.dualSenseStrengthRange.contains(strength) ? strength : 0
+            out.append(("FINEWINE_DS_TRIGGER_\(name)", strength > 0 ? "\(effect.rawValue)@\(strength)" : effect.rawValue))
+            if dualSenseTriggerReplace { out.append(("FINEWINE_DS_TRIGGER_\(name)_REPLACE", "on")) }
+        }
+        if dualSenseEdgeAsDualSense { out.append(("FINEWINE_DS_EDGE", "dualsense")) }
+        if dualSenseAsDualShock4 { out.append(("FINEWINE_DS_PAD_AS", "dualshock4")) }
+        if !dualSenseImprovedRumble { out.append(("FINEWINE_DS_RUMBLE_EMULATION", "legacy")) }
+        return out
     }
 
     // MARK: Validation
@@ -521,6 +701,12 @@ public struct PrefixSettings: Codable, Equatable, Sendable {
         if has(.emulator), hideHypervisor { out.append(("FEX_HIDEHYPERVISORBIT", "1")) }
         if has(.zeroPages), zeroPages { out.append(("FINEWINE_ZERO_PAGES", "1")) }
         if has(.emulator), compactBlockRecords { out.append(("FEX_COMPACTBLOCKRECORDS", "1")) }
+        if has(.emulator), fastX87 { out.append(("FEX_X87REDUCEDPRECISION", "1")) }
+        if has(.rawMouse), rawMouse { out.append(("FINEWINE_RAW_MOUSE", "1")) }
+        if has(.audioDevicePeriod), !matchAudioDevicePeriod { out.append(("FINEWINE_AUDIO_DEVICE_PERIOD", "0")) }
+        if has(.restoreGamma), !restoreGamma { out.append(("FINEWINE_RESTORE_GAMMA", "0")) }
+        if has(.nativeDisplayMode), nativeDisplayMode { out.append(("FINEWINE_NATIVE_DISPLAY_MODE", "1")) }
+        if has(.dualSense) { out += dualSenseVariables() }
         if streamlineLog {
             out.append(("SL_LOG_LEVEL", "2"))       // 2: verbose
             out.append(("SL_LOG_PATH", "C:\\"))

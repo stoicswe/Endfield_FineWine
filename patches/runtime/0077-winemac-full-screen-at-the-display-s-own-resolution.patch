@@ -1,0 +1,480 @@
+winemac: full screen at the display's own resolution (FINEWINE_NATIVE_DISPLAY_MODE)
+
+On a scaled HiDPI desktop ("looks like 2560x1440" on a 4K panel) macOS draws everything at
+twice the points (5120x2880) and shrinks that to the panel. A program that draws one pixel
+per point, as Wine programs do while Wine's Retina mode is off, has every frame enlarged to
+the scaled size and shrunk again. Siliconium measured about half the frame rate in that
+mode: Black Ops ran at 75 FPS on the scaled desktop and at 153 in the 1x mode of the same
+size. Its launcher holds the 1x mode from outside while a game runs (tools/displaymode.swift).
+
+This patch does it in the Mac driver, off by default. With FINEWINE_NATIVE_DISPLAY_MODE=1
+(read once), while a window of the program is full screen on a display (Wine's own mode or
+borderless: the window covers the screen; Space mode: the window is in its full-screen
+Space; in each case visible, not minimized, on the Space the user sees, and the program is
+the active app), and that display's mode is a scaled HiDPI mode (more pixels than points,
+and not the panel's own pixel size), the display is switched to the 1x mode of the same size
+in points (pixels = points, one of the modes kCGDisplayShowDuplicateLowResolutionModes adds)
+that Wine reports the same way as the current mode: the same refresh rate and the same
+stretched, interlaced, valid and safe flags, a mode usable for the desktop first. When no
+such 1x mode exists, the display is left as it is. A 1x mode with a higher refresh rate is
+not taken: the mode table below lives in this process only, while the system's display
+change is handled by the desktop window's thread in explorer.exe, which reports the real
+mode into Wine's shared display cache. With a different refresh rate the program would see
+its display change (dmDisplayFrequency, WM_DISPLAYCHANGE). The frame rate gain comes from
+drawing at 1x, not from the refresh rate. The original mode comes
+back when the window stops being full screen, leaves its Space or is minimized, when the
+program stops being the active app (Command-Tab), and when the process ends. The switch is
+made with kCGConfigureForAppOnly, so macOS itself puts the mode back when the process exits,
+also after a crash or a kill. No atexit handler is needed.
+
+Why the same size in points and not the same pixels or the panel's own size, as was asked:
+a 1x mode with the scaled mode's pixels does not exist (5120x2880 on a 4K panel), and the
+panel's own size at 1x changes the screen's size in points (2560x1440 to 3840x2160). The
+full-screen window would then no longer cover the screen, the Space and Wine's desktop
+would change size, and the program would see another display. With the same points only the
+backing scale changes (2 to 1); window frames, Spaces and Wine's coordinates stay as they
+are.
+
+What the program sees does not change:
+- Wine reads the display's current mode through macdrv_finewine_copy_reported_display_mode,
+  which reports the mode the display had while it is held in the 1x mode. Other Wine
+  processes read the real 1x mode, which reports the same width, height, refresh rate and
+  flags (only the pixel size differs, which Windows does not see). The list of modes does not
+  depend on the current mode. So Wine's display mode emulation (patch 0047), the render size
+  of patch 0040 and EnumDisplaySettings see what they saw before.
+- ChangeDisplaySettings (Wine's own full-screen mode with FINEWINE_EMULATE_MODES=0, or
+  exclusive): asking for the mode the program saw changes nothing; asking for another one
+  ends the hold first, so that Wine starts from the display's real mode and puts that back
+  later. A display whose mode Wine changed is left to Wine until Wine has put it back.
+  Wine's CGRestorePermanentDisplayConfiguration (Command-Tab with captured displays) also
+  undoes the 1x mode; a mode that is no longer the one this patch set is never changed back.
+- Not with Retina mode on (FineWine's default): then the program draws at the scaled mode's
+  pixels already, which is the size macOS composes at, and a 1x mode would end Wine's Retina
+  mode (the display would no longer be in its original mode, and Wine would report half the
+  size to the program). The switch is made only when the prefix's Retina setting
+  (retina_enabled) is off, not merely while retina_on is false: retina_on is also false for
+  a moment while Wine puts back a mode it changed itself, and a switch at that moment would
+  keep Retina mode off until the hold ended.
+
+The drawable: with Retina mode off the Mac driver gives its layers a scale of 1 and keeps it
+(layer:shouldInheritContentsScale:), so Wine's own surfaces do not change. DXMT's automatic
+MetalFX upscaling (dxmt 0004/0007) takes the window's pixels from the window's backing scale
+and looks again every 30 frames, so on the scaled desktop it upscaled the 1x picture to twice
+its size and in the 1x mode it stops: the picture goes to the display at its own size and the
+MetalFX pass is saved. MoltenVK's upscaling (moltenvk 0006) picks its size when the swap
+chain is made, from the largest backing scale of all screens: a swap chain made before the
+switch, or one on a Mac with a second HiDPI display, keeps upscaling to twice the size, and
+the window server then shrinks it into the 1x mode. That is not changed here (MoltenVK is
+outside this patch); for Direct3D 12 and Vulkan games the gain may therefore be smaller.
+
+Costs: each switch is a display reconfiguration, so the display goes dark for a moment on
+external monitors, at every Command-Tab away from and back to the game, and Wine reads the
+displays again (patch 0033 sees that they changed). The 1x mode is less sharp than the
+scaled one; the menu bar of a full-screen Space is drawn in it too.
+
+Siliconium (MIT) is where the idea, the measurements and the mode choice (same size, 1x)
+come from; Siliconium also takes the best refresh rate, which is not done here (see above).
+The code is new. Not done from it: holding the mode for the
+whole session (kCGConfigureForSession) with a separate restore tool, its "keep unscaled
+HiDPI" rules, and launch.sh's writing of the refresh rate into game configs.
+
+Compiled (winemac.so). Not run: no display mode was changed while writing this, and no game
+was started, so neither the switch itself, the restore at Command-Tab and exit, nor the frame
+rate gain has been seen in FineWine. Bits per pixel are not compared (all current Mac modes
+are 32-bit); how often a scaled mode has no 1x mode of the same refresh rate is not known.
+
+diff --git a/dlls/winemac.drv/cocoa_app.h b/dlls/winemac.drv/cocoa_app.h
+--- a/dlls/winemac.drv/cocoa_app.h
++++ b/dlls/winemac.drv/cocoa_app.h
+@@ -149,6 +149,8 @@
+     - (void) updateFullscreenWindows;
+     /* FineWine: see applicationDidBecomeActive: in cocoa_app.m. */
+     - (void) finewineWindowMinimizedWhileInactive;
++    /* FineWine: FINEWINE_NATIVE_DISPLAY_MODE. See cocoa_app.m. */
++    - (void) finewineUpdateNativeDisplayModes;
+ 
+     - (BOOL) handleEvent:(NSEvent*)anEvent;
+     - (void) didSendEvent:(NSEvent*)anEvent;
+diff --git a/dlls/winemac.drv/cocoa_app.m b/dlls/winemac.drv/cocoa_app.m
+--- a/dlls/winemac.drv/cocoa_app.m
++++ b/dlls/winemac.drv/cocoa_app.m
+@@ -478,11 +478,207 @@
+     dispatch_once(&once, ^{
+         const char* value = getenv("FINEWINE_ACTIVATION_FIXES");
+         enabled = !(value && !strcmp(value, "0"));
++    });
++    return enabled;
++}
++
++/* FineWine: FINEWINE_NATIVE_DISPLAY_MODE=1 (off by default). While a program's window is
++ * full screen on a display whose mode is a scaled HiDPI one ("looks like 1800x1169", drawn
++ * at 3600x2338 and shrunk to the panel), the display is switched to the 1x mode of the same
++ * size in points that has the same refresh rate. With Wine's Retina mode off the program draws
++ * one pixel per point, and the window server enlarged every frame to the scaled mode's
++ * pixels and shrank it again for the panel; Siliconium measured twice the frame rate in the
++ * 1x mode (Black Ops, 75 to 153). The size in points stays, so windows, Spaces and what Wine
++ * reports stay as they were (Wine is told the mode it saw before: see
++ * macdrv_finewine_copy_reported_display_mode). With Retina mode on nothing is done: the
++ * program draws at the scaled mode's pixels already, and a 1x mode would end Wine's Retina
++ * mode (the program would see half the size). The mode is put back when the window stops
++ * being full screen, when the program is no longer the active app, and, as the change is
++ * made for this process only (kCGConfigureForAppOnly), by macOS when the process ends. */
++static BOOL finewine_native_display_mode(void)
++{
++    static dispatch_once_t once;
++    static BOOL enabled;
++
++    dispatch_once(&once, ^{
++        const char* value = getenv("FINEWINE_NATIVE_DISPLAY_MODE");
++        enabled = value && !strcmp(value, "1");
+     });
+     return enabled;
++}
++
++/* The displays looked at: the mode each had (the one Wine goes on reporting) and the 1x mode
++ * it is held in, NULL when it was left as it was. Changed on the main thread only, read from
++ * Wine's threads (display.c) under the mutex. */
++static struct
++{
++    CGDirectDisplayID display;
++    CGDisplayModeRef original;
++    CGDisplayModeRef held;
++} finewine_native_holds[16];
++static unsigned int finewine_native_hold_count;
++static pthread_mutex_t finewine_native_holds_mutex = PTHREAD_MUTEX_INITIALIZER;
++
++static BOOL finewine_configure_display_mode(CGDirectDisplayID display, CGDisplayModeRef mode)
++{
++    CGDisplayConfigRef config;
++
++    if (CGBeginDisplayConfiguration(&config) != kCGErrorSuccess) return FALSE;
++    if (CGConfigureDisplayWithDisplayMode(config, display, mode, NULL) != kCGErrorSuccess)
++    {
++        CGCancelDisplayConfiguration(config);
++        return FALSE;
++    }
++    return CGCompleteDisplayConfiguration(config, kCGConfigureForAppOnly) == kCGErrorSuccess;
++}
++
++static int finewine_find_native_hold(CGDirectDisplayID display)
++{
++    unsigned int i;
++
++    for (i = 0; i < finewine_native_hold_count; i++)
++        if (finewine_native_holds[i].display == display) return i;
++    return -1;
++}
++
++/* The refresh rate and flags Wine reports for a mode (display.c
++ * display_mode_to_devmode_fields), so a mode Windows would see as the same can be found. */
++static BOOL finewine_modes_report_alike(CGDisplayModeRef a, CGDisplayModeRef b)
++{
++    const uint32_t reported = kDisplayModeStretchedFlag | kDisplayModeInterlacedFlag |
++                              kDisplayModeValidFlag | kDisplayModeSafeFlag;
++    uint32_t refresh_a = CGDisplayModeGetRefreshRate(a), refresh_b = CGDisplayModeGetRefreshRate(b);
++
++    if (!refresh_a) refresh_a = 60;
++    if (!refresh_b) refresh_b = 60;
++    return refresh_a == refresh_b &&
++           (CGDisplayModeGetIOFlags(a) & reported) == (CGDisplayModeGetIOFlags(b) & reported);
+ }
+ 
++/* The 1x mode of the current mode's size in points, if the current mode is a scaled HiDPI
++ * one: a mode with more pixels than points whose pixels are not the panel's own. Only a
++ * mode Wine reports the same way as the current one (refresh rate, flags) is taken: the
++ * other Wine processes (explorer.exe, which handles the system's display change) report
++ * the real mode, and the program must not see a change. */
++static CGDisplayModeRef finewine_copy_native_mode_for(CGDirectDisplayID display, CGDisplayModeRef current)
++{
++    size_t width = CGDisplayModeGetWidth(current), height = CGDisplayModeGetHeight(current);
++    size_t panel_width = 0, panel_height = 0;
++    NSDictionary* options = @{ (NSString*)kCGDisplayShowDuplicateLowResolutionModes: @YES };
++    NSArray* modes;
++    CGDisplayModeRef best = NULL;
++    BOOL best_usable = FALSE;
+ 
++    if (CGDisplayModeGetPixelWidth(current) == width && CGDisplayModeGetPixelHeight(current) == height)
++        return NULL;   /* 1x already */
++
++    modes = [(NSArray*)CGDisplayCopyAllDisplayModes(display, (CFDictionaryRef)options) autorelease];
++    for (id modeObject in modes)
++    {
++        CGDisplayModeRef mode = (CGDisplayModeRef)modeObject;
++        if (CGDisplayModeGetIOFlags(mode) & kDisplayModeNativeFlag)
++        {
++            panel_width = CGDisplayModeGetPixelWidth(mode);
++            panel_height = CGDisplayModeGetPixelHeight(mode);
++            break;
++        }
++        if (CGDisplayModeGetPixelWidth(mode) > panel_width)
++        {
++            panel_width = CGDisplayModeGetPixelWidth(mode);
++            panel_height = CGDisplayModeGetPixelHeight(mode);
++        }
++    }
++    if (CGDisplayModeGetPixelWidth(current) == panel_width && CGDisplayModeGetPixelHeight(current) == panel_height)
++        return NULL;   /* HiDPI at the panel's own pixels: not scaled */
++
++    for (id modeObject in modes)
++    {
++        CGDisplayModeRef mode = (CGDisplayModeRef)modeObject;
++        BOOL usable = CGDisplayModeIsUsableForDesktopGUI(mode);
++
++        if (CGDisplayModeGetWidth(mode) != width || CGDisplayModeGetHeight(mode) != height ||
++            CGDisplayModeGetPixelWidth(mode) != width || CGDisplayModeGetPixelHeight(mode) != height)
++            continue;
++        if (!finewine_modes_report_alike(mode, current)) continue;
++        if (best && (best_usable || !usable)) continue;
++        best = mode;
++        best_usable = usable;
++    }
++    return best ? CGDisplayModeRetain(best) : NULL;
++}
++
++static void finewine_hold_native_mode(CGDirectDisplayID display)
++{
++    CGDisplayModeRef current, target = NULL;
++    unsigned int i;
++
++    if (finewine_native_hold_count >= sizeof(finewine_native_holds) / sizeof(finewine_native_holds[0])) return;
++    if (!(current = CGDisplayCopyDisplayMode(display))) return;
++    target = finewine_copy_native_mode_for(display, current);
++
++    /* recorded first: Wine may ask for the mode while the switch is under way */
++    pthread_mutex_lock(&finewine_native_holds_mutex);
++    i = finewine_native_hold_count++;
++    finewine_native_holds[i].display = display;
++    finewine_native_holds[i].original = current;
++    finewine_native_holds[i].held = target;
++    pthread_mutex_unlock(&finewine_native_holds_mutex);
++
++    if (target && !finewine_configure_display_mode(display, target))
++    {
++        pthread_mutex_lock(&finewine_native_holds_mutex);
++        finewine_native_holds[i].held = NULL;
++        pthread_mutex_unlock(&finewine_native_holds_mutex);
++        CGDisplayModeRelease(target);
++    }
++}
++
++static void finewine_release_native_mode(unsigned int i)
++{
++    CGDirectDisplayID display = finewine_native_holds[i].display;
++    CGDisplayModeRef original = finewine_native_holds[i].original, held = finewine_native_holds[i].held;
++
++    pthread_mutex_lock(&finewine_native_holds_mutex);
++    finewine_native_holds[i] = finewine_native_holds[--finewine_native_hold_count];
++    pthread_mutex_unlock(&finewine_native_holds_mutex);
++
++    if (held)
++    {
++        /* only from the mode we set: Wine (CGRestorePermanentDisplayConfiguration) or the
++           user may have changed it since */
++        CGDisplayModeRef current = CGDisplayCopyDisplayMode(display);
++        if (current && CGDisplayModeGetIODisplayModeID(current) == CGDisplayModeGetIODisplayModeID(held))
++            finewine_configure_display_mode(display, original);
++        if (current) CGDisplayModeRelease(current);
++        CGDisplayModeRelease(held);
++    }
++    CGDisplayModeRelease(original);
++}
++
++/***********************************************************************
++ *              macdrv_finewine_copy_reported_display_mode
++ *
++ * The display's current mode as Wine reports it: the mode it had before, while
++ * FINEWINE_NATIVE_DISPLAY_MODE holds it in the 1x mode of the same size.
++ */
++CGDisplayModeRef macdrv_finewine_copy_reported_display_mode(CGDirectDisplayID display)
++{
++    CGDisplayModeRef current = CGDisplayCopyDisplayMode(display);
++    int i;
++
++    if (!current || !finewine_native_display_mode()) return current;
++    pthread_mutex_lock(&finewine_native_holds_mutex);
++    if ((i = finewine_find_native_hold(display)) >= 0 && finewine_native_holds[i].held &&
++        CGDisplayModeGetIODisplayModeID(current) == CGDisplayModeGetIODisplayModeID(finewine_native_holds[i].held))
++    {
++        CGDisplayModeRelease(current);
++        current = CGDisplayModeRetain(finewine_native_holds[i].original);
++    }
++    pthread_mutex_unlock(&finewine_native_holds_mutex);
++    return current;
++}
++
++
+ @implementation WineApplicationController
+ 
+     @synthesize keyboardType, lastFlagsChanged;
+@@ -1394,8 +1590,56 @@
+                     displaysCapturedForFullscreen = FALSE;
+             }
+         }
++
++        [self finewineUpdateNativeDisplayModes];
+     }
+ 
++    /* FineWine: FINEWINE_NATIVE_DISPLAY_MODE (finewine_native_display_mode). Holds the displays
++     * that have a full-screen window of this program on them, while this app is active, in
++     * their 1x mode, and puts the others back. */
++    - (void) finewineUpdateNativeDisplayModes
++    {
++        CGDirectDisplayID wanted[16];
++        unsigned int count = 0, i, j;
++
++        if (!finewine_native_display_mode()) return;
++
++        /* the prefix's Retina setting, not retina_on: retina_on is briefly FALSE while Wine
++           puts back a mode it changed itself, and holding then would keep Retina mode off */
++        if ([NSApp isActive] && !retina_enabled && !retina_on)
++        {
++            for (NSWindow* window in [NSApp windows])
++            {
++                NSNumber* number;
++                CGDirectDisplayID display;
++
++                if (![window isKindOfClass:[WineWindow class]] || ![(WineWindow*)window finewineIsFullScreenOnDisplay])
++                    continue;
++                if (!(number = [[[window screen] deviceDescription] objectForKey:@"NSScreenNumber"]))
++                    continue;
++                display = [number unsignedIntValue];
++                /* a display whose mode the program changed (ChangeDisplaySettings) is Wine's */
++                if (originalDisplayModes[number] || latentDisplayModes[number])
++                    continue;
++                for (j = 0; j < count && wanted[j] != display; j++) ;
++                if (j == count && count < sizeof(wanted) / sizeof(wanted[0]))
++                    wanted[count++] = display;
++            }
++        }
++
++        for (i = finewine_native_hold_count; i-- > 0;)
++        {
++            for (j = 0; j < count && wanted[j] != finewine_native_holds[i].display; j++) ;
++            if (j == count)
++                finewine_release_native_mode(i);
++        }
++        for (j = 0; j < count; j++)
++        {
++            if (finewine_find_native_hold(wanted[j]) < 0)
++                finewine_hold_native_mode(wanted[j]);
++        }
++    }
++
+     - (void) activeSpaceDidChange
+     {
+         [self updateFullscreenWindows];
+@@ -1526,6 +1770,17 @@
+         BOOL ret = FALSE;
+         NSNumber* displayIDKey = [NSNumber numberWithUnsignedInt:displayID];
+         CGDisplayModeRef originalMode;
++        int hold;
++
++        /* FineWine: a display FINEWINE_NATIVE_DISPLAY_MODE holds in its 1x mode is, for the
++         * program, still in the mode it had: asking for that one changes nothing. Asking for
++         * another ends the hold first, so that Wine starts from the display's own mode. */
++        if ((hold = finewine_find_native_hold(displayID)) >= 0)
++        {
++            if (finewine_native_holds[hold].held && [self mode:mode matchesMode:finewine_native_holds[hold].original])
++                return TRUE;
++            finewine_release_native_mode(hold);
++        }
+ 
+         originalMode = (CGDisplayModeRef)originalDisplayModes[displayIDKey];
+ 
+@@ -1627,7 +1882,10 @@
+         }
+ 
+         if (ret)
++        {
+             [self adjustWindowLevels];
++            [self finewineUpdateNativeDisplayModes];
++        }
+ 
+         return ret;
+     }
+@@ -3162,6 +3420,9 @@
+         [self endMouseLook:FALSE];
+         if (use_transparent_cursor()) [self updateCursor:FALSE];
+         [self releaseMouseCapture];
++
++        /* FineWine: the display's own mode back while another app is in front */
++        [self finewineUpdateNativeDisplayModes];
+     }
+ 
+     - (void) applicationDidUnhide:(NSNotification*)aNotification
+diff --git a/dlls/winemac.drv/cocoa_window.h b/dlls/winemac.drv/cocoa_window.h
+--- a/dlls/winemac.drv/cocoa_window.h
++++ b/dlls/winemac.drv/cocoa_window.h
+@@ -116,6 +116,8 @@
+ 
+     - (NSInteger) minimumLevelForActive:(BOOL)active;
+     - (void) updateFullscreen;
++    /* FineWine: full screen on the Space the user sees, in any of the ways (see cocoa_window.m) */
++    - (BOOL) finewineIsFullScreenOnDisplay;
+ 
+     - (void) postKeyEvent:(NSEvent *)theEvent;
+     - (void) postBroughtForwardEvent;
+diff --git a/dlls/winemac.drv/cocoa_window.m b/dlls/winemac.drv/cocoa_window.m
+--- a/dlls/winemac.drv/cocoa_window.m
++++ b/dlls/winemac.drv/cocoa_window.m
+@@ -1928,6 +1928,17 @@
+         }
+     }
+ 
++    /* FineWine: whether this window is full screen on the Space the user sees: covering the
++     * screen in Wine's sense (exclusive, borderless) or in a full-screen Space of its own. */
++    - (BOOL) finewineIsFullScreenOnDisplay
++    {
++        if (![self isVisible] || [self isMiniaturized] || ![self isOnActiveSpace] || ![self screen])
++            return FALSE;
++        if (fullscreen)
++            return TRUE;
++        return ([self styleMask] & NSWindowStyleMaskFullScreen) && !enteringFullScreen && !exitingFullScreen;
++    }
++
+     /* FineWine: whether this window should be moved into a full-screen Space now. Only a
+      * top-level window that is on screen, and only one per program: a second window covering
+      * the screen (a backdrop behind the game, say) stays where it is. */
+@@ -3032,6 +3043,8 @@
+             autoFullScreen = autoFullScreenExitPending = FALSE;
+             [super toggleFullScreen:nil];
+         }
++        /* FineWine: FINEWINE_NATIVE_DISPLAY_MODE (cocoa_app.m) */
++        [[WineApplicationController sharedController] finewineUpdateNativeDisplayModes];
+     }
+ 
+     - (void) windowDidExitFullScreen:(NSNotification*)notification
+@@ -3041,6 +3054,8 @@
+         [self windowDidResize:nil];
+         if (pendingOrderOut)
+             [self doOrderOut];
++        /* FineWine: FINEWINE_NATIVE_DISPLAY_MODE (cocoa_app.m) */
++        [[WineApplicationController sharedController] finewineUpdateNativeDisplayModes];
+     }
+ 
+     - (void) windowDidFailToEnterFullScreen:(NSWindow*)window
+diff --git a/dlls/winemac.drv/display.c b/dlls/winemac.drv/display.c
+--- a/dlls/winemac.drv/display.c
++++ b/dlls/winemac.drv/display.c
+@@ -896,7 +896,9 @@
+     CGDirectDisplayID display_id;
+ 
+     display_id = monitor->id;
+-    display_mode = CGDisplayCopyDisplayMode(display_id);
++    /* FineWine: the mode the program saw, also while FINEWINE_NATIVE_DISPLAY_MODE holds the
++       display in another one (cocoa_app.m) */
++    display_mode = macdrv_finewine_copy_reported_display_mode(display_id);
+ 
+     devmode->dmPosition.x = CGRectGetMinX(monitor->rc_monitor);
+     devmode->dmPosition.y = CGRectGetMinY(monitor->rc_monitor);
+diff --git a/dlls/winemac.drv/macdrv_cocoa.h b/dlls/winemac.drv/macdrv_cocoa.h
+--- a/dlls/winemac.drv/macdrv_cocoa.h
++++ b/dlls/winemac.drv/macdrv_cocoa.h
+@@ -251,6 +251,7 @@
+ };
+ 
+ extern int macdrv_set_display_mode(CGDirectDisplayID id, CGDisplayModeRef display_mode);
++extern CGDisplayModeRef macdrv_finewine_copy_reported_display_mode(CGDirectDisplayID id);
+ extern int macdrv_get_gpus(struct macdrv_gpu** gpus, int* count);
+ extern void macdrv_free_gpus(struct macdrv_gpu* gpus);
+ extern int macdrv_get_adapters(uint64_t gpu_id, struct macdrv_adapter** adapters, int* count);

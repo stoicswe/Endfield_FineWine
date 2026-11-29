@@ -7,6 +7,8 @@ public struct PrefixService {
     /// How processes are listed and killed for `forceShutDown`. Replaced in tests.
     public var findProcesses: @Sendable (URL) -> [Int32] = { PrefixProcesses.systemPIDs(prefixDirectory: $0) }
     public var killProcess: @Sendable (Int32) -> Void = { _ = kill($0, SIGKILL) }
+    /// How a helper started beside a game is ended once the game has: asked to end, not killed.
+    public var endProcess: @Sendable (Int32) -> Void = { _ = kill($0, SIGTERM) }
     public var commandsOfProcesses: @Sendable ([Int32]) -> [String] = { RunningPrograms.systemCommands(of: $0) }
 
     /// The shader caches cleared when a prefix changes what draws Direct3D. Metal's and DXMT's
@@ -27,6 +29,9 @@ public struct PrefixService {
     public let profiles: ProfileStore
     public let shortcuts: ShortcutAppBuilder
     public let runner: ProcessRunning
+    /// Keeps Wine from being started ahead of time in a prefix while its files are copied,
+    /// moved or deleted. Shared by every copy of the service.
+    let wineAheadGate = WineAheadGate()
 
     public init(paths: FineWinePaths, runner: ProcessRunning = SystemProcessRunner(), runtimes: RuntimeStore? = nil,
                 volumes: VolumeProviding = SystemVolumes()) {
@@ -148,8 +153,12 @@ public struct PrefixService {
 
     /// Stops the prefix's processes, removes its shortcut apps, then deletes it.
     public func deletePrefix(_ prefix: Prefix) throws {
+        wineAheadGate.hold(prefix.id)
+        defer { wineAheadGate.release(prefix.id) }
         if let plan = try? planner(for: prefix).killPlan() { _ = try? runner.run(plan) }
         try shortcuts.removeAll(prefixID: prefix.id)
+        // GLDirect's files beside programs outside the prefix folder would be left behind.
+        GLDirect.removeAll(in: prefix, runtime: try? runtime(for: prefix))
         try prefixes.delete(prefix)
     }
 
@@ -295,10 +304,20 @@ public struct PrefixService {
     @discardableResult
     public func removeProgram(id: UUID, from prefix: Prefix) throws -> Prefix {
         try shortcuts.remove(programID: id)
+        GLDirect.removeAll(for: id, in: prefix, runtime: try? runtime(for: prefix))
         var updated = prefix
         updated.metadata.programs.removeAll { $0.id == id }
         try prefixes.save(updated)
         return updated
+    }
+
+    /// Brings GLDirect's files beside a program in line with its choice, after the program was
+    /// edited: placed when it was turned on, removed when it was turned off. Throws when a
+    /// foreign `opengl32.dll` is in the way.
+    @discardableResult
+    public func syncGLDirect(for programID: UUID, in prefix: Prefix) throws -> GLDirect.Outcome {
+        guard let program = prefix.program(id: programID) else { return GLDirect.Outcome() }
+        return try GLDirect.sync(program, in: prefix, runtime: try? runtime(for: prefix))
     }
 
     // MARK: Shortcuts
@@ -406,8 +425,100 @@ public struct PrefixService {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             traceFolder = folder
         }
-        return try runner.start(try planner.plan(for: program, memoryTraceFolder: traceFolder),
-                                logFile: log, onExit: onExit)
+        // GLDirect's two files beside the program while its choice is on, gone when it is off.
+        // A foreign opengl32.dll there stops the start before anything runs.
+        let glDirect = try GLDirect.sync(program, in: prefix, runtime: planner.runtime)
+        if planner.usesGLDirect(program) { GLDirect.prepareCache(inPrefix: prefix.directory, runtime: planner.runtime) }
+        var plan = try planner.plan(for: program, memoryTraceFolder: traceFolder)
+        plan.notes = glDirect.notes + plan.notes
+        if planner.startsWineAhead {
+            if planner.sharesWarmServer(plan) {
+                // Wine stays ready after the program, for the next start (a game that starts
+                // itself again, or a launcher's game). Changes nothing when a server runs already.
+                if let warm = try? planner.warmServerPlan() { _ = try? runner.run(warm) }
+            } else {
+                // The program has MSync variables of its own, and could not join the server
+                // started ahead of time: that is ended first, and the program starts its own,
+                // which ends a few seconds after it as before.
+                endWineStartedAhead(in: prefix)
+            }
+        }
+        let pid = try runner.start(plan, logFile: log, onExit: onExit)
+        startDialogAnswerer(for: program, planner: planner, in: prefix)
+        return pid
+    }
+
+    /// The dialog answerer started beside a game: its pid, and whether it has ended already
+    /// (after which the pid may belong to another process).
+    struct DialogAnswererRun {
+        let pid: Int32
+        let exited: LockedBox<Bool>
+    }
+
+    /// Starts the dialog answerer beside a game whose start-up questions it answers; nil for
+    /// other programs. It ends by itself after the game.
+    @discardableResult
+    func startDialogAnswerer(for program: Program, planner: LaunchPlanner, in prefix: Prefix) -> DialogAnswererRun? {
+        guard let plan = try? planner.dialogAnswererPlan(for: program) else { return nil }
+        let exited = LockedBox(false)
+        guard let pid = try? runner.start(plan, logFile: logFile(for: prefix, name: program.name + " (start-up questions)"),
+                                          onExit: { _ in exited.set(true) }) else { return nil }
+        return DialogAnswererRun(pid: pid, exited: exited)
+    }
+
+    /// Ends the dialog answerer, unless it has ended by itself already.
+    func endDialogAnswerer(_ answerer: DialogAnswererRun?) {
+        guard let answerer, !answerer.exited.get() else { return }
+        endProcess(answerer.pid)
+    }
+
+    // MARK: Starting Wine ahead of time
+
+    /// Starts Wine in the prefix so that the next program starts sooner: the server, set to
+    /// stay `LaunchPlanner.warmSeconds` after the last program, and Wine's own background
+    /// processes. Only when the prefix allows it, nothing runs in it yet, and its files are not
+    /// being copied, moved or deleted (`WineAheadGate`). Returns once Wine is up, and whether it
+    /// was started.
+    @discardableResult
+    public func startWineAhead(in prefix: Prefix) -> Bool {
+        wineAheadGate.whileNotHeld(prefix.id) {
+            guard let planner = try? planner(for: prefix), planner.startsWineAhead,
+                  FileManager.default.fileExists(atPath: prefix.directory.path),
+                  findProcesses(prefix.directory).isEmpty,
+                  let warm = try? planner.warmServerPlan(), let result = try? runner.run(warm), result.status == 0,
+                  let boot = try? planner.warmUpPlan() else { return false }
+            _ = try? runner.run(boot)
+            return true
+        } ?? false
+    }
+
+    /// Keeps Wine from being started ahead of time in the prefix while `body` works on its files.
+    func withWineHeld<T>(_ prefix: Prefix, _ body: () throws -> T) rethrows -> T {
+        wineAheadGate.hold(prefix.id)
+        defer { wineAheadGate.release(prefix.id) }
+        return try body()
+    }
+
+    /// Copies a prefix. Wine keeps the registry in memory and writes it out from time to time,
+    /// so Wine that runs no program (started ahead of time, or lingering) is ended first: the
+    /// copy then has the registry as it is now. Programs that are open are left alone.
+    public func duplicatePrefix(_ prefix: Prefix, as name: String) throws -> Prefix {
+        try withWineHeld(prefix) {
+            endWineStartedAhead(in: prefix)
+            return try prefixes.duplicate(prefix, as: name)
+        }
+    }
+
+    /// Ends Wine in a prefix that was started ahead of time, when no program runs in it. For
+    /// before its runtime or settings change: Wine's background processes keep the settings
+    /// they started with, and a server of another runtime cannot serve the new one's programs.
+    /// Returns whether it was ended (or nothing was running).
+    @discardableResult
+    public func endWineStartedAhead(in prefix: Prefix) -> Bool {
+        guard !findProcesses(prefix.directory).isEmpty else { return true }
+        guard runningProgramNames(in: prefix).isEmpty else { return false }
+        if let plan = try? planner(for: prefix).killPlan() { _ = try? runner.run(plan) }
+        return true
     }
 
     @discardableResult

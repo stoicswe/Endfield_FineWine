@@ -251,6 +251,21 @@ find_debug_info(){
   done < <(find "$OUT" -type f \( -name '*.dll' -o -name '*.exe' -o -name '*.sys' -o -name '*.drv' -o -name '*.so' -o -name '*.dylib' \))
 }
 
+# Lists Mac-side files in the runtime that still name a library or a search path in Homebrew
+# or in the build folder. Such a file loads on the Mac that built it and fails on a player's
+# Mac, or there loads whatever Homebrew has installed instead. Prints nothing when clean.
+find_build_paths(){
+  local hb f refs
+  hb="$("$BREW" --prefix)"
+  while IFS= read -r f; do
+    refs="$( { otool -L "$f" 2>/dev/null | awk 'NR>1{print $1}'
+               otool -l "$f" 2>/dev/null | awk '/LC_RPATH/{getline; getline; print $2}'; } \
+             | grep -F -e "$hb/" -e "$BUILD_DIR/" || true)"
+    [ -z "$refs" ] || echo "${f#$OUT/}: $(printf '%s' "$refs" | tr '\n' ' ')"
+  done < <(find "$OUT/bin" "$OUT/lib" -type f \( -name '*.so' -o -name '*.dylib' -o -perm -u+x \))
+}
+BUILD_PATHS_HINT="they would not load on a Mac without this build folder or Homebrew. A winedmo.so linked to Homebrew's FFmpeg was configured before build/finewine-deps had FFmpeg: run 'configure' and 'build' again, then 'package'"
+
 # The archive that gets released: the stripped runtime folder and nothing else.
 cmd_archive(){
   log "Archiving the runtime for release"
@@ -259,6 +274,8 @@ cmd_archive(){
   local id leftovers archive
   leftovers="$(find_debug_info)"
   [ -z "$leftovers" ] || { echo "$leftovers" | head -n 10; die "these files still carry debug information; not archiving"; }
+  leftovers="$(find_build_paths)"
+  [ -z "$leftovers" ] || { echo "$leftovers" | head -n 10; die "these files still refer to Homebrew or the build folder; not archiving: $BUILD_PATHS_HINT"; }
   id="$(sed -n 's/.*"id": *"\([^"]*\)".*/\1/p' "$OUT/runtime.json")"
   archive="$BUILD_DIR/$id.tar.xz"
   # Only the runtime folder goes in, under its id; the symbols folder is a sibling, not a child.
@@ -292,19 +309,26 @@ cmd_package(){
   # GStreamer, for video and audio in games (Media Foundation, DirectShow): Wine's
   # winegstreamer.so links to it, and its plugins are loaded from <runtime>/lib/gstreamer-1.0
   # (runtime patch 0060 points GStreamer there). Each plugin's libraries are copied to
-  # <runtime>/lib like the others and the plugin is pointed at them.
-  if [ -d "$DEPS/lib/gstreamer-1.0" ] && [ -f "$OUT/lib/wine/aarch64-unix/winegstreamer.so" ]; then
-    local plugin pname pdep
-    # winegstreamer.so is linked to the libraries by their path in the build folder; in the
-    # runtime it has to find the runtime's copies (through its rpath to <runtime>/lib), or two
-    # copies of GStreamer end up loaded and neither knows the other's plugins.
-    { otool -L "$OUT/lib/wine/aarch64-unix/winegstreamer.so" | awk 'NR>1{print $1}' | grep "^$DEPS/" || true; } | while IFS= read -r pdep; do
+  # <runtime>/lib like the others and the plugin is pointed at them. That includes FFmpeg's
+  # (libavcodec and the rest), which the libav plugin links to.
+  # winegstreamer.so, and winedmo.so (Wine's FFmpeg media source) when configure found the
+  # dependencies' FFmpeg, are linked to the libraries by their path in the build folder; in the
+  # runtime they have to find the runtime's copies (through their rpath to <runtime>/lib), or
+  # two copies of GStreamer end up loaded and neither knows the other's plugins.
+  local unixlib pdep
+  for unixlib in winegstreamer.so winedmo.so; do
+    unixlib="$OUT/lib/wine/aarch64-unix/$unixlib"
+    [ -f "$unixlib" ] || continue
+    { otool -L "$unixlib" | awk 'NR>1{print $1}' | grep "^$DEPS/" || true; } | while IFS= read -r pdep; do
       bundle_dylib "$pdep"
-      install_name_tool -change "$pdep" "@rpath/$(basename "$(readlink -f "$pdep")")" "$OUT/lib/wine/aarch64-unix/winegstreamer.so" 2>/dev/null
+      install_name_tool -change "$pdep" "@rpath/$(basename "$(readlink -f "$pdep")")" "$unixlib" 2>/dev/null
     done
-    { otool -l "$OUT/lib/wine/aarch64-unix/winegstreamer.so" | awk '/LC_RPATH/{getline; getline; print $2}' | grep "^$DEPS" || true; } | while IFS= read -r pdep; do
-      install_name_tool -delete_rpath "$pdep" "$OUT/lib/wine/aarch64-unix/winegstreamer.so" 2>/dev/null
+    { otool -l "$unixlib" | awk '/LC_RPATH/{getline; getline; print $2}' | grep "^$DEPS" || true; } | while IFS= read -r pdep; do
+      install_name_tool -delete_rpath "$pdep" "$unixlib" 2>/dev/null
     done
+  done
+  if [ -d "$DEPS/lib/gstreamer-1.0" ] && [ -f "$OUT/lib/wine/aarch64-unix/winegstreamer.so" ]; then
+    local plugin pname
     mkdir -p "$OUT/lib/gstreamer-1.0"
     for plugin in "$DEPS"/lib/gstreamer-1.0/*.dylib; do
       pname="$(basename "$plugin")"
@@ -318,6 +342,12 @@ cmd_package(){
         install_name_tool -delete_rpath "$pdep" "$OUT/lib/gstreamer-1.0/$pname" 2>/dev/null
       done
     done
+  fi
+  # The licences of the libraries above, and where their sources come from (SOURCES.txt, and
+  # FFmpeg's SOURCE.txt with how it was configured), as build-finewine-deps.sh collected them.
+  if [ -d "$DEPS/share/licenses" ]; then
+    mkdir -p "$OUT/share/finewine/licenses"
+    cp -R "$DEPS/share/licenses/" "$OUT/share/finewine/licenses/"
   fi
   # Wine opens SDL2 by the name it was linked under, without the patch level.
   [ -f "$OUT/lib/libSDL2-2.0.0.dylib" ] && ln -sf libSDL2-2.0.0.dylib "$OUT/lib/libSDL2-2.0.dylib"
@@ -369,6 +399,8 @@ JSON
   "$REPO/scripts/lib/build-steam-helper.sh" "$OUT" || die "could not build the Steam helper"
   # The program that lets Discord find a Windows game by its file name (runtime patch 0039).
   "$REPO/scripts/lib/build-presence-helper.sh" "$OUT" "$MACOS_MIN" || die "could not build the presence helper"
+  # The program that answers Call of Duty's start-up questions (runtime-extras/dialog-answerer).
+  "$REPO/scripts/build-dialog-answerer.sh" "$OUT" || die "could not build the dialog answerer"
   # Packaging starts from an empty folder, so the two add-ons built by their own scripts are
   # put back when their builds exist: FEX (x64 programs) and DXMT (Direct3D 10 and 11 on Metal).
   if [ -f "$BUILD_DIR/fex-arm64ec/Bin/libarm64ecfex.dll" ]; then
@@ -394,6 +426,11 @@ JSON
   # Every Mac binary in the runtime must run on macOS $MACOS_MIN.
   "$REPO/scripts/lib/check-macos-compat.sh" "$MACOS_MIN" "$OUT/bin" "$OUT/lib" \
     || die "the runtime does not run on macOS $MACOS_MIN (see above)"
+  # Checked last, so that the runtime is complete for local tests even when this fails; a
+  # failure here stops a release, as 'archive' checks the same.
+  local leftovers
+  leftovers="$(find_build_paths)"
+  [ -z "$leftovers" ] || { echo "$leftovers" | head -n 10; die "these files still refer to Homebrew or the build folder: $BUILD_PATHS_HINT"; }
 }
 
 case "${1:-}" in

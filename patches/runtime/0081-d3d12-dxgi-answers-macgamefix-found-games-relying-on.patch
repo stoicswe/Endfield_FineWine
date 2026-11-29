@@ -1,0 +1,329 @@
+d3d12, dxgi: answers MacGameFix found games relying on
+
+MacGameFix carries proxy DLLs that correct some Direct3D 12, DXGI and GDI answers for
+games under CrossOver with D3DMetal. Most of what they correct is in D3DMetal, which FineWine
+does not use. Each case was checked against FineWine's own Wine 11.21 tree. Three are real in
+Wine too, and are fixed here:
+
+- IDXGIAdapter3::QueryVideoMemoryInfo succeeded for every node index. D3DKMT refuses a node
+  past 0, but wined3d then falls back to made-up numbers and returns success. Unreal's D3D12
+  renderer walks the nodes, adding them up, until the call fails, so it never stopped. This
+  froze two Unreal games in MacGameFix's measurements. Wine has no linked adapters, so node 0
+  is the only node, and Wine's dxgi now returns E_INVALIDARG for any other. DXMT's dxgi, which
+  a prefix with DXMT selected uses instead, already did this, and so does DXVK.
+- D3D12CreateDevice refused D3D_FEATURE_LEVEL_1_0_CORE with E_INVALIDARG, because vkd3d took
+  every level below 11_0 as invalid. 1_0_CORE is the floor a program passes when it only wants
+  compute; Unreal asks for one to run DirectML beside its rendering device. On Windows a full
+  GPU satisfies it and the call succeeds. vkd3d now accepts it and makes its usual device,
+  which is more than was asked for, never less. MacGameFix retried with 11_0 to the same end.
+- A D3D12 resource did not answer ID3DDestructionNotifier. Unreal's Electra video decoders
+  ask every D3D12 output texture for it and call RegisterDestructionCallback on the answer
+  without checking it, so a null pointer was called. Every UE5 game playing VP9 video on D3D12
+  hits this; H.264 games can too. vkd3d resources now answer it. Callbacks run once each, in
+  the order they were registered, when the resource is really destroyed: for most resources
+  that is the program's last release, but a swap chain back buffer lives on in dxgi's swap
+  chain until ResizeBuffers or swap chain teardown. UnregisterDestructionCallback removes one; an unknown id gives E_INVALIDARG.
+  QueryInterface, AddRef and Release on the notifier go to the resource.
+
+Not changed, because Wine already answers as Windows does:
+- D3D12CreateRootSignatureDeserializer on a shader with no RTS0 part returns E_INVALIDARG (an
+  empty root signature has no version, and converting it fails). Only D3DMetal crashed here.
+- NtUserEnumDisplayMonitors returns TRUE when the callback never asks to stop. MacGameFix saw
+  FALSE under CrossOver (Tormented Souls 2) but did not find why; in 11.21 the loop only
+  returns FALSE when the callback does, or the callback could not be made. The test checks it.
+- The vkd3d-proton fog barrier for Marvel's Spider-Man 2 is a per-game workaround in a
+  D3DMetal setup, not a Wine bug.
+
+Not done: Wine's own d3d11 and DXMT (FineWine's d3d11) do not answer ID3DDestructionNotifier on
+D3D11 textures either. MacGameFix saw Electra use it only on its D3D12 path, so it is left for
+DXMT. The device does not answer it.
+
+From MacGameFix (GPL-3.0-or-later): fixes/d3d12-guards.c, fixes/ue5-runtime-fix.c and
+legacy/wiki/Findings.md, which describe the faults; the code here is written for Wine and
+vkd3d. Not verified with a game. The behaviour Windows has for an unknown callback id was
+not checked on Windows. tests/runtime/d3d12-guards.c checks the four answers without a window.
+
+diff --git a/dlls/dxgi/adapter.c b/dlls/dxgi/adapter.c
+--- a/dlls/dxgi/adapter.c
++++ b/dlls/dxgi/adapter.c
+@@ -306,6 +306,14 @@
+ 
+     TRACE("iface %p, node_index %u, segment_group %#x, info %p.\n",
+             iface, node_index, segment_group, info);
++
++    /* FineWine: Wine has no linked adapters, so node 0 is the only node. Past the last node
++     * Windows fails the call, and Unreal's D3D12 renderer walks the nodes until it does. */
++    if (node_index)
++    {
++        WARN("Invalid node index %u.\n", node_index);
++        return E_INVALIDARG;
++    }
+ 
+     if (SUCCEEDED(hr = wined3d_adapter_get_video_memory_info(adapter->wined3d_adapter, node_index,
+             (enum wined3d_memory_segment_group)segment_group, &wined3d_info)))
+diff --git a/libs/vkd3d/libs/vkd3d/vkd3d_main.c b/libs/vkd3d/libs/vkd3d/vkd3d_main.c
+--- a/libs/vkd3d/libs/vkd3d/vkd3d_main.c
++++ b/libs/vkd3d/libs/vkd3d/vkd3d_main.c
+@@ -45,7 +45,10 @@
+         return E_INVALIDARG;
+     }
+ 
+-    if (create_info->minimum_feature_level < D3D_FEATURE_LEVEL_11_0
++    /* FineWine: D3D_FEATURE_LEVEL_1_0_CORE asks for a compute-only device at the least. Windows
++     * gives a full device for it on a full GPU, and DirectML callers ask for exactly that. */
++    if ((create_info->minimum_feature_level < D3D_FEATURE_LEVEL_11_0
++            && create_info->minimum_feature_level != D3D_FEATURE_LEVEL_1_0_CORE)
+             || !is_valid_feature_level(create_info->minimum_feature_level))
+     {
+         WARN("Invalid feature level %#x.\n", create_info->minimum_feature_level);
+diff --git a/libs/vkd3d/libs/vkd3d/vkd3d_private.h b/libs/vkd3d/libs/vkd3d/vkd3d_private.h
+--- a/libs/vkd3d/libs/vkd3d/vkd3d_private.h
++++ b/libs/vkd3d/libs/vkd3d/vkd3d_private.h
+@@ -357,7 +357,32 @@
+ HRESULT vkd3d_set_private_data(struct vkd3d_private_store *store,
+         const GUID *tag, unsigned int data_size, const void *data);
+ HRESULT vkd3d_set_private_data_interface(struct vkd3d_private_store *store, const GUID *tag, const IUnknown *object);
++
++/* FineWine: ID3DDestructionNotifier. It has no reference count of its own: QueryInterface,
++ * AddRef and Release go to the object it belongs to. */
++struct vkd3d_destruction_callback
++{
++    PFN_DESTRUCTION_CALLBACK callback;
++    void *data;
++    unsigned int id;
++};
++
++struct vkd3d_destruction_notifier
++{
++    ID3DDestructionNotifier ID3DDestructionNotifier_iface;
++    IUnknown *parent;
++
++    struct vkd3d_mutex mutex;
++    struct vkd3d_destruction_callback *callbacks;
++    size_t callbacks_size;
++    size_t callback_count;
++    unsigned int next_id;
++};
+ 
++void vkd3d_destruction_notifier_init(struct vkd3d_destruction_notifier *notifier, IUnknown *parent);
++void vkd3d_destruction_notifier_notify(struct vkd3d_destruction_notifier *notifier);
++void vkd3d_destruction_notifier_cleanup(struct vkd3d_destruction_notifier *notifier);
++
+ struct vkd3d_null_event
+ {
+     struct vkd3d_mutex mutex;
+@@ -520,6 +545,7 @@
+     struct d3d12_resource_tile_info tiles;
+ 
+     struct vkd3d_private_store private_store;
++    struct vkd3d_destruction_notifier destruction_notifier;
+ };
+ 
+ static inline struct d3d12_resource *impl_from_ID3D12Resource(ID3D12Resource *iface)
+diff --git a/libs/vkd3d/libs/vkd3d/resource.c b/libs/vkd3d/libs/vkd3d/resource.c
+--- a/libs/vkd3d/libs/vkd3d/resource.c
++++ b/libs/vkd3d/libs/vkd3d/resource.c
+@@ -1019,7 +1019,9 @@
+ 
+     if (!refcount)
+     {
++        vkd3d_destruction_notifier_notify(&resource->destruction_notifier);
+         vkd3d_private_store_destroy(&resource->private_store);
++        vkd3d_destruction_notifier_cleanup(&resource->destruction_notifier);
+         d3d12_resource_destroy(resource, resource->device);
+         vkd3d_free(resource);
+     }
+@@ -1276,7 +1278,18 @@
+         *object = iface;
+         return S_OK;
+     }
++
++    /* FineWine: Unreal's Electra video decoders ask every D3D12 texture for this and use the
++     * answer without checking it. */
++    if (IsEqualGUID(riid, &IID_ID3DDestructionNotifier))
++    {
++        struct d3d12_resource *resource = impl_from_ID3D12Resource2(iface);
+ 
++        ID3D12Resource2_AddRef(iface);
++        *object = &resource->destruction_notifier.ID3DDestructionNotifier_iface;
++        return S_OK;
++    }
++
+     WARN("%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid(riid));
+ 
+     *object = NULL;
+@@ -2081,6 +2094,8 @@
+         d3d12_resource_destroy(resource, device);
+         return hr;
+     }
++    vkd3d_destruction_notifier_init(&resource->destruction_notifier,
++            (IUnknown *)&resource->ID3D12Resource2_iface);
+ 
+     d3d12_device_add_ref(resource->device = device);
+ 
+@@ -2321,6 +2336,8 @@
+         vkd3d_free(object);
+         return hr;
+     }
++    vkd3d_destruction_notifier_init(&object->destruction_notifier,
++            (IUnknown *)&object->ID3D12Resource2_iface);
+ 
+     d3d12_device_add_ref(object->device = d3d12_device);
+ 
+diff --git a/libs/vkd3d/libs/vkd3d/utils.c b/libs/vkd3d/libs/vkd3d/utils.c
+--- a/libs/vkd3d/libs/vkd3d/utils.c
++++ b/libs/vkd3d/libs/vkd3d/utils.c
+@@ -1064,8 +1064,153 @@
+ 
+     vkd3d_mutex_unlock(&store->mutex);
+     return hr;
++}
++
++/* ID3DDestructionNotifier */
++static inline struct vkd3d_destruction_notifier *impl_from_ID3DDestructionNotifier(ID3DDestructionNotifier *iface)
++{
++    return CONTAINING_RECORD(iface, struct vkd3d_destruction_notifier, ID3DDestructionNotifier_iface);
++}
++
++static HRESULT STDMETHODCALLTYPE vkd3d_destruction_notifier_QueryInterface(ID3DDestructionNotifier *iface,
++        REFIID riid, void **object)
++{
++    struct vkd3d_destruction_notifier *notifier = impl_from_ID3DDestructionNotifier(iface);
++
++    TRACE("iface %p, riid %s, object %p.\n", iface, debugstr_guid(riid), object);
++
++    return IUnknown_QueryInterface(notifier->parent, riid, object);
++}
++
++static ULONG STDMETHODCALLTYPE vkd3d_destruction_notifier_AddRef(ID3DDestructionNotifier *iface)
++{
++    struct vkd3d_destruction_notifier *notifier = impl_from_ID3DDestructionNotifier(iface);
++
++    TRACE("iface %p.\n", iface);
++
++    return IUnknown_AddRef(notifier->parent);
++}
++
++static ULONG STDMETHODCALLTYPE vkd3d_destruction_notifier_Release(ID3DDestructionNotifier *iface)
++{
++    struct vkd3d_destruction_notifier *notifier = impl_from_ID3DDestructionNotifier(iface);
++
++    TRACE("iface %p.\n", iface);
++
++    return IUnknown_Release(notifier->parent);
++}
++
++static HRESULT STDMETHODCALLTYPE vkd3d_destruction_notifier_RegisterDestructionCallback(
++        ID3DDestructionNotifier *iface, PFN_DESTRUCTION_CALLBACK callback, void *data, UINT *callback_id)
++{
++    struct vkd3d_destruction_notifier *notifier = impl_from_ID3DDestructionNotifier(iface);
++    struct vkd3d_destruction_callback *entry;
++
++    TRACE("iface %p, callback %p, data %p, callback_id %p.\n", iface, callback, data, callback_id);
++
++    if (!callback)
++        return E_INVALIDARG;
++
++    vkd3d_mutex_lock(&notifier->mutex);
++
++    if (!vkd3d_array_reserve((void **)&notifier->callbacks, &notifier->callbacks_size,
++            notifier->callback_count + 1, sizeof(*notifier->callbacks)))
++    {
++        vkd3d_mutex_unlock(&notifier->mutex);
++        return E_OUTOFMEMORY;
++    }
++
++    entry = &notifier->callbacks[notifier->callback_count++];
++    entry->callback = callback;
++    entry->data = data;
++    entry->id = ++notifier->next_id;
++    if (callback_id)
++        *callback_id = entry->id;
++
++    vkd3d_mutex_unlock(&notifier->mutex);
++
++    return S_OK;
+ }
+ 
++static HRESULT STDMETHODCALLTYPE vkd3d_destruction_notifier_UnregisterDestructionCallback(
++        ID3DDestructionNotifier *iface, UINT callback_id)
++{
++    struct vkd3d_destruction_notifier *notifier = impl_from_ID3DDestructionNotifier(iface);
++    HRESULT hr = E_INVALIDARG;
++    size_t i;
++
++    TRACE("iface %p, callback_id %u.\n", iface, callback_id);
++
++    vkd3d_mutex_lock(&notifier->mutex);
++
++    for (i = 0; i < notifier->callback_count; ++i)
++    {
++        if (notifier->callbacks[i].id != callback_id)
++            continue;
++
++        memmove(&notifier->callbacks[i], &notifier->callbacks[i + 1],
++                (notifier->callback_count - i - 1) * sizeof(*notifier->callbacks));
++        --notifier->callback_count;
++        hr = S_OK;
++        break;
++    }
++
++    vkd3d_mutex_unlock(&notifier->mutex);
++
++    return hr;
++}
++
++static const struct ID3DDestructionNotifierVtbl vkd3d_destruction_notifier_vtbl =
++{
++    /* IUnknown methods */
++    vkd3d_destruction_notifier_QueryInterface,
++    vkd3d_destruction_notifier_AddRef,
++    vkd3d_destruction_notifier_Release,
++    /* ID3DDestructionNotifier methods */
++    vkd3d_destruction_notifier_RegisterDestructionCallback,
++    vkd3d_destruction_notifier_UnregisterDestructionCallback,
++};
++
++void vkd3d_destruction_notifier_init(struct vkd3d_destruction_notifier *notifier, IUnknown *parent)
++{
++    notifier->ID3DDestructionNotifier_iface.lpVtbl = &vkd3d_destruction_notifier_vtbl;
++    notifier->parent = parent;
++    vkd3d_mutex_init(&notifier->mutex);
++    notifier->callbacks = NULL;
++    notifier->callbacks_size = 0;
++    notifier->callback_count = 0;
++    notifier->next_id = 0;
++}
++
++/* Calls each registered callback once, in the order they were registered, outside the lock. */
++void vkd3d_destruction_notifier_notify(struct vkd3d_destruction_notifier *notifier)
++{
++    struct vkd3d_destruction_callback *callbacks;
++    size_t count, i;
++
++    vkd3d_mutex_lock(&notifier->mutex);
++    callbacks = notifier->callbacks;
++    count = notifier->callback_count;
++    notifier->callbacks = NULL;
++    notifier->callbacks_size = 0;
++    notifier->callback_count = 0;
++    vkd3d_mutex_unlock(&notifier->mutex);
++
++    for (i = 0; i < count; ++i)
++    {
++        TRACE("Calling destruction callback %p, data %p.\n", callbacks[i].callback, callbacks[i].data);
++        callbacks[i].callback(callbacks[i].data);
++    }
++
++    vkd3d_free(callbacks);
++}
++
++void vkd3d_destruction_notifier_cleanup(struct vkd3d_destruction_notifier *notifier)
++{
++    vkd3d_free(notifier->callbacks);
++    vkd3d_mutex_destroy(&notifier->mutex);
++}
++
+ VkResult vkd3d_set_vk_object_name_utf8(struct d3d12_device *device, uint64_t vk_object,
+         VkDebugReportObjectTypeEXT vk_object_type, const char *name)
+ {

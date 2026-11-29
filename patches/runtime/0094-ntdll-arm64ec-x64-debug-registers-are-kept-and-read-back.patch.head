@@ -1,0 +1,21 @@
+ntdll: arm64ec: x64 debug registers are kept and read back
+
+A program run by the emulator wrote its debug registers with SetThreadContext, was told it
+worked, and read zeros back: neither Wine's ARM64 side nor FEX keeps them. On Windows a thread
+reads back what was written, and copy protection writes them and checks (the community client
+for Call of Duty: Infinite Warfare has to swallow those writes; under FineWine the game quit
+cleanly a second after its first frame, with its "did not quit properly" marker left behind).
+
+The ARM64EC ntdll now keeps Dr0-Dr3, Dr6 and Dr7 for each thread of the process, sanitized as
+Windows does for user mode (addresses above user space become 0, Dr6 and Dr7 keep their legal
+bits, and with no breakpoint enabled in Dr7 none is kept), and returns them from
+NtGetContextThread, in the context exception handlers get, and from a context a handler changed
+and continued with. Exception contexts now also carry CONTEXT_SEGMENTS and
+CONTEXT_DEBUG_REGISTERS, as on Windows and in Wine's x86_64 build (0x10001f instead of
+0x10000b). They live in the last 48 bytes of the thread's own TEB (GdiTebBatch, unused there),
+so no lock is taken, a new thread starts with none and they go away with the thread; another
+thread's are read and written with NtRead/WriteVirtualMemory, which fail instead of faulting if
+it has just exited. A real handle to the calling thread is treated as the calling thread (a
+full context set on itself does not return). Threads of other processes are left as before.
+The registers do not fire: nothing is programmed into the processor, as under Rosetta, where
+this game plays.

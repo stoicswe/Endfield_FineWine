@@ -1,0 +1,1440 @@
+winebus, hidclass, xinput: XInput's rumble and trigger effects on a DualSense
+
+A game that reads a DualSense itself but rumbles through XInput got no vibration. Wine's xinput
+drives a pad's motors through a HID haptics collection, and no descriptor Sony ships has one.
+Wine's SDL bus adds one, but FineWine reads a DualSense through the raw HID (IOHID) bus to keep
+its own descriptor, which the adaptive triggers, the haptics and Sony's library need. A game
+that reads only XInput did not see the pad at all. And a game that sets no trigger effects of
+its own leaves the adaptive triggers unused.
+
+FINEWINE_DS_XINPUT says what XInput gets of a DualSense or DualSense Edge:
+
+- off, or not set: nothing, as before.
+- rumble: winebus.sys leaves the pad's descriptor as it is and adds one more top-level
+  collection: a multi-axis controller with no axis and no button, and two haptics collections
+  (rumble and buzz, winebus's own layout), on report ids the pads do not use (output 0x03,
+  feature 0x04, input 0x06). hidclass.sys offers that collection to xinput only, not as a HID
+  device, so Sony's library does not see the pad twice. What xinput writes there becomes the
+  pad's output report 0x02 with the motors, handled as the game's own output. The pad then has
+  two HID collections, so its own id gets "&Col01".
+- pad: the two haptics collections go inside the pad's own collection, and hidclass.sys offers
+  the pad itself to xinput too. xinput reads a Sony pad with its own descriptor in Sony's
+  order: the right stick on Z and Rz, the triggers on Rx and Ry, the buttons as they sit on the
+  face (PS as Guide), the hat from its own minimum, and Y turned over for both sticks. The pad
+  keeps Sony's ids, which XInputGetCapabilitiesEx gives a game, so a game can show
+  PlayStation prompts. A game that also reads the pad itself gets its input twice; that is
+  what rumble is for. Steam Input must be off for the game, or it sees Steam's pad as well.
+
+hidclass.sys offers a collection to xinput only when it is a Sony pad's (vendor id 0x054c)
+with a haptics collection and either no axis or an unsigned X axis, which is what winebus.sys
+makes of the pad's own descriptor. MacGameFix offered every gamepad with a haptics collection.
+Wine's SDL bus gives one to every pad with rumble, so an Xbox pad would have been listed twice
+(its &XI_ child already is) and other pads would have become XInput controllers; a Sony pad
+through the SDL bus has Wine's own descriptor, with a signed X axis, and is not changed either.
+
+Trigger effects for a game that sets none: FINEWINE_DS_TRIGGER_R2 and FINEWINE_DS_TRIGGER_L2,
+each off (the default), resist, weapon, slope, vibrate, rumble or recoil, with an optional
+strength from 1 to 8 ("weapon@6"). They are the layouts NotProton's controller bridge wrote.
+rumble vibrates the trigger with the game's motor and recoil resists with it.
+FINEWINE_DS_TRIGGER_R2_WITH_L2 and FINEWINE_DS_TRIGGER_L2_WITH_R2 give a trigger a second
+effect while the other one is pressed. The effects are written when the pad starts and kept
+when a game writes the trigger off. A game that writes an effect of its own takes that trigger
+over from then on. Stopping releases them, and a marker in the prefix's folder (patch 0084)
+lets the prefix's next start release what a Wine that was killed left set. The marker is per
+prefix, so a prefix without trigger settings no longer turns off the effects of another prefix
+that has the pad open. The folder is made only when a marker is written.
+
+XInput's rumble, the pad mode and the trigger effects all go in the wired output report 0x02.
+A Bluetooth pad that is not shown as wired does not act on it, so none of them is applied to
+such a pad, and the trace says why. They need a cable, or FINEWINE_DS_BLUETOOTH=wired. In
+MacGameFix they were applied anyway and did nothing, and in pad mode the game saw the pad
+twice.
+
+For a pad shown as wired over Bluetooth (patch 0084) the writer keeps one haptics stream open
+through a game's quiet stretches, holds its queue near 32 ms and skips repeated reports while
+haptics play. With FINEWINE_DS_RUMBLE=haptics, the game's motor values play on the actuators
+over Bluetooth while the game plays no haptics of its own (a 65 Hz tone on the left for the
+heavy motor, 160 Hz on the right for the light one).
+
+One change applies to every DualSense without a setting, as in MacGameFix: a rumble written
+the old way (flag 0x01) is given the improved emulation of firmware 2.24 (byte 39 bit 0x04),
+as SDL 3 asks for it, on a pad that takes it (every Edge, and a DualSense from firmware 2.24,
+read from feature report 0x20 when the pad starts). To an Edge shown as an Edge a game's value
+is doubled, up to 0xff, because SDL 2 asks an Edge for half strength. xinput's own rumble keeps
+its strength. FINEWINE_DS_RUMBLE_EMULATION=legacy turns this off: the firmware is not read and
+a game's rumble reaches the pad as the game writes it, as before these patches. It is not done
+for a Bluetooth pad that is not shown as wired either.
+
+Patch 0069 made xinput send the vibration from a thread of its own and winebus.sys write
+output reports without the device's lock. The new reports take that path unchanged: what
+xinput sends is still one output report, and winebus.sys turns it into the pad's. The input
+callback writes trigger effects from the IOHID thread, as it did in MacGameFix.
+
+From MacGameFix's Wine 11.21 engine patches 0006-winebus-xinput-and-triggers.patch,
+0007-hidclass-xinput.patch and 0008-xinput-sony-order.patch (which came from MacGameVideoFix's
+mgvf-0010, 0011, 0012, 0027, 0028 and 0030). MacGameFix is a GPL-3 project; the Wine code it
+changes is LGPL-2.1-or-later. MacGameFix reports XInput rumble on a DualSense in Beast of
+Reincarnation and the trigger effects checked byte for byte against the bridge's.
+
+Verified: winebus.sys builds for aarch64 (ARM64EC) and i386 and winebus.so for arm64 macOS;
+hidclass.sys and the xinput modules build. Not verified: no controller was connected and no
+game was run.
+
+diff --git a/dlls/hidclass.sys/hid.h b/dlls/hidclass.sys/hid.h
+--- a/dlls/hidclass.sys/hid.h
++++ b/dlls/hidclass.sys/hid.h
+@@ -87,6 +87,11 @@
+     UNICODE_STRING mouse_link_name;
+     BOOL is_keyboard;
+     UNICODE_STRING keyboard_link_name;
++    /* MacGameFix: a collection with motors that xinput drives, and whether it
++     * carries motors and nothing else; see pnp.c. */
++    BOOL is_xinput;
++    BOOL is_motors_only;
++    UNICODE_STRING xinput_link_name;
+ };
+ 
+ static inline struct phys_device *pdo_from_DEVICE_OBJECT( DEVICE_OBJECT *device )
+diff --git a/dlls/hidclass.sys/pnp.c b/dlls/hidclass.sys/pnp.c
+--- a/dlls/hidclass.sys/pnp.c
++++ b/dlls/hidclass.sys/pnp.c
+@@ -92,6 +92,7 @@
+     TRACE( "pdo %p, lparam %p\n", pdo, (void *)param );
+ 
+     if (!IsEqualGUID( pdo->base.class_guid, &GUID_DEVINTERFACE_HID )) return;
++    if (pdo->is_motors_only) return; /* not a HID device to anyone but xinput */
+ 
+     input.hi.uMsg = WM_INPUT_DEVICE_CHANGE;
+     input.hi.wParamH = HIWORD(param);
+@@ -158,6 +159,70 @@
+     return STATUS_SUCCESS;
+ }
+ 
++/* From MacGameFix: does this collection carry a HID haptics controller? Wine's xinput
++ * drives a pad's motors through one and through nothing else, so this is the
++ * question "can xinput rumble it", asked of the descriptor. */
++static BOOL has_haptics_collection( HIDP_COLLECTION_DESC *desc )
++{
++    HIDP_LINK_COLLECTION_NODE *nodes;
++    ULONG count, i;
++    BOOL found = FALSE;
++    HIDP_CAPS caps;
++
++    if (HidP_GetCaps( desc->PreparsedData, &caps ) != HIDP_STATUS_SUCCESS) return FALSE;
++    if (!(count = caps.NumberLinkCollectionNodes)) return FALSE;
++    if (!(nodes = malloc( count * sizeof(*nodes) ))) return FALSE;
++    if (HidP_GetLinkCollectionNodes( nodes, &count, desc->PreparsedData ) == HIDP_STATUS_SUCCESS)
++        for (i = 0; i < count && !found; i++)
++            found = nodes[i].LinkUsagePage == HID_USAGE_PAGE_HAPTICS &&
++                    nodes[i].LinkUsage == HID_USAGE_HAPTICS_SIMPLE_CONTROLLER;
++    free( nodes );
++    return found;
++}
++
++/* From MacGameFix: is this a Sony pad's own collection with the motors winebus
++ * adds to it for xinput (FINEWINE_DS_XINPUT=rumble or pad)? Only those: Wine's
++ * SDL bus gives every pad with rumble a haptics collection, and offering those
++ * to xinput too would show an Xbox pad twice (its &XI_ child already is one)
++ * and turn other pads into XInput controllers. A Sony pad through the SDL bus
++ * has Wine's own descriptor, with a signed X axis; its own, from the IOHID bus,
++ * has an unsigned one, and the collection winebus adds has no axis at all. */
++static BOOL is_sony_motors_collection( struct phys_device *pdo, HIDP_COLLECTION_DESC *desc )
++{
++    HIDP_VALUE_CAPS x_caps;
++    USHORT count = 1;
++
++    if (pdo->information.VendorID != 0x054c) return FALSE;
++    if (HidP_GetSpecificValueCaps( HidP_Input, HID_USAGE_PAGE_GENERIC, 0, HID_USAGE_GENERIC_X, &x_caps,
++                                   &count, desc->PreparsedData ) != HIDP_STATUS_SUCCESS || !count)
++        return TRUE;
++    return x_caps.LogicalMin >= 0;
++}
++
++/* From MacGameFix: a collection that exists only to carry motors, as winebus adds to
++ * a DualSense for xinput (winebus.sys bus_iohid.c): a multi-axis controller, with a haptics
++ * collection and no axis on the generic desktop page. A real pad, wheel or
++ * joystick declares a gamepad or a joystick, or has axes, and stays a HID
++ * device whatever else it carries. */
++static BOOL is_motors_only_collection( HIDP_COLLECTION_DESC *desc )
++{
++    HIDP_VALUE_CAPS *values;
++    BOOL axes = FALSE;
++    HIDP_CAPS caps;
++    USHORT count;
++    ULONG i;
++
++    if (desc->UsagePage != HID_USAGE_PAGE_GENERIC || desc->Usage != HID_USAGE_GENERIC_MULTI_AXIS_CONTROLLER) return FALSE;
++    if (!has_haptics_collection( desc )) return FALSE;
++    if (HidP_GetCaps( desc->PreparsedData, &caps ) != HIDP_STATUS_SUCCESS) return FALSE;
++    if (!(count = caps.NumberInputValueCaps)) return TRUE;
++    if (!(values = malloc( count * sizeof(*values) ))) return FALSE;
++    if (HidP_GetValueCaps( HidP_Input, values, &count, desc->PreparsedData ) == HIDP_STATUS_SUCCESS)
++        for (i = 0; i < count && !axes; i++) axes = values[i].UsagePage == HID_USAGE_PAGE_GENERIC;
++    free( values );
++    return !axes;
++}
++
+ static NTSTATUS get_hid_device_desc( minidriver *minidriver, DEVICE_OBJECT *device, HIDP_DEVICE_DESC *desc )
+ {
+     HID_DESCRIPTOR descriptor = {0};
+@@ -497,6 +562,27 @@
+         }
+ 
+         case IRP_MN_START_DEVICE:
++            /* From MacGameFix: a Sony gamepad collection with motors is also offered under
++             * the interface xinput enumerates, which until now only winexinput's
++             * &XI_ children carried. xinput only finds devices through it; it
++             * opens what it finds and drives the haptics collection. A collection
++             * that carries motors and nothing else is offered to xinput only:
++             * it has the pad's vendor and product ids, so a client that finds
++             * its controller by walking the HID interface would see the pad
++             * twice, and Sony's library does exactly that. */
++            if (IsEqualGUID( pdo->base.class_guid, &GUID_DEVINTERFACE_HID ) && desc->UsagePage == HID_USAGE_PAGE_GENERIC &&
++                (desc->Usage == HID_USAGE_GENERIC_GAMEPAD || desc->Usage == HID_USAGE_GENERIC_JOYSTICK ||
++                 desc->Usage == HID_USAGE_GENERIC_MULTI_AXIS_CONTROLLER) && has_haptics_collection( desc ) &&
++                is_sony_motors_collection( pdo, desc ))
++            {
++                pdo->is_motors_only = is_motors_only_collection( desc );
++                if (!IoRegisterDeviceInterface( device, &GUID_DEVINTERFACE_WINEXINPUT, NULL, &pdo->xinput_link_name ))
++                    pdo->is_xinput = TRUE;
++                else
++                    ERR( "Failed to register the xinput interface for %s.\n", debugstr_w(pdo->base.device_id) );
++                TRACE( "%s offered to xinput%s.\n", debugstr_w(pdo->base.device_id), pdo->is_motors_only ? " only" : "" );
++            }
++
+             send_wm_input_device_change( pdo, GIDC_ARRIVAL );
+ 
+             if ((status = IoRegisterDeviceInterface( device, pdo->base.class_guid, NULL, &pdo->link_name )))
+@@ -517,9 +603,10 @@
+                     pdo->is_keyboard = TRUE;
+             }
+ 
+-            IoSetDeviceInterfaceState( &pdo->link_name, TRUE );
++            if (!pdo->is_motors_only) IoSetDeviceInterfaceState( &pdo->link_name, TRUE );
+             if (pdo->is_mouse) IoSetDeviceInterfaceState( &pdo->mouse_link_name, TRUE );
+             if (pdo->is_keyboard) IoSetDeviceInterfaceState( &pdo->keyboard_link_name, TRUE );
++            if (pdo->is_xinput) IoSetDeviceInterfaceState( &pdo->xinput_link_name, TRUE );
+ 
+             pdo->removed = FALSE;
+             status = STATUS_SUCCESS;
+@@ -528,9 +615,10 @@
+         case IRP_MN_REMOVE_DEVICE:
+             send_wm_input_device_change( pdo, GIDC_REMOVAL );
+ 
+-            IoSetDeviceInterfaceState( &pdo->link_name, FALSE );
++            if (!pdo->is_motors_only) IoSetDeviceInterfaceState( &pdo->link_name, FALSE );
+             if (pdo->is_mouse) IoSetDeviceInterfaceState( &pdo->mouse_link_name, FALSE );
+             if (pdo->is_keyboard) IoSetDeviceInterfaceState( &pdo->keyboard_link_name, FALSE );
++            if (pdo->is_xinput) IoSetDeviceInterfaceState( &pdo->xinput_link_name, FALSE );
+ 
+             KeAcquireSpinLock( &pdo->lock, &irql );
+             LIST_FOR_EACH_ENTRY_SAFE( queue, next, &pdo->queues, struct hid_queue, entry )
+@@ -538,6 +626,7 @@
+             KeReleaseSpinLock( &pdo->lock, irql );
+ 
+             RtlFreeUnicodeString( &pdo->link_name );
++            if (pdo->is_xinput) RtlFreeUnicodeString( &pdo->xinput_link_name );
+ 
+             irp->IoStatus.Status = STATUS_SUCCESS;
+             IoCompleteRequest(irp, IO_NO_INCREMENT);
+diff --git a/dlls/winebus.sys/bus_iohid.c b/dlls/winebus.sys/bus_iohid.c
+--- a/dlls/winebus.sys/bus_iohid.c
++++ b/dlls/winebus.sys/bus_iohid.c
+@@ -23,6 +23,7 @@
+ 
+ #include "config.h"
+ 
++#include <math.h>
+ #include <stdarg.h>
+ #include <stdio.h>
+ #include <stdlib.h>
+@@ -151,8 +152,16 @@
+     BOOL sony;          /* a DualSense or DualSense Edge, either way */
+     BOOL edge;          /* a DualSense Edge, whatever the game is shown */
+     BOOL as_standard;   /* an Edge the game is shown as the standard pad */
++    BOOL bt_raw;        /* either pad on Bluetooth, not shown as wired: it takes no wired output report */
++    int xinput;         /* XINPUT_RUMBLE or XINPUT_PAD: see xinput_endpoint_head */
++    unsigned int location;
++    BYTE trigger_kind[2], trigger_strength[2], trigger_step[2]; /* R2, L2: see pad_triggers */
++    BYTE trigger_kind2[2], trigger_strength2[2];                 /* while the other is pressed */
++    BOOL trigger_game[2], trigger_held[2], trigger_pressed[2];
++    UInt64 trigger_at[2];
+     const char *model;
+-    BOOL told_motors, told_triggers, told_power;
++    BOOL told_motors, told_triggers, told_power, told_xinput;
++    BOOL rumble_improved;  /* the pad takes the improved rumble emulation; see pad_rumble_improved */
+ };
+ 
+ /* From MacGameFix: a DualSense or DualSense Edge on Bluetooth, shown to games as
+@@ -265,10 +274,23 @@
+     char path[104];
+     dev_t sock_dev;  /* the socket file this process bound, so that only it is removed */
+     ino_t sock_ino;
+-    signed char fifo[512][2];  /* haptics at 3 kHz, channels 3 and 4 */
++    signed char fifo[256][2];  /* haptics at 3 kHz, channels 3 and 4: BT_QUEUE_LIMIT fits */
+     unsigned int fifo_head, fifo_count;
+     UInt64 input_at, audio_at, nonzero_at;
++    BOOL synth;                /* rumble=haptics: see bt_synth */
++    BOOL rumble_improved;      /* the rumble with the improved emulation: see pad_rumble_improved */
++    float synth_gain;          /* its strength: the haptics' over Bluetooth for this pad */
++    double synth_phase[2];
++    float synth_level[2];
++    UInt64 synth_at;
++    BYTE control_last[78];     /* the last report 0x31 written, to skip its copies */
++    BOOL control_known;
+ };
++
++/* The most haptics the queue holds: 192 frames, 64 ms. A link that cannot carry
++ * them all loses the oldest frames instead of playing everything later; with its
++ * whole 512 frames the queue sat at 170 ms in Uncharted. */
++#define BT_QUEUE_LIMIT 192
+ 
+ /* What this file has to say about the pad, on the debug channel "dualsense". */
+ static void pad_log(const char *format, ...) __attribute__((format(printf, 1, 2)));
+@@ -388,13 +410,30 @@
+         report[3] &= ~3;
+         report[5] = report[6] = 0;
+     }
++    else if (pad->rumble_improved)
++    {
++        report[3] = (report[3] & ~1) | 2;
++        report[5] = pad->motors[0];
++        report[6] = pad->motors[1];
++    }
+     else
+     {
+         report[3] |= 3;
+         report[5] = pad->motors[0];
+         report[6] = pad->motors[1];
+     }
+-    report[41] &= ~4;
++    /* Byte 41 (the game's byte 39) bit 0x04: the improved rumble emulation, only
++     * out of audio mode and only on a pad that takes it. */
++    if (!audio && pad->rumble_improved) report[41] |= 4;
++    else report[41] &= ~4;
++    /* While haptics stream, the same report again is not written. The game's
++     * motor values are cleared from it there, and Uncharted sends them all the
++     * time: its copies took up to 18 of the link's ~65 reports a second, and the
++     * haptics, which need 46.875, got about 40. The sequence number and the CRC
++     * are not compared. */
++    if (audio && pad->control_known && !memcmp(report + 2, pad->control_last + 2, sizeof(report) - 6)) return;
++    memcpy(pad->control_last, report, sizeof(report));
++    pad->control_known = TRUE;
+     bt_write(pad, report, sizeof(report));
+ }
+ 
+@@ -449,7 +488,7 @@
+         pthread_mutex_lock(&pad->lock);
+         for (i = 0; i < n; i++)
+         {
+-            if (pad->fifo_count == ARRAY_SIZE(pad->fifo))
++            if (pad->fifo_count >= BT_QUEUE_LIMIT)
+             {
+                 pad->fifo_head = (pad->fifo_head + 1) % ARRAY_SIZE(pad->fifo);
+                 pad->fifo_count--;
+@@ -465,19 +504,56 @@
+     return NULL;
+ }
+ 
+-/* The pad's one writer. Haptics stream while the game plays something on
+- * channels 3 and 4, and for 150 ms after; the game's output goes out at most
+- * every 16 ms, or while haptics stream, in the link's remaining ~18 reports a
+- * second. It writes nothing while the pad sends no input: the link is gone. */
++/* rumble=haptics: the game's motor values played on the actuators instead of
++ * the motors, for a game that rumbles and plays no haptics of its own (an XInput
++ * title). The heavy motor becomes a 65 Hz tone on the left actuator and the
++ * light one a 160 Hz tone on the right, 64 frames a block, the amplitude ramped
++ * across the block from the last so a step does not click; as NotProton's
++ * controller bridge did (fork/controllers, PCM.h DSBRumbleSynthBlock). A motor
++ * value under 4 of 255 renders nothing. Real haptics from the game win. */
++static void bt_synth(struct bt_pad *pad, BYTE heavy, BYTE light, signed char out[128])
++{
++    static const double hz[2] = {65.0, 160.0};
++    /* The haptics' strength over Bluetooth applies to the tone as to the game's own haptics, up to full scale. */
++    const float target[2] = {heavy < 4 ? 0 : fminf(1, heavy / 255.f * pad->synth_gain),
++                             light < 4 ? 0 : fminf(1, light / 255.f * pad->synth_gain)};
++    unsigned int i, ch;
++    float amplitude;
++    double v;
++
++    for (i = 0; i < 64; i++)
++        for (ch = 0; ch < 2; ch++)
++        {
++            amplitude = pad->synth_level[ch] + (target[ch] - pad->synth_level[ch]) * (i + 1) / 64.f;
++            v = sin(pad->synth_phase[ch]) * amplitude * 127;
++            out[2 * i + ch] = (signed char)lrint(fmax(-127, fmin(127, v)));
++            pad->synth_phase[ch] += 2 * M_PI * hz[ch] / 3000;
++            if (pad->synth_phase[ch] >= 2 * M_PI) pad->synth_phase[ch] -= 2 * M_PI;
++        }
++    pad->synth_level[0] = target[0];
++    pad->synth_level[1] = target[1];
++}
++
++/* The pad's one writer. Haptics start when the game plays something on
++ * channels 3 and 4, or, with rumble=haptics, when its motor values say
++ * something. They stop 150 ms after the game stops sending, or after 150 ms of
++ * silence when the game has motor values to rumble with: a game that plays
++ * haptics and no rumble keeps one stream through its quiet stretches, since a
++ * stream that starts again switches the pad's mode, waits 30 ms and sets the
++ * pad's audio up again (report 0x33) before its first sound (Uncharted started
++ * the stream 54 times in two minutes). The game's output goes out at most every
++ * 16 ms, or while haptics stream, in the link's remaining ~18 reports a second.
++ * It writes nothing while the pad sends no input: the link is gone. */
+ static void *bt_writer(void *arg)
+ {
+     struct bt_pad *pad = arg;
+     const double pcm_period = 64.0 / 3000, streaming_gap = 1.0 / (65 - 3000.0 / 64);
+     BYTE payload[47];
+     signed char samples[128];
+-    BOOL streaming = FALSE, audio, control;
+-    unsigned int index = 0, i, n;
++    BOOL streaming = FALSE, audio, control, synth, flowing, heard;
++    unsigned int index = 0, i, n, take;
+     UInt64 now, next_pcm = 0, next_control = 0, wake_at;
++    BYTE heavy, light;
+ 
+     mgf_pad_realtime(pcm_period, 0.005);
+ 
+@@ -492,9 +568,14 @@
+             bt_wait_until(pad, now + mgf_pad_ticks(0.020));
+             continue;
+         }
+-        audio = pad->nonzero_at && now - pad->nonzero_at < mgf_pad_ticks(0.15) &&
+-                (pad->fifo_count || now - pad->audio_at < mgf_pad_ticks(0.15));
+-        if (!audio && !streaming) pad->fifo_head = pad->fifo_count = 0;
++        flowing = pad->fifo_count || now - pad->audio_at < mgf_pad_ticks(0.15);
++        heard = pad->nonzero_at && now - pad->nonzero_at < mgf_pad_ticks(0.15);
++        audio = flowing && (heard || (streaming && pad->motors[0] < 4 && pad->motors[1] < 4));
++        if (pad->synth && (pad->motors[0] >= 4 || pad->motors[1] >= 4)) pad->synth_at = now;
++        synth = pad->synth && !audio && pad->synth_at && now - pad->synth_at < mgf_pad_ticks(0.15);
++        heavy = pad->motors[1];
++        light = pad->motors[0];
++        if (!audio && !synth && !streaming) pad->fifo_head = pad->fifo_count = 0;
+         if ((control = pad->dirty && now >= next_control))
+         {
+             memcpy(payload, pad->pending, sizeof(payload));
+@@ -507,7 +588,7 @@
+             bt_control(pad, payload, audio || streaming);
+             next_control = mach_absolute_time() + mgf_pad_ticks(audio || streaming ? streaming_gap : 0.016);
+         }
+-        if (audio && !streaming)
++        if ((audio || synth) && !streaming)
+         {
+             bt_control(pad, NULL, TRUE);
+             streaming = TRUE;
+@@ -520,18 +601,43 @@
+             if (mach_absolute_time() > next_pcm + mgf_pad_ticks(0.040)) next_pcm = mach_absolute_time();
+             memset(samples, 0, sizeof(samples));
+             pthread_mutex_lock(&pad->lock);
+-            n = min(pad->fifo_count, 64);
+-            for (i = 0; i < n; i++)
++            /* The link cannot always carry the 46.875 reports a second the haptics
++             * need, and a stream that no longer stops on silence has nothing else
++             * to empty the queue: it filled to its 170 ms in Uncharted. Past 96
++             * frames (32 ms) a block takes up to 12 frames more and spreads them
++             * over its 64 by linear interpolation, a few percent faster, which the
++             * hand does not tell, rather than let the queue grow. */
++            take = pad->fifo_count > 96 ? 64 + min(12, (pad->fifo_count - 96) / 8) : 64;
++            if (take > 64 && pad->fifo_count > take)
+             {
+-                memcpy(samples + 2 * i, pad->fifo[pad->fifo_head], 2);
+-                pad->fifo_head = (pad->fifo_head + 1) % ARRAY_SIZE(pad->fifo);
+-                pad->fifo_count--;
++                for (i = 0; i < 64; i++)
++                {
++                    unsigned int at = i * take / 64, frac = i * take % 64, ch;
++                    const signed char *a = pad->fifo[(pad->fifo_head + at) % ARRAY_SIZE(pad->fifo)];
++                    const signed char *b = pad->fifo[(pad->fifo_head + at + 1) % ARRAY_SIZE(pad->fifo)];
++                    for (ch = 0; ch < 2; ch++) samples[2 * i + ch] = (a[ch] * (64 - (int)frac) + b[ch] * (int)frac) / 64;
++                }
++                pad->fifo_head = (pad->fifo_head + take) % ARRAY_SIZE(pad->fifo);
++                pad->fifo_count -= take;
++                n = 64;
+             }
++            else
++            {
++                n = min(pad->fifo_count, 64);
++                for (i = 0; i < n; i++)
++                {
++                    memcpy(samples + 2 * i, pad->fifo[pad->fifo_head], 2);
++                    pad->fifo_head = (pad->fifo_head + 1) % ARRAY_SIZE(pad->fifo);
++                    pad->fifo_count--;
++                }
++            }
+             pthread_mutex_unlock(&pad->lock);
++            if (!n && synth) bt_synth(pad, heavy, light, samples);
+             bt_pcm(pad, index++, samples);
+             next_pcm += mgf_pad_ticks(pcm_period);
+-            if (!audio)
++            if (!audio && !synth)
+             {
++                pad->synth_level[0] = pad->synth_level[1] = 0;
+                 /* Let the silent tail reach the actuators, then rumble again. */
+                 mach_wait_until(mach_absolute_time() + mgf_pad_ticks(0.030));
+                 pthread_mutex_lock(&pad->lock);
+@@ -573,17 +679,37 @@
+             memcpy(merged + bt_fields[i].offset, pad->pending + bt_fields[i].offset, bt_fields[i].length);
+         }
+     }
+-    if (update[0] & 3)
++    /* A report with a rumble bit (0x01 or 0x02 of the first flag byte, or the
++     * improved emulation's 0x04 of byte 39) sets the motors; one with none ends the
++     * emulated rumble, as the pad itself does on a cable, where such a report puts
++     * it back to audio haptics. SDL stops a rumble that way, never with motors at
++     * 0: the writer kept rumbling with the last values over Bluetooth, through a
++     * whole fight of Mortal Kombat 1. */
++    if ((update[0] & 3) || (update[38] & 4))
+     {
+         pad->motors[0] = update[2];
+         pad->motors[1] = update[3];
+     }
++    else pad->motors[0] = pad->motors[1] = 0;
+     memcpy(pad->pending, merged, sizeof(merged));
+     pad->dirty = TRUE;
+     pthread_mutex_unlock(&pad->lock);
+     semaphore_signal(pad->wake);
+ }
+ 
++/* The haptics' strength over Bluetooth, 1 to 4, as winecoreaudio.so reads it for
++ * the game's own haptics: edge_haptics_gain_bluetooth or haptics_gain_bluetooth,
++ * else an older file's edge_haptics_gain or haptics_gain; by the pad it is, not
++ * the one it is shown as. */
++static float pad_gain_bluetooth(BOOL edge)
++{
++    const char *v = pad_value(edge ? "edge_haptics_gain_bluetooth" : "haptics_gain_bluetooth");
++    float gain;
++
++    if (!*v) v = pad_value(edge ? "edge_haptics_gain" : "haptics_gain");
++    gain = *v ? mgf_pad_number(v) : 1;
++    return isfinite(gain) ? fmaxf(1, fminf(4, gain)) : 1;
++}
+ static struct bt_pad *bt_pad_create(IOHIDDeviceRef device, DWORD pid, DWORD location, BOOL physical_edge)
+ {
+     struct bt_pad *pad;
+@@ -592,6 +718,9 @@
+     pad->device = device;
+     pad->edge = pid == DS_EDGE_PID;
+     pad->physical_edge = physical_edge;
++    pad->synth_gain = pad_gain_bluetooth(physical_edge);
++    if ((pad->synth = pad_option("rumble=haptics")))
++        pad_log("the game's rumble plays on the actuators over Bluetooth, at %.2f\n", pad->synth_gain);
+     pad->location = location;
+     pad->sock = -1;
+     pthread_mutex_init(&pad->lock, NULL);
+@@ -724,6 +853,9 @@
+     return dwNum;
+ }
+ 
++static void pad_triggers_follow(struct iohid_device *impl, const BYTE *input, UINT length);
++static BOOL trigger_chosen(const struct iohid_device *impl, unsigned int side);
++
+ static void handle_IOHIDDeviceIOHIDReportCallback(void *context,
+         IOReturn result, void *sender, IOHIDReportType type,
+         uint32_t reportID, uint8_t *report, CFIndex report_length)
+@@ -743,13 +875,23 @@
+             impl->bt->input_at = mach_absolute_time();
+             usb[0] = 0x01;
+             memcpy(usb + 1, report + 2, 63);
++            pad_triggers_follow(impl, usb, sizeof(usb));
+             bus_event_queue_input_report(&event_queue, iface, usb, sizeof(usb));
+             return;
+         }
+     }
++    if (impl->sony && result == kIOReturnSuccess)
++    {
++        pad_triggers_follow(impl, report, report_length);
++    }
+     bus_event_queue_input_report(&event_queue, iface, report, report_length);
+ }
+ 
++static void pad_triggers(struct iohid_device *impl);
++static UINT pad_firmware(IOHIDDeviceRef device);
++static void pad_write_output(struct iohid_device *impl, BYTE *report);
++static BOOL trigger_marker(const struct iohid_device *impl, char *path, size_t size, BOOL create);
++
+ static void iohid_device_destroy(struct unix_device *iface)
+ {
+     struct iohid_device *impl = impl_from_unix_device(iface);
+@@ -768,8 +910,18 @@
+     length = CFNumberToDWORD(num);
+     impl->buffer = malloc(length);
+ 
++    /* FINEWINE_DS_RUMBLE_EMULATION=legacy leaves a game's rumble as it writes it
++     * (see pad_rumble_improved), and the firmware is then not read. */
++    if (impl->sony && !impl->bt_raw && strcmp(pad_value("rumble_emulation"), "legacy"))
++    {
++        UINT firmware = impl->edge ? 0 : pad_firmware(impl->device);
++
++        impl->rumble_improved = impl->edge || firmware >= 0x0224;
++        if (impl->bt) impl->bt->rumble_improved = impl->rumble_improved;
++    }
+     IOHIDDeviceRegisterInputReportCallback(impl->device, impl->buffer, length, handle_IOHIDDeviceIOHIDReportCallback, iface);
+     if (impl->bt) bt_pad_start(impl->bt);
++    if (impl->sony) pad_triggers(impl);
+     return STATUS_SUCCESS;
+ }
+ 
+@@ -777,6 +929,19 @@
+ {
+     struct iohid_device *impl = impl_from_unix_device(iface);
+ 
++    if (impl->sony && (trigger_chosen(impl, 0) || trigger_chosen(impl, 1)))
++    {
++        BYTE report[64] = {0x02};
++        char path[128];
++
++        report[1] = (trigger_chosen(impl, 0) ? 0x04 : 0) | (trigger_chosen(impl, 1) ? 0x08 : 0);
++        report[11] = report[22] = 0x05;
++        /* Over Bluetooth the writer has it; bt_pad_stop below sends what it had
++         * not sent yet. */
++        pad_write_output(impl, report);
++        if (trigger_marker(impl, path, sizeof(path), FALSE)) unlink(path);
++        pad_log("released the %s's triggers\n", impl->model);
++    }
+     IOHIDDeviceRegisterInputReportCallback(impl->device, NULL, 0, NULL, NULL);
+     if (impl->bt) bt_pad_stop(impl->bt);
+ 
+@@ -785,44 +950,537 @@
+     pthread_mutex_unlock(&iohid_cs);
+ }
+ 
++/* From MacGameFix: trigger effects the user chooses for a game that sets none of
++ * its own, an XInput title above all: trigger_r2= and trigger_l2=, each off,
++ * resist, weapon, slope, vibrate or rumble, with a strength from 1 to 8
++ * ("weapon@6"). The effects are the layouts games write through Sony's library,
++ * as NotProton's controller bridge wrote them (fork/controllers, Controls.h):
++ * resist from zone 3 (strength 4 unless given), weapon from zone 3 giving way
++ * at zone 6 (7), slope from zone 2 rising to the strength (8), vibrate at 25 Hz
++ * from zone 2 (3). rumble vibrates the trigger at 40 Hz with the game's motor,
++ * R2 with the light one and L2 with the heavy one, in eight steps and at most
++ * one change every 60 ms. recoil follows the motor the same way but resists
++ * instead (from zone 2, the step as the strength), with whichever motor is the
++ * stronger, so a shot or a hit kicks the trigger back.
++ *
++ * Each trigger may have a second effect, for while the other trigger is pressed:
++ * trigger_r2_with_l2= and trigger_l2_with_r2=, a weapon on R2 while L2 aims, say.
++ * The other trigger counts as pressed from 40 of 255 and as released under 20,
++ * read from the pad's own input reports, and the side's effect is written again
++ * at each change (a rumble starts still and follows the motor from there). A
++ * fixed effect is also written again each time its own trigger starts to be
++ * pressed: a launch starts and stops Wine more than once, and a Wine that
++ * stops releases the triggers, maybe after the next one set them.
++ *
++ * The pad keeps an effect until something else is written, so they are written
++ * when the pad starts, and kept: a game that writes a trigger off (Sony's
++ * library does when it starts) gets the chosen effect in its place, and a game
++ * that writes an effect of its own owns that trigger from then on. Stopping
++ * releases them; and since a Wine that is torn down stops nothing, a marker in
++ * the prefix's folder (see mgf_pad_dir) lets the prefix's next start release
++ * what was left set. The settings are FINEWINE_DS_TRIGGER_R2,
++ * FINEWINE_DS_TRIGGER_L2, FINEWINE_DS_TRIGGER_R2_WITH_L2 and
++ * FINEWINE_DS_TRIGGER_L2_WITH_R2. They need the pad on a cable, or over
++ * Bluetooth shown as wired (see pad_triggers). */
++enum { TRIGGER_OFF, TRIGGER_RESIST, TRIGGER_WEAPON, TRIGGER_SLOPE, TRIGGER_VIBRATE, TRIGGER_RUMBLE, TRIGGER_RECOIL };
++
++static void trigger_zones(const BYTE strengths[10], BYTE out[11])
++{
++    UINT16 zones = 0;
++    UINT32 forces = 0;
++    unsigned int zone, i;
++
++    memset(out, 0, 11);
++    for (zone = 0; zone < 10; zone++)
++        if (strengths[zone] >= 1 && strengths[zone] <= 8)
++        {
++            zones |= 1u << zone;
++            forces |= (UINT32)(strengths[zone] - 1) << (3 * zone);
++        }
++    if (!zones)
++    {
++        out[0] = 0x05;
++        return;
++    }
++    out[0] = 0x21;
++    out[1] = zones & 0xff;
++    out[2] = zones >> 8;
++    for (i = 0; i < 4; i++) out[3 + i] = forces >> (8 * i);
++}
++
++/* The 11 bytes of a trigger's effect; for rumble, at a step of 0 to 8. */
++static void trigger_effect(BYTE kind, BYTE strength, BYTE step, BYTE out[11])
++{
++    BYTE strengths[10] = {0};
++    unsigned int zone, top;
++
++    switch (kind)
++    {
++    case TRIGGER_RESIST:
++        for (zone = 3; zone < 10; zone++) strengths[zone] = strength ? strength : 4;
++        trigger_zones(strengths, out);
++        return;
++    case TRIGGER_WEAPON:
++        memset(out, 0, 11);
++        out[0] = 0x25;
++        out[1] = ((1u << 3) | (1u << 6)) & 0xff;
++        out[2] = ((1u << 3) | (1u << 6)) >> 8;
++        out[3] = (strength ? strength : 7) - 1;
++        return;
++    case TRIGGER_SLOPE:
++        top = strength ? strength : 8;
++        for (zone = 2; zone < 10; zone++) strengths[zone] = 1 + (top - 1) * (zone - 2) / 7;
++        trigger_zones(strengths, out);
++        return;
++    case TRIGGER_RECOIL:
++        top = (step * (strength ? strength : 8) + 7) / 8;
++        for (zone = 2; zone < 10 && top; zone++) strengths[zone] = top;
++        trigger_zones(strengths, out);
++        return;
++    case TRIGGER_VIBRATE:
++    case TRIGGER_RUMBLE:
++        top = kind == TRIGGER_VIBRATE ? (strength ? strength : 3) : (step * (strength ? strength : 8) + 7) / 8;
++        for (zone = 2; zone < 10 && top; zone++) strengths[zone] = top;
++        trigger_zones(strengths, out);
++        if (out[0] == 0x21)
++        {
++            out[0] = 0x26;
++            out[9] = kind == TRIGGER_VIBRATE ? 25 : 40;
++        }
++        return;
++    default:
++        memset(out, 0, 11);
++        out[0] = 0x05;
++    }
++}
++
++static void pad_trigger_choice(const char *key, BYTE *kind, BYTE *strength)
++{
++    static const char *const names[] = {"off", "resist", "weapon", "slope", "vibrate", "rumble", "recoil"};
++    const char *v = pad_value(key), *at = strchr(v, '@');
++    size_t length = at ? (size_t)(at - v) : strlen(v);
++    unsigned int i;
++
++    *kind = TRIGGER_OFF;
++    *strength = 0;
++    for (i = 0; i < ARRAY_SIZE(names); i++)
++        if (strlen(names[i]) == length && !strncmp(v, names[i], length)) *kind = i;
++    if (at && at[1] >= '1' && at[1] <= '8' && !at[2]) *strength = at[1] - '0';
++}
++
++/* The effect a side has now: its second while the other trigger is held. */
++static void trigger_active(const struct iohid_device *impl, unsigned int side, BYTE *kind, BYTE *strength)
++{
++    BOOL second = impl->trigger_held[side] && impl->trigger_kind2[side] != TRIGGER_OFF;
++
++    *kind = second ? impl->trigger_kind2[side] : impl->trigger_kind[side];
++    *strength = second ? impl->trigger_strength2[side] : impl->trigger_strength[side];
++}
++
++static BOOL trigger_chosen(const struct iohid_device *impl, unsigned int side)
++{
++    return impl->trigger_kind[side] != TRIGGER_OFF || impl->trigger_kind2[side] != TRIGGER_OFF;
++}
++
++/* The marker of the triggers this prefix left set on the pad, in the prefix's
++ * folder (see mgf_pad_dir); FALSE when there is no such folder. */
++static BOOL trigger_marker(const struct iohid_device *impl, char *path, size_t size, BOOL create)
++{
++    char dir[MGF_PAD_DIR_SIZE];
++
++    if (!mgf_pad_dir(dir, sizeof(dir), create)) return FALSE;
++    snprintf(path, size, "%s/triggers-%08x", dir, impl->location);
++    return TRUE;
++}
++
++/* A report of the pad's own, 0x02 with only `flags` valid: to a Bluetooth pad
++ * through its writer, to a wired one as the game's own output goes. */
++static void pad_write_output(struct iohid_device *impl, BYTE *report)
++{
++    if (impl->bt) bt_queue_output(impl->bt, report);
++    else IOHIDDeviceSetReport(impl->device, kIOHIDReportTypeOutput, 0x02, report, impl->edge ? 64 : 48);
++}
++
++/* The chosen effects, written when the pad starts; or, with none chosen, the
++ * release of what an earlier run left set. */
++static void pad_triggers(struct iohid_device *impl)
++{
++    static const char *const keys[2] = {"trigger_r2", "trigger_l2"};
++    static const char *const keys2[2] = {"trigger_r2_with_l2", "trigger_l2_with_r2"};
++    BYTE report[64] = {0x02};
++    char path[128];
++    unsigned int side, set = 0;
++    FILE *f;
++
++    /* A Bluetooth pad not shown as wired takes Bluetooth output only, which
++     * games write themselves: the wired 0x02 these effects go in would do
++     * nothing, so none are chosen. */
++    if (impl->bt_raw)
++    {
++        if (pad_value("trigger_r2")[0] || pad_value("trigger_l2")[0] || pad_value("trigger_r2_with_l2")[0] ||
++            pad_value("trigger_l2_with_r2")[0])
++            pad_log("no trigger effects on the Bluetooth %s: they need a cable, or FINEWINE_DS_BLUETOOTH=wired\n",
++                    impl->model);
++        return;
++    }
++    for (side = 0; side < 2; side++)
++    {
++        pad_trigger_choice(keys[side], &impl->trigger_kind[side], &impl->trigger_strength[side]);
++        pad_trigger_choice(keys2[side], &impl->trigger_kind2[side], &impl->trigger_strength2[side]);
++        if (!trigger_chosen(impl, side)) continue;
++        set |= 4 << side;
++        if (impl->trigger_kind[side] == TRIGGER_OFF) continue;
++        report[1] |= 4 << side;
++        trigger_effect(impl->trigger_kind[side], impl->trigger_strength[side], 0, report + 11 + 11 * side);
++    }
++    if (!set && trigger_marker(impl, path, sizeof(path), FALSE) && (f = fopen(path, "r")))
++    {
++        if (fscanf(f, "%u", &set) != 1) set = 0;
++        fclose(f);
++        unlink(path);
++        set &= 0x0c;
++        report[1] = set;
++        if (set & 0x04) report[11] = 0x05;
++        if (set & 0x08) report[22] = 0x05;
++        if (set) pad_write_output(impl, report);
++        return;
++    }
++    if (!set) return;
++    if (report[1]) pad_write_output(impl, report);
++    if (trigger_marker(impl, path, sizeof(path), TRUE) && (f = fopen(path, "w")))
++    {
++        fprintf(f, "%u\n", set);
++        fclose(f);
++    }
++    pad_log("trigger effects chosen for the %s: R2 %s (with L2 %s), L2 %s (with R2 %s)\n", impl->model,
++            pad_value("trigger_r2")[0] ? pad_value("trigger_r2") : "off",
++            pad_value("trigger_r2_with_l2")[0] ? pad_value("trigger_r2_with_l2") : "the same",
++            pad_value("trigger_l2")[0] ? pad_value("trigger_l2") : "off",
++            pad_value("trigger_l2_with_r2")[0] ? pad_value("trigger_l2_with_r2") : "the same");
++}
++
++/* From the pad's input report 0x01 (L2 at byte 5, R2 at byte 6): a side with a
++ * second effect switches as the other trigger is pressed and released, and a
++ * fixed effect is written again as its own trigger starts to be pressed. */
++static void pad_triggers_follow(struct iohid_device *impl, const BYTE *input, UINT length)
++{
++    BYTE report[64] = {0x02}, kind, strength, other, own;
++    unsigned int side;
++    BOOL held, pressed;
++
++    if (length < 7 || input[0] != 0x01) return;
++    for (side = 0; side < 2; side++)
++    {
++        if (!trigger_chosen(impl, side) || impl->trigger_game[side]) continue;
++        own = input[side ? 5 : 6];
++        pressed = impl->trigger_pressed[side] ? own >= 20 : own >= 40;
++        if (pressed != impl->trigger_pressed[side] && (impl->trigger_pressed[side] = pressed))
++        {
++            trigger_active(impl, side, &kind, &strength);
++            if (kind != TRIGGER_OFF && kind != TRIGGER_RUMBLE && kind != TRIGGER_RECOIL)
++            {
++                report[1] |= 4 << side;
++                trigger_effect(kind, strength, 0, report + 11 + 11 * side);
++            }
++        }
++        if (impl->trigger_kind2[side] == TRIGGER_OFF) continue;
++        other = input[side ? 6 : 5];
++        held = impl->trigger_held[side] ? other >= 20 : other >= 40;
++        if (held == impl->trigger_held[side]) continue;
++        impl->trigger_held[side] = held;
++        impl->trigger_step[side] = 0;
++        trigger_active(impl, side, &kind, &strength);
++        report[1] |= 4 << side;
++        trigger_effect(kind, strength, 0, report + 11 + 11 * side);
++    }
++    if (report[1]) pad_write_output(impl, report);
++}
++
++/* What the chosen effects make of a 0x02 on its way to the pad, in `copy`. */
++static BYTE *pad_triggers_merge(struct iohid_device *impl, BYTE *report, UINT length, BYTE copy[64], BOOL from_game)
++{
++    unsigned int side;
++    BYTE *field, mode, motor, step, kind, strength;
++
++    for (side = 0; side < 2; side++)
++    {
++        if (!trigger_chosen(impl, side) || impl->trigger_game[side]) continue;
++        trigger_active(impl, side, &kind, &strength);
++        field = report + 11 + 11 * side;
++        mode = field[0];
++        if (from_game && (report[1] & (4 << side)) && mode && mode != 0x05)
++        {
++            impl->trigger_game[side] = TRUE;
++            pad_log("observed: the game sets its own %s effect on the %s; the chosen one stops\n",
++                    side ? "L2" : "R2", impl->model);
++            continue;
++        }
++        if (kind == TRIGGER_OFF) continue;
++        if (kind == TRIGGER_RUMBLE || kind == TRIGGER_RECOIL)
++        {
++            if (!(report[1] & 0x03)) continue;
++            motor = kind == TRIGGER_RECOIL ? max(report[3], report[4]) : report[side ? 4 : 3];
++            step = motor < 4 ? 0 : 1 + (motor - 4) * 8 / 252;
++            if (step == impl->trigger_step[side] ||
++                mach_absolute_time() - impl->trigger_at[side] < mgf_pad_ticks(0.060)) continue;
++            impl->trigger_step[side] = step;
++            impl->trigger_at[side] = mach_absolute_time();
++        }
++        else if (!(from_game && (report[1] & (4 << side)))) continue;
++        if (report != copy) memcpy(copy, report, length);
++        report = copy;
++        report[1] |= 4 << side;
++        trigger_effect(kind, strength, impl->trigger_step[side], report + 11 + 11 * side);
++    }
++    return report;
++}
++
++/* From MacGameFix: XInput's vibration on a DualSense (FINEWINE_DS_XINPUT=rumble),
++ * and the pad as an XInput controller (FINEWINE_DS_XINPUT=pad).
++ *
++ * Wine's xinput drives a pad's motors through a HID haptics collection and
++ * through nothing else, and no descriptor Sony ships has one. Replacing the
++ * pad's descriptor, as the SDL bus does, costs the adaptive triggers, the
++ * haptics and Sony's own library. So the pad's descriptor is left as it is and
++ * one more top-level collection is added after it: a multi-axis controller
++ * with no axis and no button, and two haptics collections, rumble and buzz,
++ * winebus's own template (hid_device_add_haptics). hidclass makes it a device
++ * of its own and offers it to xinput only (hidclass.sys pnp.c). What xinput writes to it
++ * becomes the pad's output report 0x02 with the motors.
++ *
++ * A multi-axis controller and not a gamepad, so that a game counting pads does
++ * not count it (Beast of Reincarnation lost half its frame rate to that in
++ * MacGameVideoFix's measurements, 2026-09-09); a byte on the vendor page so it
++ * has an input report, which no client reads as an axis; no button, since a
++ * button that is never pressed made Ghost of Tsushima drop a held L3. The ids
++ * are ones neither the DualSense's nor the Edge's descriptor uses.
++ *
++ * For a game that reads nothing but XInput, xinput=pad puts the two haptics
++ * collections inside the pad's own top-level collection instead, so that
++ * hidclass offers the pad itself to xinput, which reads its sticks and buttons
++ * (xinput reads it in Sony's order) and drives its motors through the same
++ * reports. The pad's own report lengths do not move: the feature report added
++ * is 17 bytes and the output 5, under what the pad already declares. */
++#define XINPUT_RUMBLE 1
++#define XINPUT_PAD    2
++#define XINPUT_OUTPUT_ID  0x03
++#define XINPUT_FEATURE_ID 0x04
++#define XINPUT_INPUT_ID   0x06
++#include "psh_hid_macros.h"
++static const BYTE xinput_endpoint_head[] =
++{
++    USAGE_PAGE(1, HID_USAGE_PAGE_GENERIC),
++    USAGE(1, HID_USAGE_GENERIC_MULTI_AXIS_CONTROLLER),
++    COLLECTION(1, Application),
++        REPORT_ID(1, XINPUT_INPUT_ID),
++        USAGE_PAGE(2, HID_USAGE_PAGE_VENDOR_DEFINED_BEGIN),
++        USAGE(1, 0x20),
++        LOGICAL_MINIMUM(1, 0),
++        LOGICAL_MAXIMUM(2, 0x00ff),
++        /* the globals the pad's own descriptor may leave set */
++        PHYSICAL_MINIMUM(1, 0),
++        PHYSICAL_MAXIMUM(1, 0),
++        UNIT(1, 0),
++        UNIT_EXPONENT(1, 0),
++        REPORT_SIZE(1, 8),
++        REPORT_COUNT(1, 1),
++        INPUT(1, Data|Var|Abs),
++        INPUT(1, Cnst|Var|Abs),
++};
++static const BYTE xinput_haptics_collection[] =
++{
++        USAGE_PAGE(2, HID_USAGE_PAGE_HAPTICS),
++        USAGE(1, HID_USAGE_HAPTICS_SIMPLE_CONTROLLER),
++        COLLECTION(1, Logical),
++            REPORT_ID(1, XINPUT_FEATURE_ID),
++
++            USAGE(1, HID_USAGE_HAPTICS_WAVEFORM_LIST),
++            COLLECTION(1, NamedArray),
++                USAGE(4, (HID_USAGE_PAGE_ORDINAL<<16)|3),
++                REPORT_SIZE(1, 16),
++                REPORT_COUNT(1, 1),
++                FEATURE(1, Data|Var|Abs|Null),
++            END_COLLECTION,
++
++            USAGE(1, HID_USAGE_HAPTICS_DURATION_LIST),
++            COLLECTION(1, NamedArray),
++                USAGE(4, (HID_USAGE_PAGE_ORDINAL<<16)|3),
++                REPORT_SIZE(1, 16),
++                REPORT_COUNT(1, 1),
++                FEATURE(1, Data|Var|Abs|Null),
++            END_COLLECTION,
++
++            USAGE(1, HID_USAGE_HAPTICS_WAVEFORM_CUTOFF_TIME),
++            UNIT(2, 0x1001), /* seconds */
++            UNIT_EXPONENT(1, -3), /* 10^-3 */
++            LOGICAL_MINIMUM(4, 0x00000000),
++            LOGICAL_MAXIMUM(4, 0x7fffffff),
++            REPORT_SIZE(1, 32),
++            REPORT_COUNT(1, 1),
++            FEATURE(1, Data|Var|Abs),
++            UNIT(1, 0),
++            UNIT_EXPONENT(1, 0),
++
++            REPORT_ID(1, XINPUT_OUTPUT_ID),
++            USAGE(1, HID_USAGE_HAPTICS_INTENSITY),
++            LOGICAL_MINIMUM(4, 0x00000000),
++            LOGICAL_MAXIMUM(4, 0x0000ffff),
++            REPORT_SIZE(1, 16),
++            REPORT_COUNT(1, 1),
++            OUTPUT(1, Data|Var|Abs),
++        END_COLLECTION,
++};
++static const BYTE xinput_endpoint_tail[] =
++{
++    END_COLLECTION,
++};
++#include "pop_hid_macros.h"
++
+ static NTSTATUS iohid_device_get_report_descriptor(struct unix_device *iface, BYTE *buffer,
+                                                    UINT length, UINT *out_length)
+ {
+     struct iohid_device *impl = impl_from_unix_device(iface);
+     CFDataRef data = IOHIDDeviceGetProperty(impl->device, CFSTR(kIOHIDReportDescriptorKey));
+-    int data_length = CFDataGetLength(data);
+-    const UInt8 *ptr;
++    const BYTE *base = CFDataGetBytePtr(data);
++    UINT size = CFDataGetLength(data), extra = 0;
+ 
+     if (impl->bt || impl->as_standard)
+     {
+         BOOL edge = impl->bt ? impl->bt->edge : FALSE;
+-        const BYTE *wired = edge ? ds_edge_usb_descriptor : ds_usb_descriptor;
+-        UINT size = edge ? sizeof(ds_edge_usb_descriptor) : sizeof(ds_usb_descriptor);
++
++        base = edge ? ds_edge_usb_descriptor : ds_usb_descriptor;
++        size = edge ? sizeof(ds_edge_usb_descriptor) : sizeof(ds_usb_descriptor);
++    }
++    /* Rumble first, then buzz: xinput tells them apart by the waveform the
++     * feature report names for each (iohid_device_get_feature_report). */
++    if (impl->xinput == XINPUT_RUMBLE)
++        extra = sizeof(xinput_endpoint_head) + 2 * sizeof(xinput_haptics_collection) + sizeof(xinput_endpoint_tail);
++    else if (impl->xinput == XINPUT_PAD)
++        extra = 2 * sizeof(xinput_haptics_collection);
+ 
+-        *out_length = size;
+-        if (length < size) return STATUS_BUFFER_TOO_SMALL;
+-        memcpy(buffer, wired, size);
++    *out_length = size + extra;
++    if (length < size + extra) return STATUS_BUFFER_TOO_SMALL;
++    if (impl->xinput == XINPUT_PAD)
++    {
++        /* Before the item that closes the last top-level collection. */
++        UINT i = 0, depth = 0, close = size, item;
++
++        while (i < size)
++        {
++            item = 1 + ((base[i] & 3) == 3 ? 4 : (base[i] & 3));
++            if ((base[i] & 0xfc) == 0xa0) depth++;
++            else if ((base[i] & 0xfc) == 0xc0 && depth && !--depth) close = i;
++            i += item;
++        }
++        if (close == size || i != size || depth)
++        {
++            ERR("cannot place the haptics collections in this descriptor\n");
++            *out_length = size;
++            memcpy(buffer, base, size);
++            return STATUS_SUCCESS;
++        }
++        memcpy(buffer, base, close);
++        memcpy(buffer + close, xinput_haptics_collection, sizeof(xinput_haptics_collection));
++        memcpy(buffer + close + sizeof(xinput_haptics_collection), xinput_haptics_collection,
++               sizeof(xinput_haptics_collection));
++        memcpy(buffer + close + extra, base + close, size - close);
+         return STATUS_SUCCESS;
+     }
++    memcpy(buffer, base, size);
++    if (extra)
++    {
++        BYTE *at = buffer + size;
+ 
+-    *out_length = data_length;
+-    if (length < data_length)
+-        return STATUS_BUFFER_TOO_SMALL;
+-
+-    ptr = CFDataGetBytePtr(data);
+-    memcpy(buffer, ptr, data_length);
++        memcpy(at, xinput_endpoint_head, sizeof(xinput_endpoint_head));
++        at += sizeof(xinput_endpoint_head);
++        memcpy(at, xinput_haptics_collection, sizeof(xinput_haptics_collection));
++        at += sizeof(xinput_haptics_collection);
++        memcpy(at, xinput_haptics_collection, sizeof(xinput_haptics_collection));
++        at += sizeof(xinput_haptics_collection);
++        memcpy(at, xinput_endpoint_tail, sizeof(xinput_endpoint_tail));
++    }
+     return STATUS_SUCCESS;
+ }
+ 
++/* The pad's firmware version, bytes 44 and 45 of feature report 0x20, as SDL
++ * reads it; 0 when it cannot be read. */
++static UINT pad_firmware(IOHIDDeviceRef device)
++{
++    BYTE data[80] = {0x20};
++    CFIndex length = sizeof(data);
++
++    if (IOHIDDeviceGetReport(device, kIOHIDReportTypeFeature, 0x20, data, &length) || length < 46) return 0;
++    return data[44] | (data[45] << 8);
++}
++
++/* The rumble emulation, the improved kind. A pad emulates a rumble motor on its
++ * actuators either the old way (bit 0x01 of the first flag byte, byte 1) or the
++ * improved way of firmware 2.24 (bit 0x04 of the third, byte 39), the one a PS4
++ * game's rumble gets on a PS5 and SDL 3 asks for. A DualSense takes the improved
++ * way from 2.24 on, and every Edge does, though the Edge numbers its own firmware
++ * (0x0217 on one here). SDL 2, 2.32 included, compares that number with 0x0224
++ * and asks an Edge for the old way at half strength: Mortal Kombat 1, SDL 2.32,
++ * never wrote above 0x7f. A write in the old way is given the improved one, on a
++ * cable and over Bluetooth (where the writer sets the bits, see bt_control); to
++ * an Edge the game is shown as an Edge, at the strength asked for, twice what
++ * SDL 2 wrote, up to 0xff. Sony's library writes the old way at full strength,
++ * and writes to an Edge only when it is shown as the standard pad, which keeps
++ * its strength; so does winebus's own XInput rumble (from_game FALSE).
++ *
++ * As in MacGameFix this is on for every DualSense without any setting.
++ * FINEWINE_DS_RUMBLE_EMULATION=legacy turns it off (rumble_improved stays
++ * FALSE, see iohid_device_start): the game's rumble then reaches the pad as the
++ * game writes it, as before these patches. */
++static BYTE *pad_rumble_improved(struct iohid_device *impl, BYTE *report, UINT length, BYTE *copy, BOOL from_game)
++{
++    UINT i;
++
++    if (!impl->rumble_improved || length < 40 || !(report[1] & 0x01) || (report[39] & 0x04)) return report;
++    if (report != copy) memcpy(copy, report, length);
++    copy[1] = (copy[1] & ~0x01) | 0x02;
++    copy[39] |= 0x04;
++    if (from_game && impl->edge && !impl->as_standard)
++        for (i = 3; i <= 4; i++) copy[i] = copy[i] >= 0x80 ? 0xff : copy[i] * 2;
++    return copy;
++}
++
+ static void iohid_device_set_output_report(struct unix_device *iface, HID_XFER_PACKET *packet, IO_STATUS_BLOCK *io)
+ {
+     IOReturn result;
+     struct iohid_device *impl = impl_from_unix_device(iface);
+ 
+-    BYTE *report = packet->reportBuffer, copy[64];
++    BYTE *report = packet->reportBuffer, copy[64], motors[64];
+     UINT length = packet->reportBufferLen;
+-    BOOL output = impl->sony && packet->reportId == 0x02 && length >= 48 && report[0] == 0x02;
++    BOOL output, from_game;
+ 
++    /* What xinput writes to the collection added for it: the rumble and the
++     * buzz intensity, 16 bits each, which become the pad's output report 0x02
++     * with only the motors valid (flag0 0x01|0x02: rumble as a legacy pad, not
++     * haptics). The heavy motor is byte 4, the light one byte 3. From here on
++     * it is handled as any 0x02 the game writes: the Edge's length, the motor
++     * power, and over Bluetooth the writer. */
++    if (impl->xinput && packet->reportId == XINPUT_OUTPUT_ID && length >= 5 && report[0] == XINPUT_OUTPUT_ID)
++    {
++        UINT rumble = report[1] | (report[2] << 8), buzz = report[3] | (report[4] << 8);
++
++        if (!impl->told_xinput && (rumble || buzz))
++        {
++            impl->told_xinput = TRUE;
++            pad_log("observed: the game rumbles the %s through XInput\n", impl->model);
++        }
++        memset(motors, 0, sizeof(motors));
++        motors[0] = 0x02;
++        motors[1] = 0x03;
++        motors[3] = buzz >> 8;
++        motors[4] = rumble >> 8;
++        report = motors;
++        length = impl->edge && !impl->as_standard ? 64 : 48;
++    }
++    output = impl->sony && length >= 48 && report[0] == 0x02 &&
++             (packet->reportId == 0x02 || report == motors);
++    /* Said before any copy is made: whether the game wrote it, or XInput did. */
++    from_game = report != motors;
++
+     /* How the game drives the pad, said once each, on the trace: what
+      * each game does: the rumble motors, trigger effects, the motor power. */
+     if (output)
+@@ -855,6 +1513,7 @@
+             report = copy;
+             length = sizeof(copy);
+         }
++        report = pad_rumble_improved(impl, report, length, copy, from_game);
+         /* The motor power (bit 0x40 of the second flag byte, byte 37) lowers the
+          * haptics and the rumble, and the pad keeps it until something else is
+          * written. Sony's library claims it at 0x00 in every report for a
+@@ -869,6 +1528,7 @@
+             copy[37] = 0;
+             report = copy;
+         }
++        report = pad_triggers_merge(impl, report, length, copy, from_game);
+     }
+     if (impl->bt && output)
+     {
+@@ -877,7 +1537,11 @@
+         io->Status = STATUS_SUCCESS;
+         return;
+     }
+-    result = IOHIDDeviceSetReport(impl->device, kIOHIDReportTypeOutput, packet->reportId, report, length);
++    /* The pad's output is report 0x02 whoever wrote it: once a copy was made
++     * (the Edge's length, the motor power, the rumble emulation) report no longer
++     * says that XInput's 0x03 was the source. */
++    result = IOHIDDeviceSetReport(impl->device, kIOHIDReportTypeOutput, output ? 0x02 : packet->reportId,
++                                  report, length);
+     if (result == kIOReturnSuccess)
+     {
+         io->Information = packet->reportBufferLen;
+@@ -896,6 +1560,36 @@
+     CFIndex report_length = packet->reportBufferLen;
+     struct iohid_device *impl = impl_from_unix_device(iface);
+ 
++    /* The waveforms of the collection added for xinput, answered here: rumble,
++     * then buzz, each with its duration (0: until changed, as XInputSetState
++     * means it) and a cutoff of a second, as winebus answers for its own pads. */
++    if (impl->xinput && packet->reportId == XINPUT_FEATURE_ID)
++    {
++        static const USHORT waveforms[2] = {HID_USAGE_HAPTICS_WAVEFORM_RUMBLE, HID_USAGE_HAPTICS_WAVEFORM_BUZZ};
++        BYTE *out = packet->reportBuffer;
++        UINT i;
++
++        if (packet->reportBufferLen < 17)
++        {
++            io->Information = 0;
++            io->Status = STATUS_BUFFER_TOO_SMALL;
++            return;
++        }
++        memset(out, 0, 17);
++        out[0] = XINPUT_FEATURE_ID;
++        for (i = 0; i < 2; i++)
++        {
++            BYTE *entry = out + 1 + 8 * i;
++            entry[0] = waveforms[i] & 0xff;
++            entry[1] = waveforms[i] >> 8;
++            entry[4] = 1000 & 0xff;
++            entry[5] = 1000 >> 8;
++        }
++        io->Information = 17;
++        io->Status = STATUS_SUCCESS;
++        return;
++    }
++
+     ret = IOHIDDeviceGetReport(impl->device, kIOHIDReportTypeFeature, packet->reportId,
+                                packet->reportBuffer, &report_length);
+     if (ret == kIOReturnSuccess)
+@@ -915,6 +1609,13 @@
+     IOReturn result;
+     struct iohid_device *impl = impl_from_unix_device(iface);
+ 
++    /* The collection added for xinput keeps nothing. */
++    if (impl->xinput && packet->reportId == XINPUT_FEATURE_ID)
++    {
++        io->Information = packet->reportBufferLen;
++        io->Status = STATUS_SUCCESS;
++        return;
++    }
+     /* A wired client turns the pad's radio off once it has the pad on the
+      * cable (feature 0x08, subcommand 2). Here the radio is the cable. */
+     if (impl->bt && packet->reportId == 0x08 && packet->reportBufferLen == 48 &&
+@@ -1055,7 +1756,7 @@
+     struct iohid_device *impl;
+     USAGE_AND_PAGE usages;
+     CFStringRef str;
+-    BOOL bt_wired, as_standard = FALSE;
++    BOOL bt_wired, bt_raw, as_standard = FALSE;
+ 
+     usages.UsagePage = CFNumberToDWORD(IOHIDDeviceGetProperty(IOHIDDevice, CFSTR(kIOHIDPrimaryUsagePageKey)));
+     usages.Usage = CFNumberToDWORD(IOHIDDeviceGetProperty(IOHIDDevice, CFSTR(kIOHIDPrimaryUsageKey)));
+@@ -1075,6 +1776,7 @@
+     }
+     if ((bt_wired = is_bluetooth_dualsense(IOHIDDevice, desc.vid, desc.pid)))
+         desc.bus_type = BUS_TYPE_USB;
++    bt_raw = desc.bus_type == BUS_TYPE_BLUETOOTH;
+ 
+     if (usages.UsagePage != HID_USAGE_PAGE_GENERIC ||
+         !(usages.Usage == HID_USAGE_GENERIC_JOYSTICK || usages.Usage == HID_USAGE_GENERIC_GAMEPAD))
+@@ -1138,9 +1840,20 @@
+     impl->sony = desc.vid == SONY_VID && (desc.pid == DUALSENSE_PID || desc.pid == DS_EDGE_PID);
+     impl->edge = impl->sony && (desc.pid == DS_EDGE_PID || as_standard);
+     impl->as_standard = as_standard;
++    impl->bt_raw = impl->sony && bt_raw;
++    impl->location = desc.index;
+     impl->model = as_standard ? "DualSense Edge (shown as a DualSense)" : desc.pid == DS_EDGE_PID ? "DualSense Edge" : "DualSense";
+     if (impl->bt)
+         pad_log("the Bluetooth %s at location %08x is shown as wired\n", impl->model, (unsigned int)desc.index);
++    /* Not for a Bluetooth pad not shown as wired: XInput's motors go in the wired
++     * output 0x02, which such a pad does not act on, and with xinput=pad a game
++     * would see the pad twice for nothing. */
++    impl->xinput = !impl->sony || impl->bt_raw ? 0 : pad_option("xinput=rumble") ? XINPUT_RUMBLE : pad_option("xinput=pad") ? XINPUT_PAD : 0;
++    if (impl->bt_raw && pad_value("xinput")[0] && !pad_option("xinput=off"))
++        pad_log("FINEWINE_DS_XINPUT is not applied to the Bluetooth %s at location %08x: it needs a cable, or "
++                "FINEWINE_DS_BLUETOOTH=wired\n", impl->model, (unsigned int)desc.index);
++    if (impl->xinput == XINPUT_RUMBLE) pad_log("XInput's vibration goes to the %s's motors\n", impl->model);
++    if (impl->xinput == XINPUT_PAD) pad_log("the %s is an XInput controller, its vibration on the motors\n", impl->model);
+ 
+     bus_event_queue_device_created(&event_queue, &impl->unix_device, &desc);
+ }
+diff --git a/dlls/xinput1_3/main.c b/dlls/xinput1_3/main.c
+--- a/dlls/xinput1_3/main.c
++++ b/dlls/xinput1_3/main.c
+@@ -70,6 +70,10 @@
+         HIDP_VALUE_CAPS rx_caps;
+         HIDP_VALUE_CAPS ry_caps;
+         HIDP_VALUE_CAPS rt_caps;
++        /* MacGameFix: a Sony pad's own descriptor, read in Sony's order; see
++         * controller_check_caps. */
++        BOOL sony_layout;
++        HIDP_VALUE_CAPS hat_caps;
+ 
+         OVERLAPPED read_ovl;
+ 
+@@ -134,10 +138,23 @@
+ 
+ static void check_value_caps(struct xinput_controller *controller, USHORT usage, HIDP_VALUE_CAPS *caps)
+ {
+-    switch (usage)
++    if (usage == HID_USAGE_GENERIC_HATSWITCH) controller->hid.hat_caps = *caps;
++    /* A Sony pad's own descriptor puts the right stick on Z and Rz and the
++     * triggers on Rx and Ry, where this file's order, winexinput's, has the
++     * triggers on Z and Rz. */
++    if (controller->hid.sony_layout) switch (usage)
+     {
+     case HID_USAGE_GENERIC_X: controller->hid.lx_caps = *caps; break;
+     case HID_USAGE_GENERIC_Y: controller->hid.ly_caps = *caps; break;
++    case HID_USAGE_GENERIC_Z: controller->hid.rx_caps = *caps; break;
++    case HID_USAGE_GENERIC_RZ: controller->hid.ry_caps = *caps; break;
++    case HID_USAGE_GENERIC_RX: controller->hid.lt_caps = *caps; break;
++    case HID_USAGE_GENERIC_RY: controller->hid.rt_caps = *caps; break;
++    }
++    else switch (usage)
++    {
++    case HID_USAGE_GENERIC_X: controller->hid.lx_caps = *caps; break;
++    case HID_USAGE_GENERIC_Y: controller->hid.ly_caps = *caps; break;
+     case HID_USAGE_GENERIC_Z: controller->hid.lt_caps = *caps; break;
+     case HID_USAGE_GENERIC_RX: controller->hid.rx_caps = *caps; break;
+     case HID_USAGE_GENERIC_RY: controller->hid.ry_caps = *caps; break;
+@@ -217,6 +234,28 @@
+ 
+     /* Count buttons */
+     memset(caps, 0, sizeof(XINPUT_CAPABILITIES));
++
++    /* MacGameFix: a Sony pad reaches xinput with its own descriptor when winebus
++     * offers it as an XInput controller (FINEWINE_DS_XINPUT=pad, MacGameFix's
++     * winebus and hidclass changes).
++     * The vendor alone does not say so: through the SDL bus the same pad has
++     * Wine's own descriptor, in this file's order. The X axis does: an unsigned
++     * byte on a Sony descriptor, signed on Wine's. (MacGameVideoFix's mgvf-0012
++     * and mgvf-0027.) */
++    {
++        HIDD_ATTRIBUTES attrs = {sizeof(attrs)};
++        HIDP_VALUE_CAPS x_caps;
++        USHORT x_count = 1;
++
++        if (HidD_GetAttributes(device, &attrs) && attrs.VendorID == 0x054c &&
++            HidP_GetSpecificValueCaps(HidP_Input, HID_USAGE_PAGE_GENERIC, 0, HID_USAGE_GENERIC_X, &x_caps,
++                                      &x_count, preparsed) == HIDP_STATUS_SUCCESS && x_count && x_caps.LogicalMin >= 0)
++        {
++            TRACE("%04x:%04x is read in Sony's axis and button order (X is %ld..%ld)\n", attrs.VendorID,
++                  attrs.ProductID, (long)x_caps.LogicalMin, (long)x_caps.LogicalMax);
++            controller->hid.sony_layout = TRUE;
++        }
++    }
+ 
+     if (!(button_caps = malloc(sizeof(*button_caps) * controller->hid.caps.NumberInputButtonCaps))) return FALSE;
+     status = HidP_GetButtonCaps(HidP_Input, button_caps, &controller->hid.caps.NumberInputButtonCaps, preparsed);
+@@ -649,7 +688,7 @@
+     char *report_buf = controller->hid.input_report_buf;
+     XINPUT_STATE state;
+     NTSTATUS status;
+-    USAGE buttons[11];
++    USAGE buttons[15];
+     ULONG i, button_length, value;
+     BOOL ret;
+ 
+@@ -672,10 +711,30 @@
+     get_current_state(controller - controllers, &state);
+ 
+     state.Gamepad.wButtons = 0;
+-    for (i = 0; i < button_length; i++)
++    /* A Sony pad numbers its buttons as they sit on the face: Square, Cross,
++     * Circle, Triangle, L1, R1, L2, R2, Create, Options, L3, R3, PS, touchpad,
++     * mute. L2 and R2 are also axes, read below. */
++    if (controller->hid.sony_layout) for (i = 0; i < button_length; i++)
+     {
+         switch (buttons[i])
+         {
++        case 1: state.Gamepad.wButtons |= XINPUT_GAMEPAD_X; break;
++        case 2: state.Gamepad.wButtons |= XINPUT_GAMEPAD_A; break;
++        case 3: state.Gamepad.wButtons |= XINPUT_GAMEPAD_B; break;
++        case 4: state.Gamepad.wButtons |= XINPUT_GAMEPAD_Y; break;
++        case 5: state.Gamepad.wButtons |= XINPUT_GAMEPAD_LEFT_SHOULDER; break;
++        case 6: state.Gamepad.wButtons |= XINPUT_GAMEPAD_RIGHT_SHOULDER; break;
++        case 9: state.Gamepad.wButtons |= XINPUT_GAMEPAD_BACK; break;
++        case 10: state.Gamepad.wButtons |= XINPUT_GAMEPAD_START; break;
++        case 11: state.Gamepad.wButtons |= XINPUT_GAMEPAD_LEFT_THUMB; break;
++        case 12: state.Gamepad.wButtons |= XINPUT_GAMEPAD_RIGHT_THUMB; break;
++        case 13: state.Gamepad.wButtons |= XINPUT_GAMEPAD_GUIDE; break;
++        }
++    }
++    else for (i = 0; i < button_length; i++)
++    {
++        switch (buttons[i])
++        {
+         case 1: state.Gamepad.wButtons |= XINPUT_GAMEPAD_A; break;
+         case 2: state.Gamepad.wButtons |= XINPUT_GAMEPAD_B; break;
+         case 3: state.Gamepad.wButtons |= XINPUT_GAMEPAD_X; break;
+@@ -692,11 +751,18 @@
+     button_length = ARRAY_SIZE(buttons);
+     status = HidP_GetUsages(HidP_Input, HID_USAGE_PAGE_VENDOR_DEFINED_BEGIN, 0, buttons, &button_length, controller->hid.preparsed, report_buf, report_len);
+     if (status != HIDP_STATUS_SUCCESS) WARN("HidP_GetUsages HID_USAGE_PAGE_VENDOR_DEFINED_BEGIN returned %#lx\n", status);
+-    if (button_length) state.Gamepad.wButtons |= XINPUT_GAMEPAD_GUIDE;
++    /* A Sony pad's vendor bits are not its PS button, which is button 13. */
++    if (button_length && !controller->hid.sony_layout) state.Gamepad.wButtons |= XINPUT_GAMEPAD_GUIDE;
+ 
+     status = HidP_GetUsageValue(HidP_Input, HID_USAGE_PAGE_GENERIC, 0, HID_USAGE_GENERIC_HATSWITCH, &value, controller->hid.preparsed, report_buf, report_len);
+     if (status != HIDP_STATUS_SUCCESS) WARN("HidP_GetUsageValue HID_USAGE_PAGE_GENERIC / HID_USAGE_GENERIC_HATSWITCH returned %#lx\n", status);
+-    else switch (value)
++    /* A Sony pad's hat counts 0..7 and says 8 when nothing is pressed, where
++     * the table below counts 1..8 with 0 for centred: count from its own
++     * minimum, and centre anything outside its range. */
++    else switch (!controller->hid.sony_layout ? value :
++                 controller->hid.hat_caps.LogicalMax > controller->hid.hat_caps.LogicalMin &&
++                 (LONG)value >= controller->hid.hat_caps.LogicalMin && (LONG)value <= controller->hid.hat_caps.LogicalMax
++                 ? value - controller->hid.hat_caps.LogicalMin + 1 : 0)
+     {
+     /* 8 1 2
+      * 7 0 3
+@@ -716,10 +782,34 @@
+     if (status != HIDP_STATUS_SUCCESS) WARN("HidP_GetUsageValue HID_USAGE_PAGE_GENERIC / HID_USAGE_GENERIC_X returned %#lx\n", status);
+     else state.Gamepad.sThumbLX = scale_value(value, &controller->hid.lx_caps, -32768, 32767);
+ 
++    /* A HID Y axis grows downwards and XInput's upwards; winexinput turns it
++     * over when it builds its report, a Sony pad's own descriptor does not. */
+     status = HidP_GetUsageValue(HidP_Input, HID_USAGE_PAGE_GENERIC, 0, HID_USAGE_GENERIC_Y, &value, controller->hid.preparsed, report_buf, report_len);
+     if (status != HIDP_STATUS_SUCCESS) WARN("HidP_GetUsageValue HID_USAGE_PAGE_GENERIC / HID_USAGE_GENERIC_Y returned %#lx\n", status);
++    else if (controller->hid.sony_layout) state.Gamepad.sThumbLY = scale_value(value, &controller->hid.ly_caps, 32767, -32768);
+     else state.Gamepad.sThumbLY = scale_value(value, &controller->hid.ly_caps, -32768, 32767);
+ 
++    if (controller->hid.sony_layout)
++    {
++        status = HidP_GetUsageValue(HidP_Input, HID_USAGE_PAGE_GENERIC, 0, HID_USAGE_GENERIC_Z, &value, controller->hid.preparsed, report_buf, report_len);
++        if (status != HIDP_STATUS_SUCCESS) WARN("HidP_GetUsageValue HID_USAGE_PAGE_GENERIC / HID_USAGE_GENERIC_Z returned %#lx\n", status);
++        else state.Gamepad.sThumbRX = scale_value(value, &controller->hid.rx_caps, -32768, 32767);
++
++        status = HidP_GetUsageValue(HidP_Input, HID_USAGE_PAGE_GENERIC, 0, HID_USAGE_GENERIC_RZ, &value, controller->hid.preparsed, report_buf, report_len);
++        if (status != HIDP_STATUS_SUCCESS) WARN("HidP_GetUsageValue HID_USAGE_PAGE_GENERIC / HID_USAGE_GENERIC_RZ returned %#lx\n", status);
++        else state.Gamepad.sThumbRY = scale_value(value, &controller->hid.ry_caps, 32767, -32768);
++
++        status = HidP_GetUsageValue(HidP_Input, HID_USAGE_PAGE_GENERIC, 0, HID_USAGE_GENERIC_RX, &value, controller->hid.preparsed, report_buf, report_len);
++        if (status != HIDP_STATUS_SUCCESS) WARN("HidP_GetUsageValue HID_USAGE_PAGE_GENERIC / HID_USAGE_GENERIC_RX returned %#lx\n", status);
++        else state.Gamepad.bLeftTrigger = scale_value(value, &controller->hid.lt_caps, 0, 255);
++
++        status = HidP_GetUsageValue(HidP_Input, HID_USAGE_PAGE_GENERIC, 0, HID_USAGE_GENERIC_RY, &value, controller->hid.preparsed, report_buf, report_len);
++        if (status != HIDP_STATUS_SUCCESS) WARN("HidP_GetUsageValue HID_USAGE_PAGE_GENERIC / HID_USAGE_GENERIC_RY returned %#lx\n", status);
++        else state.Gamepad.bRightTrigger = scale_value(value, &controller->hid.rt_caps, 0, 255);
++    }
++    else
++    {
++
+     status = HidP_GetUsageValue(HidP_Input, HID_USAGE_PAGE_GENERIC, 0, HID_USAGE_GENERIC_RX, &value, controller->hid.preparsed, report_buf, report_len);
+     if (status != HIDP_STATUS_SUCCESS) WARN("HidP_GetUsageValue HID_USAGE_PAGE_GENERIC / HID_USAGE_GENERIC_RX returned %#lx\n", status);
+     else state.Gamepad.sThumbRX = scale_value(value, &controller->hid.rx_caps, -32768, 32767);
+@@ -735,6 +825,7 @@
+     status = HidP_GetUsageValue(HidP_Input, HID_USAGE_PAGE_GENERIC, 0, HID_USAGE_GENERIC_Z, &value, controller->hid.preparsed, report_buf, report_len);
+     if (status != HIDP_STATUS_SUCCESS) WARN("HidP_GetUsageValue HID_USAGE_PAGE_GENERIC / HID_USAGE_GENERIC_Z returned %#lx\n", status);
+     else state.Gamepad.bLeftTrigger = scale_value(value, &controller->hid.lt_caps, 0, 255);
++    }
+ 
+     if (controller->enabled)
+     {

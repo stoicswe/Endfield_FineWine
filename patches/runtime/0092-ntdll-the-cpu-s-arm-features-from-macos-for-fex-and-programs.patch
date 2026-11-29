@@ -1,0 +1,148 @@
+ntdll: the CPU's ARM features from macOS, for FEX and for programs
+
+Found while looking at why Call of Duty: Infinite Warfare quit about 30 seconds after it
+started, with no error (whether this was the reason is not confirmed yet): x64 programs under
+FineWine were told their CPU had no SSE4.2, no AES, no PCLMULQDQ and no SHA, although every
+Apple silicon CPU has what FEX needs to offer them.
+
+FEX decides which x86 features to offer from the CPU's ARM ID registers, which it reads from
+HKLM\Hardware\Description\System\CentralProcessor\<n> ("CP 4030" is ID_AA64ISAR0_EL1 and so on),
+where Wine writes them from its SMBIOS tables. On Linux, ntdll reads the registers themselves;
+on macOS get_core_id_regs_arm64 was a stub (the "fixme:ntdll:get_core_id_regs_arm64 stub" in
+every log), so all of them read as 0. FEX then took the CPU for one without AES, CRC32, SHA or
+the LSE atomics: it reported neither SSE4.2 nor AES to x86 programs, and did x86 atomics with
+retry loops.
+
+macOS does not let a program read the ID registers, but it says which features the CPU has in
+sysctl's hw.optional.arm.FEAT_*. ntdll now makes the values Windows would report from that,
+field by field: ID_AA64ISAR0/1/2_EL1, ID_AA64PFR0/1_EL1 and ID_AA64MMFR0/1/2_EL1. MIDR_EL1
+and CTR_EL0 are still not reported: macOS gives no way to read them, and a made-up CTR_EL0
+could tell a JIT that it may skip cache maintenance it needs. FEAT_AFP is left out on purpose:
+FEX would then switch the FPCR's alternate floating-point mode at every call between x64 and
+ARM64EC code, and an FPCR write is slow on these CPUs. With it, calls from an x64 program into
+Wine's code took 4 to 5 times as long (EnterCriticalSection 262 against 1304 ms, GetTickCount64
+27 against 150 ms for 20M and 5M calls), more than the faster SSE arithmetic gained.
+FEX_HOSTFEATURES=enableafp turns it on anyway. FEAT_RPRES is left out with it: FRECPE and
+FRSQRTE give their 12-bit estimates only with FPCR.AH set, which FEX sets only with AFP, and
+reported alone it made FEX carry x86 RCPPS and RSQRTPS out as 8-bit estimates (relative error
+2.9e-3, where x86 promises at most 3.7e-4); without it, FEX divides.
+
+Measured with tests/runtime/bench.c as an x64 program, alternating the two runtimes: single
+thread atomics 73 to 39 ms; everything else the same within the run-to-run noise. Checked by
+tests/runtime/x86-features.c (x64 and 32-bit): CPUID reports SSE4.2, POPCNT, AES and PCLMULQDQ,
+CRC32C, PCMPISTRI, AESENC and PCLMULQDQ give the known answers, RCPPS and RSQRTPS keep x86's
+precision, and 64-bit programs get AVX2 and FMA with correct results (32-bit programs get no AVX
+from FEX, as before). Not yet tried with the game.
+
+diff --git a/dlls/ntdll/unix/system.c b/dlls/ntdll/unix/system.c
+--- a/dlls/ntdll/unix/system.c
++++ b/dlls/ntdll/unix/system.c
+@@ -2101,6 +2101,108 @@
+ 
+ #undef READ_ID_REG
+ #undef STR
++    return regidx;
++}
++
++#elif defined(__APPLE__)
++
++/* macOS does not let a program read the ID registers (an mrs of them is an undefined
++ * instruction at EL0), but it says which features the CPU has through sysctl. The values Windows
++ * would report are made from that, field by field, so that what reads them (FEX, for the x86
++ * features it can offer; programs that look at the CentralProcessor key) sees the CPU's
++ * features. Without them every feature read as absent: FEX reported no SSE4.2 and no AES to x86
++ * programs, and did not use the CPU's atomics. MIDR_EL1 and CTR_EL0 are not reported: macOS
++ * gives no way to read them, and a made-up CTR_EL0 could tell a JIT that it may skip cache
++ * maintenance it needs. */
++static UINT64 arm_feature( const char *name )
++{
++    char buf[64];
++    int value = 0;
++    size_t size = sizeof(value);
++
++    snprintf( buf, sizeof(buf), "hw.optional.arm.%s", name );
++    if (sysctlbyname( buf, &value, &size, NULL, 0 )) return 0;
++    return value ? 1 : 0;
++}
++
++static DWORD get_core_id_regs_arm64( struct smbios_wine_id_reg_value_arm64 *regs,
++                                     WORD logical_thread_id )
++{
++    UINT64 isar0 = 0, isar1 = 0, isar2 = 0, pfr0 = 0, pfr1 = 0, mmfr0 = 0, mmfr1 = 0, mmfr2 = 0;
++    DWORD regidx = 0;
++
++#define FIELD(reg, shift, value) (reg |= (UINT64)(value) << (shift))
++
++    /* ID_AA64ISAR0_EL1 */
++    if (arm_feature( "FEAT_AES" )) FIELD( isar0, 4, arm_feature( "FEAT_PMULL" ) ? 2 : 1 );
++    if (arm_feature( "FEAT_SHA1" )) FIELD( isar0, 8, 1 );
++    if (arm_feature( "FEAT_SHA256" )) FIELD( isar0, 12, arm_feature( "FEAT_SHA512" ) ? 2 : 1 );
++    if (arm_feature( "FEAT_CRC32" )) FIELD( isar0, 16, 1 );
++    if (arm_feature( "FEAT_LSE" )) FIELD( isar0, 20, 2 );
++    if (arm_feature( "FEAT_RDM" )) FIELD( isar0, 28, 1 );
++    if (arm_feature( "FEAT_SHA3" )) FIELD( isar0, 32, 1 );
++    if (arm_feature( "FEAT_DotProd" )) FIELD( isar0, 44, 1 );
++    if (arm_feature( "FEAT_FHM" )) FIELD( isar0, 48, 1 );
++    if (arm_feature( "FEAT_FlagM" )) FIELD( isar0, 52, arm_feature( "FEAT_FlagM2" ) ? 2 : 1 );
++    if (arm_feature( "FEAT_RNG" )) FIELD( isar0, 60, 1 );
++
++    /* ID_AA64ISAR1_EL1 (pointer authentication is left out: Windows does not use it) */
++    if (arm_feature( "FEAT_DPB" )) FIELD( isar1, 0, arm_feature( "FEAT_DPB2" ) ? 2 : 1 );
++    if (arm_feature( "FEAT_JSCVT" )) FIELD( isar1, 12, 1 );
++    if (arm_feature( "FEAT_FCMA" )) FIELD( isar1, 16, 1 );
++    if (arm_feature( "FEAT_LRCPC" )) FIELD( isar1, 20, arm_feature( "FEAT_LRCPC2" ) ? 2 : 1 );
++    if (arm_feature( "FEAT_FRINTTS" )) FIELD( isar1, 32, 1 );
++    if (arm_feature( "FEAT_SB" )) FIELD( isar1, 36, 1 );
++    if (arm_feature( "FEAT_SPECRES" )) FIELD( isar1, 40, 1 );
++    if (arm_feature( "FEAT_BF16" )) FIELD( isar1, 44, arm_feature( "FEAT_EBF16" ) ? 2 : 1 );
++    if (arm_feature( "FEAT_I8MM" )) FIELD( isar1, 52, 1 );
++
++    /* ID_AA64ISAR2_EL1 */
++    if (arm_feature( "FEAT_WFxT" )) FIELD( isar2, 0, 2 );
++    /* FEAT_RPRES is not reported: FRECPE and FRSQRTE give their 12-bit estimates only with
++     * FPCR.AH set, which FEX sets only when FEAT_AFP is reported (it is not, see below).
++     * Reported alone, FEX would carry x86 RCPPS/RSQRTPS out as an 8-bit estimate, where x86
++     * promises 1.5 * 2^-12; without it, FEX divides. */
++    if (arm_feature( "FEAT_MOPS" )) FIELD( isar2, 16, 1 );
++    if (arm_feature( "FEAT_HBC" )) FIELD( isar2, 20, 1 );
++    if (arm_feature( "FEAT_CSSC" )) FIELD( isar2, 52, 1 );
++
++    /* ID_AA64PFR0_EL1: AArch64 only at EL0 and EL1. The FP and AdvSIMD fields are 0 for
++     * floating point and SIMD without half precision and 1 with it (0xf would be none). */
++    FIELD( pfr0, 0, 1 );
++    FIELD( pfr0, 4, 1 );
++    FIELD( pfr0, 16, arm_feature( "FEAT_FP16" ) ? 1 : 0 );
++    FIELD( pfr0, 20, arm_feature( "FEAT_FP16" ) ? 1 : 0 );
++    if (arm_feature( "FEAT_DIT" )) FIELD( pfr0, 48, 1 );
++    if (arm_feature( "FEAT_CSV2" )) FIELD( pfr0, 56, 1 );
++    if (arm_feature( "FEAT_CSV3" )) FIELD( pfr0, 60, 1 );
++
++    /* ID_AA64PFR1_EL1 */
++    if (arm_feature( "FEAT_BTI" )) FIELD( pfr1, 0, 1 );
++    if (arm_feature( "FEAT_SSBS" )) FIELD( pfr1, 4, 1 );
++
++    /* ID_AA64MMFR0_EL1, ID_AA64MMFR1_EL1, ID_AA64MMFR2_EL1 */
++    if (arm_feature( "FEAT_ECV" )) FIELD( mmfr0, 60, 1 );
++    /* FEAT_AFP is not reported, although Apple's CPUs have it. FEX would then switch the
++     * FPCR's alternate floating-point mode at every call between x64 and ARM64EC code, and an
++     * FPCR write is slow on these CPUs: with it, a call from an x64 program into Wine's code
++     * (EnterCriticalSection, GetTickCount64, the maths library) took 4 to 5 times as long, which
++     * cost more than the faster SSE arithmetic gained (tests/runtime/bench.c, 2026-11-28).
++     * FEX_HOSTFEATURES=enableafp turns it on anyway. AFP also gates FEAT_RPRES (above) and the
++     * mapping of MXCSR.DAZ; whoever reports AFP later should look at both. FEAT_ECV is reported
++     * as the Arm ARM defines it (1); FEX only uses it at 2, so it changes nothing there. */
++    if (arm_feature( "FEAT_LSE2" )) FIELD( mmfr2, 32, 1 );
++
++#undef FIELD
++
++    regs[regidx++] = (struct smbios_wine_id_reg_value_arm64){ 0x4020, pfr0 };  /* ID_AA64PFR0_EL1 */
++    regs[regidx++] = (struct smbios_wine_id_reg_value_arm64){ 0x4021, pfr1 };  /* ID_AA64PFR1_EL1 */
++    regs[regidx++] = (struct smbios_wine_id_reg_value_arm64){ 0x4030, isar0 }; /* ID_AA64ISAR0_EL1 */
++    regs[regidx++] = (struct smbios_wine_id_reg_value_arm64){ 0x4031, isar1 }; /* ID_AA64ISAR1_EL1 */
++    regs[regidx++] = (struct smbios_wine_id_reg_value_arm64){ 0x4032, isar2 }; /* ID_AA64ISAR2_EL1 */
++    regs[regidx++] = (struct smbios_wine_id_reg_value_arm64){ 0x4038, mmfr0 }; /* ID_AA64MMFR0_EL1 */
++    regs[regidx++] = (struct smbios_wine_id_reg_value_arm64){ 0x4039, mmfr1 }; /* ID_AA64MMFR1_EL1 */
++    regs[regidx++] = (struct smbios_wine_id_reg_value_arm64){ 0x403a, mmfr2 }; /* ID_AA64MMFR2_EL1 */
+     return regidx;
+ }
+ 

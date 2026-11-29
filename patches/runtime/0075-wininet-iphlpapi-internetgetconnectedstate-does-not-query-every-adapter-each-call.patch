@@ -1,0 +1,281 @@
+wininet, iphlpapi: InternetGetConnectedState does not query every adapter each call
+
+Call of Duty: WWII asks InternetGetConnectedState on every frame while it is online.
+Siliconium measured each call at 7.7 to 18.7 ms (median 10 ms) on a Mac with 27 network
+adapters (utun, bridge, awdl and so on). The game's main thread spent 41 % of its time there:
+an online match held 38.6 fps where the same match offline ran 65 to 75 fps. Siliconium fixed
+it outside Wine, with a stand-in wininet.dll for that one executable that answers from a
+result its own thread refreshes once a second (kit/tools/wininet-netstate.c, launch.sh
+WW2_NETSTATE, also used for Advanced Warfare as AW_NETSTATE). This patch does the same
+inside Wine, for every program.
+
+Why a call cost so much: InternetGetConnectedStateExW asked GetAdaptersAddresses with an
+empty buffer, which does all the work and then says the buffer is short, and then asked again.
+Each GetAdaptersAddresses reads the interface, unicast and route tables from nsiproxy (a few
+requests through the wine server each) and then, for every adapter, asked nsiproxy once more
+for the adapter's GUID through ConvertInterfaceLuidToGuid. With 27 adapters that is 54
+extra round trips per InternetGetConnectedState call.
+
+What changes:
+
+- iphlpapi: GetAdaptersAddresses takes the adapter's GUID from the interface table it has
+  already read (nsi_ndis_ifinfo_static.if_guid) instead of asking nsi for each adapter. Both
+  come from the same if_entry in nsiproxy, so the adapter names are the same. This helps
+  every caller of GetAdaptersAddresses. (Before, a failed lookup gave an all-zero GUID; that
+  could only happen if an adapter went away between the two requests.)
+- wininet: the state InternetGetConnectedStateExW works out is kept per process for one
+  second. An error (for example from GetAdaptersAddresses) is not kept, so the next caller
+  tries again, as before. A caller after that still gets the kept answer, and a thread pool
+  callback works out a new one; the callback holds a reference on wininet.dll (RaceDll) so
+  the DLL is not unloaded under it. An answer older than three seconds is not handed out, so
+  a program that asks only every few seconds still gets a new answer, worked out on its own
+  thread as before. If the callback cannot be queued, the caller works it out itself. An SRW
+  lock guards the kept answer.
+- wininet: the GetAdaptersAddresses call starts with the buffer size the last call needed,
+  so a refresh normally does the work once instead of twice.
+
+The flags, the return value, the last error and the connection name ("LAN Connection" when
+there is a gateway) are worked out exactly as before; only when they are worked out changes.
+A network change is now seen up to about a second later by a program that asks all the time.
+InternetGetConnectedState, InternetGetConnectedStateExA and InternetGetConnectedStateEx all go
+through InternetGetConnectedStateExW, so they all use the kept answer. Siliconium's stand-in
+sent callers that want the connection name to the real function every time; here they use
+the kept answer too, as the name is made from the flags alone.
+
+Not changed: nsiproxy still opens a socket and makes two ioctls and two sysctls for every
+adapter when it fills the interface table's dynamic part (oper status, MTU, link speed,
+counters). That is on the Unix side and needs no wine server round trip; GetAdaptersAddresses
+needs those values, so it is left alone.
+
+tests/runtime/netstate.c calls InternetGetConnectedState 2000 times and prints the time of
+the first call, the time per call and the state; it fails only if a call fails or the answer
+changes between calls. It then waits so that later calls queue a refresh (over 1 s), work the
+answer out on the caller's thread (over 3 s), and queue a refresh right before wininet.dll is
+freed. It adds " slow" after "ok" when a call takes over 500 us on average, which means the
+answer is not kept. Built for x64, i386 and ARM64 with llvm-mingw; wininet and iphlpapi
+build for aarch64/arm64ec and i386 without warnings. Not run against the runtime and not
+tried with Call of Duty: WWII or any other game, so the frame rate gain is Siliconium's
+measurement, not ours.
+
+diff --git a/dlls/iphlpapi/iphlpapi_main.c b/dlls/iphlpapi/iphlpapi_main.c
+--- a/dlls/iphlpapi/iphlpapi_main.c
++++ b/dlls/iphlpapi/iphlpapi_main.c
+@@ -1254,7 +1254,6 @@
+     struct nsi_ndis_ifinfo_dynamic *dyn;
+     struct nsi_ndis_ifinfo_static *stat;
+     DWORD err, i, needed;
+-    GUID guid;
+     char *str_ptr;
+ 
+     err = NsiAllocateAndGetTable( 1, &NPI_MS_NDIS_MODULEID, NSI_NDIS_IFINFO_TABLE, (void **)&luids, sizeof(*luids),
+@@ -1284,8 +1283,8 @@
+         aa[i].Length = sizeof(*aa);
+         aa[i].IfIndex = stat[i].if_index;
+         if (i < *count - 1) aa[i].Next = aa + i + 1;
+-        ConvertInterfaceLuidToGuid( luids + i, &guid );
+-        ConvertGuidToStringA( &guid, str_ptr, CHARS_IN_GUID );
++        /* The table already holds the GUID; ConvertInterfaceLuidToGuid would ask nsi for it again. */
++        ConvertGuidToStringA( &stat[i].if_guid, str_ptr, CHARS_IN_GUID );
+         aa[i].AdapterName = str_ptr;
+         str_ptr += (CHARS_IN_GUID + 1) & ~1;
+         if_counted_string_copy( (WCHAR *)str_ptr, ARRAY_SIZE(stat[i].descr.String), &stat[i].descr );
+diff --git a/dlls/wininet/internet.c b/dlls/wininet/internet.c
+--- a/dlls/wininet/internet.c
++++ b/dlls/wininet/internet.c
+@@ -1513,8 +1513,135 @@
+     }
+ 
+     return TRUE;
++}
++
++/* Some games ask for the connected state on every frame, and each answer costs a full
++ * GetAdaptersAddresses. The answer is kept for a second; after that the next caller still
++ * gets it while a thread pool callback works out a new one. An answer older than three
++ * seconds is not handed out, so a program that asks only now and then gets a new one.
++ * Errors are not kept. */
++#define CONNECTED_STATE_MAX_AGE   1000
++#define CONNECTED_STATE_STALE_AGE 3000
++
++static SRWLOCK connected_state_lock = SRWLOCK_INIT;
++static BOOL connected_state_valid, connected_state_refreshing;
++static DWORD connected_state;
++static ULONGLONG connected_state_time;
++static ULONG connected_state_size_hint;
++
++static DWORD compute_connected_state(DWORD *ret_status)
++{
++    IP_ADAPTER_ADDRESSES *buf = NULL, *aa;
++    ULONG size = ReadNoFence((LONG *)&connected_state_size_hint);
++    DWORD status;
++
++    /* Start from the size the last call needed: a call with a short buffer does all the work. */
++    if (size && !(buf = malloc(size))) size = 0;
++
++    for (;;)
++    {
++        ULONG flags = GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER |
++                      GAA_FLAG_SKIP_FRIENDLY_NAME | GAA_FLAG_INCLUDE_GATEWAYS;
++        ULONG errcode = GetAdaptersAddresses(AF_UNSPEC, flags, NULL, buf, &size);
++
++        if (errcode == ERROR_SUCCESS)
++            break;
++        free(buf);
++        if (errcode == ERROR_BUFFER_OVERFLOW && !(buf = malloc(size)))
++            errcode = ERROR_NOT_ENOUGH_MEMORY;
++        if (errcode != ERROR_BUFFER_OVERFLOW)
++        {
++            if (errcode != ERROR_NO_DATA)
++                return errcode;
++            buf = NULL;
++            break;
++        }
++    }
++    if (buf) WriteNoFence((LONG *)&connected_state_size_hint, size);
++
++    status = INTERNET_RAS_INSTALLED;
++    for (aa = buf; aa; aa = aa->Next)
++    {
++        /* Connected, but not necessarily to internet */
++        if (aa->FirstUnicastAddress)
++            status |= INTERNET_CONNECTION_OFFLINE;
++
++        /* Connected to internet */
++        if (aa->FirstGatewayAddress)
++        {
++            WARN("always returning LAN connection.\n");
++            status &= ~INTERNET_CONNECTION_OFFLINE;
++            status |= INTERNET_CONNECTION_LAN;
++            break;
++        }
++    }
++    free(buf);
++
++    *ret_status = status;
++    return ERROR_SUCCESS;
++}
++
++static void store_connected_state(DWORD err, DWORD status)
++{
++    AcquireSRWLockExclusive(&connected_state_lock);
++    /* an error is not kept: the next caller tries again, as before */
++    if (!err)
++    {
++        connected_state = status;
++        connected_state_time = GetTickCount64();
++        connected_state_valid = TRUE;
++    }
++    connected_state_refreshing = FALSE;
++    ReleaseSRWLockExclusive(&connected_state_lock);
++}
++
++static void CALLBACK refresh_connected_state(TP_CALLBACK_INSTANCE *instance, void *context)
++{
++    DWORD err, status = 0;
++
++    err = compute_connected_state(&status);
++    store_connected_state(err, status);
+ }
+ 
++static DWORD get_connected_state(DWORD *ret_status)
++{
++    TP_CALLBACK_ENVIRON env;
++    BOOL refresh = FALSE;
++    DWORD err, status = 0;
++
++    AcquireSRWLockExclusive(&connected_state_lock);
++    if (connected_state_valid && GetTickCount64() - connected_state_time < CONNECTED_STATE_STALE_AGE)
++    {
++        err = ERROR_SUCCESS;
++        *ret_status = connected_state;
++        if (!connected_state_refreshing &&
++            GetTickCount64() - connected_state_time >= CONNECTED_STATE_MAX_AGE)
++            refresh = connected_state_refreshing = TRUE;
++        ReleaseSRWLockExclusive(&connected_state_lock);
++
++        if (refresh)
++        {
++            /* the thread pool keeps wininet loaded while the callback runs */
++            memset(&env, 0, sizeof(env));
++            env.Version = 1;
++            env.RaceDll = WININET_hModule;
++            if (!TrySubmitThreadpoolCallback(refresh_connected_state, NULL, &env))
++            {
++                err = compute_connected_state(&status);
++                store_connected_state(err, status);
++                if (!err) *ret_status = status;
++            }
++        }
++        return err;
++    }
++    ReleaseSRWLockExclusive(&connected_state_lock);
++
++    err = compute_connected_state(&status);
++    store_connected_state(err, status);
++    *ret_status = status;
++    return err;
++}
++
+ /***********************************************************************
+  *           InternetGetConnectedState (WININET.@)
+  *
+@@ -1564,9 +1691,7 @@
+ BOOL WINAPI InternetGetConnectedStateExW(LPDWORD lpdwStatus, LPWSTR lpszConnectionName,
+                                          DWORD dwNameLen, DWORD dwReserved)
+ {
+-    IP_ADAPTER_ADDRESSES *buf = NULL, *aa;
+-    ULONG size = 0;
+-    DWORD status;
++    DWORD status, errcode;
+ 
+     TRACE("(%p, %p, %ld, 0x%08lx)\n", lpdwStatus, lpszConnectionName, dwNameLen, dwReserved);
+ 
+@@ -1577,46 +1702,11 @@
+         return FALSE;
+     }
+ 
+-    for (;;)
++    if ((errcode = get_connected_state(&status)))
+     {
+-        ULONG flags = GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER |
+-                      GAA_FLAG_SKIP_FRIENDLY_NAME | GAA_FLAG_INCLUDE_GATEWAYS;
+-        ULONG errcode = GetAdaptersAddresses(AF_UNSPEC, flags, NULL, buf, &size);
+-
+-        if (errcode == ERROR_SUCCESS)
+-            break;
+-        free(buf);
+-        if (errcode == ERROR_BUFFER_OVERFLOW && !(buf = malloc(size)))
+-            errcode = ERROR_NOT_ENOUGH_MEMORY;
+-        if (errcode != ERROR_BUFFER_OVERFLOW)
+-        {
+-            if (errcode != ERROR_NO_DATA)
+-            {
+-                SetLastError(errcode);
+-                return FALSE;
+-            }
+-            buf = NULL;
+-            break;
+-        }
+-    }
+-
+-    status = INTERNET_RAS_INSTALLED;
+-    for (aa = buf; aa; aa = aa->Next)
+-    {
+-        /* Connected, but not necessarily to internet */
+-        if (aa->FirstUnicastAddress)
+-            status |= INTERNET_CONNECTION_OFFLINE;
+-
+-        /* Connected to internet */
+-        if (aa->FirstGatewayAddress)
+-        {
+-            WARN("always returning LAN connection.\n");
+-            status &= ~INTERNET_CONNECTION_OFFLINE;
+-            status |= INTERNET_CONNECTION_LAN;
+-            break;
+-        }
++        SetLastError(errcode);
++        return FALSE;
+     }
+-    free(buf);
+ 
+     if (lpdwStatus) *lpdwStatus = status;
+ 

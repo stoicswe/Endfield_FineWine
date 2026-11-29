@@ -6,7 +6,7 @@ public enum RunningPrograms {
     /// by file name otherwise. `commands` are the processes' command lines as `ps` shows them:
     /// Wine replaces a program's arguments with its Windows command line. Left out are Wine's
     /// and Windows' own processes, helper processes of browsers-in-a-program (Chromium starts
-    /// several per window), crash reporters, and FineWine's Steam stand-in.
+    /// several per window), crash reporters, FineWine's Steam stand-in and its dialog answerer.
     public static func names(commands: [String], programs: [Program]) -> [String] {
         var names: [String] = []
         for command in commands {
@@ -17,6 +17,7 @@ public enum RunningPrograms {
             let file = path.split(separator: "\\").last.map(String.init) ?? path
             let stem = String(file.dropLast(4))
             if lower.hasSuffix("\\steam\\steam.exe") || stem.lowercased().contains("crashhandler") { continue }
+            if stem.lowercased() == Self.dialogAnswererName { continue }
             // A listed program is recognised by its file. A game that only a launcher can start
             // is listed with the launcher's file, so it is also recognised by its folder: the
             // innermost folder on the path that is named like a listed program
@@ -29,6 +30,10 @@ public enum RunningPrograms {
         }
         return names
     }
+
+    /// FineWine's own program that answers a game's start-up questions: it comes and goes with
+    /// the game and is not one of the user's programs.
+    static let dialogAnswererName = "finewine-dialog-answerer"
 
     /// The path of the program a command line starts with, with backslashes: a Windows path
     /// (`C:\…\Game.exe`), or a Mac one for a program started from a file outside the prefix

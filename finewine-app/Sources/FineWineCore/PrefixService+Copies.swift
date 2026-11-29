@@ -24,12 +24,16 @@ extension PrefixService {
     }
 
     public func movePrefix(_ prefix: Prefix, to place: PrefixPlace, progress: CopyProgress = CopyProgress()) throws -> Prefix {
+        wineAheadGate.hold(prefix.id)
+        defer { wineAheadGate.release(prefix.id) }
         try prepareForCopy(prefix)
         return try prefixes.move(prefix, to: place, progress: progress)
     }
 
     public func takeSnapshot(of prefix: Prefix, note: String = "", on place: PrefixPlace? = nil,
                              progress: CopyProgress = CopyProgress()) throws -> PrefixSnapshot {
+        wineAheadGate.hold(prefix.id)
+        defer { wineAheadGate.release(prefix.id) }
         try prepareForCopy(prefix)
         return try prefixes.takeSnapshot(of: prefix, note: note, on: place, progress: progress)
     }
@@ -41,6 +45,8 @@ extension PrefixService {
     public func restoreSnapshot(_ snapshot: PrefixSnapshot, over prefix: Prefix, keepingCurrent: Bool,
                                 progress: CopyProgress = CopyProgress(),
                                 stage: (@Sendable (String) -> Void)? = nil) throws -> (prefix: Prefix, kept: PrefixSnapshot?) {
+        wineAheadGate.hold(prefix.id)
+        defer { wineAheadGate.release(prefix.id) }
         try prepareForCopy(prefix)
         var kept: PrefixSnapshot?
         if keepingCurrent {
@@ -65,5 +71,40 @@ extension PrefixService {
         }
         try prefixes.save(restored)
         return (restored, kept)
+    }
+}
+
+/// Keeps Wine from being started ahead of time (`PrefixService.startWineAhead`) in a prefix
+/// whose files are being copied, moved or deleted. A start that is under way when a hold is
+/// asked for is finished first, so the hold's own ending of Wine (`prepareForCopy`) catches
+/// everything it started; one asked for during a hold does nothing.
+final class WineAheadGate: @unchecked Sendable {
+    /// Taken for a whole start, and to take a hold, so the two never overlap.
+    private let serial = NSLock()
+    private let state = NSLock()
+    private var held: [UUID: Int] = [:]
+
+    func hold(_ id: UUID) {
+        serial.lock()
+        state.lock(); held[id, default: 0] += 1; state.unlock()
+        serial.unlock()
+    }
+
+    func release(_ id: UUID) {
+        state.lock()
+        if let n = held[id] { held[id] = n > 1 ? n - 1 : nil }
+        state.unlock()
+    }
+
+    func isHeld(_ id: UUID) -> Bool {
+        state.lock(); defer { state.unlock() }
+        return held[id] != nil
+    }
+
+    /// Runs `body` unless the prefix is held; nil when it is.
+    func whileNotHeld<T>(_ id: UUID, _ body: () throws -> T) rethrows -> T? {
+        serial.lock(); defer { serial.unlock() }
+        guard !isHeld(id) else { return nil }
+        return try body()
     }
 }

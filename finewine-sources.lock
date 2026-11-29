@@ -1,7 +1,7 @@
 # finewine-sources.lock — exactly what FineWine's runtime and app are built from.
 #
 # Every source the FineWine build downloads is named here by an exact commit (a tag can be
-# moved; a commit cannot), and the one prebuilt download by its checksum. The build scripts
+# moved; a commit cannot), and the prebuilt downloads by their checksums. The build scripts
 # read this file (scripts/lib/sources-lock.sh) and stop if what they fetched is not what is
 # named here. To move to a newer version of something, change its line here, build, run
 # scripts/test-finewine-runtime.sh, and commit the change with the patches it needed.
@@ -34,6 +34,20 @@ DXMT_COMMIT=0df86108348bab2aaa5c4610a5eb63a9de9047ac
 DXMT_LLVM_TAG=llvmorg-15.0.7
 DXMT_LLVM_COMMIT=8dfdcc7b7bf66834a761bd8de445840ef68e4d1a
 
+# mtld3d, Direct3D 9 on Metal (scripts/build-mtld3d.sh), from github.com/athei/mtld3d, Zlib
+# licence. The PE side (d3d9.dll and mtld3d.dll) is the project's own release archive
+# (mtld3d.tar.xz of the release named here), shipped as it is: building it needs Microsoft's MSVC
+# runtime and Windows SDK (fetched by xwin into /opt/xwin with sudo, under Microsoft's licence),
+# which the FineWine build does not use. The Mac side, mtld3d.so, is built from the commit the
+# release's tag points at, with patches/mtld3d (32-bit programs), using the crates its
+# unix/Cargo.lock pins and a Rust of at least MTLD3D_RUSTC_MIN (its workspace's rust-version;
+# built and tested with Homebrew's rustc 1.100.0 on 2026-11-28).
+MTLD3D_VERSION=v0.15.5
+MTLD3D_COMMIT=553d7588fdba673db2151dab3574ae1348fe3152
+MTLD3D_SHA256=7891b4aa01db634315308bc922bb300d1706528adb9f4e828067001542540bef
+MTLD3D_RUSTC_MIN=1.99
+MTLD3D_GIT=https://github.com/athei/mtld3d.git
+
 # MoltenVK, FineWine flavour (MVK_FLAVOR=finewine scripts/build-moltenvk.sh), from
 # github.com/KhronosGroup/MoltenVK. (The patcher's MoltenVK is not governed by this file.)
 MVK_TAG=v1.4.2
@@ -53,6 +67,28 @@ NETTLE_SHA256=b4c518adb174e484cb4acea54118f02380c7133771e7e9beb98a0787194ee47c
 # scripts/build-finewine-deps.sh with only its controller parts.
 SDL2_VERSION=2.32.10
 SDL2_SHA256=5f5993c530f084535c65a6879e9b26ad441169b3e25d789d83287040a9ca5165
+
+# FFmpeg, for the video and audio formats macOS cannot decode (Windows Media, VP8/VP9, Opus,
+# MPEG-4 Part 2), from ffmpeg.org's release archive (its signature was checked
+# against ffmpeg-devel.asc, FCF9 86EA 15E6 E293 A564 4F10 B432 2F04 D676 58D8, when it was
+# pinned). Built by scripts/build-finewine-deps.sh with only those decoders, LGPL 2.1 or later.
+# The 6.1 series, because GStreamer's libav plugin 1.24.4 (CrossOver's) does not build against
+# FFmpeg 7 or newer: they took out fields and functions it uses. Move both together.
+FFMPEG_VERSION=6.1.6
+FFMPEG_SHA256=d4fcb164028dd3beee5d92c0ac72e46aac6973c75ea12dc14de07bf8f407370a
+
+# libogg, libvorbis and libtheora, for the Ogg container with Vorbis sound and Theora video
+# (GStreamer's oggdemux, vorbisdec and theoradec in gst-plugins-base), from Xiph.org's release
+# archives (downloads.xiph.org/releases/ogg, vorbis and theora; .tar.xz). BSD-style licences.
+# Each checksum matched the SHA256SUMS file Xiph.org publishes beside the archives when it was
+# pinned (2026-11-28); these were the newest stable releases then. Built by
+# scripts/build-finewine-deps.sh.
+LIBOGG_VERSION=1.3.6
+LIBOGG_SHA256=5c8253428e181840cd20d41f3ca16557a9cc04bad4a3d04cce84808677fa1061
+LIBVORBIS_VERSION=1.3.7
+LIBVORBIS_SHA256=b33cc4934322bcbf6efcbacf49e3ca01aadbea4114ec9589d1b1e9d20f72954b
+LIBTHEORA_VERSION=1.2.0
+LIBTHEORA_SHA256=ebdf77a8f5c0a8f7a9e42323844fa09502b34eb1d1fece7b5f54da41fe2122ec
 
 # Build tools from Homebrew. Homebrew offers only its newest version of each, so these cannot
 # be pinned the way the sources are; the build checks the major version instead and stops on
@@ -75,3 +111,8 @@ STEAM_BRIDGE_OPENVR_H_SHA256=4f1242febb91d23e1a8317b988dbecec63476603f67458872d3
 STEAM_BRIDGE_IVRCLIENTCORE_H_SHA256=07c8ce981a59fb7cd1dc30572f0c9972d98e6275e95527f0f7a74a18bc0cf846
 STEAM_BRIDGE_VALVE_WINE_COMMIT=015230dc0f78a543032dea0907f6c97304b25ca3
 STEAM_BRIDGE_WINE_HEAP_H_SHA256=e51df7c87744e3cbea4cd03d1e08573205252eb275166c0d01f87340991550e7
+
+# GLDirect 5, OpenGL 1.x on Direct3D 9 for 32-bit OpenGL games (scripts/build-gldirect.sh),
+# from github.com/MrRendroc/gldirect, with Siliconium's patch (patches/gldirect/0001).
+GLDIRECT_REPO=https://github.com/MrRendroc/gldirect.git
+GLDIRECT_COMMIT=69ed709afc1d5a839aec76963a398ffc2f60d6f2

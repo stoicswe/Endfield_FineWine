@@ -1,0 +1,485 @@
+vkd3d-shader: fx_2_0 effects with shaders compiled in a pass, and samplers
+
+Wine compiles Direct3D 9 effects (D3DXCreateEffect from source, D3DCompile with "fx_2_0")
+with vkd3d-shader's effect writer. That writer stopped at three things nearly every Direct3D 9
+effect has:
+
+- a shader compiled in a pass, "VertexShader = compile vs_2_0 VS();": only constant state
+  values were written;
+- any sampler parameter: "Writing fx_2_0 sampler objects initializers is not implemented",
+  also for a sampler without a sampler_state block;
+- "Sampler[0] = (Sampler0);" in a pass: not a known state.
+
+Each one stopped the compile. GLDirect (OpenGL 1.x on Direct3D 9, for old OpenGL games such as
+Call of Duty and United Offensive) writes such an effect for every OpenGL state it meets, so
+it drew nothing; tests/runtime/gl-on-d3d9.c through GLDirect and DXVK got the clear only.
+Games and tools that compile .fx files at run time hit the same.
+
+What changes, all in the fx_2_0 writer:
+
+- Object states that are not constants are written the way Microsoft's compiler writes them
+  (checked against the native effect binaries in Wine's d3dx9 tests, read with this file's
+  own fx_2_0 parser): the state gets an object type and an object id of its own (a sampler
+  state gets an empty state list instead), and its value goes to the "resources" list after
+  the techniques, which was always written empty before. A resource names its state by
+  technique, pass and position, or by sampler parameter, element and position, and holds
+  either the shader's bytecode or the name of the parameter the state takes its value from.
+- So a pass can have VertexShader and PixelShader compiled in it (shader models 1 to 3, the
+  profile must fit the state), or taken from a vertexshader or pixelshader parameter, also
+  an element of an array with a constant index (the array must hold that kind of object,
+  or the compile fails as with Microsoft's compiler); Texture[n], and Texture in a sampler_state,
+  take a texture parameter; Sampler[n] takes a sampler parameter. "Sampler" (178) and
+  "DMAPOffset" (177) were missing from the state tables.
+- Sampler parameters are written with their states, element by element (count, then the
+  states), as d3dx9 reads them. A sampler without a sampler_state block has no states.
+- The object data list counts only the objects that have data. It was written as the number
+  of all object ids, which is wrong as soon as states have ids of their own.
+- A parameter without an initializer gets zeros. Its value offset was 0, so d3dx9 read its
+  first value from whatever is at the start of the section (for a 4x4 matrix, 64 bytes of
+  type descriptions and names).
+
+A numeric state set from a parameter ("ViewTransform = (camera);") needs an expression
+(preshader), which is still not written; it is refused as before.
+
+Written for FineWine; no upstream vkd3d code was available to port. Checked: a vkd3d-shader
+built on the Mac compiles effects shaped like GLDirect's (default, textured with fog and alpha
+test, a light structure) and the d3dx9 test effect with skip-constants, and the output is laid
+out as the native binaries are; tests/runtime/gl-on-d3d9.c passes through GLDirect on DXVK
+with this change (also with GLDirect's compiled-effect cache, cold and warm) and fails
+without it (no cache; with a cache made by a fixed compiler it would pass without it too).
+Not checked: Wine's d3dx9 conformance tests, effects with sampler arrays or shader arrays
+inside d3dx9, and any game.
+
+diff --git a/libs/vkd3d/libs/vkd3d-shader/fx.c b/libs/vkd3d/libs/vkd3d-shader/fx.c
+--- a/libs/vkd3d/libs/vkd3d-shader/fx.c
++++ b/libs/vkd3d/libs/vkd3d-shader/fx.c
+@@ -53,6 +53,7 @@
+     FX_VERTEXSHADER,
+     FX_PIXELSHADER,
+     FX_GEOMETRYSHADER,
++    FX_SAMPLER,
+     FX_COMPONENT_TYPE_COUNT,
+ };
+ 
+@@ -308,6 +309,23 @@
+     uint32_t string_count;
+     uint32_t inline_shader_count;
+     int status;
++
++    /* fx_2_0: object state values that are not constants (shaders compiled
++     * in a pass, references to parameters) are written as "resources" after
++     * the techniques, each naming the state it belongs to. */
++    struct vkd3d_bytecode_buffer fx_2_resources;
++    uint32_t fx_2_resource_count;
++    /* Number of entries in the object data list (ids with initial data). */
++    uint32_t fx_2_object_data_count;
++    /* Where the state being written is: a pass of a technique, or an element
++     * of a sampler parameter (technique ~0u). */
++    uint32_t fx_2_owner_technique;
++    uint32_t fx_2_owner_index;
++    uint32_t fx_2_owner_element;
++    uint32_t fx_2_state_index;
++    /* Sampler states go to the unstructured section; NULL means the
++     * structured one, as for passes. */
++    struct vkd3d_bytecode_buffer *fx_2_state_buffer;
+ 
+     bool child_effect;
+     bool include_empty_buffers;
+@@ -1078,6 +1096,8 @@
+     { "MaxAnisotropy", HLSL_CLASS_PASS, HLSL_CLASS_SCALAR, FX_UINT,    1, 261, 174 },
+     { "SRGBTexture",   HLSL_CLASS_PASS, HLSL_CLASS_SCALAR, FX_UINT,    1, 261, 175 },
+     { "ElementIndex",  HLSL_CLASS_PASS, HLSL_CLASS_SCALAR, FX_UINT,    1, 261, 176 },
++    { "DMAPOffset",    HLSL_CLASS_PASS, HLSL_CLASS_SCALAR, FX_UINT,    1, 261, 177 },
++    { "Sampler",       HLSL_CLASS_PASS, HLSL_CLASS_SCALAR, FX_SAMPLER, 1, 261, 178 },
+ };
+ 
+ static const struct fx_state fx_2_sampler_states[] =
+@@ -1095,6 +1115,7 @@
+     { "MaxAnisotropy", HLSL_CLASS_SAMPLER, HLSL_CLASS_SCALAR, FX_UINT,    1, 1, 174 },
+     { "SRGBTexture",   HLSL_CLASS_SAMPLER, HLSL_CLASS_SCALAR, FX_UINT,    1, 1, 175 },
+     { "ElementIndex",  HLSL_CLASS_SAMPLER, HLSL_CLASS_SCALAR, FX_UINT,    1, 1, 176 },
++    { "DMAPOffset",    HLSL_CLASS_SAMPLER, HLSL_CLASS_SCALAR, FX_UINT,    1, 1, 177 },
+ };
+ 
+ static void write_fx_2_pass(struct hlsl_ir_var *var, struct fx_write_context *fx)
+@@ -1108,6 +1129,9 @@
+     count_offset = put_u32(buffer, 0);
+ 
+     write_fx_2_annotations(var, annotation_count_offset, fx);
++    fx->fx_2_owner_technique = fx->technique_count;
++    fx->fx_2_owner_element = ~0u;
++    fx->fx_2_state_index = 0;
+     count = write_state_block(var, 0, fx);
+     set_u32(buffer, count_offset, count);
+ 
+@@ -1824,6 +1848,7 @@
+ 
+     LIST_FOR_EACH_ENTRY(pass, &var->scope->vars, struct hlsl_ir_var, scope_entry)
+     {
++        fx->fx_2_owner_index = count;
+         write_pass(pass, fx);
+         ++count;
+     }
+@@ -1851,7 +1876,14 @@
+     unsigned int comp_count;
+ 
+     if (!value)
+-        return 0;
++    {
++        /* A parameter without an initializer starts as zeros. Without them,
++         * its value would be read from the start of the section. */
++        comp_count = hlsl_type_component_count(value_type);
++        for (i = 0; i < comp_count; ++i)
++            put_u32(buffer, 0);
++        return offset;
++    }
+ 
+     comp_count = hlsl_type_component_count(type);
+ 
+@@ -1957,6 +1989,49 @@
+     vsir_program_cleanup(&program);
+ 
+     return ret >= 0;
++}
++
++static uint32_t write_state_block(struct hlsl_ir_var *var,
++        unsigned int block_index, struct fx_write_context *fx);
++
++/* A sampler's value is, for each element, the number of its states and the
++ * states themselves, all in the unstructured section. The states' own types
++ * and values are written there too while the states are written, so they are
++ * collected apart and appended once complete. */
++static uint32_t write_fx_2_sampler_initializer(const struct hlsl_ir_var *var, struct fx_write_context *fx)
++{
++    struct vkd3d_bytecode_buffer *saved_state_buffer = fx->fx_2_state_buffer;
++    unsigned int i, elements_count = hlsl_get_multiarray_size(var->data_type);
++    struct vkd3d_bytecode_buffer value = {0};
++    uint32_t count, offset;
++
++    for (i = 0; i < elements_count; ++i)
++    {
++        struct vkd3d_bytecode_buffer states = {0};
++
++        fx->fx_2_state_buffer = &states;
++        fx->fx_2_owner_technique = ~0u;
++        fx->fx_2_owner_index = fx->parameter_count;
++        fx->fx_2_owner_element = i;
++        fx->fx_2_state_index = 0;
++
++        count = 0;
++        if (var->state_blocks && i < var->state_block_count)
++            count = write_state_block((struct hlsl_ir_var *)var, i, fx);
++
++        put_u32(&value, count);
++        if (states.size)
++            bytecode_put_bytes(&value, states.data, states.size);
++        set_status(fx, states.status);
++        vkd3d_free(states.data);
++    }
++    fx->fx_2_state_buffer = saved_state_buffer;
++
++    set_status(fx, value.status);
++    offset = bytecode_put_bytes(&fx->unstructured, value.data, value.size);
++    vkd3d_free(value.data);
++
++    return offset;
+ }
+ 
+ static uint32_t write_fx_2_object_initializer(const struct hlsl_ir_var *var, struct fx_write_context *fx)
+@@ -1965,7 +2040,6 @@
+     unsigned int i, elements_count = hlsl_get_multiarray_size(var->data_type);
+     struct vkd3d_bytecode_buffer *buffer = &fx->objects;
+     uint32_t offset = fx->unstructured.size, id, size;
+-    struct hlsl_ctx *ctx = fx->ctx;
+     struct vkd3d_shader_code code;
+     const void *data;
+ 
+@@ -1973,7 +2047,9 @@
+     {
+         if (type->class == HLSL_CLASS_SAMPLER)
+         {
+-            hlsl_fixme(ctx, &var->loc, "Writing fx_2_0 sampler objects initializers is not implemented.");
++            /* All elements at once. */
++            if (!i)
++                offset = write_fx_2_sampler_initializer(var, fx);
+         }
+         else
+         {
+@@ -2008,6 +2084,7 @@
+ 
+             put_u32(&fx->unstructured, id);
+ 
++            ++fx->fx_2_object_data_count;
+             put_u32(buffer, id);
+             put_u32(buffer, size);
+             if (size)
+@@ -2187,13 +2264,90 @@
+     put_u32(buffer, 1); /* Columns */
+ 
+     return offset;
++}
++
++static inline bool is_object_fx_type(enum state_property_component_type type);
++
++static const struct fx_state *fx_2_find_state(enum hlsl_type_class container, uint32_t id)
++{
++    const struct fx_state *table = fx_2_sampler_states;
++    size_t i, count = ARRAY_SIZE(fx_2_sampler_states);
++
++    if (container == HLSL_CLASS_PASS)
++    {
++        table = fx_2_pass_states;
++        count = ARRAY_SIZE(fx_2_pass_states);
++    }
++
++    for (i = 0; i < count; ++i)
++    {
++        if (table[i].id == id)
++            return &table[i];
++    }
++    return NULL;
++}
++
++/* A state value that is not a constant: code (a compiled shader) or the name
++ * of the parameter the state takes its value from. It names the state by its
++ * technique, pass and position, or by its sampler parameter, element and
++ * position. */
++static void write_fx_2_resource(uint32_t usage, const void *data, uint32_t size, struct fx_write_context *fx)
++{
++    struct vkd3d_bytecode_buffer *buffer = &fx->fx_2_resources;
++    static const uint32_t pad;
++
++    put_u32(buffer, fx->fx_2_owner_technique);
++    put_u32(buffer, fx->fx_2_owner_index);
++    put_u32(buffer, fx->fx_2_owner_element);
++    put_u32(buffer, fx->fx_2_state_index);
++    put_u32(buffer, usage);
++    put_u32(buffer, size);
++    if (size)
++    {
++        bytecode_put_bytes(buffer, data, size);
++        if (size % 4)
++            bytecode_put_bytes_unaligned(buffer, &pad, 4 - (size % 4));
++    }
++    ++fx->fx_2_resource_count;
++}
++
++static uint32_t write_fx_2_object_state_type(uint32_t base_type, struct fx_write_context *fx)
++{
++    struct vkd3d_bytecode_buffer *buffer = &fx->unstructured;
++    uint32_t offset;
++
++    offset = put_u32(buffer, base_type);
++    put_u32(buffer, D3DXPC_OBJECT);
++    put_u32(buffer, 0); /* Name */
++    put_u32(buffer, 0); /* Semantic */
++    put_u32(buffer, 0); /* Element count */
++
++    return offset;
++}
++
++/* An object state's own value: an object id of its own, which a resource
++ * fills in, or for a sampler an empty list of states. */
++static uint32_t write_fx_2_object_state_value(uint32_t base_type, struct fx_write_context *fx)
++{
++    switch (base_type)
++    {
++        case D3DXPT_SAMPLER:
++        case D3DXPT_SAMPLER1D:
++        case D3DXPT_SAMPLER2D:
++        case D3DXPT_SAMPLER3D:
++        case D3DXPT_SAMPLERCUBE:
++            return put_u32(&fx->unstructured, 0);
++        default:
++            return put_u32(&fx->unstructured, fx->object_variable_count++);
++    }
+ }
+ 
+ static void write_fx_2_state_assignment(const struct hlsl_ir_var *var,
+         struct hlsl_state_block_entry *entry, struct fx_write_context *fx)
+ {
++    const struct hlsl_type *container = hlsl_get_multiarray_element_type(var->data_type);
++    struct vkd3d_bytecode_buffer *buffer = fx->fx_2_state_buffer ? fx->fx_2_state_buffer : &fx->structured;
+     struct vkd3d_bytecode_buffer *unstructured = &fx->unstructured;
+-    struct vkd3d_bytecode_buffer *buffer = &fx->structured;
+     uint32_t value = 0, type = 0, rhs_offset, type_offset;
+     struct hlsl_ir_node *value_node = entry->args->node;
+     struct hlsl_ctx *ctx = fx->ctx;
+@@ -2218,12 +2372,107 @@
+             }
+             break;
+         }
++        case HLSL_IR_COMPILE:
++        {
++            const struct hlsl_ir_compile *compile = hlsl_ir_compile(value_node);
++            const struct fx_state *state = fx_2_find_state(container->class, entry->name_id);
++            struct vkd3d_shader_code code = {0};
++            uint32_t base_type;
++
++            if (!state || (state->type != FX_VERTEXSHADER && state->type != FX_PIXELSHADER))
++            {
++                hlsl_error(ctx, &var->loc, VKD3D_SHADER_ERROR_HLSL_INVALID_SYNTAX,
++                        "A compiled shader can't be assigned to the state %s.", entry->name);
++                break;
++            }
++            base_type = state->type == FX_VERTEXSHADER ? D3DXPT_VERTEXSHADER : D3DXPT_PIXELSHADER;
++            if (compile->profile->major_version >= 4
++                    || compile->profile->type != (state->type == FX_VERTEXSHADER
++                    ? VKD3D_SHADER_TYPE_VERTEX : VKD3D_SHADER_TYPE_PIXEL))
++            {
++                hlsl_error(ctx, &var->loc, VKD3D_SHADER_ERROR_HLSL_INCOMPATIBLE_PROFILE,
++                        "Profile %s can't be used for the state %s.", compile->profile->name, entry->name);
++                break;
++            }
++
++            type = write_fx_2_object_state_type(base_type, fx);
++            value = write_fx_2_object_state_value(base_type, fx);
++            if (!compile_shader(compile, fx, &code))
++            {
++                set_status(fx, VKD3D_ERROR_INVALID_SHADER);
++                break;
++            }
++            write_fx_2_resource(FX_2_ASSIGNMENT_CODE_BLOB, code.code, code.size, fx);
++            vkd3d_shader_free_shader_code(&code);
++            break;
++        }
++        case HLSL_IR_LOAD:
++        case HLSL_IR_INDEX:
++        {
++            const struct fx_state *state = fx_2_find_state(container->class, entry->name_id);
++            const struct hlsl_ir_var *ref;
++            const struct hlsl_ir_load *load;
++            uint32_t base_type;
++            char *name;
++
++            /* Numeric states take a parameter's value through an expression,
++             * which is not written yet. */
++            if (!state || !is_object_fx_type(state->type))
++            {
++                hlsl_fixme(ctx, &var->loc, "Unsupported assignment type for state %s.", entry->name);
++                break;
++            }
++
++            /* A parameter, or a constant element of an array parameter, by name. */
++            if (value_node->type == HLSL_IR_INDEX)
++            {
++                const struct hlsl_ir_index *index = hlsl_ir_index(value_node);
++
++                if (index->val.node->type != HLSL_IR_LOAD || index->idx.node->type != HLSL_IR_CONSTANT)
++                {
++                    hlsl_fixme(ctx, &var->loc, "Non-constant array index for the state %s.", entry->name);
++                    break;
++                }
++                load = hlsl_ir_load(index->val.node);
++                ref = load->src.var;
++                if (ref->data_type->class != HLSL_CLASS_ARRAY
++                        || hlsl_ir_constant(index->idx.node)->value.u[0].u >= ref->data_type->e.array.elements_count)
++                {
++                    hlsl_error(ctx, &var->loc, VKD3D_SHADER_ERROR_HLSL_OFFSET_OUT_OF_BOUNDS,
++                            "Invalid array index for the state %s.", entry->name);
++                    break;
++                }
++                name = hlsl_sprintf_alloc(ctx, "%s[%u]", ref->name, hlsl_ir_constant(index->idx.node)->value.u[0].u);
++            }
++            else
++            {
++                load = hlsl_ir_load(value_node);
++                ref = load->src.var;
++                if (load->src.path_len)
++                {
++                    hlsl_fixme(ctx, &var->loc, "Indexed access in RHS values is not implemented.");
++                    break;
++                }
++                name = hlsl_strdup(ctx, ref->name);
++            }
++            if (!name)
++                break;
++
++            base_type = hlsl_sm1_base_type(hlsl_get_multiarray_element_type(ref->data_type),
++                    false, HLSL_SAMPLER_DIM_GENERIC);
++            type = write_fx_2_object_state_type(base_type, fx);
++            value = write_fx_2_object_state_value(base_type, fx);
++            write_fx_2_resource(FX_2_ASSIGNMENT_PARAMETER, name, strlen(name) + 1, fx);
++            vkd3d_free(name);
++            break;
++        }
+         default:
+             hlsl_fixme(ctx, &var->loc, "Unsupported assignment type for state %s.", entry->name);
+     }
+ 
+     set_u32(buffer, type_offset, type);
+     set_u32(buffer, rhs_offset, value);
++    ++fx->fx_2_state_index;
+ }
+ 
+ static void resolve_fx_2_state_block_values(struct hlsl_ir_var *var, struct hlsl_state_block_entry *entry,
+@@ -2263,11 +2512,13 @@
+ 
+     write_fx_2_parameters(&fx);
+     write_techniques(ctx->globals, &fx);
+-    put_u32(structured, fx.object_variable_count - 1);
+-    put_u32(structured, 0); /* Resource count */
++    put_u32(structured, fx.fx_2_object_data_count);
++    put_u32(structured, fx.fx_2_resource_count);
+ 
+     bytecode_put_bytes(structured, fx.objects.data, fx.objects.size);
+-    /* TODO: resources */
++    bytecode_put_bytes(structured, fx.fx_2_resources.data, fx.fx_2_resources.size);
++    set_status(&fx, fx.objects.status);
++    set_status(&fx, fx.fx_2_resources.status);
+ 
+     set_u32(structured, parameter_count, fx.parameter_count);
+     set_u32(structured, object_count, fx.object_variable_count);
+@@ -2283,6 +2534,7 @@
+     vkd3d_free(fx.unstructured.data);
+     vkd3d_free(fx.structured.data);
+     vkd3d_free(fx.objects.data);
++    vkd3d_free(fx.fx_2_resources.data);
+ 
+     if (!fx.technique_count)
+         hlsl_error(ctx, &ctx->location, VKD3D_SHADER_ERROR_HLSL_MISSING_TECHNIQUE, "No techniques found.");
+@@ -2790,6 +3042,7 @@
+         case FX_VERTEXSHADER:
+         case FX_PIXELSHADER:
+         case FX_GEOMETRYSHADER:
++        case FX_SAMPLER:
+             return true;
+         default:
+             return false;
+@@ -2824,6 +3077,8 @@
+             return HLSL_CLASS_PIXEL_SHADER;
+         case FX_GEOMETRYSHADER:
+             return HLSL_CLASS_GEOMETRY_SHADER;
++        case FX_SAMPLER:
++            return HLSL_CLASS_SAMPLER;
+         default:
+             vkd3d_unreachable();
+     }
+@@ -3232,9 +3487,26 @@
+ 
+                 break;
+             }
+-            case HLSL_IR_COMPILE:
+             case HLSL_IR_INDEX:
++            {
++                /* An element of an array parameter must be of the state's kind too, or
++                 * d3dx9 would apply, for example, a pixel shader as the vertex shader. */
++                const struct hlsl_ir_index *index = hlsl_ir_index(node);
++                const struct hlsl_type *array_type;
++
++                if (index->val.node->type != HLSL_IR_LOAD)
++                    break;
++                array_type = hlsl_ir_load(index->val.node)->src.var->data_type;
++                if (array_type->class == HLSL_CLASS_ARRAY
++                        && hlsl_get_multiarray_element_type(array_type)->class
++                        != hlsl_type_class_from_fx_type(state->type))
++                    hlsl_error(ctx, &ctx->location, VKD3D_SHADER_ERROR_HLSL_INVALID_SYNTAX,
++                            "Type mismatch for the %s state value", entry->name);
++
+                 break;
++            }
++            case HLSL_IR_COMPILE:
++                break;
+             default:
+                 hlsl_fixme(ctx, &ctx->location, "Unhandled node type for object-typed field.");
+         }

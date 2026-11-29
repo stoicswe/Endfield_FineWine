@@ -1,0 +1,210 @@
+ntdll: three fixes from MacGameFix and Siliconium
+
+Three separate fixes in ntdll's Unix side, plus the matching status readers in kernelbase
+and ws2_32.
+
+- A relative timer whose expiry is close to -MAXLONGLONG could fire at once. wineserver makes
+  a relative expiry a deadline by subtracting its monotonic clock, and that overflows. The
+  threadpool arms its relative timer with such a value whenever no relative timer is
+  pending, so its timer thread woke and re-armed in a loop. MacGameFix measured 88,000
+  set_timer requests a second in Forza Horizon 6. NtSetTimer now sends any expiry below
+  -2^62 (about 14,600 years) as -2^62, which cannot overflow. Ported from MacGameFix
+  (engine patch 0021). Whether the overflow fires the timer depends on how far apart the
+  program's and wineserver's clocks are. On FineWine it more often wrapped to a deadline far
+  in the future, so here the fix mainly makes the expiry what was asked for.
+
+- Completing an asynchronous read or write could crash on Apple silicon. The status was
+  written to the program's IO_STATUS_BLOCK with a release store (stlr), and stlr faults when
+  its four bytes cross a 16-byte boundary. An x64 or x86 program running under FEX can put
+  its OVERLAPPED at such an address. On aarch64 the store is now a release barrier and a
+  plain store, which keeps the same ordering and may sit anywhere. Ported from MacGameFix
+  (engine patch 0022). The reading side had the same fault: GetOverlappedResult,
+  GetOverlappedResultEx and WSAGetOverlappedResult read the status with a load-acquire
+  (ldapr), which also faults across a 16-byte boundary. On aarch64 and ARM64EC they now do a
+  plain load followed by an acquire barrier. That part is FineWine's own; MacGameFix does
+  not change the readers.
+
+- NtFlushProcessWriteBuffers could hang for good on macOS. It reads the registers of every
+  thread of the process, and two threads doing that at the same time can wait for each
+  other. Siliconium saw two threads calling it together freeze within 12 calls (Black Ops III
+  Mod Tools, whose Concurrency Runtime workers call it before they go idle). Now one thread
+  at a time does it, under a lock taken with Wine's signals blocked, so the holder cannot be
+  suspended or re-enter while it holds the lock.
+
+Checked by tests/runtime/flush-buffers.c (concurrent flushes with a watchdog; an overlapped
+pipe read into an OVERLAPPED that crosses a 16-byte boundary, read back with
+GetOverlappedResult and GetOverlappedResultEx; a timer with a huge relative due time, whose
+remaining time NtQueryTimer must report as about 2^62). Not tried with the games named above.
+
+diff --git a/dlls/kernelbase/file.c b/dlls/kernelbase/file.c
+--- a/dlls/kernelbase/file.c
++++ b/dlls/kernelbase/file.c
+@@ -3346,6 +3346,22 @@
+     }
+ }
+ 
++
++/* Paired with the write-release in set_async_iosb() in ntdll; see the latter
++ * for details. On aarch64 a load-acquire faults when its four bytes cross a
++ * 16-byte boundary, and an x86 program under an emulator can put its
++ * OVERLAPPED at such an address, so there it is a plain load followed by a
++ * barrier, which may sit anywhere. */
++static inline NTSTATUS read_overlapped_status( const OVERLAPPED *overlapped )
++{
++#if defined(__aarch64__) || defined(__arm64ec__)
++    NTSTATUS status = *(volatile const LONG *)&overlapped->Internal;
++    __atomic_thread_fence( __ATOMIC_ACQUIRE );
++    return status;
++#else
++    return ReadAcquire( (LONG *)&overlapped->Internal );
++#endif
++}
+ 
+ /***********************************************************************
+  *	GetOverlappedResult   (kernelbase.@)
+@@ -3358,9 +3374,7 @@
+ 
+     TRACE( "(%p %p %p %d)\n", file, overlapped, result, wait );
+ 
+-    /* Paired with the write-release in set_async_iosb() in ntdll; see the
+-     * latter for details. */
+-    status = ReadAcquire( (LONG *)&overlapped->Internal );
++    status = read_overlapped_status( overlapped );
+     if (status == STATUS_PENDING)
+     {
+         if (!wait)
+@@ -3402,9 +3416,7 @@
+     compat_mode = (ULONG_PTR)file & 1;
+     if (compat_mode || !timeout)
+     {
+-        /* Paired with the write-release in set_async_iosb() in ntdll; see the
+-         * latter for details. */
+-        status = ReadAcquire( (LONG *)&overlapped->Internal );
++        status = read_overlapped_status( overlapped );
+     }
+ 
+     if (timeout && status == STATUS_PENDING)
+diff --git a/dlls/ntdll/unix/sync.c b/dlls/ntdll/unix/sync.c
+--- a/dlls/ntdll/unix/sync.c
++++ b/dlls/ntdll/unix/sync.c
+@@ -2279,14 +2279,23 @@
+                             void *arg, BOOLEAN resume, ULONG period, BOOLEAN *state )
+ {
+     unsigned int ret = STATUS_SUCCESS;
++    LONGLONG expire = when->QuadPart;
+ 
+     TRACE( "(%p,%p,%p,%p,%08x,0x%08x,%p)\n", handle, when, callback, arg, resume, period, state );
+ 
++    /* wineserver turns a relative expiry into a deadline by subtracting its monotonic
++     * clock, and that overflows when the expiry is close to -MAXLONGLONG: the timer is
++     * then signalled at once. The threadpool arms its relative timer with such a value
++     * when no relative timer is pending, and its timer thread then wakes and re-arms in
++     * a loop (MacGameFix measured 88,000 set_timer requests a second in Forza Horizon 6).
++     * -2^62 is about 14,600 years, cannot overflow and is as good as never. */
++    if (expire < -((LONGLONG)1 << 62)) expire = -((LONGLONG)1 << 62);
++
+     SERVER_START_REQ( set_timer )
+     {
+         req->handle   = wine_server_obj_handle( handle );
+         req->period   = period;
+-        req->expire   = when->QuadPart;
++        req->expire   = expire;
+         req->callback = wine_server_client_ptr( callback );
+         req->arg      = wine_server_client_ptr( arg );
+         ret = wine_server_call( req );
+diff --git a/dlls/ntdll/unix/unix_private.h b/dlls/ntdll/unix/unix_private.h
+--- a/dlls/ntdll/unix/unix_private.h
++++ b/dlls/ntdll/unix/unix_private.h
+@@ -560,19 +560,34 @@
+      *                               |
+      *                (paired with)  `-> ReadAcquire(Status)
+      *                                   read Information
++     *
++     * On aarch64 a release store is stlr, which faults when its four bytes
++     * cross a 16-byte boundary. An x86 program under an emulator can put its
++     * OVERLAPPED at such an address, so there the release is a barrier
++     * followed by a plain store, which may sit anywhere.
+      */
+ 
+     if (in_wow64_call())
+     {
+         IO_STATUS_BLOCK32 *io = wine_server_get_ptr( iosb );
+         io->Information = info;
++#ifdef __aarch64__
++        __atomic_thread_fence( __ATOMIC_RELEASE );
++        *(volatile LONG *)&io->Status = status;
++#else
+         WriteRelease( &io->Status, status );
++#endif
+     }
+     else
+     {
+         IO_STATUS_BLOCK *io = wine_server_get_ptr( iosb );
+         io->Information = info;
++#ifdef __aarch64__
++        __atomic_thread_fence( __ATOMIC_RELEASE );
++        *(volatile LONG *)&io->Status = status;
++#else
+         WriteRelease( &io->Status, status );
++#endif
+     }
+ }
+ 
+diff --git a/dlls/ntdll/unix/virtual.c b/dlls/ntdll/unix/virtual.c
+--- a/dlls/ntdll/unix/virtual.c
++++ b/dlls/ntdll/unix/virtual.c
+@@ -7172,11 +7172,25 @@
+ NTSTATUS WINAPI NtFlushProcessWriteBuffers(void)
+ {
+     /* Taken from https://github.com/dotnet/runtime/blob/7be37908e5a1cbb83b1062768c1649827eeaceaa/src/coreclr/pal/src/thread/process.cpp#L2799 */
++    static pthread_mutex_t flush_mutex = PTHREAD_MUTEX_INITIALIZER;
+     mach_msg_type_number_t count, i;
+     thread_act_array_t threads;
++    sigset_t sigset;
+ 
++    /* Two threads reading each other's registers at the same time can wait for
++     * each other for good (Siliconium: two threads calling this together froze
++     * within 12 calls), so only one thread at a time does it. Signals are
++     * blocked while the lock is held, so the holder cannot be suspended or
++     * enter this again from a handler. A register read waits only for its
++     * thread to leave the CPU, which a thread waiting for the lock has done. */
++    server_enter_uninterrupted_section( &flush_mutex, &sigset );
++
+     /* Get references to all threads of this process */
+-    if (task_threads( mach_task_self(), &threads, &count )) return STATUS_SUCCESS;
++    if (task_threads( mach_task_self(), &threads, &count ))
++    {
++        server_leave_uninterrupted_section( &flush_mutex, &sigset );
++        return STATUS_SUCCESS;
++    }
+ 
+     for (i = 0; i < count; i++)
+     {
+@@ -7189,6 +7203,7 @@
+         mach_port_deallocate( mach_task_self(), threads[i] );
+     }
+     vm_deallocate( mach_task_self(), (vm_address_t)threads, count * sizeof(threads[0]) );
++    server_leave_uninterrupted_section( &flush_mutex, &sigset );
+     return STATUS_SUCCESS;
+ }
+ 
+diff --git a/dlls/ws2_32/socket.c b/dlls/ws2_32/socket.c
+--- a/dlls/ws2_32/socket.c
++++ b/dlls/ws2_32/socket.c
+@@ -3967,8 +3967,15 @@
+     }
+ 
+     /* Paired with the write-release in set_async_iosb() in ntdll; see the
+-     * latter for details. */
++     * latter for details. On aarch64 a load-acquire faults when its four bytes
++     * cross a 16-byte boundary, which an x86 program under an emulator can
++     * cause, so there it is a plain load followed by a barrier. */
++#if defined(__aarch64__) || defined(__arm64ec__)
++    status = *(volatile const LONG *)&lpOverlapped->Internal;
++    __atomic_thread_fence( __ATOMIC_ACQUIRE );
++#else
+     status = ReadAcquire( (LONG *)&lpOverlapped->Internal );
++#endif
+     if (status == STATUS_PENDING)
+     {
+         if (!fWait)

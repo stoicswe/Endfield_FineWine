@@ -1,0 +1,1905 @@
+winebus, winecoreaudio: a Bluetooth DualSense shown as the same pad on a cable
+
+Games that drive a DualSense themselves (Sony's PC library) speak the pad's USB protocol. Over
+Bluetooth they give it less or nothing: Sony's library plays the haptics only on a cable, where
+it finds the pad's 4-channel audio output by its container (patch 0080). macOS has no such
+output for a Bluetooth pad. A DualSense Edge also has its own product id and report layout,
+and some games' Sony library does not know it.
+
+With FINEWINE_DS_BLUETOOTH=wired, a DualSense or DualSense Edge on Bluetooth is shown to games
+as the same pad on a cable:
+
+- winebus.sys gives it the wired pad's bus type and report descriptor, and keeps its location
+  ID (macOS gives a Bluetooth pad one, the low four bytes of its address), so patch 0080 gives
+  it the container a wired pad there would have. It also answers the container query for it,
+  which it did only for devices with an interface number. That is limited to Sony's vendor id,
+  so other devices are answered as before.
+- Its input report 0x31 becomes USB report 0x01. The game's USB output 0x02 becomes Bluetooth
+  report 0x31, with its sequence number and CRC. A feature report that turns the radio off
+  (0x08, subcommand 2) is acknowledged and dropped.
+- One thread per pad is the only writer to it, as a Bluetooth link takes about 65 reports a
+  second. It sends the game's output, merged, at most every 16 ms, and the haptics.
+- winecoreaudio lists an output for each such pad, with the UID the wired pad's output would
+  have, so patch 0080 gives it the pad's container. A thread pulls Wine's render callback at
+  the device period, filters channels 3 and 4 down to the pad's 3 kHz and sends them over a
+  socket to the writer, which plays them in reports 0x32 (0x33 first), 64 frames every
+  21.3 ms. winecoreaudio does this only when its own process has FINEWINE_DS_BLUETOOTH=wired,
+  and it only lists a pad whose socket is live. If winebus binds the socket again, the render
+  thread connects to the new one.
+- The sockets are in a folder per prefix, /tmp/finewine-dualsense-<uid>-<prefix>, where
+  <prefix> is the device and inode of the prefix folder, as wineserver names its own. Two
+  prefixes can have the same pad open at once, and one must not take the other's socket. The
+  folder is made with mode 0700, and it is not used unless it is a folder of this user's that
+  nobody else may open, as another user could make it first in /tmp. winebus removes a socket
+  file only while it is still the one it bound.
+- When the pad stops, what the writer had not sent yet is sent after the writer has stopped,
+  so the last output (the trigger release of patch 0085) is not lost.
+
+With FINEWINE_DS_EDGE=dualsense, an Edge is shown as a standard DualSense, on a cable or over
+Bluetooth shown as wired: the DualSense's product id, name and descriptor. On a cable the
+game's 48-byte output is padded to the Edge's 64 bytes. Its audio device's name is patch 0086.
+
+With FINEWINE_DS_MOTOR_POWER=full, the motor power is claimed at 0x00 in every report for an
+Edge, as Sony's library does for a standard DualSense and never for an Edge. Without it an Edge
+keeps the reduction it stores. With FINEWINE_DS_HAPTICS_GAIN_CABLE or _BLUETOOTH (1 to 4, and
+FINEWINE_DS_EDGE_HAPTICS_GAIN_CABLE or _BLUETOOTH for an Edge), winecoreaudio amplifies the
+haptics with a soft limit: on a cable in the real output's render callback, over Bluetooth
+before they are sent.
+
+How the settings are read. MacGameFix reads files its app writes in its support folder. Here
+every setting is an environment variable, FINEWINE_DS_<KEY>, with MacGameFix's key in capitals
+and its values (include/wine/dualsense_pad.h). The variables are read once per process. Wine
+gives a process the Unix environment of the process that started it, so winedevice.exe, where
+winebus.sys runs, has the environment of the prefix's first process. FineWine sets the same
+variables for every process of a prefix, so a change applies once the prefix's Wine has
+stopped. Nothing is written to a log file; the modules trace on the debug channel "dualsense"
+(WINEDEBUG=+dualsense). None of the variables are set by default, and then only a DualSense is
+affected, by nothing but its container (patch 0080). With no variable set, winecoreaudio makes
+no folder, reads no folder and asks CoreAudio nothing more than before (the device UID is asked
+only for a cable gain, or when the trace is on).
+
+A setting must be the same in winedevice.exe and in the game. A variable set for one program
+only reaches winedevice.exe if that program starts the prefix's Wine. The app should keep the
+FINEWINE_DS_* settings per prefix.
+
+Patches 0041 and 0072 changed coreaudio.c around streams and periods. The new output wraps the
+CoreAudio calls coreaudio.c makes (dualsense_bt.h) and answers every property those patches
+ask for: the buffer size, its range, the sample rate and the latency. A stream opened on it by
+id is not a stream on the Mac's output, so patch 0041 does not move it. A stream that needs
+Wine's channel mixer (a format with other channels than the output's four) is refused on that
+output; Sony's library plays four channels.
+
+From MacGameFix's Wine 11.21 engine patches 0004-winebus-bluetooth.patch,
+0005-winecoreaudio-bluetooth.patch and 0030-winebus-bluetooth-pad-usb-again.patch (the USB
+interface lookup of Wine 11.21 must not run for a pad shown as wired). The approach is
+NotProton PR #90's controller bridge, moved into winebus by MacGameFix. MacGameFix is a GPL-3
+project; the Wine code it changes is LGPL-2.1-or-later. MacGameFix reports haptics over
+Bluetooth with an Edge and a standard DualSense in several games on CrossOver's Wine. Its
+diagnostics (0042) and the game id it takes from Steam's variables were not ported.
+
+Verified: winebus.sys builds for aarch64 (ARM64EC) and i386 and winebus.so for arm64 macOS;
+winecoreaudio.so builds. Not verified: no controller was connected and no game was run. That a
+Bluetooth pad's location ID on this Mac matches, that the writer keeps up over the link, and
+that the haptics play are all unchecked.
+
+
+The shared header include/wine/dualsense_pad.h is listed in include/Makefile.in, as every header
+there must be: without it makedep stops configure ("wine/dualsense_pad.h: No such file").
+
+diff --git a/dlls/winebus.sys/bus_iohid.c b/dlls/winebus.sys/bus_iohid.c
+--- a/dlls/winebus.sys/bus_iohid.c
++++ b/dlls/winebus.sys/bus_iohid.c
+@@ -24,6 +24,11 @@
+ #include "config.h"
+ 
+ #include <stdarg.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <time.h>
++#include <unistd.h>
+ #include <sys/types.h>
+ 
+ #ifdef __APPLE__
+@@ -56,6 +61,12 @@
+ #include <IOKit/IOKitLib.h>
+ #include <IOKit/hid/IOHIDLib.h>
+ #include <IOKit/usb/IOUSBLib.h>
++#include <mach/mach.h>
++#include <mach/mach_time.h>
++#include <mach/thread_policy.h>
++#include <sys/socket.h>
++#include <sys/stat.h>
++#include <sys/un.h>
+ #undef ULONG
+ #undef E_INVALIDARG
+ #undef E_OUTOFMEMORY
+@@ -136,8 +147,553 @@
+     struct unix_device unix_device;
+     IOHIDDeviceRef device;
+     uint8_t *buffer;
++    struct bt_pad *bt;  /* a Bluetooth DualSense shown as wired */
++    BOOL sony;          /* a DualSense or DualSense Edge, either way */
++    BOOL edge;          /* a DualSense Edge, whatever the game is shown */
++    BOOL as_standard;   /* an Edge the game is shown as the standard pad */
++    const char *model;
++    BOOL told_motors, told_triggers, told_power;
+ };
++
++/* From MacGameFix: a DualSense or DualSense Edge on Bluetooth, shown to games as
++ * the same pad on a USB cable.
++ *
++ * Games that drive the pad themselves (Sony's PC library) speak the wired
++ * protocol, and give a Bluetooth pad less, or nothing: on a cable they find
++ * the haptics output by its container, which main.c builds from the USB
++ * location. So the Bluetooth pad gets the wired pad's report descriptor and
++ * bus type, keeps its own location ID (macOS gives a Bluetooth pad one, the
++ * low four bytes of its address), and its reports are translated: input 0x31
++ * becomes USB 0x01, and the game's USB output 0x02 becomes Bluetooth 0x31 with
++ * its sequence and CRC.
++ *
++ * One thread per pad is the only writer to it, as a Bluetooth link drains
++ * only about 65 reports a second: the game's output, merged, at most every
++ * 16 ms; and the haptics. Those arrive on a socket from winecoreaudio.so, which
++ * shows the wired pad's 4-channel output for this pad and sends its channels 3
++ * and 4 at the pad's 3 kHz (see dualsense_bt.h there). While they play, the
++ * writer sends them 64 frames at a time in reports 0x32 (0x33 first), every
++ * 21.3 ms, and the game's output takes what is left of the link.
++ *
++ * The approach is NotProton PR #90's controller bridge, moved from interposed
++ * calls into this file by MacGameFix. On only with FINEWINE_DS_BLUETOOTH=wired
++ * (see wine/dualsense_pad.h for how the settings are read). */
++
++#include "wine/dualsense_pad.h"
++
++/* The standard pad's, as published at github.com/nondebug/dualsense. */
++static const BYTE ds_usb_descriptor[] =
++{
++    0x05, 0x01, 0x09, 0x05, 0xa1, 0x01, 0x85, 0x01, 0x09, 0x30, 0x09, 0x31,
++    0x09, 0x32, 0x09, 0x35, 0x09, 0x33, 0x09, 0x34, 0x15, 0x00, 0x26, 0xff,
++    0x00, 0x75, 0x08, 0x95, 0x06, 0x81, 0x02, 0x06, 0x00, 0xff, 0x09, 0x20,
++    0x95, 0x01, 0x81, 0x02, 0x05, 0x01, 0x09, 0x39, 0x15, 0x00, 0x25, 0x07,
++    0x35, 0x00, 0x46, 0x3b, 0x01, 0x65, 0x14, 0x75, 0x04, 0x95, 0x01, 0x81,
++    0x42, 0x65, 0x00, 0x05, 0x09, 0x19, 0x01, 0x29, 0x0f, 0x15, 0x00, 0x25,
++    0x01, 0x75, 0x01, 0x95, 0x0f, 0x81, 0x02, 0x06, 0x00, 0xff, 0x09, 0x21,
++    0x95, 0x0d, 0x81, 0x02, 0x06, 0x00, 0xff, 0x09, 0x22, 0x15, 0x00, 0x26,
++    0xff, 0x00, 0x75, 0x08, 0x95, 0x34, 0x81, 0x02, 0x85, 0x02, 0x09, 0x23,
++    0x95, 0x2f, 0x91, 0x02, 0x85, 0x05, 0x09, 0x33, 0x95, 0x28, 0xb1, 0x02,
++    0x85, 0x08, 0x09, 0x34, 0x95, 0x2f, 0xb1, 0x02, 0x85, 0x09, 0x09, 0x24,
++    0x95, 0x13, 0xb1, 0x02, 0x85, 0x0a, 0x09, 0x25, 0x95, 0x1a, 0xb1, 0x02,
++    0x85, 0x20, 0x09, 0x26, 0x95, 0x3f, 0xb1, 0x02, 0x85, 0x21, 0x09, 0x27,
++    0x95, 0x04, 0xb1, 0x02, 0x85, 0x22, 0x09, 0x40, 0x95, 0x3f, 0xb1, 0x02,
++    0x85, 0x80, 0x09, 0x28, 0x95, 0x3f, 0xb1, 0x02, 0x85, 0x81, 0x09, 0x29,
++    0x95, 0x3f, 0xb1, 0x02, 0x85, 0x82, 0x09, 0x2a, 0x95, 0x09, 0xb1, 0x02,
++    0x85, 0x83, 0x09, 0x2b, 0x95, 0x3f, 0xb1, 0x02, 0x85, 0x84, 0x09, 0x2c,
++    0x95, 0x3f, 0xb1, 0x02, 0x85, 0x85, 0x09, 0x2d, 0x95, 0x02, 0xb1, 0x02,
++    0x85, 0xa0, 0x09, 0x2e, 0x95, 0x01, 0xb1, 0x02, 0x85, 0xe0, 0x09, 0x2f,
++    0x95, 0x3f, 0xb1, 0x02, 0x85, 0xf0, 0x09, 0x30, 0x95, 0x3f, 0xb1, 0x02,
++    0x85, 0xf1, 0x09, 0x31, 0x95, 0x3f, 0xb1, 0x02, 0x85, 0xf2, 0x09, 0x32,
++    0x95, 0x0f, 0xb1, 0x02, 0x85, 0xf4, 0x09, 0x35, 0x95, 0x3f, 0xb1, 0x02,
++    0x85, 0xf5, 0x09, 0x36, 0x95, 0x03, 0xb1, 0x02, 0xc0,
++};
++
++/* The Edge's, read from a pad on a cable. */
++static const BYTE ds_edge_usb_descriptor[] =
++{
++    0x05, 0x01, 0x09, 0x05, 0xa1, 0x01, 0x85, 0x01, 0x09, 0x30, 0x09, 0x31,
++    0x09, 0x32, 0x09, 0x35, 0x09, 0x33, 0x09, 0x34, 0x15, 0x00, 0x26, 0xff,
++    0x00, 0x75, 0x08, 0x95, 0x06, 0x81, 0x02, 0x06, 0x00, 0xff, 0x09, 0x20,
++    0x95, 0x01, 0x81, 0x02, 0x05, 0x01, 0x09, 0x39, 0x15, 0x00, 0x25, 0x07,
++    0x35, 0x00, 0x46, 0x3b, 0x01, 0x65, 0x14, 0x75, 0x04, 0x95, 0x01, 0x81,
++    0x42, 0x65, 0x00, 0x05, 0x09, 0x19, 0x01, 0x29, 0x0f, 0x15, 0x00, 0x25,
++    0x01, 0x75, 0x01, 0x95, 0x0f, 0x81, 0x02, 0x06, 0x00, 0xff, 0x09, 0x21,
++    0x95, 0x0d, 0x81, 0x02, 0x06, 0x00, 0xff, 0x09, 0x22, 0x15, 0x00, 0x26,
++    0xff, 0x00, 0x75, 0x08, 0x95, 0x34, 0x81, 0x02, 0x85, 0x02, 0x09, 0x23,
++    0x95, 0x3f, 0x91, 0x02, 0x85, 0x05, 0x09, 0x33, 0x95, 0x28, 0xb1, 0x02,
++    0x85, 0x08, 0x09, 0x34, 0x95, 0x2f, 0xb1, 0x02, 0x85, 0x09, 0x09, 0x24,
++    0x95, 0x13, 0xb1, 0x02, 0x85, 0x0a, 0x09, 0x25, 0x95, 0x1a, 0xb1, 0x02,
++    0x85, 0x0b, 0x09, 0x41, 0x95, 0x29, 0xb1, 0x02, 0x85, 0x0c, 0x09, 0x42,
++    0x95, 0x29, 0xb1, 0x02, 0x85, 0x20, 0x09, 0x26, 0x95, 0x3f, 0xb1, 0x02,
++    0x85, 0x21, 0x09, 0x27, 0x95, 0x04, 0xb1, 0x02, 0x85, 0x22, 0x09, 0x40,
++    0x95, 0x3f, 0xb1, 0x02, 0x85, 0x80, 0x09, 0x28, 0x95, 0x3f, 0xb1, 0x02,
++    0x85, 0x81, 0x09, 0x29, 0x95, 0x3f, 0xb1, 0x02, 0x85, 0x82, 0x09, 0x2a,
++    0x95, 0x09, 0xb1, 0x02, 0x85, 0x83, 0x09, 0x2b, 0x95, 0x3f, 0xb1, 0x02,
++    0x85, 0x84, 0x09, 0x2c, 0x95, 0x3f, 0xb1, 0x02, 0x85, 0x85, 0x09, 0x2d,
++    0x95, 0x02, 0xb1, 0x02, 0x85, 0xa0, 0x09, 0x2e, 0x95, 0x01, 0xb1, 0x02,
++    0x85, 0xe0, 0x09, 0x2f, 0x95, 0x3f, 0xb1, 0x02, 0x85, 0xf0, 0x09, 0x30,
++    0x95, 0x3f, 0xb1, 0x02, 0x85, 0xf1, 0x09, 0x31, 0x95, 0x3f, 0xb1, 0x02,
++    0x85, 0xf2, 0x09, 0x32, 0x95, 0x34, 0xb1, 0x02, 0x85, 0xf4, 0x09, 0x35,
++    0x95, 0x3f, 0xb1, 0x02, 0x85, 0xf5, 0x09, 0x36, 0x95, 0x03, 0xb1, 0x02,
++    0x85, 0x60, 0x09, 0x41, 0x95, 0x3f, 0xb1, 0x02, 0x85, 0x61, 0x09, 0x42,
++    0xb1, 0x02, 0x85, 0x62, 0x09, 0x43, 0xb1, 0x02, 0x85, 0x63, 0x09, 0x44,
++    0xb1, 0x02, 0x85, 0x64, 0x09, 0x45, 0xb1, 0x02, 0x85, 0x65, 0x09, 0x46,
++    0xb1, 0x02, 0x85, 0x68, 0x09, 0x47, 0xb1, 0x02, 0x85, 0x70, 0x09, 0x48,
++    0xb1, 0x02, 0x85, 0x71, 0x09, 0x49, 0xb1, 0x02, 0x85, 0x72, 0x09, 0x4a,
++    0xb1, 0x02, 0x85, 0x73, 0x09, 0x4b, 0xb1, 0x02, 0x85, 0x74, 0x09, 0x4c,
++    0xb1, 0x02, 0x85, 0x75, 0x09, 0x4d, 0xb1, 0x02, 0x85, 0x76, 0x09, 0x4e,
++    0xb1, 0x02, 0x85, 0x77, 0x09, 0x4f, 0xb1, 0x02, 0x85, 0x78, 0x09, 0x50,
++    0xb1, 0x02, 0x85, 0x79, 0x09, 0x51, 0xb1, 0x02, 0x85, 0x7a, 0x09, 0x52,
++    0xb1, 0x02, 0x85, 0x7b, 0x09, 0x53, 0xb1, 0x02, 0xc0,
++};
++
++struct bt_pad
++{
++    IOHIDDeviceRef device;
++    BOOL edge;           /* shown to the game as an Edge */
++    BOOL physical_edge;  /* an Edge, however it is shown */
++    DWORD location;
++    pthread_t writer, receiver;
++    pthread_mutex_t lock;
++    semaphore_t wake;
++    BOOL running, quit, dirty;
++    BYTE pending[47];  /* bytes 1-47 of the game's USB output report 0x02, merged */
++    BYTE motors[2];    /* the game's last rumble values, right and left */
++    BYTE seq;
++    int sock;
++    char path[104];
++    dev_t sock_dev;  /* the socket file this process bound, so that only it is removed */
++    ino_t sock_ino;
++    signed char fifo[512][2];  /* haptics at 3 kHz, channels 3 and 4 */
++    unsigned int fifo_head, fifo_count;
++    UInt64 input_at, audio_at, nonzero_at;
++};
++
++/* What this file has to say about the pad, on the debug channel "dualsense". */
++static void pad_log(const char *format, ...) __attribute__((format(printf, 1, 2)));
++static void pad_log(const char *format, ...)
++{
++    va_list args;
++
++    va_start(args, format);
++    mgf_pad_vlog(format, args);
++    va_end(args);
++}
++/* The pad's settings, FINEWINE_DS_<KEY>=<value> in the environment, read once:
++ * "bluetooth=wired" is FINEWINE_DS_BLUETOOTH=wired; "motor_power=full", the
++ * motor power claimed at 0x00 for an Edge as Sony's library claims it for a
++ * standard pad (see iohid_device_set_output_report); "edge=dualsense", an Edge
++ * shown to games as the standard pad. */
++static const char *pad_value(const char *key)
++{
++    return mgf_pad_value(key);
++}
++
++/* Whether a setting is "key=value". */
++static BOOL pad_option(const char *option)
++{
++    const char *eq = strchr(option, '=');
++    char key[32];
++
++    if (!eq || eq - option >= (int)sizeof(key)) return FALSE;
++    snprintf(key, sizeof(key), "%.*s", (int)(eq - option), option);
++    return !strcmp(pad_value(key), eq + 1);
++}
++
++static BOOL bluetooth_as_wired(void)
++{
++    return pad_option("bluetooth=wired");
++}
++
++static BOOL is_bluetooth_dualsense(IOHIDDeviceRef device, DWORD vid, DWORD pid)
++{
++    CFStringRef str = IOHIDDeviceGetProperty(device, CFSTR(kIOHIDTransportKey));
++
++    if (vid != SONY_VID || (pid != DUALSENSE_PID && pid != DS_EDGE_PID)) return FALSE;
++    if (!str || CFGetTypeID(str) != CFStringGetTypeID()) return FALSE;
++    if (CFStringCompare(str, CFSTR(kIOHIDTransportBluetoothValue), 0) &&
++        CFStringCompare(str, CFSTR(kIOHIDTransportBluetoothLowEnergyValue), 0)) return FALSE;
++    return bluetooth_as_wired();
++}
++
++static UINT32 bt_crc32(BYTE seed, const BYTE *data, size_t length)
++{
++    UINT32 crc = ~0u;
++    size_t i;
++    int bit;
++
++    crc ^= seed;
++    for (bit = 0; bit < 8; bit++) crc = (crc >> 1) ^ (0xedb88320u & -(crc & 1));
++    for (i = 0; i < length; i++)
++    {
++        crc ^= data[i];
++        for (bit = 0; bit < 8; bit++) crc = (crc >> 1) ^ (0xedb88320u & -(crc & 1));
++    }
++    return ~crc;
++}
++
++/* Fields a game sets with a valid flag: one report merged over another keeps
++ * an earlier field the later one did not set. Anything else is the later
++ * report's. Offsets count from the byte after the report ID. */
++static const struct { BYTE flag, mask, offset, length; } bt_fields[] =
++{
++    {0, 0x03,  2,  2},  /* rumble motors */
++    {0, 0x04, 10, 11},  /* right trigger effect */
++    {0, 0x08, 21, 11},  /* left trigger effect */
++    {1, 0x01,  8,  1},  /* microphone LED */
++    {1, 0x04, 44,  3},  /* lightbar colour */
++    {1, 0x10, 43,  1},  /* player LEDs */
++    {1, 0x40, 36,  1},  /* motor power */
++};
++
++/* Waits for new output or haptics, or until the deadline. */
++static void bt_wait_until(struct bt_pad *pad, UInt64 deadline)
++{
++    UInt64 now = mach_absolute_time(), nanos;
++
++    if (deadline <= now) return;
++    nanos = mgf_pad_seconds(deadline - now) * 1e9;
++    semaphore_timedwait(pad->wake, (mach_timespec_t){(unsigned int)(nanos / 1000000000), (clock_res_t)(nanos % 1000000000)});
++}
++
++static BOOL bt_write(struct bt_pad *pad, BYTE *report, UINT size)
++{
++    UINT32 crc = bt_crc32(0xa2, report, size - 4);
++    int i;
++
++    for (i = 0; i < 4; i++) report[size - 4 + i] = crc >> (8 * i);
++    if (!IOHIDDeviceSetReport(pad->device, kIOHIDReportTypeOutput, report[0], report, size)) return TRUE;
++    WARN("Bluetooth output 0x%02x to the DualSense failed\n", report[0]);
++    return FALSE;
++}
++
++/* Report 0x31. In audio mode the rumble bits are the writer's to clear, so that
++ * a game's rumble or reset command cannot stop the haptics; out of it the pad
++ * rumbles with the game's last motor values. */
++static void bt_control(struct bt_pad *pad, const BYTE *payload, BOOL audio)
++{
++    BYTE report[78] = {0x31};
++
++    report[1] = (pad->seq++ & 15) << 4;
++    report[2] = 0x10;
++    if (payload) memcpy(report + 3, payload, 47);
++    if (pad_option("motor_power=full"))
++    {
++        report[4] |= 0x40;
++        report[39] = 0;
++    }
++    if (audio)
++    {
++        report[3] &= ~3;
++        report[5] = report[6] = 0;
++    }
++    else
++    {
++        report[3] |= 3;
++        report[5] = pad->motors[0];
++        report[6] = pad->motors[1];
++    }
++    report[41] &= ~4;
++    bt_write(pad, report, sizeof(report));
++}
++
++/* Reports 0x33 (the first, which sets the pad's audio up) and 0x32: 64 frames
++ * of 3 kHz signed 8-bit stereo. */
++static void bt_pcm(struct bt_pad *pad, unsigned int index, const signed char samples[128])
++{
++    BYTE report[206] = {0};
++    UINT size, offset;
++
++    report[0] = index ? 0x32 : 0x33;
++    report[1] = (pad->seq++ & 15) << 4;
++    report[2] = 0x91;
++    if (!index)
++    {
++        report[3] = 7;
++        report[4] = 0xfe;
++        memset(report + 5, 48, 5);
++        report[11] = 0xd2;
++        report[12] = 64;
++        offset = 13;
++        size = 206;
++    }
++    else
++    {
++        report[3] = 3;
++        report[4] = 0x62;
++        report[5] = 48;
++        report[6] = (BYTE)(index * 2);
++        report[7] = 0xd2;
++        report[8] = 64;
++        offset = 9;
++        size = 142;
++    }
++    memcpy(report + offset, samples, 128);
++    bt_write(pad, report, size);
++}
++
++static void *bt_receiver(void *arg)
++{
++    struct bt_pad *pad = arg;
++    struct mgf_pad_packet packet;
++    ssize_t got;
++    unsigned int i, n;
++    BOOL nonzero;
++
++    while (!pad->quit)
++    {
++        if ((got = recv(pad->sock, &packet, sizeof(packet), 0)) < 6 || memcmp(packet.magic, "MGFH", 4)) continue;
++        n = (got - 4) / 2;
++        nonzero = FALSE;
++        pthread_mutex_lock(&pad->lock);
++        for (i = 0; i < n; i++)
++        {
++            if (pad->fifo_count == ARRAY_SIZE(pad->fifo))
++            {
++                pad->fifo_head = (pad->fifo_head + 1) % ARRAY_SIZE(pad->fifo);
++                pad->fifo_count--;
++            }
++            memcpy(pad->fifo[(pad->fifo_head + pad->fifo_count++) % ARRAY_SIZE(pad->fifo)], packet.samples + 2 * i, 2);
++            nonzero |= packet.samples[2 * i] || packet.samples[2 * i + 1];
++        }
++        pad->audio_at = mach_absolute_time();
++        if (nonzero) pad->nonzero_at = pad->audio_at;
++        pthread_mutex_unlock(&pad->lock);
++        semaphore_signal(pad->wake);
++    }
++    return NULL;
++}
++
++/* The pad's one writer. Haptics stream while the game plays something on
++ * channels 3 and 4, and for 150 ms after; the game's output goes out at most
++ * every 16 ms, or while haptics stream, in the link's remaining ~18 reports a
++ * second. It writes nothing while the pad sends no input: the link is gone. */
++static void *bt_writer(void *arg)
++{
++    struct bt_pad *pad = arg;
++    const double pcm_period = 64.0 / 3000, streaming_gap = 1.0 / (65 - 3000.0 / 64);
++    BYTE payload[47];
++    signed char samples[128];
++    BOOL streaming = FALSE, audio, control;
++    unsigned int index = 0, i, n;
++    UInt64 now, next_pcm = 0, next_control = 0, wake_at;
++
++    mgf_pad_realtime(pcm_period, 0.005);
++
++    while (!pad->quit)
++    {
++        now = mach_absolute_time();
++        pthread_mutex_lock(&pad->lock);
++        if (now - pad->input_at > mgf_pad_ticks(0.5))
++        {
++            pthread_mutex_unlock(&pad->lock);
++            streaming = FALSE;
++            bt_wait_until(pad, now + mgf_pad_ticks(0.020));
++            continue;
++        }
++        audio = pad->nonzero_at && now - pad->nonzero_at < mgf_pad_ticks(0.15) &&
++                (pad->fifo_count || now - pad->audio_at < mgf_pad_ticks(0.15));
++        if (!audio && !streaming) pad->fifo_head = pad->fifo_count = 0;
++        if ((control = pad->dirty && now >= next_control))
++        {
++            memcpy(payload, pad->pending, sizeof(payload));
++            pad->dirty = FALSE;
++        }
++        pthread_mutex_unlock(&pad->lock);
++
++        if (control)
++        {
++            bt_control(pad, payload, audio || streaming);
++            next_control = mach_absolute_time() + mgf_pad_ticks(audio || streaming ? streaming_gap : 0.016);
++        }
++        if (audio && !streaming)
++        {
++            bt_control(pad, NULL, TRUE);
++            streaming = TRUE;
++            index = 0;
++            next_pcm = mach_absolute_time() + mgf_pad_ticks(0.030);
++        }
++        if (streaming && mach_absolute_time() >= next_pcm)
++        {
++            /* After a stall, start the clock again rather than send a burst. */
++            if (mach_absolute_time() > next_pcm + mgf_pad_ticks(0.040)) next_pcm = mach_absolute_time();
++            memset(samples, 0, sizeof(samples));
++            pthread_mutex_lock(&pad->lock);
++            n = min(pad->fifo_count, 64);
++            for (i = 0; i < n; i++)
++            {
++                memcpy(samples + 2 * i, pad->fifo[pad->fifo_head], 2);
++                pad->fifo_head = (pad->fifo_head + 1) % ARRAY_SIZE(pad->fifo);
++                pad->fifo_count--;
++            }
++            pthread_mutex_unlock(&pad->lock);
++            bt_pcm(pad, index++, samples);
++            next_pcm += mgf_pad_ticks(pcm_period);
++            if (!audio)
++            {
++                /* Let the silent tail reach the actuators, then rumble again. */
++                mach_wait_until(mach_absolute_time() + mgf_pad_ticks(0.030));
++                pthread_mutex_lock(&pad->lock);
++                memcpy(payload, pad->pending, sizeof(payload));
++                pthread_mutex_unlock(&pad->lock);
++                bt_control(pad, payload, FALSE);
++                streaming = FALSE;
++            }
++        }
++
++        now = mach_absolute_time();
++        wake_at = now + mgf_pad_ticks(0.050);
++        if (streaming && next_pcm < wake_at) wake_at = next_pcm;
++        pthread_mutex_lock(&pad->lock);
++        if (pad->dirty && next_control < wake_at) wake_at = next_control;
++        pthread_mutex_unlock(&pad->lock);
++        /* The haptics' deadline is kept to the tick; anything else may wake it early. */
++        if (streaming && wake_at == next_pcm) mach_wait_until(wake_at);
++        else bt_wait_until(pad, wake_at);
++    }
++    return NULL;
++}
++
++static void bt_queue_output(struct bt_pad *pad, const BYTE *usb)
++{
++    const BYTE *update = usb + 1;
++    BYTE merged[47];
++    unsigned int i;
++
++    pthread_mutex_lock(&pad->lock);
++    memcpy(merged, update, sizeof(merged));
++    if (pad->dirty)
++    {
++        for (i = 0; i < ARRAY_SIZE(bt_fields); i++)
++        {
++            BYTE flag = bt_fields[i].flag, mask = bt_fields[i].mask & pad->pending[flag] & ~update[flag];
++            if (!mask) continue;
++            merged[flag] |= mask;
++            memcpy(merged + bt_fields[i].offset, pad->pending + bt_fields[i].offset, bt_fields[i].length);
++        }
++    }
++    if (update[0] & 3)
++    {
++        pad->motors[0] = update[2];
++        pad->motors[1] = update[3];
++    }
++    memcpy(pad->pending, merged, sizeof(merged));
++    pad->dirty = TRUE;
++    pthread_mutex_unlock(&pad->lock);
++    semaphore_signal(pad->wake);
++}
++
++static struct bt_pad *bt_pad_create(IOHIDDeviceRef device, DWORD pid, DWORD location, BOOL physical_edge)
++{
++    struct bt_pad *pad;
++
++    if (!(pad = calloc(1, sizeof(*pad)))) return NULL;
++    pad->device = device;
++    pad->edge = pid == DS_EDGE_PID;
++    pad->physical_edge = physical_edge;
++    pad->location = location;
++    pad->sock = -1;
++    pthread_mutex_init(&pad->lock, NULL);
++    if (semaphore_create(mach_task_self(), &pad->wake, SYNC_POLICY_FIFO, 0))
++    {
++        free(pad);
++        return NULL;
++    }
++    return pad;
++}
++
++/* The socket winecoreaudio.so finds the pad by: the prefix's folder (see
++ * mgf_pad_dir), pad-<location>-<product shown>-<product it is>.sock. */
++static void bt_pad_listen(struct bt_pad *pad)
++{
++    struct sockaddr_un addr = {.sun_family = AF_UNIX};
++    struct timeval timeout = {0, 200000};
++    char dir[MGF_PAD_DIR_SIZE];
++    struct stat st;
++
++    if (!mgf_pad_dir(dir, sizeof(dir), TRUE))
++    {
++        WARN("no folder of this user's for the DualSense's haptics socket\n");
++        return;
++    }
++    snprintf(pad->path, sizeof(pad->path), "%s/" MGF_PAD_SOCKET, dir, (unsigned int)pad->location,
++             pad->edge ? DS_EDGE_PID : DUALSENSE_PID, pad->physical_edge ? DS_EDGE_PID : DUALSENSE_PID);
++    if ((pad->sock = socket(AF_UNIX, SOCK_DGRAM, 0)) < 0) return;
++    unlink(pad->path);
++    snprintf(addr.sun_path, sizeof(addr.sun_path), "%s", pad->path);
++    if (bind(pad->sock, (struct sockaddr *)&addr, sizeof(addr)) || stat(pad->path, &st))
++    {
++        WARN("cannot listen for the DualSense's haptics at %s\n", pad->path);
++        close(pad->sock);
++        pad->sock = -1;
++        return;
++    }
++    pad->sock_dev = st.st_dev;
++    pad->sock_ino = st.st_ino;
++    setsockopt(pad->sock, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
++}
++
++/* Removes the socket file, if it is still the one this process bound. */
++static void bt_pad_unlink(struct bt_pad *pad)
++{
++    struct stat st;
++
++    if (!stat(pad->path, &st) && st.st_dev == pad->sock_dev && st.st_ino == pad->sock_ino) unlink(pad->path);
++}
++
++static void bt_pad_start(struct bt_pad *pad)
++{
++    BYTE calibration[64] = {0x05};
++    CFIndex length = 41;
++
++    /* Reading the calibration switches the pad from its short Bluetooth
++     * report to the full 0x31 one, as Linux's driver does. */
++    IOHIDDeviceGetReport(pad->device, kIOHIDReportTypeFeature, 0x05, calibration, &length);
++    pad->input_at = mach_absolute_time();
++    pad->quit = FALSE;
++    bt_pad_listen(pad);
++    pad->running = !pthread_create(&pad->writer, NULL, bt_writer, pad);
++    if (pad->sock >= 0 && (!pad->running || pthread_create(&pad->receiver, NULL, bt_receiver, pad)))
++    {
++        close(pad->sock);
++        bt_pad_unlink(pad);
++        pad->sock = -1;
++    }
++}
++
++static void bt_pad_stop(struct bt_pad *pad)
++{
++    if (!pad->running) return;
++    pad->quit = TRUE;
++    semaphore_signal(pad->wake);
++    pthread_join(pad->writer, NULL);
++    /* What the writer had not sent yet, the last output queued (the release of
++     * the triggers, when the pad stops), goes now, while the pad still sends
++     * its input. The writer is gone, so nothing else writes to it. */
++    if (pad->dirty && mach_absolute_time() - pad->input_at < mgf_pad_ticks(0.5))
++    {
++        pad->dirty = FALSE;
++        bt_control(pad, pad->pending, FALSE);
++    }
++    if (pad->sock >= 0)
++    {
++        pthread_join(pad->receiver, NULL);
++        close(pad->sock);
++        bt_pad_unlink(pad);
++        pad->sock = -1;
++    }
++    pad->running = FALSE;
++}
+ 
++static void bt_pad_destroy(struct bt_pad *pad)
++{
++    bt_pad_stop(pad);
++    semaphore_destroy(mach_task_self(), pad->wake);
++    pthread_mutex_destroy(&pad->lock);
++    free(pad);
++}
++
+ static inline struct iohid_device *impl_from_unix_device(struct unix_device *iface)
+ {
+     return CONTAINING_RECORD(iface, struct iohid_device, unix_device);
+@@ -173,11 +729,33 @@
+         uint32_t reportID, uint8_t *report, CFIndex report_length)
+ {
+     struct unix_device *iface = (struct unix_device *)context;
++    struct iohid_device *impl = impl_from_unix_device(iface);
++
++    if (impl->bt && result == kIOReturnSuccess)
++    {
++        BYTE usb[64];
++
++        /* The short report a pad sends before its calibration is read has
++         * no wired counterpart. */
++        if (reportID == 0x01) return;
++        if (reportID == 0x31 && report_length >= 66)
++        {
++            impl->bt->input_at = mach_absolute_time();
++            usb[0] = 0x01;
++            memcpy(usb + 1, report + 2, 63);
++            bus_event_queue_input_report(&event_queue, iface, usb, sizeof(usb));
++            return;
++        }
++    }
+     bus_event_queue_input_report(&event_queue, iface, report, report_length);
+ }
+ 
+ static void iohid_device_destroy(struct unix_device *iface)
+ {
++    struct iohid_device *impl = impl_from_unix_device(iface);
++
++    if (impl->bt) bt_pad_destroy(impl->bt);
++    impl->bt = NULL;
+ }
+ 
+ static NTSTATUS iohid_device_start(struct unix_device *iface)
+@@ -191,6 +769,7 @@
+     impl->buffer = malloc(length);
+ 
+     IOHIDDeviceRegisterInputReportCallback(impl->device, impl->buffer, length, handle_IOHIDDeviceIOHIDReportCallback, iface);
++    if (impl->bt) bt_pad_start(impl->bt);
+     return STATUS_SUCCESS;
+ }
+ 
+@@ -199,6 +778,7 @@
+     struct iohid_device *impl = impl_from_unix_device(iface);
+ 
+     IOHIDDeviceRegisterInputReportCallback(impl->device, NULL, 0, NULL, NULL);
++    if (impl->bt) bt_pad_stop(impl->bt);
+ 
+     pthread_mutex_lock(&iohid_cs);
+     list_remove(&impl->unix_device.entry);
+@@ -213,6 +793,18 @@
+     int data_length = CFDataGetLength(data);
+     const UInt8 *ptr;
+ 
++    if (impl->bt || impl->as_standard)
++    {
++        BOOL edge = impl->bt ? impl->bt->edge : FALSE;
++        const BYTE *wired = edge ? ds_edge_usb_descriptor : ds_usb_descriptor;
++        UINT size = edge ? sizeof(ds_edge_usb_descriptor) : sizeof(ds_usb_descriptor);
++
++        *out_length = size;
++        if (length < size) return STATUS_BUFFER_TOO_SMALL;
++        memcpy(buffer, wired, size);
++        return STATUS_SUCCESS;
++    }
++
+     *out_length = data_length;
+     if (length < data_length)
+         return STATUS_BUFFER_TOO_SMALL;
+@@ -226,8 +818,66 @@
+ {
+     IOReturn result;
+     struct iohid_device *impl = impl_from_unix_device(iface);
+-    result = IOHIDDeviceSetReport(impl->device, kIOHIDReportTypeOutput, packet->reportId,
+-                                  packet->reportBuffer, packet->reportBufferLen);
++
++    BYTE *report = packet->reportBuffer, copy[64];
++    UINT length = packet->reportBufferLen;
++    BOOL output = impl->sony && packet->reportId == 0x02 && length >= 48 && report[0] == 0x02;
++
++    /* How the game drives the pad, said once each, on the trace: what
++     * each game does: the rumble motors, trigger effects, the motor power. */
++    if (output)
++    {
++        if (!impl->told_motors && (report[1] & 0x03) && (report[3] || report[4]))
++        {
++            impl->told_motors = TRUE;
++            pad_log("observed: the game rumbles the %s's motors\n", impl->model);
++        }
++        if (!impl->told_triggers && (((report[1] & 0x04) && report[11] && report[11] != 0x05) ||
++                                     ((report[1] & 0x08) && report[22] && report[22] != 0x05)))
++        {
++            impl->told_triggers = TRUE;
++            pad_log("observed: the game sets trigger effects on the %s\n", impl->model);
++        }
++        if (!impl->told_power && (report[2] & 0x40))
++        {
++            impl->told_power = TRUE;
++            pad_log("observed: the game claims the %s's motor power (0x%02x)\n", impl->model, report[37]);
++        }
++    }
++    if (output && length <= sizeof(copy))
++    {
++        /* An Edge shown as the standard pad on a cable: the game writes the
++         * standard pad's 48 bytes, the Edge takes 64. */
++        if (impl->as_standard && !impl->bt && length < sizeof(copy))
++        {
++            memset(copy, 0, sizeof(copy));
++            memcpy(copy, report, length);
++            report = copy;
++            length = sizeof(copy);
++        }
++        /* The motor power (bit 0x40 of the second flag byte, byte 37) lowers the
++         * haptics and the rumble, and the pad keeps it until something else is
++         * written. Sony's library claims it at 0x00 in every report for a
++         * standard DualSense and never for an Edge, which then stays at its own
++         * stored reduction. With motor_power=full an Edge gets the standard
++         * pad's 0x00 in every report (over Bluetooth, the writer claims it in
++         * every report it sends), and a lower value a game writes is replaced. */
++        if (pad_option("motor_power=full") && (impl->edge || (report[2] & 0x40)))
++        {
++            if (report != copy) memcpy(copy, report, length);
++            if (impl->edge && !impl->bt) copy[2] |= 0x40;
++            copy[37] = 0;
++            report = copy;
++        }
++    }
++    if (impl->bt && output)
++    {
++        bt_queue_output(impl->bt, report);
++        io->Information = packet->reportBufferLen;
++        io->Status = STATUS_SUCCESS;
++        return;
++    }
++    result = IOHIDDeviceSetReport(impl->device, kIOHIDReportTypeOutput, packet->reportId, report, length);
+     if (result == kIOReturnSuccess)
+     {
+         io->Information = packet->reportBufferLen;
+@@ -265,6 +915,20 @@
+     IOReturn result;
+     struct iohid_device *impl = impl_from_unix_device(iface);
+ 
++    /* A wired client turns the pad's radio off once it has the pad on the
++     * cable (feature 0x08, subcommand 2). Here the radio is the cable. */
++    if (impl->bt && packet->reportId == 0x08 && packet->reportBufferLen == 48 &&
++        packet->reportBuffer[0] == 0x08 && packet->reportBuffer[1] == 0x02)
++    {
++        UINT i;
++        for (i = 2; i < 48 && !packet->reportBuffer[i]; i++);
++        if (i == 48)
++        {
++            io->Information = packet->reportBufferLen;
++            io->Status = STATUS_SUCCESS;
++            return;
++        }
++    }
+     result = IOHIDDeviceSetReport(impl->device, kIOHIDReportTypeFeature, packet->reportId,
+                                   packet->reportBuffer, packet->reportBufferLen);
+     if (result == kIOReturnSuccess)
+@@ -391,6 +1055,7 @@
+     struct iohid_device *impl;
+     USAGE_AND_PAGE usages;
+     CFStringRef str;
++    BOOL bt_wired, as_standard = FALSE;
+ 
+     usages.UsagePage = CFNumberToDWORD(IOHIDDeviceGetProperty(IOHIDDevice, CFSTR(kIOHIDPrimaryUsagePageKey)));
+     usages.Usage = CFNumberToDWORD(IOHIDDeviceGetProperty(IOHIDDevice, CFSTR(kIOHIDPrimaryUsageKey)));
+@@ -408,6 +1073,8 @@
+         else if (!CFStringCompare(str, CFSTR(kIOHIDTransportUSBValue), 0))
+             desc.bus_type = BUS_TYPE_USB;
+     }
++    if ((bt_wired = is_bluetooth_dualsense(IOHIDDevice, desc.vid, desc.pid)))
++        desc.bus_type = BUS_TYPE_USB;
+ 
+     if (usages.UsagePage != HID_USAGE_PAGE_GENERIC ||
+         !(usages.Usage == HID_USAGE_GENERIC_JOYSTICK || usages.Usage == HID_USAGE_GENERIC_GAMEPAD))
+@@ -420,7 +1087,11 @@
+         return;
+     }
+ 
+-    if (desc.bus_type == BUS_TYPE_USB) get_usb_device_info(IOHIDDeviceGetService(IOHIDDevice), &desc);
++    /* A Bluetooth pad shown as wired has no USB interface to read. Asked for one,
++     * get_usb_device_info (new in Wine 11.21) fails and takes the USB bus type away
++     * again: the pad was WINEBUS\VID_054C&PID_0CE6 where Wine 11.17 had it as
++     * USB\VID_054C&PID_0CE6, and no longer had its location's container. */
++    if (desc.bus_type == BUS_TYPE_USB && !bt_wired) get_usb_device_info(IOHIDDeviceGetService(IOHIDDevice), &desc);
+ 
+     if (IOHIDDeviceOpen(IOHIDDevice, 0) != kIOReturnSuccess)
+     {
+@@ -436,6 +1107,20 @@
+     str = IOHIDDeviceGetProperty(IOHIDDevice, CFSTR(kIOHIDSerialNumberKey));
+     if (str) CFStringToWSTR(str, desc.serialnumber, ARRAY_SIZE(desc.serialnumber));
+ 
++    /* With edge=dualsense an Edge is the standard pad to the game, on a cable or
++     * over Bluetooth shown as wired: its product ID, name, descriptor and output
++     * size, as PR #90's bridge offered (NOTPROTON_PAD_AS=dualsense) for titles
++     * whose Sony library does not know the Edge. */
++    if (desc.vid == SONY_VID && desc.pid == DS_EDGE_PID && (bt_wired || desc.bus_type == BUS_TYPE_USB) &&
++        pad_option("edge=dualsense"))
++    {
++        static const WCHAR standard[] = {'D','u','a','l','S','e','n','s','e',' ','W','i','r','e','l','e','s','s',' ',
++                                         'C','o','n','t','r','o','l','l','e','r',0};
++        desc.pid = DUALSENSE_PID;
++        memcpy(desc.product, standard, sizeof(standard));
++        as_standard = TRUE;
++    }
++
+     if (IOHIDDeviceConformsTo(IOHIDDevice, kHIDPage_GenericDesktop, kHIDUsage_GD_GamePad) ||
+        IOHIDDeviceConformsTo(IOHIDDevice, kHIDPage_GenericDesktop, kHIDUsage_GD_Joystick))
+     {
+@@ -449,6 +1134,13 @@
+     list_add_tail(&device_list, &impl->unix_device.entry);
+     impl->device = IOHIDDevice;
+     impl->buffer = NULL;
++    impl->bt = bt_wired ? bt_pad_create(IOHIDDevice, desc.pid, desc.index, desc.pid == DS_EDGE_PID || as_standard) : NULL;
++    impl->sony = desc.vid == SONY_VID && (desc.pid == DUALSENSE_PID || desc.pid == DS_EDGE_PID);
++    impl->edge = impl->sony && (desc.pid == DS_EDGE_PID || as_standard);
++    impl->as_standard = as_standard;
++    impl->model = as_standard ? "DualSense Edge (shown as a DualSense)" : desc.pid == DS_EDGE_PID ? "DualSense Edge" : "DualSense";
++    if (impl->bt)
++        pad_log("the Bluetooth %s at location %08x is shown as wired\n", impl->model, (unsigned int)desc.index);
+ 
+     bus_event_queue_device_created(&event_queue, &impl->unix_device, &desc);
+ }
+diff --git a/dlls/winebus.sys/main.c b/dlls/winebus.sys/main.c
+--- a/dlls/winebus.sys/main.c
++++ b/dlls/winebus.sys/main.c
+@@ -832,6 +832,7 @@
+         case BusQueryContainerID:
+         {
+             struct device_extension *ext = (struct device_extension *)device->DeviceExtension;
++            GUID guid;
+ 
+             TRACE("BusQueryContainerID\n");
+ 
+@@ -840,8 +841,18 @@
+              * the same container ID. On native this comes from their parent
+              * device, but since we currently don't replicate the full device
+              * hierachy we will create a matching container ID here ourselves.
++             *
++             * A Sony pad with no interface number and a USB location, which is a
++             * Bluetooth DualSense shown as wired (FINEWINE_DS_BLUETOOTH=wired), gets
++             * the container of its location too, as its haptics output does (see
++             * get_usb_container_id). Left unanswered, the PnP manager makes up a
++             * container for it and the haptics output has another one: MacGameFix saw
++             * EA SPORTS FC 27 open the haptics output of a pad on a cable and never that
++             * of the Bluetooth pad for that reason. Other devices are answered as
++             * before.
+              */
+-            if (ext->desc.interface != -1)
++            if (ext->desc.interface != -1 ||
++                (ext->desc.vid == 0x054c && get_usb_container_id(&ext->desc, &guid)))
+             {
+                 irp->IoStatus.Information = (ULONG_PTR)get_container_id(ext);
+                 break;
+diff --git a/dlls/winecoreaudio.drv/coreaudio.c b/dlls/winecoreaudio.drv/coreaudio.c
+--- a/dlls/winecoreaudio.drv/coreaudio.c
++++ b/dlls/winecoreaudio.drv/coreaudio.c
+@@ -42,6 +42,15 @@
+ #include <fcntl.h>
+ #include <fenv.h>
+ #include <unistd.h>
++#include <dirent.h>
++#include <time.h>
++#include <math.h>
++#include <pthread.h>
++#include <sys/socket.h>
++#include <sys/un.h>
++#include <mach/mach.h>
++#include <mach/mach_time.h>
++#include <mach/thread_policy.h>
+ 
+ #include <CoreAudio/CoreAudio.h>
+ #include <AudioToolbox/AudioFormat.h>
+@@ -78,6 +87,9 @@
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(coreaudio);
+ 
++/* A Bluetooth DualSense's haptics output; it wraps the CoreAudio calls below. */
++#include "dualsense_bt.h"
++
+ struct coreaudio_stream
+ {
+     os_unfair_lock lock;
+diff --git a/dlls/winecoreaudio.drv/dualsense_bt.h b/dlls/winecoreaudio.drv/dualsense_bt.h
+new file mode 100644
+--- /dev/null
++++ b/dlls/winecoreaudio.drv/dualsense_bt.h
+@@ -0,0 +1,732 @@
++/*
++ * The haptics output of a DualSense on Bluetooth, from MacGameFix.
++ *
++ * On a cable, macOS shows a DualSense as a 4-channel USB audio output, and
++ * games play the pad's haptics on its channels 3 and 4. On Bluetooth there is
++ * no such output. winebus.so, which shows the Bluetooth pad to games as the
++ * wired one (FINEWINE_DS_BLUETOOTH=wired), opens a socket for each such pad in
++ * the prefix's folder (/tmp/finewine-dualsense-<uid>-<prefix>, see
++ * wine/dualsense_pad.h), named pad-<location>-<product shown>-<product it
++ * is>.sock. With the same setting in this process, and for each live
++ * socket, this file adds an output to the devices CoreAudio lists, with the UID
++ * the wired pad's output would have, "AppleUSBAudioEngine:Sony Interactive
++ * Entertainment:<product>:<location>:1", so that get_prop_value in coreaudio.c
++ * gives it the pad's container. It plays that output itself: a thread pulls the
++ * stream through Wine's own render callback at the device period, takes channels 3 and 4,
++ * filters them down to the pad's 3 kHz and sends them to the writer in
++ * winebus.so, which carries them to the pad.
++ *
++ * A gain reaches a DualSense on a cable too (FINEWINE_DS_HAPTICS_GAIN_CABLE):
++ * its real output's render callback is wrapped, and channels 3 and 4 are
++ * amplified in the buffer before CoreAudio plays it.
++ *
++ * With none of the FINEWINE_DS_* settings, nothing here touches the file system
++ * or asks CoreAudio anything more than coreaudio.c does.
++ *
++ * coreaudio.c reaches CoreAudio through the mgf_ functions below (the
++ * #defines at the end); a call about anything other than these outputs goes
++ * to CoreAudio unchanged.
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ */
++
++#include "wine/dualsense_pad.h"
++
++#define MGF_MAX_PADS     4
++#define MGF_DEVICE_BASE  0x4d470100u
++#define MGF_STREAM_BASE  0x4d470200u
++#define MGF_TAPS         257
++#define MGF_PAD_RATE     3000
++
++struct mgf_pad
++{
++    unsigned int location, pid, physical;  /* the product shown to the game, and the pad's own */
++    char uid[160], name[64], model[80], socket[104];
++    UInt32 period;
++    Float32 volume[9];  /* element 0 is the master */
++    BOOL live;
++};
++
++struct mgf_unit
++{
++    struct mgf_unit *next;
++    AudioComponentInstance unit;
++    int pad;
++    BOOL wired;  /* a DualSense's real output on a cable, played by CoreAudio */
++    float gain;
++    AURenderCallbackStruct callback;
++    AudioStreamBasicDescription format;
++    BOOL have_format, running, quit;
++    pthread_t thread;
++    int fd;
++    /* A 257-tap windowed-sinc filter, cut at 1.2 kHz, for the pad's 3 kHz. */
++    float taps[MGF_TAPS], history[MGF_TAPS][2];
++    unsigned int at;
++    double phase;
++};
++
++static pthread_mutex_t mgf_lock = PTHREAD_MUTEX_INITIALIZER;
++static struct mgf_pad mgf_pads[MGF_MAX_PADS];
++static struct mgf_unit *mgf_units;
++
++/* What this file has to say about the pad, on the debug channel "dualsense". */
++static void pad_log(const char *format, ...) __attribute__((format(printf, 1, 2)));
++static void pad_log(const char *format, ...)
++{
++    va_list args;
++
++    va_start(args, format);
++    mgf_pad_vlog(format, args);
++    va_end(args);
++}
++
++/* A setting, FINEWINE_DS_<KEY> in the environment (see wine/dualsense_pad.h):
++ * copies the value into value; empty when it is not set. */
++static void mgf_value(const char *key, char *value, size_t size)
++{
++    snprintf(value, size, "%s", mgf_pad_value(key));
++}
++
++/* A socket is live when winebus.so is bound to it: connecting to one left by a
++ * process that is gone is refused. */
++static BOOL mgf_socket_live(const char *path)
++{
++    struct sockaddr_un addr = {.sun_family = AF_UNIX};
++    int fd = socket(AF_UNIX, SOCK_DGRAM, 0);
++    BOOL live;
++
++    if (fd < 0) return FALSE;
++    snprintf(addr.sun_path, sizeof(addr.sun_path), "%s", path);
++    live = !connect(fd, (struct sockaddr *)&addr, sizeof(addr));
++    close(fd);
++    return live;
++}
++
++/* Looks at the sockets again. A pad keeps its slot, and so its object ID, for
++ * as long as this process lives. Only with FINEWINE_DS_BLUETOOTH=wired, which
++ * every process of the prefix has as winebus.so has it; the folder is never
++ * made here. */
++static void mgf_scan(void)
++{
++    char dir[MGF_PAD_DIR_SIZE], path[104], value[16];
++    struct dirent *entry;
++    unsigned int location, pid, physical, i;
++    DIR *d;
++
++    mgf_value("bluetooth", value, sizeof(value));
++    if (strcmp(value, "wired")) return;
++    pthread_mutex_lock(&mgf_lock);
++    for (i = 0; i < MGF_MAX_PADS; i++) mgf_pads[i].live = FALSE;
++    if (mgf_pad_dir(dir, sizeof(dir), FALSE) && (d = opendir(dir)))
++    {
++        while ((entry = readdir(d)))
++        {
++            struct mgf_pad *pad = NULL;
++            const char *product;
++
++            if (sscanf(entry->d_name, MGF_PAD_SOCKET_SCAN, &location, &pid, &physical) != 3) continue;
++            snprintf(path, sizeof(path), "%s/%s", dir, entry->d_name);
++            if (!mgf_socket_live(path)) continue;
++            for (i = 0; i < MGF_MAX_PADS && !pad; i++)
++                if (mgf_pads[i].location == location && mgf_pads[i].pid == pid) pad = &mgf_pads[i];
++            for (i = 0; i < MGF_MAX_PADS && !pad; i++)
++                if (!mgf_pads[i].location) pad = &mgf_pads[i];
++            if (!pad) continue;
++            product = pid == DS_EDGE_PID ? "DualSense Edge Wireless Controller" : "DualSense Wireless Controller";
++            if (!pad->location)
++            {
++                pad->location = location;
++                pad->pid = pid;
++                pad->physical = physical;
++                pad->period = 480;
++                for (i = 0; i < 9; i++) pad->volume[i] = 1.0f;
++            }
++            snprintf(pad->uid, sizeof(pad->uid), "AppleUSBAudioEngine:Sony Interactive Entertainment:%s:%x:1",
++                     product, location);
++            snprintf(pad->name, sizeof(pad->name), "%s", product);
++            snprintf(pad->model, sizeof(pad->model), "%s:054C:%04X", product, pid);
++            snprintf(pad->socket, sizeof(pad->socket), "%s", path);
++            pad->live = TRUE;
++        }
++        closedir(d);
++    }
++    pthread_mutex_unlock(&mgf_lock);
++}
++
++static struct mgf_pad *mgf_pad_of(AudioObjectID id)
++{
++    if (id < MGF_DEVICE_BASE || id >= MGF_DEVICE_BASE + MGF_MAX_PADS) return NULL;
++    return &mgf_pads[id - MGF_DEVICE_BASE];
++}
++
++static BOOL mgf_is_stream(AudioObjectID id)
++{
++    return id >= MGF_STREAM_BASE && id < MGF_STREAM_BASE + MGF_MAX_PADS;
++}
++
++static unsigned int mgf_live_count(void)
++{
++    unsigned int i, n = 0;
++    for (i = 0; i < MGF_MAX_PADS; i++) if (mgf_pads[i].live) n++;
++    return n;
++}
++
++static OSStatus mgf_device_property(struct mgf_pad *pad, const AudioObjectPropertyAddress *addr,
++                                    UInt32 *size, void *data)
++{
++    BOOL output = addr->mScope != kAudioDevicePropertyScopeInput;
++    unsigned int index = pad - mgf_pads;
++
++    switch (addr->mSelector)
++    {
++    case kAudioDevicePropertyStreamConfiguration:
++        if (!data) { *size = sizeof(AudioBufferList); return noErr; }
++        if (*size < sizeof(AudioBufferList)) return kAudioHardwareBadPropertySizeError;
++        {
++            AudioBufferList *list = data;
++            list->mNumberBuffers = output ? 1 : 0;
++            list->mBuffers[0].mNumberChannels = 4;
++            list->mBuffers[0].mDataByteSize = 0;
++            list->mBuffers[0].mData = NULL;
++        }
++        *size = sizeof(AudioBufferList);
++        return noErr;
++    case kAudioObjectPropertyName:
++    case kAudioDevicePropertyDeviceUID:
++    case kAudioDevicePropertyModelUID:
++        if (!data) { *size = sizeof(CFStringRef); return noErr; }
++        if (*size < sizeof(CFStringRef)) return kAudioHardwareBadPropertySizeError;
++        *(CFStringRef *)data = CFStringCreateWithCString(NULL,
++            addr->mSelector == kAudioObjectPropertyName ? pad->name :
++            addr->mSelector == kAudioDevicePropertyDeviceUID ? pad->uid : pad->model, kCFStringEncodingUTF8);
++        *size = sizeof(CFStringRef);
++        return noErr;
++    case kAudioDevicePropertyTransportType:
++        if (!data) { *size = sizeof(UInt32); return noErr; }
++        *(UInt32 *)data = kAudioDeviceTransportTypeUSB;
++        *size = sizeof(UInt32);
++        return noErr;
++    case kAudioDevicePropertyBufferFrameSizeRange:
++        if (!data) { *size = sizeof(AudioValueRange); return noErr; }
++        ((AudioValueRange *)data)->mMinimum = 32;
++        ((AudioValueRange *)data)->mMaximum = 4096;
++        *size = sizeof(AudioValueRange);
++        return noErr;
++    case kAudioDevicePropertyBufferFrameSize:
++        if (!data) { *size = sizeof(UInt32); return noErr; }
++        *(UInt32 *)data = pad->period;
++        *size = sizeof(UInt32);
++        return noErr;
++    case kAudioDevicePropertyNominalSampleRate:
++        if (!data) { *size = sizeof(Float64); return noErr; }
++        *(Float64 *)data = 48000;
++        *size = sizeof(Float64);
++        return noErr;
++    case kAudioDevicePropertyStreams:
++        if (!data) { *size = output ? sizeof(AudioStreamID) : 0; return noErr; }
++        if (output) *(AudioStreamID *)data = MGF_STREAM_BASE + index;
++        *size = output ? sizeof(AudioStreamID) : 0;
++        return noErr;
++    case kAudioDevicePropertyLatency:
++        if (!data) { *size = sizeof(UInt32); return noErr; }
++        *(UInt32 *)data = 0;
++        *size = sizeof(UInt32);
++        return noErr;
++    }
++    /* No preferred layout, so Wine counts the four channels and calls them quad,
++     * as Windows has the wired pad. */
++    return kAudioHardwareUnknownPropertyError;
++}
++
++static OSStatus mgf_AudioObjectGetPropertyDataSize(AudioObjectID id, const AudioObjectPropertyAddress *addr,
++                                                   UInt32 qsize, const void *q, UInt32 *size)
++{
++    struct mgf_pad *pad;
++    OSStatus sc;
++
++    if (id == kAudioObjectSystemObject && addr->mSelector == kAudioHardwarePropertyDevices)
++    {
++        mgf_scan();
++        if ((sc = AudioObjectGetPropertyDataSize(id, addr, qsize, q, size))) return sc;
++        *size += mgf_live_count() * sizeof(AudioObjectID);
++        return noErr;
++    }
++    if ((pad = mgf_pad_of(id))) return mgf_device_property(pad, addr, size, NULL);
++    if (mgf_is_stream(id)) { *size = sizeof(UInt32); return noErr; }
++    return AudioObjectGetPropertyDataSize(id, addr, qsize, q, size);
++}
++
++static OSStatus mgf_AudioObjectGetPropertyData(AudioObjectID id, const AudioObjectPropertyAddress *addr,
++                                               UInt32 qsize, const void *q, UInt32 *size, void *data)
++{
++    struct mgf_pad *pad;
++    unsigned int i;
++    OSStatus sc;
++
++    if (id == kAudioObjectSystemObject && addr->mSelector == kAudioHardwarePropertyDevices)
++    {
++        UInt32 room = *size;
++
++        if ((sc = AudioObjectGetPropertyData(id, addr, qsize, q, size, data))) return sc;
++        for (i = 0; i < MGF_MAX_PADS; i++)
++        {
++            if (!mgf_pads[i].live || *size + sizeof(AudioObjectID) > room) continue;
++            ((AudioObjectID *)data)[*size / sizeof(AudioObjectID)] = MGF_DEVICE_BASE + i;
++            *size += sizeof(AudioObjectID);
++        }
++        return noErr;
++    }
++    if (id == kAudioObjectSystemObject && addr->mSelector == kAudioHardwarePropertyTranslateUIDToDevice &&
++        q && qsize == sizeof(CFStringRef))
++    {
++        char uid[160];
++
++        if (CFStringGetCString(*(CFStringRef *)q, uid, sizeof(uid), kCFStringEncodingUTF8))
++        {
++            for (i = 0; i < MGF_MAX_PADS; i++)
++            {
++                /* Only a pad whose socket is live: once winebus.so is gone, a
++                 * stream opened on the UID gets CoreAudio's answer, not a
++                 * silent output. */
++                if (!mgf_pads[i].live || strcmp(uid, mgf_pads[i].uid)) continue;
++                *(AudioObjectID *)data = MGF_DEVICE_BASE + i;
++                *size = sizeof(AudioObjectID);
++                return noErr;
++            }
++        }
++    }
++    if ((pad = mgf_pad_of(id))) return mgf_device_property(pad, addr, size, data);
++    if (mgf_is_stream(id))
++    {
++        *(UInt32 *)data = 0;  /* kAudioStreamPropertyLatency, the only one asked */
++        *size = sizeof(UInt32);
++        return noErr;
++    }
++    return AudioObjectGetPropertyData(id, addr, qsize, q, size, data);
++}
++
++static OSStatus mgf_AudioObjectSetPropertyData(AudioObjectID id, const AudioObjectPropertyAddress *addr,
++                                               UInt32 qsize, const void *q, UInt32 size, const void *data)
++{
++    struct mgf_pad *pad;
++
++    if (!(pad = mgf_pad_of(id))) return AudioObjectSetPropertyData(id, addr, qsize, q, size, data);
++    if (addr->mSelector == kAudioDevicePropertyBufferFrameSize && size == sizeof(UInt32))
++    {
++        pad->period = *(const UInt32 *)data;
++        return noErr;
++    }
++    if (addr->mSelector == kAudioDevicePropertyVolumeScalar && size == sizeof(Float32) && addr->mElement < 9)
++    {
++        pad->volume[addr->mElement] = *(const Float32 *)data;
++        return noErr;
++    }
++    return kAudioHardwareUnknownPropertyError;
++}
++
++static struct mgf_unit *mgf_unit_of(AudioComponentInstance unit)
++{
++    struct mgf_unit *u;
++
++    pthread_mutex_lock(&mgf_lock);
++    for (u = mgf_units; u && u->unit != unit; u = u->next);
++    pthread_mutex_unlock(&mgf_lock);
++    return u;
++}
++
++static float mgf_sample(const struct mgf_unit *u, const BYTE *frame, unsigned int channel)
++{
++    const AudioStreamBasicDescription *f = &u->format;
++    unsigned int bytes = f->mBitsPerChannel / 8;
++    const BYTE *p = frame + channel * bytes;
++
++    if (f->mFormatFlags & kAudioFormatFlagIsFloat) return bytes == 8 ? *(const double *)p : *(const float *)p;
++    switch (bytes)
++    {
++    case 2: return *(const INT16 *)p / 32768.0f;
++    case 3: return (INT32)((UINT32)p[0] << 8 | (UINT32)p[1] << 16 | (UINT32)p[2] << 24) / 2147483648.0f;
++    case 4: return *(const INT32 *)p / 2147483648.0f;
++    }
++    return 0;
++}
++
++/* One input frame of channels 3 and 4 into the filter; a 3 kHz frame out when
++ * one is due. */
++static BOOL mgf_resample(struct mgf_unit *u, float left, float right, signed char out[2])
++{
++    double a = 0, b = 0;
++    unsigned int k, at;
++
++    u->history[u->at][0] = isfinite(left) ? left : 0;
++    u->history[u->at][1] = isfinite(right) ? right : 0;
++    u->at = (u->at + 1) % MGF_TAPS;
++    u->phase += MGF_PAD_RATE;
++    if (u->phase + 1e-6 < u->format.mSampleRate) return FALSE;
++    u->phase -= u->format.mSampleRate;
++    for (k = 0, at = u->at; k < MGF_TAPS; k++)
++    {
++        at = (at + MGF_TAPS - 1) % MGF_TAPS;
++        a += u->taps[k] * u->history[at][0];
++        b += u->taps[k] * u->history[at][1];
++    }
++    out[0] = (signed char)lrint(fmax(-128, fmin(127, a * 127)));
++    out[1] = (signed char)lrint(fmax(-128, fmin(127, b * 127)));
++    return TRUE;
++}
++
++static void mgf_filter_init(struct mgf_unit *u)
++{
++    double sum = 0, cut = 1200 / u->format.mSampleRate;
++    unsigned int i;
++
++    for (i = 0; i < MGF_TAPS; i++)
++    {
++        double x = (double)i - (MGF_TAPS - 1) / 2;
++        u->taps[i] = (x ? sin(2 * M_PI * cut * x) / (M_PI * x) : 2 * cut) *
++                     (0.5 - 0.5 * cos(2 * M_PI * i / (MGF_TAPS - 1)));
++        sum += u->taps[i];
++    }
++    for (i = 0; i < MGF_TAPS; i++) u->taps[i] /= sum;
++    memset(u->history, 0, sizeof(u->history));
++    u->at = 0;
++    u->phase = 0;
++}
++
++/* The gain on the haptics, per pad and per connection, 1 to 4:
++ * haptics_gain_cable and haptics_gain_bluetooth for a DualSense,
++ * edge_haptics_gain_cable and edge_haptics_gain_bluetooth for a DualSense Edge.
++ * An older file's haptics_gain or edge_haptics_gain counts for both. Measured:
++ * an Edge left at its own power needed 2 to feel like a DualSense in Spider-Man
++ * 2; a DualSense over Bluetooth felt the same as on a cable at 1 in Spider-Man 2,
++ * and needed 2 in F1 23 to feel as steady as at 1 on a cable. */
++static float mgf_gain(BOOL edge, BOOL bluetooth)
++{
++    char key[32], value[32];
++    float gain;
++
++    snprintf(key, sizeof(key), "%shaptics_gain_%s", edge ? "edge_" : "", bluetooth ? "bluetooth" : "cable");
++    mgf_value(key, value, sizeof(value));
++    if (!value[0]) mgf_value(edge ? "edge_haptics_gain" : "haptics_gain", value, sizeof(value));
++    gain = value[0] ? mgf_pad_number(value) : 1;
++    return isfinite(gain) ? fmaxf(1, fminf(4, gain)) : 1;
++}
++
++/* Gain with a soft limit: up to 0.8 it is linear, above it a curve that never
++ * passes 1.0, so the strongest hits are not cut flat. */
++static float mgf_amplify(float x, float gain)
++{
++    float y = x * gain, a = fabsf(y);
++
++    if (gain == 1 || a <= 0.8f) return y;
++    return copysignf(0.8f + 0.2f * tanhf((a - 0.8f) / 0.2f), y);
++}
++
++/* The output's clock: Wine's render callback at the device period, on a
++ * thread with an audio deadline (a plain sleep is coalesced by up to 100 ms
++ * while another app holds Game Mode). */
++static void *mgf_render(void *arg)
++{
++    struct mgf_unit *u = arg;
++    struct mgf_pad *pad = &mgf_pads[u->pad];
++    UInt32 frames = pad->period ? pad->period : 480;
++    UInt32 channels = u->format.mChannelsPerFrame, stride = u->format.mBytesPerFrame;
++    double seconds = (double)frames / u->format.mSampleRate;
++    struct mgf_pad_packet packet = {{'M', 'G', 'F', 'H'}};
++    AudioBufferList list;
++    AudioTimeStamp stamp = {0};
++    UInt64 deadline, reconnect_at = 0;
++    BYTE *buffer;
++    UInt32 i;
++    float gain = mgf_gain(pad->physical == DS_EDGE_PID, TRUE);
++    struct sockaddr_un addr = {.sun_family = AF_UNIX};
++
++    snprintf(addr.sun_path, sizeof(addr.sun_path), "%s", pad->socket);
++
++    if (!(buffer = calloc(frames, stride))) return NULL;
++    mgf_pad_realtime(seconds, seconds / 2);
++    stamp.mFlags = kAudioTimeStampSampleTimeValid | kAudioTimeStampHostTimeValid;
++    deadline = mach_absolute_time();
++    while (!u->quit)
++    {
++        AudioUnitRenderActionFlags flags = 0;
++        unsigned int count = 0;
++
++        list.mNumberBuffers = 1;
++        list.mBuffers[0].mNumberChannels = channels;
++        list.mBuffers[0].mDataByteSize = frames * stride;
++        list.mBuffers[0].mData = buffer;
++        stamp.mHostTime = deadline;
++        u->callback.inputProc(u->callback.inputProcRefCon, &flags, &stamp, 0, frames, &list);
++        stamp.mSampleTime += frames;
++
++        if (channels >= 4)
++        {
++            float gain3 = pad->volume[0] * pad->volume[3], gain4 = pad->volume[0] * pad->volume[4];
++
++            for (i = 0; i < frames && count < 256; i++)
++            {
++                const BYTE *frame = buffer + i * stride;
++                float left = mgf_sample(u, frame, 2), right = mgf_sample(u, frame, 3);
++
++                if (mgf_resample(u, mgf_amplify(left * gain3, gain), mgf_amplify(right * gain4, gain),
++                                 packet.samples + 2 * count))
++                    count++;
++            }
++            /* A full queue loses the block. Any other failure means winebus.so
++             * bound the socket again (the pad reconnected, or the prefix's Wine
++             * restarted): connect to the new one, at most once a second. */
++            if (count && u->fd >= 0 && send(u->fd, &packet, 4 + 2 * count, MSG_DONTWAIT) < 0 &&
++                errno != EAGAIN && errno != ENOBUFS && mach_absolute_time() >= reconnect_at)
++            {
++                reconnect_at = mach_absolute_time() + mgf_pad_ticks(1.0);
++                if (!connect(u->fd, (struct sockaddr *)&addr, sizeof(addr)))
++                    pad_log("reconnected to the DualSense's Bluetooth writer at %s\n", addr.sun_path);
++            }
++        }
++
++        deadline += mgf_pad_ticks(seconds);
++        /* After a stall longer than a few periods, start the clock again rather
++         * than pull a burst. */
++        if (mach_absolute_time() > deadline + mgf_pad_ticks(4 * seconds)) deadline = mach_absolute_time();
++        mach_wait_until(deadline);
++    }
++    free(buffer);
++    return NULL;
++}
++
++/* Whether a real output is a DualSense's on a cable: Apple's USB audio driver
++ * names it by the pad. *edge says whether it is an Edge. */
++static BOOL mgf_wired_pad(AudioDeviceID device, BOOL *edge)
++{
++    static const char prefix[] = "AppleUSBAudioEngine:Sony Interactive Entertainment:DualSense";
++    AudioObjectPropertyAddress addr = {kAudioDevicePropertyDeviceUID, kAudioObjectPropertyScopeGlobal,
++                                       kAudioObjectPropertyElementMain};
++    CFStringRef uid = NULL;
++    UInt32 size = sizeof(uid);
++    char text[160];
++    BOOL wired;
++
++    if (AudioObjectGetPropertyData(device, &addr, 0, NULL, &size, &uid) || !uid) return FALSE;
++    wired = CFStringGetCString(uid, text, sizeof(text), kCFStringEncodingUTF8) &&
++            !strncmp(text, prefix, sizeof(prefix) - 1);
++    *edge = wired && !strncmp(text + sizeof(prefix) - 1, " Edge", 5);
++    CFRelease(uid);
++    return wired;
++}
++
++/* The wired pad's render callback: Wine's, then the gain on channels 3 and 4. */
++static OSStatus mgf_wired_render(void *ref, AudioUnitRenderActionFlags *flags, const AudioTimeStamp *stamp,
++                                 UInt32 bus, UInt32 frames, AudioBufferList *data)
++{
++    struct mgf_unit *u = ref;
++    OSStatus sc = u->callback.inputProc(u->callback.inputProcRefCon, flags, stamp, bus, frames, data);
++    UInt32 channels = u->format.mChannelsPerFrame, i;
++    float *samples;
++
++    if (sc || data->mNumberBuffers != 1 || channels < 4) return sc;
++    samples = data->mBuffers[0].mData;
++    for (i = 0; i < frames; i++)
++    {
++        samples[i * channels + 2] = mgf_amplify(samples[i * channels + 2], u->gain);
++        samples[i * channels + 3] = mgf_amplify(samples[i * channels + 3], u->gain);
++    }
++    return sc;
++}
++
++static OSStatus mgf_AudioUnitSetProperty(AudioUnit unit, AudioUnitPropertyID prop, AudioUnitScope scope,
++                                         AudioUnitElement element, const void *data, UInt32 size)
++{
++    struct mgf_unit *u;
++    float gain = 1;
++    BOOL edge, wired = FALSE;
++    static BOOL told_wired;
++
++    /* The device's UID is asked only when a cable gain is set, or for the trace. */
++    if (prop == kAudioOutputUnitProperty_CurrentDevice && size == sizeof(AudioDeviceID) &&
++        !mgf_pad_of(*(const AudioDeviceID *)data) &&
++        ((!told_wired && TRACE_ON(dualsense)) || mgf_gain(FALSE, FALSE) > 1 || mgf_gain(TRUE, FALSE) > 1))
++    {
++        wired = mgf_wired_pad(*(const AudioDeviceID *)data, &edge);
++        if (wired) gain = mgf_gain(edge, FALSE);
++        if (wired && !told_wired)
++        {
++            told_wired = TRUE;
++            pad_log("observed: the game opens the wired %s's haptics output\n", edge ? "DualSense Edge" : "DualSense");
++        }
++    }
++    /* A wired pad's output, when its haptics are to be amplified: CoreAudio
++     * still plays it, through a render callback of ours. */
++    if (wired && gain > 1)
++    {
++        if (!(u = mgf_unit_of(unit)) && (u = calloc(1, sizeof(*u))))
++        {
++            u->unit = unit;
++            u->fd = -1;
++            pthread_mutex_lock(&mgf_lock);
++            u->next = mgf_units;
++            mgf_units = u;
++            pthread_mutex_unlock(&mgf_lock);
++        }
++        if (u)
++        {
++            u->wired = TRUE;
++            u->pad = -1;
++            u->gain = gain;
++        }
++        return AudioUnitSetProperty(unit, prop, scope, element, data, size);
++    }
++    if ((u = mgf_unit_of(unit)) && u->wired)
++    {
++        if (prop == kAudioUnitProperty_StreamFormat && size >= sizeof(AudioStreamBasicDescription))
++        {
++            const AudioStreamBasicDescription *f = data;
++            /* Wine plays the mix format, 32-bit float; anything else is left alone. */
++            u->have_format = f->mFormatID == kAudioFormatLinearPCM && (f->mFormatFlags & kAudioFormatFlagIsFloat) &&
++                             !(f->mFormatFlags & kAudioFormatFlagIsNonInterleaved) && f->mBitsPerChannel == 32;
++            u->format = *f;
++        }
++        if (prop == kAudioUnitProperty_SetRenderCallback && size >= sizeof(AURenderCallbackStruct) && u->have_format)
++        {
++            AURenderCallbackStruct mine = {mgf_wired_render, u};
++
++            u->callback = *(const AURenderCallbackStruct *)data;
++            pad_log("amplifying the wired pad's haptics by %.2f\n", u->gain);
++            return AudioUnitSetProperty(unit, prop, scope, element, &mine, sizeof(mine));
++        }
++        return AudioUnitSetProperty(unit, prop, scope, element, data, size);
++    }
++
++    if (prop == kAudioOutputUnitProperty_CurrentDevice && size == sizeof(AudioDeviceID) &&
++        mgf_pad_of(*(const AudioDeviceID *)data))
++    {
++        if (!(u = mgf_unit_of(unit)) && (u = calloc(1, sizeof(*u))))
++        {
++            u->unit = unit;
++            u->fd = -1;
++            pthread_mutex_lock(&mgf_lock);
++            u->next = mgf_units;
++            mgf_units = u;
++            pthread_mutex_unlock(&mgf_lock);
++        }
++        if (!u) return kAudio_MemFullError;
++        u->pad = *(const AudioDeviceID *)data - MGF_DEVICE_BASE;
++        return noErr;
++    }
++    if (!(u = mgf_unit_of(unit))) return AudioUnitSetProperty(unit, prop, scope, element, data, size);
++
++    switch (prop)
++    {
++    case kAudioUnitProperty_StreamFormat:
++    {
++        const AudioStreamBasicDescription *f = data;
++        UInt32 bits = f->mBitsPerChannel;
++
++        if (size < sizeof(*f) || f->mFormatID != kAudioFormatLinearPCM ||
++            (f->mFormatFlags & kAudioFormatFlagIsNonInterleaved) ||
++            !f->mChannelsPerFrame || f->mChannelsPerFrame > 8 ||
++            f->mSampleRate < 8000 || f->mSampleRate > 192000 ||
++            f->mBytesPerFrame != f->mChannelsPerFrame * bits / 8 ||
++            ((f->mFormatFlags & kAudioFormatFlagIsFloat) ? bits != 32 && bits != 64
++                                                         : bits != 16 && bits != 24 && bits != 32))
++            return kAudioUnitErr_FormatNotSupported;
++        u->format = *f;
++        u->have_format = TRUE;
++        return noErr;
++    }
++    case kAudioUnitProperty_SetRenderCallback:
++        if (size < sizeof(AURenderCallbackStruct)) return kAudioUnitErr_InvalidPropertyValue;
++        u->callback = *(const AURenderCallbackStruct *)data;
++        return noErr;
++    }
++    return noErr;
++}
++
++static OSStatus mgf_AudioUnitGetProperty(AudioUnit unit, AudioUnitPropertyID prop, AudioUnitScope scope,
++                                         AudioUnitElement element, void *data, UInt32 *size)
++{
++    struct mgf_unit *u = mgf_unit_of(unit);
++
++    if (!u || u->wired) return AudioUnitGetProperty(unit, prop, scope, element, data, size);
++    if (prop == kAudioUnitProperty_StreamFormat && u->have_format && *size >= sizeof(u->format))
++    {
++        *(AudioStreamBasicDescription *)data = u->format;
++        *size = sizeof(u->format);
++        return noErr;
++    }
++    return kAudioUnitErr_InvalidProperty;
++}
++
++static OSStatus mgf_AudioUnitInitialize(AudioUnit unit)
++{
++    struct mgf_unit *u = mgf_unit_of(unit);
++
++    if (!u || u->wired) return AudioUnitInitialize(unit);
++    return u->have_format && u->callback.inputProc ? noErr : kAudioUnitErr_Uninitialized;
++}
++
++static OSStatus mgf_AudioOutputUnitStart(AudioUnit unit)
++{
++    struct mgf_unit *u = mgf_unit_of(unit);
++    struct sockaddr_un addr = {.sun_family = AF_UNIX};
++
++    if (!u || u->wired) return AudioOutputUnitStart(unit);
++    if (u->running) return noErr;
++    mgf_filter_init(u);
++    if (u->fd < 0 && (u->fd = socket(AF_UNIX, SOCK_DGRAM, 0)) >= 0)
++    {
++        snprintf(addr.sun_path, sizeof(addr.sun_path), "%s", mgf_pads[u->pad].socket);
++        if (connect(u->fd, (struct sockaddr *)&addr, sizeof(addr)))
++            pad_log("the DualSense's Bluetooth writer is not listening at %s\n", addr.sun_path);
++    }
++    u->quit = FALSE;
++    if (pthread_create(&u->thread, NULL, mgf_render, u)) return kAudioHardwareUnspecifiedError;
++    u->running = TRUE;
++    pad_log("observed: the game plays haptics on the Bluetooth %s's output%s\n",
++            mgf_pads[u->pad].physical == DS_EDGE_PID ? "DualSense Edge" : "DualSense",
++            mgf_pads[u->pad].physical != mgf_pads[u->pad].pid ? " (shown as a DualSense)" : "");
++    return noErr;
++}
++
++static OSStatus mgf_AudioOutputUnitStop(AudioUnit unit)
++{
++    struct mgf_unit *u = mgf_unit_of(unit);
++
++    if (!u || u->wired) return AudioOutputUnitStop(unit);
++    if (!u->running) return noErr;
++    u->quit = TRUE;
++    pthread_join(u->thread, NULL);
++    u->running = FALSE;
++    return noErr;
++}
++
++static OSStatus mgf_AudioComponentInstanceDispose(AudioComponentInstance unit)
++{
++    struct mgf_unit *u = mgf_unit_of(unit), **p;
++
++    if (u)
++    {
++        if (u->wired) AudioOutputUnitStop(unit);
++        else mgf_AudioOutputUnitStop(unit);
++        pthread_mutex_lock(&mgf_lock);
++        for (p = &mgf_units; *p; p = &(*p)->next)
++            if (*p == u) { *p = u->next; break; }
++        pthread_mutex_unlock(&mgf_lock);
++        if (u->fd >= 0) close(u->fd);
++        free(u);
++    }
++    return AudioComponentInstanceDispose(unit);
++}
++
++/* coreaudio.c calls these in place of CoreAudio's own. */
++#define AudioObjectGetPropertyDataSize mgf_AudioObjectGetPropertyDataSize
++#define AudioObjectGetPropertyData mgf_AudioObjectGetPropertyData
++#define AudioObjectSetPropertyData mgf_AudioObjectSetPropertyData
++#define AudioUnitSetProperty mgf_AudioUnitSetProperty
++#define AudioUnitGetProperty mgf_AudioUnitGetProperty
++#define AudioUnitInitialize mgf_AudioUnitInitialize
++#define AudioOutputUnitStart mgf_AudioOutputUnitStart
++#define AudioOutputUnitStop mgf_AudioOutputUnitStop
++#define AudioComponentInstanceDispose mgf_AudioComponentInstanceDispose
+diff --git a/include/wine/dualsense_pad.h b/include/wine/dualsense_pad.h
+new file mode 100644
+--- /dev/null
++++ b/include/wine/dualsense_pad.h
+@@ -0,0 +1,198 @@
++/*
++ * What winebus.so and winecoreaudio.so share about the DualSense: the settings,
++ * the trace, the clock, the real-time thread and the socket each Bluetooth pad
++ * shown as wired is reached at.
++ *
++ * From MacGameFix's Wine 11.21 engine patches (include/wine/mgf_pad.h there),
++ * changed for FineWine: the settings come from FINEWINE_DS_* environment
++ * variables, which FineWine sets for every Wine process of a prefix, instead of
++ * MacGameFix's support folder, and the trace goes to Wine's own debug channel
++ * "dualsense" instead of a log file.
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++#ifndef __WINE_DUALSENSE_PAD_H
++#define __WINE_DUALSENSE_PAD_H
++
++#include <errno.h>
++#include <stdarg.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <time.h>
++#include <unistd.h>
++#include <pthread.h>
++#include <sys/stat.h>
++#include <crt_externs.h>
++#include <mach/mach.h>
++#include <mach/mach_time.h>
++#include <mach/thread_policy.h>
++
++#define MGF_UNUSED __attribute__((unused))
++
++#define SONY_VID       0x054c
++#define DUALSENSE_PID  0x0ce6
++#define DS_EDGE_PID    0x0df2
++
++/* A Bluetooth pad's socket, in mgf_pad_dir: pad-<location>-<product shown to
++ * the game>-<product it is>.sock. winebus.so binds it, winecoreaudio.so finds
++ * the pad by it and sends it the haptics as mgf_pad_packet. */
++#define MGF_PAD_SOCKET      "pad-%08x-%04x-%04x.sock"
++#define MGF_PAD_SOCKET_SCAN "pad-%8x-%4x-%4x.sock"
++
++/* Haptics at the pad's 3 kHz, signed 8-bit, channels 3 and 4 interleaved. */
++struct mgf_pad_packet
++{
++    char magic[4];  /* "MGFH" */
++    signed char samples[2 * 256];
++};
++
++/* The folder of the pads' sockets and the trigger markers:
++ * /tmp/finewine-dualsense-<uid>-<prefix>, where <prefix> is the device and inode
++ * of the prefix folder (WINEPREFIX, else ~/.wine), as wineserver names its own.
++ * So each prefix has its own: two prefixes may have the same pad open at once
++ * (IOHID opens are not exclusive), and one must not take the other's haptics
++ * socket or clear its trigger marker. At most 51 characters, which leaves room
++ * for a socket's name in sun_path's 104. Made only when `create` is set (by
++ * winebus.so, which writes there); FALSE when there is none, or when it is not
++ * a folder of this user's that nobody else may open (another user could have
++ * made it first in /tmp). */
++#define MGF_PAD_DIR_SIZE 64
++static MGF_UNUSED int mgf_pad_dir(char *dir, size_t size, int create)
++{
++    const char *prefix = getenv("WINEPREFIX"), *home = getenv("HOME");
++    char path[1024];
++    struct stat st;
++    unsigned long long key;
++
++    if (!prefix || prefix[0] != '/')
++    {
++        if (!home || home[0] != '/') return 0;
++        snprintf(path, sizeof(path), "%s/.wine", home);
++        prefix = path;
++    }
++    if (stat(prefix, &st)) return 0;
++    key = ((unsigned long long)st.st_dev << 32) ^ (unsigned long long)st.st_ino;
++    snprintf(dir, size, "/tmp/finewine-dualsense-%u-%016llx", (unsigned int)getuid(), key);
++    if (create && mkdir(dir, 0700) && errno != EEXIST) return 0;
++    if (lstat(dir, &st) || !S_ISDIR(st.st_mode) || st.st_uid != getuid() || (st.st_mode & 077)) return 0;
++    return 1;
++}
++
++/* The settings, read once per process from the environment: the setting "key"
++ * is the variable FINEWINE_DS_<KEY>, the key in capitals, with MacGameFix's
++ * values (FINEWINE_DS_BLUETOOTH=wired, FINEWINE_DS_XINPUT=rumble,
++ * FINEWINE_DS_TRIGGER_R2=weapon@6, ...). Wine gives a process the Unix
++ * environment of the one that started it, so winedevice.exe, where winebus.so
++ * runs, has the environment of the prefix's first process; FineWine sets the
++ * same variables for every process of a prefix. */
++#define MGF_PAD_SETTINGS 32
++static char mgf_pad_keys[MGF_PAD_SETTINGS][40];
++static const char *mgf_pad_values[MGF_PAD_SETTINGS];
++static unsigned int mgf_pad_count;
++static pthread_once_t mgf_pad_once = PTHREAD_ONCE_INIT;
++
++static MGF_UNUSED void mgf_pad_read_settings(void)
++{
++    static const char prefix[] = "FINEWINE_DS_";
++    char **e;
++    size_t n, i;
++    const char *eq;
++
++    for (e = *_NSGetEnviron(); e && *e && mgf_pad_count < MGF_PAD_SETTINGS; e++)
++    {
++        if (strncmp(*e, prefix, sizeof(prefix) - 1)) continue;
++        if (!(eq = strchr(*e, '='))) continue;
++        n = eq - (*e + sizeof(prefix) - 1);
++        if (!n || n >= sizeof(mgf_pad_keys[0])) continue;
++        for (i = 0; i < n; i++)
++        {
++            char c = (*e)[sizeof(prefix) - 1 + i];
++            mgf_pad_keys[mgf_pad_count][i] = c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c;
++        }
++        mgf_pad_keys[mgf_pad_count][n] = 0;
++        mgf_pad_values[mgf_pad_count++] = eq + 1;
++    }
++}
++
++/* The value of a setting, "" when it is not set. */
++static MGF_UNUSED const char *mgf_pad_value(const char *key)
++{
++    unsigned int i;
++
++    pthread_once(&mgf_pad_once, mgf_pad_read_settings);
++    for (i = 0; i < mgf_pad_count; i++)
++        if (!strcmp(mgf_pad_keys[i], key)) return mgf_pad_values[i];
++    return "";
++}
++
++/* A number such as "2.50", read digit by digit: strtof follows the locale and
++ * stops at a point where a decimal comma is expected. A comma is taken too.
++ * NAN without a digit. */
++static MGF_UNUSED float mgf_pad_number(const char *s)
++{
++    double v = 0, scale = 1;
++    int digits = 0;
++
++    for (; *s >= '0' && *s <= '9'; s++, digits++) v = v * 10 + (*s - '0');
++    if (*s == '.' || *s == ',')
++        for (s++; *s >= '0' && *s <= '9'; s++, digits++) v += (*s - '0') * (scale /= 10);
++    return digits ? (float)v : __builtin_nanf("");
++}
++
++static mach_timebase_info_data_t mgf_pad_timebase;
++
++/* mach_absolute_time's ticks in a span of seconds, and the other way round. */
++static MGF_UNUSED UInt64 mgf_pad_ticks(double seconds)
++{
++    if (!mgf_pad_timebase.denom) mach_timebase_info(&mgf_pad_timebase);
++    return (UInt64)(seconds * 1e9 * mgf_pad_timebase.denom / mgf_pad_timebase.numer);
++}
++
++static MGF_UNUSED double mgf_pad_seconds(UInt64 ticks)
++{
++    if (!mgf_pad_timebase.denom) mach_timebase_info(&mgf_pad_timebase);
++    return (double)ticks * mgf_pad_timebase.numer / mgf_pad_timebase.denom / 1e9;
++}
++
++/* The calling thread gets an audio deadline: a plain sleep is coalesced by up
++ * to 100 ms while another app holds Game Mode. */
++static MGF_UNUSED void mgf_pad_realtime(double period, double constraint)
++{
++    thread_time_constraint_policy_data_t policy;
++
++    policy.period = (uint32_t)mgf_pad_ticks(period);
++    policy.computation = (uint32_t)mgf_pad_ticks(0.001);
++    policy.constraint = (uint32_t)mgf_pad_ticks(constraint);
++    policy.preemptible = TRUE;
++    thread_policy_set(pthread_mach_thread_np(pthread_self()), THREAD_TIME_CONSTRAINT_POLICY,
++                      (thread_policy_t)&policy, THREAD_TIME_CONSTRAINT_POLICY_COUNT);
++}
++
++/* What the modules have to say about the pad, on Wine's debug channel
++ * "dualsense" (WINEDEBUG=+dualsense). */
++WINE_DECLARE_DEBUG_CHANNEL(dualsense);
++
++static MGF_UNUSED void mgf_pad_vlog(const char *format, va_list args)
++{
++    char text[512];
++
++    if (!TRACE_ON(dualsense)) return;
++    vsnprintf(text, sizeof(text), format, args);
++    TRACE_(dualsense)("%s", text);
++}
++
++#endif /* __WINE_DUALSENSE_PAD_H */
+diff --git a/include/Makefile.in b/include/Makefile.in
+--- a/include/Makefile.in
++++ b/include/Makefile.in
+@@ -1120,6 +1120,7 @@
+ 	wine/dcetypes.idl \
+ 	wine/debug.h \
+ 	wine/dplaysp.h \
++	wine/dualsense_pad.h \
+ 	wine/epm.idl \
+ 	wine/exception.h \
+ 	wine/fil_data.idl \

@@ -83,12 +83,17 @@ out and nothing is passed to the runtime for it.
 | `steamStandIn` | Start HoYoverse games through the Steam stand-in | needs the stand-in file in the build |
 | `metalHUD` | Metal's overlay, shown and hidden while running | `FINEWINE_METAL_HUD` |
 | `msync` | MSync | `WINEMSYNC` |
-| `emulator` | The FEX settings | `FEX_HIDEHYPERVISORBIT`, `FEX_COMPACTBLOCKRECORDS` |
+| `emulator` | The FEX settings | `FEX_HIDEHYPERVISORBIT`, `FEX_COMPACTBLOCKRECORDS`, `FEX_X87REDUCEDPRECISION` |
 | `zeroPages` | Zero pages | `FINEWINE_ZERO_PAGES` |
 | `macIcons` | Mac-style icons | `FINEWINE_MAC_ICONS` |
 | `macFileDialogs` | Mac open and save panels | `FINEWINE_NATIVE_FILE_DIALOGS` |
 | `starRailWorkarounds` | Start-up workarounds for Honkai: Star Rail | `FINEWINE_STARRAIL_WORKAROUNDS` |
 | `compatSwitches` | Known fixes for games; Hide Wine from programs | Proton's `WINE_HEAP_*`, `WINE_CPU_TOPOLOGY`, …; `FINEWINE_HIDE_WINE_EXPORTS` |
+| `rawMouse` | Raw mouse movement | `FINEWINE_RAW_MOUSE` |
+| `audioDevicePeriod` | Match the audio device's buffer | `FINEWINE_AUDIO_DEVICE_PERIOD` |
+| `restoreGamma` | Restore game brightness after switching apps | `FINEWINE_RESTORE_GAMMA` |
+| `nativeDisplayMode` | Full screen at the display's own resolution | `FINEWINE_NATIVE_DISPLAY_MODE` |
+| `dualSense` | DualSense controller settings | `FINEWINE_DS_*` |
 
 Settings that are written to the prefix's registry (Windows version, Retina mode, DPI, virtual
 desktop, DLL overrides, the Option keys) work with any Wine and need no capability.
@@ -107,12 +112,62 @@ desktop, DLL overrides, the Option keys) work with any Wine and need no capabili
 `overrides` are added to `WINEDLLOVERRIDES`. A prefix set to a backend the runtime does not
 list uses Wine's own Direct3D.
 
-One more key is not a choice of backend: `dxvk-d3d9`, DXVK's Direct3D 9
-(`{ "dllPath": "lib/dxvk", "overrides": {} }`, with `i386-windows/d3d9.dll` and
-`aarch64-windows/d3d9.dll` in that folder, marked as Wine builtins). A runtime that lists it
-offers the prefix setting "Direct3D 9 and older on Vulkan": with the setting on, the folder
-goes on `WINEDLLPATH` ahead of the backend's, and `FINEWINE_DXVK_FEATURES=1` and
-`DXVK_LOG_LEVEL=none` are set. Without the key the setting is greyed out and does nothing.
+Two more keys are not choices of backend but of what draws Direct3D 9 and older, the prefix
+setting "Direct3D 9 and older" (`direct3D9Backend`: WineD3D, the default, which needs no
+key; DXVK; or mtld3d). A runtime that lacks a key has that choice greyed out, and a prefix
+set to it uses WineD3D for Direct3D 9.
+
+- `dxvk-d3d9`, DXVK's Direct3D 9 (`{ "dllPath": "lib/dxvk", "overrides": {} }`, with
+  `i386-windows/d3d9.dll` and `aarch64-windows/d3d9.dll` in that folder, marked as Wine
+  builtins; `scripts/build-dxvk.sh`). With "DXVK (Vulkan)" chosen, the folder goes on
+  `WINEDLLPATH` ahead of the backend's, and `FINEWINE_DXVK_FEATURES=1`,
+  `DXVK_LOG_LEVEL=none` and `DXVK_STATE_CACHE_PATH` (the prefix's `.finewine-dxvk-cache`) are
+  set.
+- `mtld3d-d3d9`, mtld3d, Direct3D 9 straight to Metal (`{ "dllPath": "lib/mtld3d",
+  "overrides": {} }`, with `aarch64-windows/{d3d9,mtld3d}.dll`, `i386-windows/{d3d9,mtld3d}.dll`
+  when 32-bit programs are served, and `aarch64-unix/mtld3d.so`, the DLLs marked as Wine
+  builtins; `scripts/build-mtld3d.sh`). With "mtld3d (Metal)" chosen, the folder goes on
+  `WINEDLLPATH` ahead of the backend's, and `MTLD3D_CONFIG=log.dir=<Windows path of the
+  prefix's .finewine-mtld3d-logs>` is set; a `MTLD3D_CONFIG` of the program's own variables
+  (or else the prefix's) is appended after it, so its keys win. mtld3d also writes its GPU
+  traces (Ctrl+Shift+P) to that log folder. mtld3d keeps its shader cache,
+  `mtld3d_shaders.bin`, beside the program's executable, where the app clears it.
+
+`gldirect` is not a choice of backend either: GLDirect, OpenGL 1.x on Direct3D 9 for 32-bit
+programs (`{ "dllPath": "lib/gldirect/i386-windows", "overrides": {} }`, holding
+`opengl32.dll` and `gldirect.ini`). Unlike the other entries, its `dllPath` is never put on
+`WINEDLLPATH`: Wine loads a native `opengl32` only from beside the program, so the app copies
+both files there. Its `overrides` stay empty, and the app sets `opengl32=n,b` for that one
+program only; as a runtime-wide override it would send every OpenGL program looking for a
+native `opengl32`. It is offered only with `dxvk-d3d9`, which must be on in the same process.
+
+The app offers it as a per-program choice, "OpenGL through Direct3D 9 (GLDirect)", for a
+32-bit x86 executable (one that imports `opengl32.dll`, or any 32-bit one, as a game may load
+OpenGL itself), and only when the runtime has both `gldirect` and `dxvk-d3d9`. With it on, at
+each start:
+
+- `opengl32.dll` and `gldirect.ini` are copied beside the program's `.exe` when they are
+  missing or differ from the runtime's (never into `syswow64`). An `opengl32.dll` already there
+  that is not one FineWine put there, or the runtime's, is never replaced: the start is refused
+  with a message. A `gldirect.ini` the user changed is left as it is. What was placed is
+  recorded in the prefix's `.finewine-gldirect.json`; when the choice is turned off (or the
+  program removed) a file is removed only if it is still what was placed, or the runtime's, and
+  no other program with the choice on uses it.
+- For that program only: `opengl32=n,b` in `WINEDLLOVERRIDES` (unless the user names
+  `opengl32` there), DXVK's Direct3D 9 as for "DXVK (Vulkan)" whatever the prefix's choice
+  (`lib/dxvk` first on `WINEDLLPATH`, `FINEWINE_DXVK_FEATURES=1`, `DXVK_LOG_LEVEL=none`,
+  `DXVK_STATE_CACHE_PATH`), `renderer=no3d` in `WINE_D3D_CONFIG`, and
+  `GLD_SHADER_CACHE=<Windows path of the prefix's .finewine-gldirect-cache>`. The program's own
+  variables keep the last word.
+- That cache is cleared with the prefix's other shader caches, and whenever the runtime (id,
+  version or Wine version) differs from the one it was filled with: GLDirect's compiled effect
+  files are not named by Wine's version.
+
+The `dualSense` settings (`FINEWINE_DS_*`) are read by two processes of the prefix, the
+controller driver (winebus, in winedevice.exe) and the game (winecoreaudio), which must agree;
+the app only sets them for the whole prefix. A program's own variables may not name
+`FINEWINE_DS_*`: the program editor refuses them, and they are left out at launch (the launch
+log says so).
 
 ## Example: a description by itself
 

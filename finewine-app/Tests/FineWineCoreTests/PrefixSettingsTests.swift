@@ -101,18 +101,46 @@ final class PrefixSettingsTests: XCTestCase {
         XCTAssertEqual(old?.reportNvidiaGPU, false)
     }
 
-    func testOlderDirect3DOnVulkanIsOffByDefaultAndIsNotASettingOfWinesDirect3D() throws {
+    func testDirect3D9IsWineD3DByDefaultAndIsNotASettingOfWinesDirect3D() throws {
         var settings = PrefixSettings()
+        XCTAssertEqual(settings.direct3D9Backend, .wined3d)
         XCTAssertFalse(settings.legacyDirect3DOnVulkan)
-        let old = try JSONDecoder().decode(PrefixSettings.self, from: Data("{}".utf8))
-        XCTAssertFalse(old.legacyDirect3DOnVulkan, "a prefix saved before the setting existed")
 
-        // It is DXVK's Direct3D 9, which the launch plan puts in place (LaunchPlanTests);
+        // DXVK's or mtld3d's Direct3D 9, which the launch plan puts in place (LaunchPlanTests);
         // Wine's own Direct3D keeps its OpenGL renderer.
-        settings.legacyDirect3DOnVulkan = true
-        XCTAssertNil(env(settings)["WINE_D3D_CONFIG"])
-        let saved = try JSONDecoder().decode(PrefixSettings.self, from: JSONEncoder().encode(settings))
-        XCTAssertTrue(saved.legacyDirect3DOnVulkan)
+        for backend in Direct3D9Backend.allCases {
+            settings.direct3D9Backend = backend
+            XCTAssertNil(env(settings)["WINE_D3D_CONFIG"])
+            let saved = try JSONDecoder().decode(PrefixSettings.self, from: JSONEncoder().encode(settings))
+            XCTAssertEqual(saved.direct3D9Backend, backend)
+            XCTAssertEqual(saved.legacyDirect3DOnVulkan, backend == .dxvk)
+        }
+    }
+
+    func testOldSettingsKeepTheirDirect3D9Choice() throws {
+        func decoded(_ json: String) throws -> PrefixSettings {
+            try JSONDecoder().decode(PrefixSettings.self, from: Data(json.utf8))
+        }
+        XCTAssertEqual(try decoded("{}").direct3D9Backend, .wined3d, "a prefix saved before either setting existed")
+        XCTAssertEqual(try decoded(#"{"legacyDirect3DOnVulkan": false}"#).direct3D9Backend, .wined3d)
+        XCTAssertEqual(try decoded(#"{"legacyDirect3DOnVulkan": true}"#).direct3D9Backend, .dxvk, "the old switch on")
+        XCTAssertEqual(try decoded(#"{"direct3D9Backend": "mtld3d"}"#).direct3D9Backend, .mtld3d)
+        XCTAssertEqual(try decoded(#"{"direct3D9Backend": "mtld3d", "legacyDirect3DOnVulkan": false}"#).direct3D9Backend, .mtld3d)
+        // A choice from a newer FineWine that this one does not know: what the old key says.
+        XCTAssertEqual(try decoded(#"{"direct3D9Backend": "later", "legacyDirect3DOnVulkan": true}"#).direct3D9Backend, .dxvk)
+        XCTAssertEqual(try decoded(#"{"direct3D9Backend": "later"}"#).direct3D9Backend, .wined3d)
+
+        // What an older FineWine reads in a newer file: the old key, kept in step.
+        var settings = PrefixSettings()
+        func written() throws -> [String: Any] {
+            try JSONSerialization.jsonObject(with: JSONEncoder().encode(settings)) as? [String: Any] ?? [:]
+        }
+        settings.direct3D9Backend = .dxvk
+        XCTAssertEqual(try written()["legacyDirect3DOnVulkan"] as? Bool, true)
+        XCTAssertEqual(try written()["direct3D9Backend"] as? String, "dxvk")
+        settings.direct3D9Backend = .mtld3d
+        XCTAssertEqual(try written()["legacyDirect3DOnVulkan"] as? Bool, false, "an older FineWine has no mtld3d: WineD3D there")
+        XCTAssertEqual(try written()["direct3D9Backend"] as? String, "mtld3d")
     }
 
     func testReportingAnNvidiaGPUUsesTheNameAndIdsOfAnRTX5080OnEveryLayer() throws {
@@ -471,5 +499,201 @@ final class PrefixSettingsTests: XCTestCase {
                        "a runtime without the panels is not told about them")
         XCTAssertTrue(try JSONDecoder().decode(PrefixSettings.self, from: Data("{}".utf8)).macFileDialogs,
                       "a prefix saved before the setting existed")
+    }
+
+    func testRawMouseFastX87AudioPeriodAndGammaDefaults() {
+        let settings = PrefixSettings()
+        XCTAssertFalse(settings.rawMouse)
+        XCTAssertFalse(settings.fastX87)
+        XCTAssertTrue(settings.matchAudioDevicePeriod)
+        XCTAssertTrue(settings.restoreGamma)
+        let names = Set(settings.environmentVariables().map(\.name))
+        for name in ["FINEWINE_RAW_MOUSE", "FEX_X87REDUCEDPRECISION", "FINEWINE_AUDIO_DEVICE_PERIOD", "FINEWINE_RESTORE_GAMMA"] {
+            XCTAssertFalse(names.contains(name), "\(name) is not set by default")
+        }
+    }
+
+    func testRawMouseFastX87AudioPeriodAndGammaVariables() {
+        var settings = PrefixSettings()
+        settings.rawMouse = true
+        settings.fastX87 = true
+        settings.matchAudioDevicePeriod = false
+        settings.restoreGamma = false
+        let all = Dictionary(settings.environmentVariables().map { ($0.name, $0.value) }, uniquingKeysWith: { $1 })
+        XCTAssertEqual(all["FINEWINE_RAW_MOUSE"], "1")
+        XCTAssertEqual(all["FEX_X87REDUCEDPRECISION"], "1")
+        XCTAssertEqual(all["FINEWINE_AUDIO_DEVICE_PERIOD"], "0")
+        XCTAssertEqual(all["FINEWINE_RESTORE_GAMMA"], "0")
+
+        // a runtime without the features is sent none of them
+        let none = Set(settings.environmentVariables(supporting: [.msync]).map(\.name))
+        for name in ["FINEWINE_RAW_MOUSE", "FEX_X87REDUCEDPRECISION", "FINEWINE_AUDIO_DEVICE_PERIOD", "FINEWINE_RESTORE_GAMMA"] {
+            XCTAssertFalse(none.contains(name), "\(name) without its capability")
+        }
+        // each one follows its own capability
+        XCTAssertEqual(Set(settings.environmentVariables(supporting: [.rawMouse]).map(\.name))
+            .intersection(["FINEWINE_RAW_MOUSE", "FEX_X87REDUCEDPRECISION", "FINEWINE_AUDIO_DEVICE_PERIOD", "FINEWINE_RESTORE_GAMMA"]),
+                       ["FINEWINE_RAW_MOUSE"])
+        XCTAssertTrue(settings.environmentVariables(supporting: [.emulator]).contains { $0.name == "FEX_X87REDUCEDPRECISION" })
+        XCTAssertTrue(settings.environmentVariables(supporting: [.audioDevicePeriod]).contains { $0.name == "FINEWINE_AUDIO_DEVICE_PERIOD" })
+        XCTAssertTrue(settings.environmentVariables(supporting: [.restoreGamma]).contains { $0.name == "FINEWINE_RESTORE_GAMMA" })
+    }
+
+    func testRawMouseFastX87AudioPeriodAndGammaDecodeFromOldSettings() throws {
+        // settings saved before these existed
+        let old = Data(#"{"windowsVersion":"win10","syncMode":"msync","hideWineExports":true}"#.utf8)
+        let decoded = try JSONDecoder().decode(PrefixSettings.self, from: old)
+        XCTAssertFalse(decoded.rawMouse)
+        XCTAssertFalse(decoded.fastX87)
+        XCTAssertTrue(decoded.matchAudioDevicePeriod)
+        XCTAssertTrue(decoded.restoreGamma)
+        var changed = PrefixSettings()
+        changed.rawMouse = true
+        changed.fastX87 = true
+        changed.matchAudioDevicePeriod = false
+        changed.restoreGamma = false
+        XCTAssertEqual(try JSONDecoder().decode(PrefixSettings.self, from: JSONEncoder().encode(changed)), changed)
+    }
+
+    func testNativeDisplayModeDefaultsOff() {
+        let settings = PrefixSettings()
+        XCTAssertFalse(settings.nativeDisplayMode)
+        XCTAssertFalse(settings.environmentVariables().contains { $0.name == "FINEWINE_NATIVE_DISPLAY_MODE" })
+    }
+
+    func testNativeDisplayModeVariable() {
+        var settings = PrefixSettings()
+        settings.nativeDisplayMode = true
+        let all = Dictionary(settings.environmentVariables().map { ($0.name, $0.value) }, uniquingKeysWith: { $1 })
+        XCTAssertEqual(all["FINEWINE_NATIVE_DISPLAY_MODE"], "1")
+        XCTAssertEqual(settings.environmentVariables(supporting: [.nativeDisplayMode])
+            .first { $0.name == "FINEWINE_NATIVE_DISPLAY_MODE" }?.value, "1")
+        // a runtime without the capability is not sent it
+        XCTAssertFalse(settings.environmentVariables(supporting: [.msync, .fullScreenModes])
+            .contains { $0.name == "FINEWINE_NATIVE_DISPLAY_MODE" })
+        settings.nativeDisplayMode = false
+        XCTAssertFalse(settings.environmentVariables().contains { $0.name == "FINEWINE_NATIVE_DISPLAY_MODE" })
+    }
+
+    func testNativeDisplayModeDecodesFromOldSettings() throws {
+        let old = Data(#"{"windowsVersion":"win10","syncMode":"msync","restoreGamma":false}"#.utf8)
+        let decoded = try JSONDecoder().decode(PrefixSettings.self, from: old)
+        XCTAssertFalse(decoded.nativeDisplayMode)
+        XCTAssertFalse(decoded.restoreGamma)
+        var changed = PrefixSettings()
+        changed.nativeDisplayMode = true
+        XCTAssertEqual(try JSONDecoder().decode(PrefixSettings.self, from: JSONEncoder().encode(changed)), changed)
+    }
+
+    // MARK: DualSense
+
+    private func dualSense(_ settings: PrefixSettings,
+                           supporting capabilities: Set<RuntimeCapability> = Set(RuntimeCapability.allCases)) -> [String: String] {
+        Dictionary(settings.environmentVariables(supporting: capabilities).filter { $0.name.hasPrefix("FINEWINE_DS_") }
+            .map { ($0.name, $0.value) }, uniquingKeysWith: { $1 })
+    }
+
+    func testDualSenseDefaultsSetNothing() {
+        let settings = PrefixSettings()
+        XCTAssertFalse(settings.dualSenseBluetoothAsWired)
+        XCTAssertEqual(settings.dualSenseXInput, .off)
+        XCTAssertEqual(settings.dualSenseTriggerR2, .off)
+        XCTAssertEqual(settings.dualSenseTriggerL2, .off)
+        XCTAssertTrue(settings.dualSenseImprovedRumble, "on by default")
+        XCTAssertEqual(dualSense(settings), [:])
+    }
+
+    func testDualSenseVariables() {
+        var settings = PrefixSettings()
+        settings.dualSenseBluetoothAsWired = true
+        settings.dualSenseXInput = .rumble
+        settings.dualSenseTriggerR2 = .weapon
+        settings.dualSenseTriggerR2Strength = 6
+        settings.dualSenseTriggerL2 = .resist
+        settings.dualSenseEdgeAsDualSense = true
+        settings.dualSenseAsDualShock4 = true
+        settings.dualSenseImprovedRumble = false
+        XCTAssertEqual(dualSense(settings), [
+            "FINEWINE_DS_BLUETOOTH": "wired",
+            "FINEWINE_DS_XINPUT": "rumble",
+            "FINEWINE_DS_TRIGGER_R2": "weapon@6",
+            "FINEWINE_DS_TRIGGER_L2": "resist",
+            "FINEWINE_DS_EDGE": "dualsense",
+            "FINEWINE_DS_PAD_AS": "dualshock4",
+            "FINEWINE_DS_RUMBLE_EMULATION": "legacy",
+        ])
+        // Shown as a DualShock 4, the pad is not also an XInput pad, even from a settings file
+        // edited by hand.
+        settings.dualSenseXInput = .pad
+        XCTAssertNil(dualSense(settings)["FINEWINE_DS_XINPUT"])
+        settings.dualSenseAsDualShock4 = false
+        XCTAssertEqual(dualSense(settings)["FINEWINE_DS_XINPUT"], "pad")
+        // A strength out of range is the effect's own default.
+        settings.dualSenseTriggerL2Strength = 12
+        XCTAssertEqual(dualSense(settings)["FINEWINE_DS_TRIGGER_L2"], "resist")
+    }
+
+    func testDualSenseReplaceOnlyForATriggerThatHasAnEffect() {
+        var settings = PrefixSettings()
+        settings.dualSenseTriggerReplace = true
+        XCTAssertEqual(dualSense(settings), [:], "no effect, nothing to replace with")
+        settings.dualSenseTriggerR2 = .recoil
+        XCTAssertEqual(dualSense(settings), ["FINEWINE_DS_TRIGGER_R2": "recoil", "FINEWINE_DS_TRIGGER_R2_REPLACE": "on"])
+        settings.dualSenseTriggerL2 = .slope
+        settings.dualSenseTriggerL2Strength = 3
+        XCTAssertEqual(dualSense(settings)["FINEWINE_DS_TRIGGER_L2_REPLACE"], "on")
+        XCTAssertEqual(dualSense(settings)["FINEWINE_DS_TRIGGER_L2"], "slope@3")
+    }
+
+    func testDualSenseImprovedRumbleOffIsLegacy() {
+        var settings = PrefixSettings()
+        settings.dualSenseImprovedRumble = false
+        XCTAssertEqual(dualSense(settings), ["FINEWINE_DS_RUMBLE_EMULATION": "legacy"])
+    }
+
+    func testDualSenseNeedsItsCapability() {
+        var settings = PrefixSettings()
+        settings.dualSenseBluetoothAsWired = true
+        settings.dualSenseTriggerR2 = .vibrate
+        settings.dualSenseImprovedRumble = false
+        XCTAssertEqual(dualSense(settings, supporting: Set(RuntimeCapability.allCases).subtracting([.dualSense])), [:])
+        XCTAssertEqual(dualSense(settings, supporting: [.dualSense]).count, 3)
+    }
+
+    func testDualSenseDecodesFromOldSettings() throws {
+        let old = Data(#"{"windowsVersion":"win10","rawMouse":true}"#.utf8)
+        let decoded = try JSONDecoder().decode(PrefixSettings.self, from: old)
+        XCTAssertEqual(dualSense(decoded), [:])
+        XCTAssertTrue(decoded.dualSenseImprovedRumble)
+        // An unknown choice from a newer FineWine is off.
+        let newer = Data(#"{"dualSenseXInput":"hidden","dualSenseTriggerR2":"laser","dualSenseTriggerR2Strength":4}"#.utf8)
+        let fromNewer = try JSONDecoder().decode(PrefixSettings.self, from: newer)
+        XCTAssertEqual(fromNewer.dualSenseXInput, .off)
+        XCTAssertEqual(fromNewer.dualSenseTriggerR2, .off)
+        var changed = PrefixSettings()
+        changed.dualSenseXInput = .pad
+        changed.dualSenseTriggerL2 = .rumble
+        changed.dualSenseTriggerL2Strength = 8
+        changed.dualSenseTriggerReplace = true
+        changed.dualSenseImprovedRumble = false
+        XCTAssertEqual(try JSONDecoder().decode(PrefixSettings.self, from: JSONEncoder().encode(changed)), changed)
+    }
+
+    func testDualSenseVariablesAreRefusedForOneProgram() {
+        XCTAssertTrue(EnvironmentVariable.isPrefixOnly("FINEWINE_DS_XINPUT"))
+        XCTAssertTrue(EnvironmentVariable.isPrefixOnly("finewine_ds_motor_power"))
+        XCTAssertFalse(EnvironmentVariable.isPrefixOnly("FINEWINE_DLSS"))
+        let problems = EnvironmentVariable.perProgramProblems([
+            EnvironmentVariable(name: "FINEWINE_DS_MOTOR_POWER", value: "full"),
+            EnvironmentVariable(name: "DXVK_HUD", value: "1"),
+            EnvironmentVariable(name: "FINEWINE_DS_MOTOR_POWER", value: "full"),
+        ])
+        XCTAssertEqual(problems.count, 1)
+        XCTAssertTrue(problems[0].contains("FINEWINE_DS_MOTOR_POWER"))
+        // The prefix's own variables may set them (custom ones such as FINEWINE_DS_MOTOR_POWER).
+        var settings = PrefixSettings()
+        settings.environment = [EnvironmentVariable(name: "FINEWINE_DS_MOTOR_POWER", value: "full")]
+        XCTAssertTrue(settings.validationProblems().isEmpty)
+        XCTAssertEqual(dualSense(settings)["FINEWINE_DS_MOTOR_POWER"], "full")
     }
 }

@@ -1,0 +1,36 @@
+config: God of War gets the unfused multiply-add of Shadow of the Tomb Raider
+
+God of War (2018, GoW.exe, Direct3D 11) draws a depth-only prepass and then the same geometry
+into its G-buffer with the depth test set to EQUAL. A pixel survives only if both passes
+compute its depth to the last bit. On DXMT they do not always, and the pixels that differ are
+dropped: white specks on characters in dim light (MacGameFix, fixes/gow-depth-fix.c and
+legacy/wiki/God-of-War.md; seen on DXMT and on D3DMetal).
+
+One known way the two passes differ in DXMT: airconv turns DXBC mad into a fused multiply-add
+(air.fma), but keeps a separate mul and add apart in vertex, hull, domain and geometry shaders
+(no contraction there, nt/dxbc_converter_base.cpp UseFastMath). When the compiler of the game's
+shaders wrote mad in one pass and mul + add in the other, the results differ in the last bit.
+DXMT's own setting d3d11.defuseFma makes mad a multiply then an add, which removes that case;
+upstream turns it on for Shadow of the Tomb Raider for the same depth prepass problem. This
+turns it on for GoW.exe as well.
+
+It is not a full fix. MacGameFix played the game with this setting: one session showed no
+specks, a later one did. Their fix changes the EQUAL test to GREATER_EQUAL for some stencil
+references, a per-game hook that is not ported. The costs of this setting are one more
+instruction per mad, in this game only. Not run with the game here.
+
+diff --git a/src/util/config/config.cpp b/src/util/config/config.cpp
+--- a/src/util/config/config.cpp
++++ b/src/util/config/config.cpp
+@@ -62,6 +62,11 @@
+     { R"(\\SotTR\.exe$)", {{
+       { "d3d11.defuseFma",   "True" },
+     }} },
++    /* FineWine: God of War (2018). Its G-buffer pass tests depth EQUAL against a depth prepass;
++     * pixels whose position differs in the last bit are dropped (white specks on characters). */
++    { R"(\\GoW\.exe$)", {{
++      { "d3d11.defuseFma",   "True" },
++    }} },
+     /** Helldivers 2 */
+     { R"(\\helldivers2\.exe$)", {{
+       { "d3d11.maxFeatureLevel",   "12_1" },

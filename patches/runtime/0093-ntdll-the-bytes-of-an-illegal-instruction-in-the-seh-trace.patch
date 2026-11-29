@@ -1,0 +1,36 @@
+ntdll: the bytes of an illegal instruction in the seh trace
+
+With WINEDEBUG=+seh, an illegal or privileged instruction exception now also logs the 16 bytes
+at the faulting address ("code bytes: 0f 0b ..."). Copy protection decrypts its code only while
+it runs, so the program's file says nothing about which instruction faulted, and FEX does not
+say which x86 instruction it could not translate. Found needed for Call of Duty: Infinite
+Warfare, which probes with such instructions before it quits. The bytes are read with
+NtReadVirtualMemory, which fails instead of faulting on an unreadable address. Nothing changes
+without the trace.
+
+diff --git a/dlls/ntdll/exception.c b/dlls/ntdll/exception.c
+--- a/dlls/ntdll/exception.c
++++ b/dlls/ntdll/exception.c
+@@ -292,7 +292,22 @@
+     for (i = 0; i < min( EXCEPTION_MAXIMUM_PARAMETERS, rec->NumberParameters ); i++)
+         TRACE( " info[%ld]=%p\n", i, (void *)rec->ExceptionInformation[i] );
+     TRACE_CONTEXT( context );
++    if (TRACE_ON(seh) && (rec->ExceptionCode == EXCEPTION_ILLEGAL_INSTRUCTION ||
++                          rec->ExceptionCode == EXCEPTION_PRIV_INSTRUCTION))
++    {
++        /* the instruction itself, for code that is only decrypted while it runs: read with
++         * NtReadVirtualMemory, which fails instead of faulting on an unreadable address */
++        unsigned char code[16];
++        SIZE_T len = 0;
+ 
++        if (!NtReadVirtualMemory( GetCurrentProcess(), rec->ExceptionAddress, code, sizeof(code), &len ) && len)
++        {
++            char hex[sizeof(code) * 3 + 1], *p = hex;
++            for (i = 0; i < len; i++) p += sprintf( p, " %02x", code[i] );
++            TRACE( "code bytes:%s\n", hex );
++        }
++    }
++
+     if (call_vectored_handlers( rec, context ) == EXCEPTION_CONTINUE_EXECUTION)
+         NtContinue( context, FALSE );
+ 

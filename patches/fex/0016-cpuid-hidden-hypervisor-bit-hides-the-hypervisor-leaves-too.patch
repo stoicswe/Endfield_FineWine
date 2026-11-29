@@ -1,0 +1,32 @@
+cpuid: a hidden hypervisor bit hides the hypervisor leaves too
+
+FineWine sets FEX_HIDEHYPERVISORBIT=1 by default (the prefix setting "Hide the hypervisor"),
+because some programs refuse to run with the hypervisor bit of CPUID leaf 1 set. But CPUID
+leaf 0x40000000 still answered with FEX's signature, "FEXIFEXIEMU", and the leaves after it
+with FEX's version. Checks for a virtual machine read that leaf whatever the bit says, and
+copy protection is among them; Call of Duty: Infinite Warfare quits on its own soon after it
+starts, after a round of such checks (not yet known whether this leaf is what it reacts to).
+
+With the bit hidden, leaves 0x40000000 to 0x4FFFFFFF now answer as any other leaf FEX does not
+implement (zeros), as on a CPU with no hypervisor. Without the option nothing changes, so
+FEX's own tools that read its version from these leaves keep working.
+
+A local FineWine patch; not for upstream (FEX does not take AI-written code).
+
+diff --git a/FEXCore/Source/Interface/Core/CPUID.h b/FEXCore/Source/Interface/Core/CPUID.h
+--- a/FEXCore/Source/Interface/Core/CPUID.h
++++ b/FEXCore/Source/Interface/Core/CPUID.h
+@@ -43,6 +43,13 @@
+     }
+ 
+     constexpr uint32_t HypervisorBase = 0x4000'0000;
++    // FineWine: with the hypervisor bit hidden, the hypervisor leaves are hidden too and answer
++    // as any other leaf FEX does not implement (zeros), as on a CPU with no hypervisor. Their
++    // "FEXIFEXIEMU" signature otherwise still named an emulator to programs that read 0x40000000
++    // whatever the bit says, as copy protection's checks for a virtual machine do.
++    if (HideHypervisorBit() && Function >= HypervisorBase && Function < 0x5000'0000) {
++      return Function_Reserved(Leaf);
++    }
+     if (Function >= HypervisorBase && Function < (HypervisorBase + Hypervisor.size())) {
+       const auto Handler = Hypervisor[Function - HypervisorBase];
+       return (this->*Handler)(Leaf);
