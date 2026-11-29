@@ -762,12 +762,19 @@ static void sync_env_var( const char *name, bool unset, const char *val )
 static void load_overlay_libraries( void )
 {
     const char *inserts = getenv( "STEAM_DYLD_INSERT_LIBRARIES" );
-    const char *shim = getenv( "NOTPROTON_OVERLAY_SHIM" );
+    const char *shim = getenv( "NOTPROTON_OVERLAY_SHIM" ), *off;
     void *handle, *shim_handle = NULL;
     void (*install)( void );
     char *list, *cursor, *path;
 
     if (!inserts || !*inserts) return;
+    /* FineWine: FINEWINE_STEAM_OVERLAY=0 keeps the overlay out of the game. Steam lists its
+     * overlay library even when the overlay is turned off for the game. */
+    if ((off = getenv( "FINEWINE_STEAM_OVERLAY" )) && !strcmp( off, "0" ))
+    {
+        TRACE( "overlay kept out of the game (FINEWINE_STEAM_OVERLAY=0)\n" );
+        return;
+    }
 
     if (shim && *shim && (handle = dlopen( shim, RTLD_NOW | RTLD_NOLOAD )))
     {
