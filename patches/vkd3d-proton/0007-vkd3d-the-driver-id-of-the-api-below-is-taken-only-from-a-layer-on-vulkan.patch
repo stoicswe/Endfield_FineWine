@@ -1,0 +1,40 @@
+vkd3d: the driver ID of the API below is taken only from a layer on Vulkan
+
+With VK_KHR_maintenance7, vkd3d-proton chains VkPhysicalDeviceLayeredApiVulkanPropertiesKHR,
+with VkPhysicalDeviceDriverProperties behind it, to the first entry of the layered API list,
+and when a driver ID comes back there it uses it as the device's driver ID. Those Vulkan
+properties are filled in only when the API below is Vulkan. A driver on another API, as
+KosmicKrisp is on Metal (layeredAPI METAL), leaves them alone, and a driver that is not layered
+reports no entry at all.
+
+The driver ID was read in those cases too, and under Wine it is not the zero that was put
+there: winevulkan's thunks copy the host's structures back, so the value is whatever the host
+copy held. With KosmicKrisp it came back as 1 (VK_DRIVER_ID_AMD_PROPRIETARY) depending on
+WINEDEBUG, and the device was treated as an AMD driver, with its workarounds, for the whole
+run.
+
+The driver ID is now taken only when the list has an entry and that entry's API is Vulkan.
+
+Origin: Mach9's vkd3d-proton (github.com/athei/vkd3d-proton, branch macos-patched), commit
+364e47ac08c538e454edecde60014eb02365156b by Alexander Theißen, "vkd3d: Only take the driver ID of a layered implementation on Vulkan.",
+applied to vkd3d-proton 71cae09 with no change to the code. LGPL 2.1 or later, as vkd3d-proton.
+
+diff --git a/libs/vkd3d/device.c b/libs/vkd3d/device.c
+index 08b9e26..eab2aa6 100644
+--- a/libs/vkd3d/device.c
++++ b/libs/vkd3d/device.c
+@@ -1876,8 +1876,12 @@ static void vkd3d_physical_device_info_init(struct vkd3d_physical_device_info *i
+ 
+     info->supports_opacity_micromap = info->opacity_micromap_features.micromap;
+ 
+-    /* if nonzero, this is a layered implementation */
+-    if (real_driver_props.driverID)
++    /* if nonzero, this is a layered implementation. Only a layer on Vulkan fills in the
++     * driver properties of the API below; an implementation layered on another API, as
++     * KosmicKrisp is on Metal, leaves them alone, and through Wine's thunks they may then
++     * hold any value. */
++    if (real_driver_props.driverID && layered_props_list.layeredApiCount &&
++            layered_props.layeredAPI == VK_PHYSICAL_DEVICE_LAYERED_API_VULKAN_KHR)
+     {
+         /* store the layer ID here in case it's needed */
+         info->layer_driver_id = info->vulkan_1_2_properties.driverID;

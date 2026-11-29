@@ -1,0 +1,54 @@
+vkd3d: the back buffer index restarts from 0 on every ChangeProperties
+
+In Direct3D 12, GetCurrentBackBufferIndex returns 0 after every ResizeBuffers that succeeds,
+also when the buffer count, size, format and flags stay as they were (Wine's dxgi tests check
+this in test_swapchain_backbuffer_index). vkd3d-proton reset the index only when it no longer
+fitted the new buffer count, and not at all when nothing changed, so a program that keeps count
+of the index by itself across ResizeBuffers drew into another buffer than the one presented
+next.
+
+The index is now reset on both paths. Each present request already records the index it
+presents from, so requests still on their way when nothing changes keep presenting the right
+buffer, and nothing has to be drained.
+
+Origin: Mach9's vkd3d-proton (github.com/athei/vkd3d-proton, branch macos-patched), commit
+0149493dad4c7dc2f5d2b3bb3fe25efe8aee8a34 by Alexander Theißen, "vkd3d: Restart the back buffer index from 0 in ChangeProperties.",
+applied to vkd3d-proton 71cae09 with no change to the code. LGPL 2.1 or later, as vkd3d-proton.
+
+diff --git a/libs/vkd3d/swapchain.c b/libs/vkd3d/swapchain.c
+index 2c6e9c7..e7987f2 100644
+--- a/libs/vkd3d/swapchain.c
++++ b/libs/vkd3d/swapchain.c
+@@ -867,13 +867,16 @@ static HRESULT STDMETHODCALLTYPE dxgi_vk_swap_chain_ChangeProperties(IDXGIVkSwap
+ 
+     chain->desc = *pDesc;
+ 
+-    /* Don't do anything in this case. */
++    /* Don't reallocate anything in this case. ResizeBuffers() still restarts the
++     * back buffer index from 0 when nothing changes. Present requests in flight
++     * carry their own user index, so this does not need a drain. */
+     if (old_desc.Width == chain->desc.Width &&
+             old_desc.Height == chain->desc.Height &&
+             old_desc.BufferCount == chain->desc.BufferCount &&
+             old_desc.Format == chain->desc.Format &&
+             old_desc.Flags == chain->desc.Flags)
+     {
++        chain->user.index = 0;
+         return S_OK;
+     }
+ 
+@@ -889,12 +892,8 @@ static HRESULT STDMETHODCALLTYPE dxgi_vk_swap_chain_ChangeProperties(IDXGIVkSwap
+         return hr;
+     }
+ 
+-    if (chain->user.index >= chain->desc.BufferCount)
+-    {
+-        /* Need to reset the user index in case the buffer count is lowered.
+-         * It is unclear if we're allowed to always reset, but employ principle of least surprise. */
+-        chain->user.index = 0;
+-    }
++    /* The back buffer index restarts from 0 after ResizeBuffers(). */
++    chain->user.index = 0;
+ 
+ #ifndef _WIN32
+     /* Non-Win32 platforms (e.g. Wayland) may not be able to detect resizes on its own.

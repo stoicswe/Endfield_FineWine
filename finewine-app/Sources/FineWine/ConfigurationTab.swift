@@ -219,6 +219,27 @@ struct ConfigurationTab: View {
                     }
                     .labelsHidden().fixedSize()
                 }
+                Row(label: l10n.tr("config.vulkan_driver_label"),
+                    detail: l10n.tr("config.vulkan_driver_detail") + " " + draft.vulkanDriver.summary) {
+                    Picker(l10n.tr("config.vulkan_driver_label"), selection: $draft.vulkanDriver) {
+                        ForEach(VulkanDriver.allCases, id: \.self) { driver in
+                            Text(driver.displayName).tag(driver)
+                                .disabled(driver == .kosmickrisp && kosmicKrispProblem != nil)
+                        }
+                    }
+                    .labelsHidden().fixedSize()
+                }
+                ForEach(vulkanDriverNotes, id: \.self) { settingNote($0) }
+                Row(label: l10n.tr("config.d3d12_label"), detail: draft.direct3D12Backend.summary) {
+                    Picker(l10n.tr("config.d3d12_label"), selection: $draft.direct3D12Backend) {
+                        ForEach(Direct3D12Backend.allCases, id: \.self) { backend in
+                            Text(backend.displayName).tag(backend)
+                                .disabled(backend == .vkd3dProton && vkd3dProtonProblem != nil)
+                        }
+                    }
+                    .labelsHidden().fixedSize()
+                }
+                if let problem = vkd3dProtonProblem { settingNote(problem) }
                 Row(label: l10n.tr("config.fullscreen_label"), detail: l10n.tr("config.fullscreen_detail")) {
                     Picker(l10n.tr("config.fullscreen_label"), selection: $draft.fullScreenMode) {
                         ForEach(FullScreenMode.allCases, id: \.self) { Text($0.displayName).tag($0) }
@@ -485,6 +506,47 @@ struct ConfigurationTab: View {
         draft.syncMode == .msync
             ? l10n.tr("config.msync_note")
             : nil
+    }
+
+    /// A line under a setting that says why a choice is greyed out, or what it changes elsewhere.
+    private func settingNote(_ text: String) -> some View {
+        Label(text, systemImage: "info.circle")
+            .font(.footnote).foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    /// Why KosmicKrisp cannot be used with the chosen runtime on this Mac; nil when it can.
+    /// The choice is greyed out then, and a prefix that has it chosen already uses MoltenVK.
+    private var kosmicKrispProblem: String? {
+        guard let runtime = selectedRuntime else { return nil }
+        switch runtime.unavailability(of: .kosmickrisp) {
+        case .macOSTooOld: return l10n.tr("config.kosmickrisp_needs_macos", "\(VulkanDriver.kosmicKrispMinimumMacOS)")
+        case .runtimeLacksIt: return l10n.tr("config.kosmickrisp_runtime_lacks", runtime.name)
+        case nil: return nil
+        }
+    }
+
+    /// What to know about the Vulkan driver as it is chosen now: why KosmicKrisp is not on
+    /// offer, why a prefix that chose it stays on MoltenVK, and what does not work with it yet.
+    private var vulkanDriverNotes: [String] {
+        if let problem = kosmicKrispProblem { return [problem] }
+        guard draft.vulkanDriver == .kosmickrisp else { return [] }
+        if let game = GameFixes.moltenVKOnlyGame(in: prefix, profile: model.profile(for: prefix)) {
+            return [l10n.tr("config.kosmickrisp_pinned_game", game)]
+        }
+        return [l10n.tr("config.kosmickrisp_limits")]
+    }
+
+    /// Why vkd3d-proton cannot be used as things are chosen now; nil when it can. The choice is
+    /// greyed out then, and a prefix that has it chosen already uses Wine's vkd3d.
+    private var vkd3dProtonProblem: String? {
+        guard let runtime = selectedRuntime else { return nil }
+        if !runtime.offers(.vkd3dProton) { return l10n.tr("config.vkd3d_proton_runtime_lacks", runtime.name) }
+        if draft.vulkanDriver != .kosmickrisp || kosmicKrispProblem != nil
+            || GameFixes.moltenVKOnlyGame(in: prefix, profile: model.profile(for: prefix)) != nil {
+            return l10n.tr("config.vkd3d_proton_needs_kosmickrisp")
+        }
+        return nil
     }
 
     private var graphicsNote: String? {

@@ -111,7 +111,10 @@ public struct PrefixService {
         // A prefix's server and its programs must agree on how synchronisation is done: a
         // program started with MSync cannot join a server started without it, and fails to
         // start. Changing the mode therefore stops whatever is still running in the prefix.
-        if let applied = prefix.metadata.appliedSettings, applied.syncMode != prefix.metadata.settings.syncMode,
+        // The same goes for the Vulkan driver: what the prefix's background processes have
+        // found out about the GPU with one driver does not fit a program on the other.
+        if let applied = prefix.metadata.appliedSettings,
+           applied.syncMode != prefix.metadata.settings.syncMode || applied.vulkanDriver != prefix.metadata.settings.vulkanDriver,
            let stop = try? planner(for: prefix).killPlan() {
             _ = try? runner.run(stop)
         }
@@ -431,6 +434,7 @@ public struct PrefixService {
         if planner.usesGLDirect(program) { GLDirect.prepareCache(inPrefix: prefix.directory, runtime: planner.runtime) }
         var plan = try planner.plan(for: program, memoryTraceFolder: traceFolder)
         plan.notes = glDirect.notes + plan.notes
+        if planner.usesVkd3dProtonCache(plan) { ShaderCaches.prepareVkd3dProtonDirectory(inPrefix: prefix.directory) }
         if planner.startsWineAhead {
             if planner.sharesWarmServer(plan) {
                 // Wine stays ready after the program, for the next start (a game that starts

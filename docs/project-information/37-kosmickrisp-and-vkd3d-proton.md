@@ -1,0 +1,378 @@
+# KosmicKrisp and vkd3d-proton: a second Vulkan driver and Direct3D 12 backend
+
+**Status (2026-11-29): phases 1 to 4 passed in the trial runtime. vkd3d-proton on KosmicKrisp
+reports resource binding tier 3 and Shader Model 6.5, runs DXIL shaders up to 6.5 correctly and
+presents to a window. The app settings and packaging (phase 6) are in progress. Not tried with
+Control Resonant yet.** This page records why, what was decided, what was measured and the phased
+plan. It was written when work stopped for the day, so the next session can start from it.
+
+## Why
+
+Control Resonant refuses to start: "Your GPU does not support all the required features:
+Resource binding tier 3, Shader Model 6.5". Measured with a test program on an Apple M3
+(macOS 27.3) with today's runtime (Wine's vkd3d 2.1 on FineWine's MoltenVK 1.4.2):
+
+| Checked | Reported | Cause |
+|---|---|---|
+| Resource binding tier | 1 | vkd3d reads MoltenVK's classic sampler limit (16 per stage), not the descriptor-indexing limits (500,000 / 1,000,000) it actually uses |
+| Highest shader model | 6.0 | Hard cap in vkd3d (`libs/vkd3d/libs/vkd3d/device.c:3691`); its DXIL compiler stops at opcode 140 (Shader Model 6.2) |
+| Feature level | 11_0 | MoltenVK has no geometry shaders, transform feedback, pipeline statistics, cull distance or depth clip enable |
+| Ray tracing, mesh shaders, 16-bit ops | none | Not in the game's message |
+
+Extending Wine's vkd3d to Shader Model 6.5 is months of compiler work as a private fork;
+upstream vkd3d only reaches 6.2. vkd3d-proton already has Shader Model 6.8, tier 3 and DXR, but
+on MoltenVK its device creation fails four checks and its shaders take an untested SPIRV-Cross
+path. Khronos deprecated MoltenVK on 2026-10-13 in favour of KosmicKrisp (Mesa's Vulkan driver
+on Metal, Vulkan 1.4 conformant), and every other Mac project found running vkd3d-proton uses it
+(Mach9/Hadron, MacProton, MacLauncher, mproton, Cosmopolitan; all self-reported).
+
+## Decisions (user, 2026-11-29)
+
+- KosmicKrisp becomes a **second Vulkan driver beside MoltenVK**, chosen per prefix, for
+  macOS 26 and later. MoltenVK stays the default and is not changed (macOS 15, Arknights:
+  Endfield).
+- The **runtime floor stays macOS 15**; only the KosmicKrisp library requires 26.
+- **vkd3d-proton** is ported as a Direct3D 12 backend to use with KosmicKrisp.
+- FineWine's **ray tracing and MetalFX** work in MoltenVK is to be ported to KosmicKrisp.
+- **Every new source gets a lock-file entry.** Added so far: `MESA_*` (681b4df, 27.0.0-devel)
+  and `VKD3D_PROTON_*` (71cae09) in `finewine-sources.lock`.
+
+## What has been done
+
+- Sources fetched: `build/mesa-kosmickrisp-src` (Mesa 681b4df), `build/vkd3d-proton-eval`
+  (71cae09 with submodules).
+- **KosmicKrisp built** from unpatched Mesa for arm64, minimum macOS 26.0:
+  `build/kosmickrisp-out/lib/libvulkan_kosmickrisp.dylib` (8.9 MB), build tree
+  `build/kosmickrisp-build`, Python venv `build/kosmickrisp-venv`, logs in
+  `build/kosmickrisp-out`.
+- **Probe** `build/kosmickrisp-probe/kkprobe` loads the driver without the Vulkan loader (through
+  `vk_icdGetInstanceProcAddr`, the way Wine would), creates an instance and a device with all
+  145 extensions, and prints its features: `build/kosmickrisp-probe/probe-output.txt`.
+
+What the probe showed on the M3 (driver "KosmicKrisp", Vulkan 1.4.368):
+
+| Has | Lacks |
+|---|---|
+| robustBufferAccess2, robustImageAccess2, nullDescriptor | VK_EXT_transform_feedback (and its queries) |
+| geometryShader, shaderCullDistance, logicOp, depthClipEnable, drawIndirectCount | single-texel texel-buffer alignment (16 bytes) |
+| VK_EXT_mutable_descriptor_type | denorm float controls |
+| shaderInt16, shaderInt64, shaderFloat16 | pipelineStatisticsQuery, sparseBinding |
+| timeline semaphores, synchronization2, dynamic rendering | VK_EXT_mesh_shader, all ray tracing extensions |
+| VK_EXT_metal_surface | VK_EXT_descriptor_buffer, pipeline libraries |
+
+So two of vkd3d-proton's four device-creation requirements are met (robustness, null
+descriptors) and two are not (transform feedback queries, single-texel alignment); the Shader
+Model 6.2+ gate needs the denorm controls. Mach9's Mesa fork has commits for all three.
+
+**The spike build is not shippable:** it links Homebrew's SPIRV-Tools dylib (built for
+macOS 27) and uses a SPIRV-LLVM-Translator copy borrowed from another project on this Mac
+(`/Users/stoicswe/Github/Seemless/build/s8/clc-prefix`). Phase 2 builds both from pinned sources.
+The driver exports only the `vk_icd*` entry points, and its install name is an absolute build
+path.
+
+Reference material (other projects' patch sets, apply logs, the full plan and design reports,
+the earlier evaluation): `build/kosmickrisp-reference/` (not in git).
+
+## Phase 1 result (2026-11-29): passed
+
+Runtime patch 0095 (`patches/runtime/0095-win32u-winemac-a-second-vulkan-driver-chosen-per-process.patch`):
+`FINEWINE_VULKAN_DRIVER=kosmickrisp` loads the driver through its ICD entry points, without the
+Vulkan loader; `FINEWINE_VULKAN_DRIVER_PATH` names the library for tests. Tested in the trial
+runtime `build/finewine-runtime-kk` (a copy of the app's runtime with the rebuilt `win32u.so`
+and `winemac.so`; it needs `install_name_tool -add_rpath @loader_path/../..` on both, as
+packaging does) with the spike's unpatched driver:
+
+| Test | MoltenVK (default) | KosmicKrisp |
+|---|---|---|
+| Vulkan device, ARM64 and x64 | ok | ok, "Apple M3 (Vulkan 1.4.368)" |
+| Window present (`vulkan-upscale.c`, 2 s) | not rerun | ok, 223 frames, about 126 a second |
+| Direct3D 12 on Wine's vkd3d (`d3d12-clear.c`), ARM64 and x64 | not rerun | ok, pixel read back and swap chain presented |
+| Driver path that does not exist | - | one error line, then MoltenVK, ok |
+| `FINEWINE_VULKAN_DRIVER=moltenvk` | ok | - |
+
+Not tested yet: a reduced render size (present scaling), DXVK's Direct3D 9, full screen, the
+suite section for it.
+
+## Phase 2 and 3 results (2026-11-29)
+
+**KosmicKrisp, FineWine's own build.** `scripts/build-kosmickrisp.sh` (deps, fetch, apply,
+configure, build, install) builds the driver from the locked Mesa commit with
+`patches/kosmickrisp`, and its three build dependencies (SPIRV-Headers, SPIRV-Tools,
+SPIRV-LLVM-Translator, pinned in the lock file) as static libraries. The result links only
+system libraries, has minimum macOS 26.0, loads from any folder, and is staged in
+`lib/kosmickrisp` with `runtime.json`'s `vulkan-kosmickrisp` entry. A full run takes about
+3.5 minutes. Homebrew's LLVM 23 is still needed at build time.
+
+`patches/kosmickrisp`:
+
+| Patch | From | What |
+|---|---|---|
+| 0001 | Mach9 441644ace (MIT) | VK_EXT_transform_feedback |
+| 0002 | Mach9 b5b1758ff | single-texel alignment for texel buffer views |
+| 0003 | Mach9 6be324baa | denormal preserve and flush-to-zero for 32-bit floats |
+| 0004 | FineWine | transform feedback's counter copies run in order (the ported code got stop/resume and byte-count draws wrong; found by a native test, `build/kosmickrisp-work-build/xfbtest`) |
+
+**vkd3d-proton.** `scripts/build-vkd3d-proton.sh` builds 71cae09 with `patches/vkd3d-proton` as
+ARM64X using upstream's `build-arm64x.txt` unchanged, and installs `d3d12.dll` and
+`d3d12core.dll` (marked builtin) in `lib/vkd3d-proton/aarch64-windows`. It is selected by
+putting `<runtime>/lib/vkd3d-proton` first in `WINEDLLPATH`; no DLL overrides. Patches 0001-0008
+are Mach9's eight commits (LGPL-2.1); 0009 is FineWine's, working around a winevulkan crash
+(uninitialised `VkPhysicalDeviceLayeredApiVulkanPropertiesKHR`; the real fix is runtime patch
+0097).
+
+**Measured** with `tests/runtime/d3d12-caps.c` in the trial runtime, x64 and ARM64 alike:
+
+| | Wine vkd3d on MoltenVK | Wine vkd3d on KosmicKrisp | vkd3d-proton on KosmicKrisp |
+|---|---|---|---|
+| Device | ok | ok | ok (refused on unpatched Mesa: "Lacking support for transform feedback") |
+| Feature level | 11_0 | 11_0 | 11_1 |
+| Shader model | 6.0 | 6.0 | **6.5** |
+| Resource binding tier | 1 | 3 | **3** |
+| Native 16-bit ops, enhanced barriers | no | no | yes |
+| Ray tracing, mesh shaders, sampler feedback, VRS | none | none | none |
+
+Open after these phases: feature level 12_0 needs tiled resources (sparse), which KosmicKrisp
+lacks; device creation takes about 3.5 s per process (cause not looked at); a review of patch
+0095 found that DLSS requests (`FINEWINE_DLSS=1`) would be misread by KosmicKrisp (the app must
+not set it there until phase 8) and that GPU ids cached by a prefix's server under one driver
+confuse a process on the other (the driver must be the same for every process of a prefix).
+
+## Phase 4 results (2026-11-29)
+
+- **Runtime patch 0096, DXGI swap chains for vkd3d-proton queues.** Wine's dxgi (also built as
+  `winedxgi.dll`, which DXMT's dxgi forwards Direct3D 12 queues to) asks the queue for
+  vkd3d-proton's `IDXGIVkSwapChainFactory` and wraps its presenter in an `IDXGISwapChain4`
+  (`dlls/dxgi/vkd3d_proton_swapchain.c`, about 1,150 lines). `tests/runtime/d3d12-clear.c`, now
+  with presents, back buffers, resize and a waitable swap chain, passes as ARM64 and x64 in four
+  modes: Wine's vkd3d on MoltenVK, Wine's vkd3d on KosmicKrisp, vkd3d-proton on KosmicKrisp with
+  Wine's dxgi, and with DXMT's dxgi in front. Present rate with sync interval 1 on the 120 Hz
+  display: about 120 a second in every mode, waitable or not. A review found one defect, fixed:
+  a present to a destroyed window never released the frame latency handle.
+  **Not run:** full screen with this swap chain (the code follows Wine's own Direct3D 12 swap
+  chain), HDR output, sync intervals above 1.
+- **Runtime patch 0097, winevulkan.** The Vulkan properties inside a layered-API entry
+  (`VK_KHR_maintenance7`) were left uninitialised on the way to the driver and crashed
+  `vkGetPhysicalDeviceProperties2` on both drivers; fixed in `make_vulkan` and the generated
+  thunks. Test: `tests/runtime/vulkan-layered-api.c`. vkd3d-proton patch 0009 worked around the
+  same crash and is kept for runtimes without 0097.
+- **DXIL draw test,** `tests/runtime/d3d12-dxil-draw.c` with shaders from vkd3d-proton's own
+  tests (`dxil-shaders.h`, LGPL-2.1): texture load, null view, root constant buffer, 64-bit
+  integers, Shader Model 6.4 dot products, 6.5 WaveMatch, 6.2 16-bit floats. All seven checks
+  pass on vkd3d-proton with KosmicKrisp as ARM64 and x64, with no shader conversion warnings.
+- **Mesa patch 0005 (FineWine's),** a swap chain that is not the size of its layer is stretched
+  without reporting "suboptimal" on every present: at a 75% render size 712 of 712 presents were
+  suboptimal before and 0 of 713 after; the picture fills the window.
+
+## The plan
+
+Plan for adding KosmicKrisp as a second, per-prefix Vulkan driver beside MoltenVK, with vkd3d-proton as its Direct3D 12 backend, in eight phases that each end in a go/no-go test. MoltenVK stays the default and is not modified; the runtime floor stays macOS 15, and the KosmicKrisp dylib alone carries a macOS 26 minimum.
+
+**Spike result:** KosmicKrisp built from unpatched Mesa 681b4df and passed a native probe, so phase 1 starts on the Wine loader, not on the build. The spike build is not shippable: it links Homebrew's SPIRV-Tools dylib (built for macOS 27) and borrows a SPIRV-LLVM-Translator copy from the Seemless project. Phase 2 fixes both.
+
+**What I checked in source and decided where the reports disagreed:**
+- **Device-creation gates:** fix them in Mesa, not in vkd3d-proton. `kk_physical_device.c:772,774` still has single-texel alignment false and `:707` has denorm independence NONE; vkd3d-proton refuses at `device.c:2517-2536`. Porting the Mach9 Mesa commits gives real features rather than claimed ones.
+- **Mesa base:** stay on the locked 681b4df and port a subset of Mach9's commits. The earlier apply test shows rejects in `kk_shader.c`, `kk_cmd_draw.c`, `kk_cmd_buffer.c` and `kk_query_pool.c`, so expect hand-rebasing.
+- **Swap-chain scaling:** the driver-selection report was wrong that KosmicKrisp lacks `KHR_swapchain_maintenance1`; it is listed at `kk_physical_device.c:165`. win32u will therefore chain present-scaling info (`win32u/vulkan.c:1956`) while Mesa's Metal WSI supports no scaling. This needs a Mesa WSI patch and is tested in phase 1.
+- **Patch numbers:** both reports claimed runtime patch 0095. The loader patch gets 0095 and the DXGI client 0096. `patches/runtime` holds leftover `0094-*.patch.head` and `.new` files, which I left alone.
+- **DXGI front end:** put it in Wine's dxgi sources (dxgi.dll and winedxgi.dll), so it works with DXMT or WineD3D selected. Mach9's DXMT commit is the behavioural reference only.
+- **DLSS under vkd3d-proton:** use `ID3D12DXVKInteropDevice1::BeginVkCommandBufferInterop` (`vkd3d_device_vkd3d_ext.idl:77`), which ends the render pass itself, so no vkd3d-proton patch is needed.
+- **MetalFX carrier:** Mesa's `vk_common_CmdPushConstants` (`vk_command_buffer.c:253-265`) only forwards the layout, so the existing null-layout request can be intercepted in the driver.
+- **Loader:** load the ICD directly from win32u, with no Khronos loader.
+
+Nothing in this plan was built or run beyond the spike. Statements about what vkd3d-proton will report on a patched KosmicKrisp are derived from reading its gates.
+
+### Phase 1. KosmicKrisp loads in Wine and draws
+
+**Effort:** 3-5 days  
+**Depends on:** Spike build (done).
+
+**Goal:** A Wine process (ARM64 and x64 under FEX) uses the spike's KosmicKrisp dylib when asked, presents to a window, and falls back to MoltenVK on any failure. MoltenVK path byte-for-byte unchanged when the variable is unset.
+
+- Runtime patch 0095, win32u (build/finewine-runtime-src/dlls/win32u/vulkan.c:3171-3193): read FINEWINE_VULKAN_DRIVER (unset|moltenvk|kosmickrisp) and FINEWINE_VULKAN_DRIVER_PATH (tests only). For kosmickrisp, dlopen the ICD; if vkGetInstanceProcAddr is not exported use vk_icdGetInstanceProcAddr, after calling vk_icdNegotiateLoaderICDInterfaceVersion(7).
+- Same patch: KosmicKrisp returns no vkGetDeviceProcAddr for a NULL instance (kk_instance.c:198-246), so p_vkGetDeviceProcAddr becomes a small wrapper resolved right after the first host vkCreateInstance (near vulkan.c:643).
+- Same patch: on any failure in the KosmicKrisp branch, dlclose, print one ERR line, and run the unchanged MoltenVK branch. Print the live driver once with MESSAGE so logs and tests can see it.
+- Same patch, winemac (dlls/winemac.drv/vulkan.c:115): treat a library exporting vk_icdGetInstanceProcAddr as having VK_EXT_metal_surface; KosmicKrisp has no VK_MVK_macos_surface.
+- tests/runtime/vulkan-device.c: print driverName/driverID. Add a KosmicKrisp section to scripts/test-finewine-runtime.sh, skipped when the dylib is absent or macOS < 26: device test arm64 and x64, fallback test with a nonexistent path, window present test (vulkan-upscale.c or a cut-down copy) at native size and with FINEWINE_RENDER_SCALE=50.
+- Run the existing d3d12-clear / d3d12-guards (Wine's vkd3d) and d3d9-clear with DXVK under KosmicKrisp, to learn whether those pairs survive. Record results only; no fixes in this phase.
+- Build and test in a trial runtime copy (for example build/finewine-runtime-kk via an overridable RUNTIME_DIR), never build/finewine-runtime, with the suite's own throwaway prefix (unverified how the suite creates it).
+
+**Files:** patches/runtime/0095-win32u-winemac-a-second-vulkan-driver-chosen-per-process.patch (new), `tests/runtime/vulkan-device.c`, `scripts/test-finewine-runtime.sh`, build/kosmickrisp-out/lib/libvulkan_kosmickrisp.dylib (spike output, used as-is through FINEWINE_VULKAN_DRIVER_PATH)
+
+**Done when:** GO: vulkan-device reports 'KosmicKrisp' as ARM64 and as x64; 60 presents reach a window; unset variable and bad path both report MoltenVK; the existing MoltenVK suite sections still pass. NO-GO: the ICD cannot be driven without the Khronos loader, or the driver crashes inside a Wine/FEX process (x18, low-4GB layout) - then stop and reassess before any vkd3d-proton work. A SUBOPTIMAL-every-frame or failed swap-chain creation at reduced render size is expected and is fixed in phase 2, not a no-go.
+
+### Phase 2. FineWine-owned KosmicKrisp build with the vkd3d-proton gates closed
+
+**Effort:** 1.5-2.5 weeks (dependency builds 3-5 days, patch porting 1-1.5 weeks)  
+**Depends on:** Phase 1 for the tests; user decision on carrying Mach9-derived patches.
+
+**Goal:** A reproducible, relocatable KosmicKrisp built by a FineWine script from the locked Mesa commit plus patches/kosmickrisp, advertising transform feedback, single-texel alignment and FP32 denorm modes.
+
+- scripts/build-kosmickrisp.sh (fetch | apply | build | install), modelled on build-moltenvk.sh, from the spike's configure.sh/build.sh: venv with mako/pyyaml/packaging, MACOSX_DEPLOYMENT_TARGET=26.0, Apple clang, Homebrew LLVM 23 for the build-time tools only.
+- Own dependencies instead of the borrowed ones: build SPIRV-LLVM-Translator (branch llvm_release_230) and a static SPIRV-Tools for macOS 26.0 from pinned sources into build/kosmickrisp-build/deps; add both pins to finewine-sources.lock. The script fails if otool -L shows anything outside /usr/lib and /System, and runs the kkprobe load test before install.
+- install step: copy to <runtime>/lib/kosmickrisp/, install_name_tool -id @rpath/kosmickrisp/libvulkan_kosmickrisp.dylib, strip, ad-hoc re-sign, licence text, and write the graphics key 'vulkan-kosmickrisp' into runtime.json. Check whether the drirc files are needed when relocated (unverified).
+- patches/kosmickrisp, first set, ported from Mach9's Mesa branch (athei/mesa macos-patched, MIT, local copies in the session scratchpad under kkgap/mach9-mesa-patches - copy them somewhere durable first): transform feedback (441644ace), single-texel alignment (b5b1758ff), denorm lowering (6be324baa). Rebase by hand where they reject on 681b4df.
+- patches/kosmickrisp, FineWine's own: Metal WSI stretches a swap chain smaller than its layer (wsi_common_metal.c:133-139 and :719-722), so emulated display modes and render size work.
+- Second set, ported only as phase 5 shows need: pipeline statistics, fillModeNonSolid, custom border colour, 64-bit atomics, compute derivatives, sparse, device-generated commands, large indirect-count draws, WSI pacing fixes.
+- Re-run kkprobe and the phase 1 suite section against the new dylib.
+
+**Files:** scripts/build-kosmickrisp.sh (new), patches/kosmickrisp/ (new folder: 0001 WSI stretch, 0002-0004 ported gates), finewine-sources.lock (translator and SPIRV-Tools pins; remove 'not written yet'), build/kosmickrisp-probe/kkprobe.c (reused as the load test), patches/README.md, scripts/README.md
+
+**Done when:** GO: the script builds from a clean checkout; otool -L lists only system libraries; minos is 26.0; kkprobe shows VK_EXT_transform_feedback with transformFeedbackQueries, both SingleTexelAlignment flags YES, and denorm independence not NONE with FP32 preserve and flush; phase 1 tests pass, including the reduced render size present test with no SUBOPTIMAL. NO-GO: the three ported commits cannot be made to work on 681b4df within about a week - then fall back to building Mach9's branch as it is and re-pin the lock.
+
+### Phase 3. vkd3d-proton device creation and off-screen DXIL draw
+
+**Effort:** 1-1.5 weeks  
+**Depends on:** Phase 2.
+
+**Goal:** vkd3d-proton built as ARM64X creates a device on KosmicKrisp inside Wine and draws with DXIL shaders off-screen, reporting binding tier 3 and shader model 6.5 or higher.
+
+- scripts/build-vkd3d-proton.sh (fetch | apply | build | install), modelled on build-dxvk.sh: fresh checkout build/vkd3d-proton-src at the locked 71cae09 with submodules, upstream's build-arm64x.txt cross file unchanged, build/llvm-mingw/bin at the end of PATH, -Denable_tests=false -Denable_extras=false. Check both DLLs are ARM64X with llvm-readobj.
+- install: lib/vkd3d-proton/aarch64-windows/{d3d12,d3d12core}.dll marked builtin with winebuild, licences, runtime.json graphics key 'vkd3d-proton-d3d12'. Selection is by WINEDLLPATH, not DLL overrides. 64-bit only at first.
+- patches/vkd3d-proton: Mach9's eight commits in order (driver ID from layered implementation, Win32 external extension check, maxTexelBufferElements clamp, null descriptor types per mutable set, back buffer index restart, minimized pacing, bounded latency wait, latency handle release). Seven passed an individual apply check on our pin; apply the series in order and fix the eighth.
+- No gate-relaxing vkd3d-proton patches: phase 2 closes the gates in Mesa. Keep VKD3D_SHADER_MODEL / VKD3D_FEATURE_LEVEL as test-only overrides.
+- tests/runtime/d3d12-caps.c (new): max feature level, highest shader model, binding/tiled/conservative tiers, ray tracing tier, mesh shader tier, adapter ids.
+- tests/runtime/d3d12-dxil-draw.c (new, no swap chain): DXIL vertex and pixel shader from byte arrays taken from vkd3d-proton's tests/shaders headers (LGPL-2.1; no dxc on this Mac), a heap with a real texture and a null SRV, triangle, readback of one pixel from each. Run as ARM64 and x64.
+- Add a third mode (vkd3d-proton on KosmicKrisp) to the suite's D3D12 matrix for the off-screen parts.
+
+**Files:** scripts/build-vkd3d-proton.sh (new), patches/vkd3d-proton/ (new folder, 0001-0008), tests/runtime/d3d12-caps.c, tests/runtime/d3d12-dxil-draw.c, tests/runtime/dxil-shaders.h (new), `scripts/test-finewine-runtime.sh`, finewine-sources.lock (VKD3D_PROTON block wording)
+
+**Done when:** GO: D3D12CreateDevice succeeds with no override variables; d3d12-caps prints resource binding tier 3 and shader model >= 6.5; d3d12-dxil-draw reads back the right pixels as ARM64 and as x64. NO-GO: the tree does not link as ARM64X with our llvm-mingw, or device creation still fails after phase 2 - the vkd3d log names the failing gate, which goes back to phase 2 as one more Mesa patch.
+
+### Phase 4. DXGI front end and a windowed Direct3D 12 test
+
+**Effort:** 1.5-2.5 weeks (step A about 1 week)  
+**Depends on:** Phase 3.
+
+**Goal:** Wine's dxgi (and so winedxgi, which DXMT forwards D3D12 queues to) can create and present a swap chain on a vkd3d-proton command queue.
+
+- Runtime patch 0096 in dlls/dxgi: private header dxgi_vk_interfaces.h (IDXGIVkSurfaceFactory, IDXGIVkSwapChain/1/2, IDXGIVkSwapChainFactory with the IIDs from vkd3d-proton's vkd3d_swapchain_factory.idl); new vkd3d_proton_swapchain.c; in factory.c CreateSwapChainForHwnd, QueryInterface IDXGIVkSwapChainFactory before the ID3D12CommandQueue branch (factory.c:317), which today would call Wine-vkd3d functions on a foreign object.
+- Step A (the checkpoint): surface factory through winevulkan's vkCreateWin32SurfaceKHR, creation checks, GetBuffer, GetCurrentBackBufferIndex, GetDesc, Present/Present1 windowed, ResizeBuffers.
+- Step B (same patch, needed by games): full-screen state on wined3d_swapchain_state (keeps FineWine's display-mode emulation), frame latency and waitable handle, colour space and HDR pass-through, frame statistics, remaining IDXGISwapChain1-4 answers as Wine's d3d12 swap chain gives them. Mach9's DXMT commit 3c64fb47a8 and DXVK's dxgi_swapchain.cpp are the references.
+- Extend tests/runtime/d3d12-clear.c for the new mode: hidden-window swap chain and present, waitable swap chain (three frames, handle signalled within 1 s each), ResizeBuffers then index 0, SetFullscreenState on and off. Run with DXMT's dxgi and with Wine's dxgi.
+
+**Files:** patches/runtime/0096-dxgi-swap-chains-for-vkd3d-proton-queues.patch (new; touches dlls/dxgi/factory.c, dxgi_private.h, Makefile.in, dlls/winedxgi/Makefile.in, plus the two new files), `tests/runtime/d3d12-clear.c`, `scripts/test-finewine-runtime.sh`
+
+**Done when:** GO: the windowed D3D12 test presents visibly correct frames through vkd3d-proton on KosmicKrisp with both DXGI front ends, as ARM64 and x64, and waitable presents run at refresh rate, not a fraction of it. The Wine-vkd3d and DXMT D3D12 paths on MoltenVK still pass unchanged. NO-GO: presents stall or pace at half rate even with Mach9's latency commits - then port Mach9's Mesa WSI pacing commits before going on.
+
+### Phase 5. Control Resonant bring-up
+
+**Effort:** 2-6 weeks, open-ended  
+**Depends on:** Phase 4; the user providing the game and a prefix to test in.
+
+**Goal:** The game starts, reaches gameplay and renders correctly on KosmicKrisp + vkd3d-proton; its real requirements (feature level, mesh shaders, DXR) are known.
+
+- Launch from the trial runtime with FINEWINE_VULKAN_DRIVER=kosmickrisp and lib/vkd3d-proton first on WINEDLLPATH, set by hand as environment variables; the app setting comes in phase 6.
+- First run with VKD3D_DEBUG on and d3d12-caps output saved: record which feature level, shader model and optional features the game asks for.
+- Fix what the logs show, in this order of preference: port the matching Mach9 Mesa commit from the phase 2 second set; a FineWine Mesa or vkd3d-proton patch; an override variable only as a temporary diagnostic.
+- Set VKD3D_SHADER_CACHE_PATH to a per-prefix folder and give Mesa's cache a stable location; measure cold and warm start.
+- Measure whether tile-based barrier workarounds help (add VK_DRIVER_ID_MESA_KOSMICKRISP beside MESA_HONEYKRISP in device_workarounds.c:766-779) and keep the patch only if it does.
+- Confirm Arknights: Endfield still runs unchanged on MoltenVK from the same trial runtime.
+- If the game needs feature level 12_2, mesh shaders or DXR to start, stop and re-plan: phase 7 (ray tracing) and new mesh shader work (6-10 weeks, no usable patches) move ahead of phase 6.
+
+**Files:** patches/kosmickrisp/ (further ported commits as needed), patches/vkd3d-proton/ (0009 onwards as needed), patches/runtime/0096 (step B fixes)
+
+**Done when:** GO: main menu and several minutes of gameplay with correct picture and acceptable frame pacing, no override variables that claim missing features. NO-GO or re-plan: the game demands mesh shaders, DXR or feature level 12_2 at start, or an anti-cheat component refuses the environment (no circumvention; report and stop).
+
+### Phase 6. App setting and packaging
+
+**Effort:** 1.5-2 weeks  
+**Depends on:** Phase 5 (settings can be started in parallel after phase 3).
+
+**Goal:** Users choose the Vulkan driver and Direct3D 12 backend per prefix in FineWine.app; the runtime ships KosmicKrisp and vkd3d-proton while still passing the macOS 15 check.
+
+- PrefixSettings.swift: VulkanDriver enum (moltenvk default, kosmickrisp) and direct3D12Backend (vkd3d default, vkd3dProton), both decoding unknown or missing values to the defaults. With KosmicKrisp effective: emit FINEWINE_VULKAN_DRIVER=kosmickrisp and do not emit FINEWINE_DLSS (keep DXMT_ENABLE_NVEXT for D3D11).
+- Runtime.swift: graphics keys 'vulkan-kosmickrisp' and 'vkd3d-proton-d3d12', offers() requiring key + file + macOS >= 26. No new RuntimeCapability (a runtime.json without a capabilities list claims all of them, Runtime.swift:216-218).
+- LaunchPlan.swift: one effectiveVulkanDriver decides both the variable and whether lib/vkd3d-proton is prepended to WINEDLLPATH, so vkd3d-proton is never paired with MoltenVK; launch-log notes; a program's own variable can pin it to MoltenVK. GameFixes.swift: pin Endfield to MoltenVK.
+- ConfigurationTab.swift pickers and notes (DLSS and Vulkan/D3D12 upscaling unavailable under KosmicKrisp until phase 8); new strings in all six Localizable.strings; ShaderCaches.swift vkd3d cache folder.
+- Packaging: scripts/build-finewine-runtime.sh calls the two install steps when their outputs exist; scripts/lib/check-macos-compat.sh gains --skip so the runtime is checked against 15.0 without lib/kosmickrisp and the driver separately against 26.0; assert nothing in bin/lib links the KosmicKrisp dylib.
+- Reported GPU ids: patches/kosmickrisp patch reading FINEWINE_GPU_VENDOR_ID/DEVICE_ID, skipped when the application's engine name is 'vkd3d' so vkd3d-proton keeps Apple's ids and does not switch to its NVIDIA code paths (device.c:10147, state.c:7808-7817).
+- Decide from phase 1 results whether DXVK D3D9 and Wine's vkd3d are allowed with KosmicKrisp or greyed out.
+- Swift tests (PrefixSettingsTests, RuntimeTests, LaunchPlanTests), docs/finewine-runtime-format.md, docs/technical.md, build-all.sh/build-local.sh, CI workflow step.
+
+**Files:** finewine-app/Sources/FineWineCore/PrefixSettings.swift, Runtime.swift, LaunchPlan.swift, GameFixes.swift, ShaderCaches.swift, `finewine-app/Sources/FineWine/ConfigurationTab.swift`, finewine-app/Sources/FineWine/Resources/*.lproj/Localizable.strings (six languages), `finewine-app/Tests/FineWineCoreTests/`, scripts/build-finewine-runtime.sh, scripts/lib/check-macos-compat.sh, scripts/build-all.sh, scripts/build-local.sh, patches/kosmickrisp/ (GPU ids patch), docs/finewine-runtime-format.md, docs/technical.md, .github/workflows/build-finewine-full.yml
+
+**Done when:** GO: a packaged trial runtime passes the full suite and the macOS 15 compat check; Swift tests pass; a prefix switched to KosmicKrisp + vkd3d-proton in the app starts Control Resonant; a default prefix and Endfield behave exactly as before; on a runtime without the keys the option is disabled with a reason. Behaviour on a real macOS 15 Mac (dyld refuses the dylib, win32u falls back) can only be confirmed on such a machine.
+
+### Phase 7. Ray tracing on KosmicKrisp
+
+**Effort:** 3-5 months (acceleration structures and ray queries about 4-6 weeks each, pipelines 6-10 weeks); the figures are estimates from reading, not measured  
+**Depends on:** Phase 2. Independent of phases 4-6; moves ahead of phase 6 if phase 5 shows the game needs DXR.
+
+**Goal:** VK_KHR_acceleration_structure, ray_query and ray_tracing_pipeline on KosmicKrisp using Metal 4 acceleration structures, so vkd3d-proton reports DXR. This is new work: the MoltenVK code (Metal 3, SPIRV-Cross) carries over as design only.
+
+- Feasibility checks first, as small native programs: can MSL under Metal 4 turn a resource id read from a buffer into an instance_acceleration_structure; does a structure placed in a heap leave the application's bytes usable; do Metal's build sizes fit Vulkan's contract; how does vkd3d-proton hand structures to shaders (descriptor or address).
+- Acceleration structures: new bridge/mtl_acceleration_structure, vulkan/kk_acceleration_structure, GPU-side instance conversion kernel in libkk, descriptor type, residency, compaction queries.
+- Ray queries: NIR lowering pass plus emission of Metal intersection_query in compiler/nir_to_msl.c (no precedent in Mesa; other drivers lower to a software walk).
+- Ray tracing pipelines: lower all stages to one compute shader per pipeline with nir_lower_shader_calls, modelled on lavapipe; 32-byte group handles (vkd3d-proton requires it, device.c:9091); VK_KHR_pipeline_library for vkd3d-proton.
+- Last: host commands, serialization, indirect builds, ray_tracing_maintenance1.
+- Port scripts/test-moltenvk-raytracing.sh to a KosmicKrisp run; then a Vulkan CTS ray_query / ray_tracing_pipeline subset; then a DXR check in d3d12-caps.
+
+**Files:** patches/kosmickrisp/ (ray tracing series; touches src/kosmickrisp/bridge, compiler/nir_to_msl.c, vulkan/kk_*, libkk/*.cl), scripts/test-kosmickrisp-raytracing.sh (new, from test-moltenvk-raytracing.sh), `tests/runtime/d3d12-caps.c`
+
+**Done when:** Checkpoint A (go/no-go for the whole design): the feasibility programs pass. Checkpoint B: the existing raytracing.c test passes on KosmicKrisp with ray queries. Checkpoint C: rtpipeline.c passes and d3d12-caps reports ray tracing tier 1.1 through vkd3d-proton.
+
+### Phase 8. MetalFX upscaling and DLSS on KosmicKrisp
+
+**Effort:** 3-5 weeks  
+**Depends on:** Phases 4 and 6. Independent of phase 7.
+
+**Goal:** FineWine's automatic MetalFX upscaling, live switch, and DLSS-as-MetalFX work for Vulkan and Direct3D 12 programs on KosmicKrisp, with nvngx.dll and the app's environment contract unchanged.
+
+- Automatic spatial upscale in Mesa's Metal WSI: when the swap chain is smaller than the layer and the switch is on, size the drawable to the layer and replace the present blit (wsi_common_metal.c:541-563) with an MTL4FXSpatialScaler pass through a new bridge/mtl_metalfx. Same notify state (finewine.metalfx.<pid>) and FINEWINE_METALFX_* variables as MoltenVK patch 0006. MacProton's Mesa patch 0007 is the nearest existing code.
+- vkd3d-proton sizes its swap chain to the surface and scales in its own blit (swapchain.c:2142-2244), so the WSI trigger never fires there; add a vkd3d-proton patch that hooks that blit or creates the Vulkan chain at back-buffer size.
+- MetalFX as a command: intercept the null-layout vkCmdPushConstants with the FineWine magic stage mask in kk_CmdPushConstants2 (kk_cmd_buffer.c:871) before the layout is used; new vulkan/kk_cmd_metalfx.c encoding MTL4FXTemporalScaler / MTL4FXFrameInterpolator with the unchanged request struct.
+- nvngx (patches/dxmt/0015): for D3D12, try ID3D12DXVKInteropDevice1 first (GetVulkanResourceInfo, BeginVkCommandBufferInterop / End) and fall back to the two FineWine GUIDs for Wine's vkd3d. Add a driver check so a hand-set FINEWINE_DLSS=1 cannot send the request to a driver that does not understand it.
+- App: lift the phase 6 notes and re-enable FINEWINE_DLSS under KosmicKrisp.
+- Frame generation presentation depends on the phase 4 swap chain; the Streamline route stays blocked on the existing open decision about NVIDIA's signature check, which this plan does not change.
+
+**Files:** patches/kosmickrisp/ (WSI upscale, MetalFX command, bridge/mtl_metalfx), patches/vkd3d-proton/ (present-blit hook), patches/dxmt/0015-nvngx-vkd3d-proton-interop.patch (new), finewine-app/Sources/FineWineCore/PrefixSettings.swift, ConfigurationTab.swift, tests/runtime/vulkan-upscale.c, tests/runtime/dlss-d3d12.c
+
+**Done when:** Checkpoint A: vulkan-upscale.c passes on KosmicKrisp with the live switch. Checkpoint B: the NGX-level Vulkan test and dlss-d3d12.c pass in the vkd3d-proton mode. Checkpoint C: upscaling visibly active in Control Resonant.
+
+## Decisions on the plan's open questions (user, 2026-11-29)
+
+- **Mesa patches ported from Mach9's fork may be carried** (MIT; LLM-generated upstream of Mach9).
+- **Control Resonant is tested in the user's existing prefix**, installed through Steam
+  (`CONTROL-Resonant-50748879`).
+- **Two app settings:** Vulkan driver, and Direct3D 12 backend (vkd3d-proton only with
+  KosmicKrisp).
+- **Order:** if the game needs ray tracing or mesh shaders to start, that work comes **after**
+  the app settings and packaging.
+
+## Risks
+
+- Direct ICD loading from win32u is designed from reading kk_instance.c; the spike only proved it from a normal shell process. Behaviour inside a Wine/FEX process is unverified until phase 1.
+- The three Mach9 commits needed first may be among those that reject on 681b4df (the apply log shows rejects in kk_shader.c, kk_cmd_draw.c, kk_cmd_buffer.c, kk_query_pool.c). Mach9 enables transform feedback and sparse by default while Hadron keeps them experimental; correctness on M1/M2 is the least tested case.
+- Mesa main moves fast and the patch set will need rebasing at every pin change. Patches under src/vulkan/wsi are shared Mesa code and add to that cost.
+- win32u chains present-scaling info because KosmicKrisp lists KHR_swapchain_maintenance1, while Mesa's Metal WSI reports no scaling support and returns SUBOPTIMAL when sizes differ. With FineWine's emulated display modes this may fail swap-chain creation or cause recreation every frame until the WSI patch lands.
+- KosmicKrisp's WSI writes properties on winemac's CAMetalLayer; interaction with FineWine's winemac patches (rounded windows, full-screen Space, HUD, upscaling switch) is untested.
+- The DXGI client is about 1,200 lines of new code on every D3D12 frame's path; full-screen transitions, resize with queued presents and release in full-screen are the usual bug sources.
+- Present pacing: Mach9 measured 30 fps at frame latency 1 before its latency commits. If those do not carry over cleanly to our pin, waitable-swap-chain games run at a fraction of refresh rate.
+- Control Resonant's requirements beyond binding tier 3 and shader model 6.5 are unknown. Mesh shaders, DXR or feature level 12_1/12_2 are missing upstream and in Mach9; only MacLauncher's fork claims them, as 657 script modules on another pin with software ray tracing (self-reported, not checked).
+- vkd3d-proton as ARM64X with our llvm-mingw has not been compiled here; Mach9 ships that build with the same toolchain family.
+- WINEDLLPATH is prefix-wide: every 64-bit process in the prefix, launchers included, gets vkd3d-proton. 32-bit processes keep Wine's vkd3d on KosmicKrisp, a pair nobody has exercised.
+- Silent fallback to MoltenVK is wrong when vkd3d-proton is also on the path (device creation would fail there). The app decides both from one condition, but hand-set variables outside the app can still produce that pair.
+- First-run shader compilation may be very slow (MacProton reports about 27 minutes for 24,000 pipelines in one game); caches are invalidated by every Mesa or vkd3d-proton update.
+- 64-bit atomics in the Mach9 patches are lock-based emulation with recorded stalls; performance in heavy workloads is unmeasured.
+- Ray tracing on KosmicKrisp hinges on unverified Metal 4 / MSL behaviour (structure from a resource id read out of a buffer). If that fails, the design of acceleration structures and ray queries changes. The 3-5 month figure is an estimate.
+- DLSS and MetalFX upscaling do nothing for Vulkan/D3D12 under KosmicKrisp until phase 8; a hand-set FINEWINE_DLSS=1 before then likely crashes the driver on the null pipeline layout (unverified).
+- The macOS 15 fallback cannot be tested on this Mac (macOS 27.3); it rests on the dylib really carrying minos 26.0.
+- Third-party patch files and apply logs sit in the session scratchpad, which a reboot can clear; copy what is needed before phase 2.
+- patches/runtime contains leftover 0094-*.patch.head and .patch.new files from other work, and finewine-sources.lock is already modified in the working tree; nothing here commits either.
+
+## Where to pick up
+
+- The reference patch files are already copied to `build/kosmickrisp-reference/`.
+- Write runtime patch 0095 against /Users/stoicswe/Github/Endfield_FineWine/build/finewine-runtime-src/dlls/win32u/vulkan.c (lines 3171-3193 and the instance-creation path near 643) and dlls/winemac.drv/vulkan.c:115.
+- Add the driverName line to /Users/stoicswe/Github/Endfield_FineWine/tests/runtime/vulkan-device.c and the KosmicKrisp section to /Users/stoicswe/Github/Endfield_FineWine/scripts/test-finewine-runtime.sh.
+- Build into a trial runtime directory (not build/finewine-runtime) and run the device, fallback and window tests with FINEWINE_VULKAN_DRIVER=kosmickrisp and FINEWINE_VULKAN_DRIVER_PATH=/Users/stoicswe/Github/Endfield_FineWine/build/kosmickrisp-out/lib/libvulkan_kosmickrisp.dylib, as ARM64 and x64.
+- Record the phase 1 go/no-go, plus whether Wine's vkd3d and DXVK D3D9 survive on KosmicKrisp.
+- The plan was not given its final critique pass (the run was stopped); review phase 1 against the source before starting.
+
+## Also unfinished from the night before (Call of Duty: Infinite Warfare)
+
+- `build/finewine-runtime` is half-installed (a packaging run was stopped); rerun the full build
+  chain before testing anything from it. `/Applications/FineWine.app` is the build with patch 0094.
+- Not yet built: the `FINEWINE_STEAM_OVERLAY=0` switch in the Steam bridge and the context
+  trace in ntdll (both edited in source, see page 36). The Infinite Warfare prefix already has
+  the variable set.

@@ -13,13 +13,16 @@
 #      and mtld3d (Direct3D 9 on Metal)                    scripts/build-mtld3d.sh all
 #      and GLDirect (OpenGL 1.x on Direct3D 9, for         scripts/build-gldirect.sh all
 #      32-bit OpenGL games; not offered by the app yet)
+#      and KosmicKrisp (the second Vulkan driver, for      scripts/build-kosmickrisp.sh all
+#      macOS 26 and later) with vkd3d-proton (the second   scripts/build-vkd3d-proton.sh all
+#      Direct3D 12, which needs it); see KOSMICKRISP below
 #   6. the runtime checks                                    scripts/test-finewine-runtime.sh
 #   7. the runtime's release archive                         scripts/build-finewine-runtime.sh archive
 #   8. FineWine.app, with the runtime inside it              finewine-app/scripts/build-app.sh
 #
 # The order matters: the runtime's packaging picks MoltenVK up and needs the compiler from
-# step 2 for the Steam stand-in; FEX, DXMT, DXVK and GLDirect install themselves into the
-# packaged runtime.
+# step 2 for the Steam stand-in; FEX, DXMT, DXVK, GLDirect, KosmicKrisp and vkd3d-proton install
+# themselves into the packaged runtime.
 # A failure stops the script. The runtime in build/finewine-runtime is only replaced once the
 # new one has been built.
 #
@@ -30,6 +33,15 @@
 # Env:
 #   SKIP_TESTS=1    skip step 6 (and the app's unit tests)
 #   SKIP_ARCHIVE=1  skip step 7
+#   KOSMICKRISP     whether KosmicKrisp and vkd3d-proton are built and put in the runtime:
+#                   unset  when this Mac can build KosmicKrisp (macOS 26 or later with Homebrew's
+#                          LLVM at the locked major version; scripts/build-kosmickrisp.sh host
+#                          says); otherwise a note, and a runtime without the two. A build
+#                          that starts and fails stops the script.
+#                   1      always; a Mac that cannot build them is an error
+#                   try    as unset, but a failed build is a note too (for build machines
+#                          whose graphics may not run the driver's load test)
+#                   0      never
 #   FINEWINE_VERSION, CODESIGN_ID, ICON_VARIANT   for FineWine.app, as in its build-app.sh
 #   JOBS, WINE_TAG, RUNTIME_VERSION               for the runtime, as in its script
 #   DEVELOPER_DIR   the Xcode to use; found in /Applications when xcode-select points at the
@@ -41,7 +53,7 @@ REPO="$(cd "$(dirname "$0")/.." && pwd)"
 TARGET="${1:-all}"
 case "$TARGET" in
   all|runtime|app) ;;
-  *) sed -n '2,29p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+  *) sed -n '2,32p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac
 
 log(){ printf '\n\033[1m==> %s\033[0m\n' "$*"; }
@@ -78,6 +90,34 @@ if [ "$TARGET" != "app" ]; then
   # GLDirect, OpenGL 1.x on Direct3D 9 for 32-bit OpenGL games. It draws since runtime patch
   # 0090 taught Wine's effect compiler GLDirect's effects (docs/project-information/36-*.md).
   "$REPO/scripts/build-gldirect.sh" all
+  # KosmicKrisp, the second Vulkan driver (macOS 26 and later), and vkd3d-proton, the second
+  # Direct3D 12, which needs it. MoltenVK and Wine's own Direct3D 12 stay the defaults; a
+  # runtime without these two is complete, and the app then does not offer them.
+  RT_OUT="$REPO/build/finewine-runtime"
+  kk_mode="${KOSMICKRISP:-auto}"; kk_built=0
+  kk_build(){ RUNTIME_DIR="$RT_OUT" "$REPO/scripts/build-kosmickrisp.sh" all && RUNTIME_DIR="$RT_OUT" "$REPO/scripts/build-vkd3d-proton.sh" all; }
+  case "$kk_mode" in
+    0) echo "note: KOSMICKRISP=0; KosmicKrisp and vkd3d-proton are not built" ;;
+    1) kk_build; kk_built=1 ;;
+    auto|try)
+      if kk_why="$("$REPO/scripts/build-kosmickrisp.sh" host 2>&1)"; then
+        if [ "$kk_mode" = auto ]; then kk_build; kk_built=1
+        elif kk_build; then kk_built=1
+        else echo "note: KosmicKrisp or vkd3d-proton did not build (KOSMICKRISP=try); the runtime has MoltenVK and Wine's own Direct3D 12 only"; fi
+      else
+        echo "note: KosmicKrisp and vkd3d-proton are not built: ${kk_why#ERROR: }"
+        echo "      The runtime has MoltenVK and Wine's own Direct3D 12 only (KOSMICKRISP=1 makes this an error)."
+      fi ;;
+    *) echo "ERROR: KOSMICKRISP must be 0, 1 or try, not '$kk_mode'" >&2; exit 1 ;;
+  esac
+  if [ "$kk_built" = 1 ]; then
+    for part in lib/kosmickrisp/libvulkan_kosmickrisp.dylib lib/vkd3d-proton/aarch64-windows/d3d12.dll \
+                lib/vkd3d-proton/aarch64-windows/d3d12core.dll; do
+      [ -e "$RT_OUT/$part" ] || { echo "ERROR: the runtime is missing $part" >&2; exit 1; }
+    done
+    grep -q '"vulkan-kosmickrisp"' "$RT_OUT/runtime.json" && grep -q '"vkd3d-proton-d3d12"' "$RT_OUT/runtime.json" \
+      || { echo "ERROR: runtime.json does not list KosmicKrisp and vkd3d-proton" >&2; exit 1; }
+  fi
   # The runtime runs ARM64, x64 and 32-bit programs. Each script above skips the 32-bit part
   # with a note when a piece it needs is missing; here, where everything was just built, a
   # missing part is an error.
@@ -92,8 +132,9 @@ if [ "$TARGET" != "app" ]; then
               lib/steam-bridge/wine/aarch64-unix/lsteamclient.so; do
     [ -e "$REPO/build/finewine-runtime/$part" ] || { echo "ERROR: the runtime is missing $part" >&2; exit 1; }
   done
-  # Everything that ships, now that FEX and DXMT are in: the runtime runs on macOS 15 and later.
-  "$REPO/scripts/lib/check-macos-compat.sh" 15.0 "$REPO/build/finewine-runtime/bin" "$REPO/build/finewine-runtime/lib"
+  # Everything that ships, now that FEX and DXMT are in: the runtime runs on macOS 15 and later,
+  # but for the KosmicKrisp driver (macOS 26), which nothing else may be linked to.
+  "$REPO/scripts/lib/check-runtime-compat.sh" "$REPO/build/finewine-runtime" 15.0
   if [ "${SKIP_TESTS:-0}" != "1" ]; then
     log "6/8 Runtime checks"
     "$REPO/scripts/test-finewine-runtime.sh"

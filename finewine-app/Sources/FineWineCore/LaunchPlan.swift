@@ -100,13 +100,17 @@ public struct LaunchPlanner {
     public let prefix: Prefix
     public let profile: GameProfile?
     public let baseEnvironment: [String: String]
+    /// The Mac's macOS (26 for macOS 26): KosmicKrisp needs 26 or later.
+    public let macOSMajorVersion: Int
 
     public init(runtime: WineRuntime, prefix: Prefix, profile: GameProfile? = nil,
-                baseEnvironment: [String: String] = ProcessInfo.processInfo.environment) {
+                baseEnvironment: [String: String] = ProcessInfo.processInfo.environment,
+                macOSMajorVersion: Int = ProcessInfo.processInfo.operatingSystemVersion.majorVersion) {
         self.runtime = runtime
         self.prefix = prefix
         self.profile = profile
         self.baseEnvironment = baseEnvironment
+        self.macOSMajorVersion = macOSMajorVersion
     }
 
     private func wine() throws -> URL {
@@ -119,6 +123,30 @@ public struct LaunchPlanner {
     /// The graphics backend the prefix asks for, if this runtime ships it.
     public var activeGraphicsSpec: GraphicsBackendSpec? {
         runtime.graphicsSpec(for: prefix.metadata.settings.graphicsBackend)
+    }
+
+    // MARK: Vulkan driver and Direct3D 12 backend
+
+    /// The Vulkan driver and Direct3D 12 backend this prefix's programs are started with
+    /// (`VulkanChoice` has the rules). `extra` are one program's own variables: a
+    /// `FINEWINE_VULKAN_DRIVER` among them, or among the prefix's, has the last word; one in
+    /// the runtime's description counts when the user set none.
+    public func vulkanChoice(extra: [EnvironmentVariable] = []) -> VulkanChoice {
+        let name = PrefixSettings.vulkanDriverVariable
+        let users = (prefix.metadata.settings.environment + extra).last { $0.name == name }?.value
+        return VulkanChoice(settings: prefix.metadata.settings, runtime: runtime, macOSMajorVersion: macOSMajorVersion,
+                            pinnedGame: GameFixes.moltenVKOnlyGame(in: prefix, profile: profile),
+                            userVariable: users ?? runtime.manifest.environment?[name])
+    }
+
+    /// `WINEDLLPATH` with vkd3d-proton's folder in front of everything else, when it is on the
+    /// path at all: its d3d12.dll must be found before any other.
+    private func keepingVkd3dProtonFirst(_ dllPath: String?) -> String? {
+        guard let dllPath, let spec = runtime.vkd3dProtonSpec else { return dllPath }
+        let own = runtime.root.appendingPathComponent(spec.dllPath).path
+        let paths = dllPath.split(separator: ":").map(String.init)
+        guard paths.contains(own) else { return dllPath }
+        return ([own] + paths.filter { $0 != own }).joined(separator: ":")
     }
 
     /// The environment every Wine process in this prefix gets.
@@ -170,6 +198,23 @@ public struct LaunchPlanner {
             }
         }
 
+        // The Vulkan driver and what draws Direct3D 12, decided together (VulkanChoice).
+        let vulkan = vulkanChoice(extra: extra)
+        if vulkan.direct3D12 == .vkd3dProton, let spec = runtime.vkd3dProtonSpec {
+            // vkd3d-proton's d3d12.dll and d3d12core.dll (marked as Wine builtins) before
+            // everything else on the path, DXMT's folder and DXVK's included. Its shader cache
+            // in the prefix, not next to the game: there FineWine can find it to clear it.
+            let path = runtime.root.appendingPathComponent(spec.dllPath).path
+            env["WINEDLLPATH"] = [path, env["WINEDLLPATH"]].compactMap { $0 }.joined(separator: ":")
+            env[Self.vkd3dProtonCacheVariable] = WindowsPath.windowsPath(
+                for: ShaderCaches.vkd3dProtonDirectory(inPrefix: prefix.directory), inPrefix: prefix.directory)
+        }
+        // Mesa's per-game settings for KosmicKrisp, from the runtime: Mesa would look for them
+        // where it was built otherwise.
+        if vulkan.driver == .kosmickrisp, let settings = runtime.kosmicKrispSettingsFolder {
+            env[Self.mesaSettingsFolderVariable] = settings.path
+        }
+
         // A language for non-Unicode programs is set through LC_CTYPE, which an inherited
         // LC_ALL would override.
         if prefix.metadata.settings.nonUnicodeLanguage.unixLocale != nil { env.removeValue(forKey: "LC_ALL") }
@@ -179,7 +224,8 @@ public struct LaunchPlanner {
         // of a key, so theirs wins. As with every other variable, the program's replaces the
         // prefix's rather than adding to it.
         var userMtld3dConfig: String?
-        for (name, value) in prefix.metadata.settings.environmentVariables(supporting: runtime.capabilities)
+        for (name, value) in prefix.metadata.settings.environmentVariables(supporting: runtime.capabilities,
+                                                                           vulkanDriver: vulkan.driver)
             + extra.map({ ($0.name, $0.value) }) {
             guard EnvironmentVariable.isValidName(name) else { continue }
             if name == "WINEDLLOVERRIDES" { userOverrides = value }
@@ -192,6 +238,18 @@ public struct LaunchPlanner {
         if !mtld3dEntries.isEmpty { env[Self.mtld3dConfigVariable] = mtld3dEntries.joined(separator: ";") }
         env["WINEDLLOVERRIDES"] = overrides.joined(separator: ";")
         return env
+    }
+
+    /// The folder vkd3d-proton keeps its shader cache in, as a Windows path.
+    public static let vkd3dProtonCacheVariable = "VKD3D_SHADER_CACHE_PATH"
+    /// The folder Mesa reads its per-game settings from.
+    public static let mesaSettingsFolderVariable = "DRIRC_CONFIGDIR"
+
+    /// Whether a plan's program may use vkd3d-proton with its cache in the prefix, whose
+    /// folder must then exist (`ShaderCaches.prepareVkd3dProtonDirectory`).
+    public func usesVkd3dProtonCache(_ plan: LaunchPlan) -> Bool {
+        plan.environment[Self.vkd3dProtonCacheVariable] == WindowsPath.windowsPath(
+            for: ShaderCaches.vkd3dProtonDirectory(inPrefix: prefix.directory), inPrefix: prefix.directory)
     }
 
     /// What DXVK's Direct3D 9 is started with, beside its folder on `WINEDLLPATH`.
@@ -242,7 +300,7 @@ public struct LaunchPlanner {
         guard let dxvk = runtime.direct3D9OnVulkanSpec else { return }
         let dxvkPath = runtime.root.appendingPathComponent(dxvk.dllPath).path
         let paths = (env["WINEDLLPATH"] ?? "").split(separator: ":").map(String.init).filter { $0 != dxvkPath && !$0.isEmpty }
-        env["WINEDLLPATH"] = ([dxvkPath] + paths).joined(separator: ":")
+        env["WINEDLLPATH"] = keepingVkd3dProtonFirst(([dxvkPath] + paths).joined(separator: ":"))
         // With DXVK chosen for the prefix these are set already; a value of the user's stays.
         for (name, value) in dxvkVariables() where env[name] == nil { env[name] = value }
         // MTLD3D_CONFIG is for mtld3d, which does not run now.
@@ -460,6 +518,7 @@ public struct LaunchPlanner {
             "FineWine: left out \($0) from this program's variables: it is set for the whole prefix only (its Configuration)."
         }
         var env = environment(extra: variables.kept)
+        notes += vulkanChoice(extra: variables.kept).notes
         if usesGLDirect(program) {
             addGLDirectEnvironment(to: &env)
             notes.append("FineWine: OpenGL through Direct3D 9 (GLDirect) with DXVK")

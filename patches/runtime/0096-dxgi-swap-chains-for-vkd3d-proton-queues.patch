@@ -1,0 +1,1851 @@
+dxgi, winedxgi: swap chains for vkd3d-proton command queues
+
+vkd3d-proton, the Direct3D 12 implementation FineWine uses on KosmicKrisp (it has Shader Model
+6.5 and resource binding tier 3, which Wine's vkd3d has not), ships no DXGI. A swap chain for
+one of its command queues can only be made through an interface the queue answers,
+IDXGIVkSwapChainFactory: DXGI hands it a small object that creates the Vulkan surface for the
+window, and gets back a "presenter" that owns the back buffers and the Vulkan swap chain.
+Until now Wine's DXGI did not know that interface. CreateSwapChainForHwnd saw an
+ID3D12CommandQueue and called Wine's own vkd3d on it, an object vkd3d does not own.
+
+CreateSwapChainForHwnd (and CreateSwapChain, which calls it) now asks the device for
+IDXGIVkSwapChainFactory before that branch, and after the one for Wine's Direct3D 10/11 devices.
+A device that answers gets a swap chain from the new vkd3d_proton_swapchain.c; every other
+device takes the path it took before, so nothing changes for Wine's vkd3d, Direct3D 11 or
+wined3d. The same sources build winedxgi.dll, which DXMT's DXGI hands every Direct3D 12 command
+queue to, so this works whichever Direct3D 11 layer the prefix uses.
+
+The new swap chain is an IDXGISwapChain4 around the presenter:
+
+- The surface is created with vkCreateWin32SurfaceKHR from winevulkan.dll (else vulkan-1.dll),
+  the order in which vkd3d-proton picks the loader its instance comes from.
+- Back buffers, the back buffer index, Present and Present1, ResizeBuffers and ResizeBuffers1,
+  the maximum frame latency and its waitable object, the colour space and HDR metadata, the
+  present count and frame statistics go to the presenter. Creation and resizing are checked as
+  for Wine's own Direct3D 12 swap chain (direct queue, flip swap effect, 2 to 16 buffers, no
+  window that is the desktop; the waitable and tearing flags cannot change in a resize). A
+  window without a client area gets 8x8 buffers.
+- Full-screen state, ResizeTarget and the containing output go through wined3d's swap chain
+  state, exactly as for Wine's own swap chain, so FineWine's display mode emulation applies.
+  A swap chain released in full-screen mode gives the display mode and the window back. An
+  output of another DXGI (DXMT's) passed to SetFullscreenState is replaced by this DXGI's
+  output on the same monitor.
+- A present waits for one refresh at most, so sync intervals above 1, and a full-screen display
+  mode slower than the real display, are kept by the presenter's frame limiter, as DXVK's DXGI
+  does.
+- Frame statistics have no vertical blank counter behind them: the refresh counts are the time
+  of the last shown present counted in refreshes of the current display mode.
+- GetDevice gives the Direct3D 12 device, as Wine's swap chain does, and also the command
+  queue to a program that asks for it. The background colour is kept and returned but nothing
+  draws it, since the presenter always stretches the back buffer over the window; a rotation
+  other than "none" and a source size other than the whole buffer are refused; the transform
+  calls and GetCoreWindow answer that the swap chain is not of that kind.
+
+The interfaces are declared in a private header, dxgi_vk_interfaces.h, with the IIDs and the
+method order of vkd3d-proton's include/vkd3d_swapchain_factory.idl.
+
+Tested by tests/runtime/d3d12-clear.c with Wine's DXGI and with DXMT's in front. Full-screen
+mode with this swap chain has not been run.
+
+--- a/dlls/dxgi/Makefile.in
++++ b/dlls/dxgi/Makefile.in
+@@ -13,4 +13,5 @@
+ 	output.c \
+ 	resource.c \
+ 	swapchain.c \
+-	utils.c
++	utils.c \
++	vkd3d_proton_swapchain.c
+--- a/dlls/dxgi/dxgi_private.h
++++ b/dlls/dxgi/dxgi_private.h
+@@ -195,6 +195,13 @@
+         const DXGI_SWAP_CHAIN_DESC1 *swapchain_desc, const DXGI_SWAP_CHAIN_FULLSCREEN_DESC *fullscreen_desc,
+         IDXGISwapChain1 **swapchain);
+ 
++/* FineWine: swap chains for the command queues of a Direct3D 12 implementation that is not
++ * Wine's own (vkd3d-proton), see vkd3d_proton_swapchain.c. */
++IUnknown *dxgi_get_vk_swapchain_factory(IUnknown *device);
++HRESULT dxgi_vk_swapchain_create(IWineDXGIFactory *factory, IUnknown *vk_factory, IUnknown *device,
++        HWND window, const DXGI_SWAP_CHAIN_DESC1 *swapchain_desc,
++        const DXGI_SWAP_CHAIN_FULLSCREEN_DESC *fullscreen_desc, IDXGISwapChain1 **swapchain);
++
+ BOOL dxgi_validate_swapchain_desc(const DXGI_SWAP_CHAIN_DESC1 *desc);
+ BOOL dxgi_validate_swapchain_fullscreen_desc(const DXGI_SWAP_CHAIN_FULLSCREEN_DESC *desc);
+ 
+--- /dev/null
++++ b/dlls/dxgi/dxgi_vk_interfaces.h
+@@ -0,0 +1,141 @@
++/*
++ * FineWine: the interfaces a Direct3D 12 implementation that brings no DXGI of its own
++ * (vkd3d-proton) uses to let a DXGI create swap chains on its command queues.
++ *
++ * The interfaces below are those of vkd3d-proton's include/vkd3d_swapchain_factory.idl
++ * (LGPL-2.1+), Copyright 2020 Joshua Ashton for Valve Software. The IIDs, the order of the
++ * methods and their signatures must stay exactly as that file has them.
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++#ifndef __WINE_DXGI_VK_INTERFACES_H
++#define __WINE_DXGI_VK_INTERFACES_H
++
++/* "wine/vulkan.h" must be included first, for VkInstance, VkPhysicalDevice, VkSurfaceKHR and
++ * VkResult. */
++
++typedef struct DXGI_VK_HDR_METADATA
++{
++    DXGI_HDR_METADATA_TYPE Type;
++    union
++    {
++        DXGI_HDR_METADATA_HDR10 HDR10;
++    } DUMMYUNIONNAME;
++} DXGI_VK_HDR_METADATA;
++
++typedef struct DXGI_VK_FRAME_STATISTICS
++{
++    UINT64 PresentCount;
++    UINT64 PresentQPCTime;
++} DXGI_VK_FRAME_STATISTICS;
++
++/* 1e7895a1-1bc3-4f9c-a670-290a4bc9581a */
++static const GUID IID_IDXGIVkSurfaceFactory =
++        {0x1e7895a1, 0x1bc3, 0x4f9c, {0xa6, 0x70, 0x29, 0x0a, 0x4b, 0xc9, 0x58, 0x1a}};
++/* e4a9059e-b569-46ab-8de7-501bd2bc7f7a */
++static const GUID IID_IDXGIVkSwapChain =
++        {0xe4a9059e, 0xb569, 0x46ab, {0x8d, 0xe7, 0x50, 0x1b, 0xd2, 0xbc, 0x7f, 0x7a}};
++/* 785326d4-b77b-4826-ae70-8d08308ee6d1 */
++static const GUID IID_IDXGIVkSwapChain1 =
++        {0x785326d4, 0xb77b, 0x4826, {0xae, 0x70, 0x8d, 0x08, 0x30, 0x8e, 0xe6, 0xd1}};
++/* aed91093-e02e-458c-bdef-a97da1a7e6d2 */
++static const GUID IID_IDXGIVkSwapChain2 =
++        {0xaed91093, 0xe02e, 0x458c, {0xbd, 0xef, 0xa9, 0x7d, 0xa1, 0xa7, 0xe6, 0xd2}};
++/* e7d6c3ca-23a0-4e08-9f2f-ea5231df6633 */
++static const GUID IID_IDXGIVkSwapChainFactory =
++        {0xe7d6c3ca, 0x23a0, 0x4e08, {0x9f, 0x2f, 0xea, 0x52, 0x31, 0xdf, 0x66, 0x33}};
++
++/* Creates the Vulkan surface of the swap chain's window. DXGI implements it, the Direct3D 12
++ * implementation calls it. */
++typedef struct IDXGIVkSurfaceFactory IDXGIVkSurfaceFactory;
++typedef struct IDXGIVkSurfaceFactoryVtbl
++{
++    HRESULT (STDMETHODCALLTYPE *QueryInterface)(IDXGIVkSurfaceFactory *iface, REFIID iid, void **object);
++    ULONG (STDMETHODCALLTYPE *AddRef)(IDXGIVkSurfaceFactory *iface);
++    ULONG (STDMETHODCALLTYPE *Release)(IDXGIVkSurfaceFactory *iface);
++
++    VkResult (STDMETHODCALLTYPE *CreateSurface)(IDXGIVkSurfaceFactory *iface, VkInstance instance,
++            VkPhysicalDevice adapter, VkSurfaceKHR *surface);
++} IDXGIVkSurfaceFactoryVtbl;
++struct IDXGIVkSurfaceFactory
++{
++    const IDXGIVkSurfaceFactoryVtbl *lpVtbl;
++};
++
++/* The presenter: it owns the back buffers and the Vulkan swap chain on the window. Everything
++ * about windows, outputs and display modes is left to DXGI. One vtable serves all three
++ * versions, each of which only adds methods at the end. */
++typedef struct IDXGIVkSwapChain2 IDXGIVkSwapChain2;
++typedef struct IDXGIVkSwapChain2Vtbl
++{
++    HRESULT (STDMETHODCALLTYPE *QueryInterface)(IDXGIVkSwapChain2 *iface, REFIID iid, void **object);
++    ULONG (STDMETHODCALLTYPE *AddRef)(IDXGIVkSwapChain2 *iface);
++    ULONG (STDMETHODCALLTYPE *Release)(IDXGIVkSwapChain2 *iface);
++
++    /* IDXGIVkSwapChain */
++    HRESULT (STDMETHODCALLTYPE *GetDesc)(IDXGIVkSwapChain2 *iface, DXGI_SWAP_CHAIN_DESC1 *desc);
++    HRESULT (STDMETHODCALLTYPE *GetAdapter)(IDXGIVkSwapChain2 *iface, REFIID iid, void **object);
++    HRESULT (STDMETHODCALLTYPE *GetDevice)(IDXGIVkSwapChain2 *iface, REFIID iid, void **device);
++    HRESULT (STDMETHODCALLTYPE *GetImage)(IDXGIVkSwapChain2 *iface, UINT buffer_id, REFIID iid, void **buffer);
++    UINT (STDMETHODCALLTYPE *GetImageIndex)(IDXGIVkSwapChain2 *iface);
++    UINT (STDMETHODCALLTYPE *GetFrameLatency)(IDXGIVkSwapChain2 *iface);
++    HANDLE (STDMETHODCALLTYPE *GetFrameLatencyEvent)(IDXGIVkSwapChain2 *iface);
++    HRESULT (STDMETHODCALLTYPE *ChangeProperties)(IDXGIVkSwapChain2 *iface, const DXGI_SWAP_CHAIN_DESC1 *desc,
++            const UINT *node_masks, IUnknown * const *present_queues);
++    HRESULT (STDMETHODCALLTYPE *SetPresentRegion)(IDXGIVkSwapChain2 *iface, const RECT *region);
++    HRESULT (STDMETHODCALLTYPE *SetGammaControl)(IDXGIVkSwapChain2 *iface, UINT point_count,
++            const DXGI_RGB *points);
++    HRESULT (STDMETHODCALLTYPE *SetFrameLatency)(IDXGIVkSwapChain2 *iface, UINT max_latency);
++    HRESULT (STDMETHODCALLTYPE *Present)(IDXGIVkSwapChain2 *iface, UINT sync_interval, UINT flags,
++            const DXGI_PRESENT_PARAMETERS *parameters);
++    UINT (STDMETHODCALLTYPE *CheckColorSpaceSupport)(IDXGIVkSwapChain2 *iface, DXGI_COLOR_SPACE_TYPE colour_space);
++    HRESULT (STDMETHODCALLTYPE *SetColorSpace)(IDXGIVkSwapChain2 *iface, DXGI_COLOR_SPACE_TYPE colour_space);
++    HRESULT (STDMETHODCALLTYPE *SetHDRMetaData)(IDXGIVkSwapChain2 *iface, const DXGI_VK_HDR_METADATA *metadata);
++
++    /* IDXGIVkSwapChain1 */
++    void (STDMETHODCALLTYPE *GetLastPresentCount)(IDXGIVkSwapChain2 *iface, UINT64 *last_present_count);
++    void (STDMETHODCALLTYPE *GetFrameStatistics)(IDXGIVkSwapChain2 *iface, DXGI_VK_FRAME_STATISTICS *statistics);
++
++    /* IDXGIVkSwapChain2 */
++    void (STDMETHODCALLTYPE *SetTargetFrameRate)(IDXGIVkSwapChain2 *iface, double frame_rate);
++} IDXGIVkSwapChain2Vtbl;
++struct IDXGIVkSwapChain2
++{
++    const IDXGIVkSwapChain2Vtbl *lpVtbl;
++};
++/* An object asked for an earlier version may only be called up to that version's last method:
++ * SetHDRMetaData for IDXGIVkSwapChain, GetFrameStatistics for IDXGIVkSwapChain1. */
++typedef IDXGIVkSwapChain2 IDXGIVkSwapChain;
++typedef IDXGIVkSwapChain2 IDXGIVkSwapChain1;
++
++/* What the Direct3D 12 command queue answers a QueryInterface with. */
++typedef struct IDXGIVkSwapChainFactory IDXGIVkSwapChainFactory;
++typedef struct IDXGIVkSwapChainFactoryVtbl
++{
++    HRESULT (STDMETHODCALLTYPE *QueryInterface)(IDXGIVkSwapChainFactory *iface, REFIID iid, void **object);
++    ULONG (STDMETHODCALLTYPE *AddRef)(IDXGIVkSwapChainFactory *iface);
++    ULONG (STDMETHODCALLTYPE *Release)(IDXGIVkSwapChainFactory *iface);
++
++    HRESULT (STDMETHODCALLTYPE *CreateSwapChain)(IDXGIVkSwapChainFactory *iface,
++            IDXGIVkSurfaceFactory *surface_factory, const DXGI_SWAP_CHAIN_DESC1 *desc,
++            IDXGIVkSwapChain **swapchain);
++} IDXGIVkSwapChainFactoryVtbl;
++struct IDXGIVkSwapChainFactory
++{
++    const IDXGIVkSwapChainFactoryVtbl *lpVtbl;
++};
++
++#endif /* __WINE_DXGI_VK_INTERFACES_H */
+--- a/dlls/dxgi/factory.c
++++ b/dlls/dxgi/factory.c
+@@ -275,6 +275,7 @@
+     DXGI_SWAP_CHAIN_FULLSCREEN_DESC windowed_fullscreen_desc = {0};
+     IWineDXGISwapChainFactory *swapchain_factory;
+     ID3D12CommandQueue *command_queue;
++    IUnknown *vk_swapchain_factory;
+     HRESULT hr;
+ 
+     TRACE("iface %p, device %p, window %p, desc %p, fullscreen_desc %p, output %p, swapchain %p.\n",
+@@ -311,6 +312,17 @@
+         hr = IWineDXGISwapChainFactory_create_swapchain(swapchain_factory,
+                 (IDXGIFactory *)iface, window, desc, fullscreen_desc, output, swapchain);
+         IWineDXGISwapChainFactory_Release(swapchain_factory);
++        return hr;
++    }
++
++    /* FineWine: a Direct3D 12 implementation that is not Wine's own (vkd3d-proton) creates the
++     * presenter for its command queue itself. This comes before the branch below, which would
++     * call Wine's vkd3d on a command queue that is not one of its objects. */
++    if ((vk_swapchain_factory = dxgi_get_vk_swapchain_factory(device)))
++    {
++        hr = dxgi_vk_swapchain_create(iface, vk_swapchain_factory, device, window, desc,
++                fullscreen_desc, swapchain);
++        IUnknown_Release(vk_swapchain_factory);
+         return hr;
+     }
+ 
+--- /dev/null
++++ b/dlls/dxgi/vkd3d_proton_swapchain.c
+@@ -0,0 +1,1593 @@
++/*
++ * FineWine: swap chains for Direct3D 12 command queues that are not Wine's own.
++ *
++ * vkd3d-proton ships no DXGI. Its command queues answer IDXGIVkSwapChainFactory, which
++ * creates a presenter (IDXGIVkSwapChain) that owns the back buffers and a Vulkan swap chain
++ * on the window. This file wraps such a presenter in an IDXGISwapChain4 and adds what DXGI
++ * has on top of it: the window, outputs, full-screen state and display modes, which go
++ * through wined3d's swap chain state exactly as for Wine's own Direct3D 12 swap chain in
++ * swapchain.c.
++ *
++ * The colour space rules and the use of the presenter's frame limiter follow DXVK's DXGI
++ * (zlib licence, Copyright (c) 2017 Philip Rebohle, Copyright (c) 2019 Joshua Ashton) and
++ * the DXMT port of it in Mach9 (Alexander Theissen, LGPL-2.1+).
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++#include "dxgi_private.h"
++
++#include "wine/vulkan.h"
++#include "dxgi_vk_interfaces.h"
++
++WINE_DEFAULT_DEBUG_CHANNEL(dxgi);
++
++/* The Vulkan surface must be created through the loader the Direct3D 12 implementation made
++ * its instance with, so the order here is the one vkd3d-proton picks its loader in
++ * (libs/d3d12core/main.c): winevulkan.dll, then vulkan-1.dll. The module stays loaded. */
++static PFN_vkGetInstanceProcAddr vk_get_instance_proc_addr;
++
++static BOOL WINAPI load_vulkan_once(INIT_ONCE *once, void *param, void **context)
++{
++    static const char * const names[] = {"winevulkan.dll", "vulkan-1.dll"};
++    unsigned int i;
++    HMODULE module;
++    void *proc;
++
++    for (i = 0; i < ARRAY_SIZE(names); ++i)
++    {
++        if (!(module = LoadLibraryA(names[i])))
++            continue;
++        if ((proc = GetProcAddress(module, "vkGetInstanceProcAddr")))
++        {
++            vk_get_instance_proc_addr = proc;
++            return TRUE;
++        }
++        FreeLibrary(module);
++    }
++
++    ERR("Failed to load Vulkan.\n");
++    return TRUE;
++}
++
++static PFN_vkGetInstanceProcAddr load_vulkan(void)
++{
++    static INIT_ONCE once = INIT_ONCE_STATIC_INIT;
++
++    InitOnceExecuteOnce(&once, load_vulkan_once, NULL, NULL);
++    return vk_get_instance_proc_addr;
++}
++
++/* The surface factory handed to the presenter. */
++
++struct vk_surface_factory
++{
++    IDXGIVkSurfaceFactory IDXGIVkSurfaceFactory_iface;
++    LONG refcount;
++    HWND window;
++};
++
++static inline struct vk_surface_factory *impl_from_IDXGIVkSurfaceFactory(IDXGIVkSurfaceFactory *iface)
++{
++    return CONTAINING_RECORD(iface, struct vk_surface_factory, IDXGIVkSurfaceFactory_iface);
++}
++
++static HRESULT STDMETHODCALLTYPE vk_surface_factory_QueryInterface(IDXGIVkSurfaceFactory *iface,
++        REFIID iid, void **object)
++{
++    if (!object)
++        return E_POINTER;
++
++    if (IsEqualGUID(iid, &IID_IUnknown) || IsEqualGUID(iid, &IID_IDXGIVkSurfaceFactory))
++    {
++        iface->lpVtbl->AddRef(iface);
++        *object = iface;
++        return S_OK;
++    }
++
++    *object = NULL;
++    return E_NOINTERFACE;
++}
++
++static ULONG STDMETHODCALLTYPE vk_surface_factory_AddRef(IDXGIVkSurfaceFactory *iface)
++{
++    struct vk_surface_factory *factory = impl_from_IDXGIVkSurfaceFactory(iface);
++
++    return InterlockedIncrement(&factory->refcount);
++}
++
++static ULONG STDMETHODCALLTYPE vk_surface_factory_Release(IDXGIVkSurfaceFactory *iface)
++{
++    struct vk_surface_factory *factory = impl_from_IDXGIVkSurfaceFactory(iface);
++    ULONG refcount = InterlockedDecrement(&factory->refcount);
++
++    if (!refcount)
++        free(factory);
++
++    return refcount;
++}
++
++static VkResult STDMETHODCALLTYPE vk_surface_factory_CreateSurface(IDXGIVkSurfaceFactory *iface,
++        VkInstance instance, VkPhysicalDevice adapter, VkSurfaceKHR *surface)
++{
++    struct vk_surface_factory *factory = impl_from_IDXGIVkSurfaceFactory(iface);
++    PFN_vkGetInstanceProcAddr get_instance_proc_addr = load_vulkan();
++    PFN_vkCreateWin32SurfaceKHR create_surface;
++    VkWin32SurfaceCreateInfoKHR info;
++    VkResult vr;
++
++    TRACE("iface %p, instance %p, adapter %p, surface %p.\n", iface, instance, adapter, surface);
++
++    if (!get_instance_proc_addr)
++        return VK_ERROR_INITIALIZATION_FAILED;
++
++    if (!(create_surface = (void *)get_instance_proc_addr(instance, "vkCreateWin32SurfaceKHR")))
++    {
++        WARN("The Vulkan instance has no vkCreateWin32SurfaceKHR.\n");
++        return VK_ERROR_EXTENSION_NOT_PRESENT;
++    }
++
++    info.sType = VK_STRUCTURE_TYPE_WIN32_SURFACE_CREATE_INFO_KHR;
++    info.pNext = NULL;
++    info.flags = 0;
++    info.hinstance = (HINSTANCE)GetWindowLongPtrW(factory->window, GWLP_HINSTANCE);
++    info.hwnd = factory->window;
++    if ((vr = create_surface(instance, &info, NULL, surface)) < 0)
++        WARN("Failed to create a Vulkan surface for window %p, vr %d.\n", factory->window, vr);
++
++    return vr;
++}
++
++static const IDXGIVkSurfaceFactoryVtbl vk_surface_factory_vtbl =
++{
++    vk_surface_factory_QueryInterface,
++    vk_surface_factory_AddRef,
++    vk_surface_factory_Release,
++    vk_surface_factory_CreateSurface,
++};
++
++/* The swap chain. */
++
++struct vk_swapchain
++{
++    IDXGISwapChain4 IDXGISwapChain4_iface;
++    LONG refcount;
++    struct wined3d_private_store private_store;
++
++    struct wined3d_swapchain_state *state;
++    struct wined3d_swapchain_state_parent state_parent;
++
++    IDXGIVkSwapChain *presenter;
++    /* Either may be missing from an older Direct3D 12 implementation. */
++    IDXGIVkSwapChain1 *presenter1;
++    IDXGIVkSwapChain2 *presenter2;
++    /* What the swap chain was created on: the command queue. */
++    IUnknown *queue;
++    IWineDXGIFactory *factory;
++
++    HWND window;
++    IDXGIOutput *target;
++    DXGI_SWAP_CHAIN_FULLSCREEN_DESC fullscreen_desc;
++    LONG in_set_fullscreen_state;
++
++    /* Guards desc and the colour space, and serializes the calls that change the presenter's
++     * back buffers or present from them; the presenter does not lock those itself. It is never
++     * held across window or display mode changes, which wait for the window's thread. */
++    CRITICAL_SECTION cs;
++    DXGI_SWAP_CHAIN_DESC1 desc;
++    /* The colour space the program asked for, and the one the presenter was last given. */
++    DXGI_COLOR_SPACE_TYPE colour_space;
++    DXGI_COLOR_SPACE_TYPE presenter_colour_space;
++    DXGI_RGBA background_colour;
++    UINT64 present_count;
++
++    /* Frame statistics count refreshes of the current display mode from the swap chain's
++     * creation; there is no vertical blank counter to read. */
++    LONGLONG creation_qpc;
++    HMONITOR refresh_monitor;
++    DWORD refresh_tick;
++    double refresh_rate;
++    /* The rate last given to the presenter's frame limiter. */
++    double frame_rate_limit;
++};
++
++static inline struct vk_swapchain *vk_swapchain_from_IDXGISwapChain4(IDXGISwapChain4 *iface)
++{
++    return CONTAINING_RECORD(iface, struct vk_swapchain, IDXGISwapChain4_iface);
++}
++
++static BOOL vk_swapchain_is_windowed(struct vk_swapchain *swapchain)
++{
++    BOOL windowed;
++
++    wined3d_mutex_lock();
++    windowed = wined3d_swapchain_state_is_windowed(swapchain->state);
++    wined3d_mutex_unlock();
++
++    return windowed;
++}
++
++/* The refresh rate of the display mode the window's monitor is in, which under FineWine is the
++ * mode the program believes it set. Asking is slow, so the answer is kept for a second. */
++static double vk_swapchain_get_refresh_rate(struct vk_swapchain *swapchain)
++{
++    HMONITOR monitor = MonitorFromWindow(swapchain->window, MONITOR_DEFAULTTOPRIMARY);
++    DWORD tick = GetTickCount();
++    MONITORINFOEXW info;
++    DEVMODEW mode;
++
++    if (swapchain->refresh_rate != 0.0 && monitor == swapchain->refresh_monitor
++            && tick - swapchain->refresh_tick < 1000)
++        return swapchain->refresh_rate;
++
++    swapchain->refresh_monitor = monitor;
++    swapchain->refresh_tick = tick;
++    swapchain->refresh_rate = 60.0;
++
++    memset(&mode, 0, sizeof(mode));
++    mode.dmSize = sizeof(mode);
++    info.cbSize = sizeof(info);
++    if (monitor && GetMonitorInfoW(monitor, (MONITORINFO *)&info)
++            && EnumDisplaySettingsW(info.szDevice, ENUM_CURRENT_SETTINGS, &mode)
++            && mode.dmDisplayFrequency > 1)
++        swapchain->refresh_rate = mode.dmDisplayFrequency;
++
++    return swapchain->refresh_rate;
++}
++
++/* The colour space rules of DXVK's DXGI. A 16-bit float swap chain is scRGB, also on a
++ * standard-range display, and offers nothing else; every other format offers sRGB, and HDR10
++ * where the presenter's surface does. */
++static BOOL vk_swapchain_validate_colour_space(struct vk_swapchain *swapchain, DXGI_FORMAT format,
++        DXGI_COLOR_SPACE_TYPE colour_space)
++{
++    if (format == DXGI_FORMAT_R16G16B16A16_FLOAT)
++        return colour_space == DXGI_COLOR_SPACE_RGB_FULL_G10_NONE_P709;
++
++    if (colour_space == DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709)
++        return TRUE;
++
++    if (colour_space == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020)
++        return !!swapchain->presenter->lpVtbl->CheckColorSpaceSupport(swapchain->presenter, colour_space);
++
++    return FALSE;
++}
++
++/* Called with the lock held. */
++static HRESULT vk_swapchain_update_colour_space(struct vk_swapchain *swapchain, DXGI_FORMAT format,
++        DXGI_COLOR_SPACE_TYPE colour_space)
++{
++    HRESULT hr;
++
++    if (!vk_swapchain_validate_colour_space(swapchain, format, colour_space))
++        colour_space = format == DXGI_FORMAT_R16G16B16A16_FLOAT
++                ? DXGI_COLOR_SPACE_RGB_FULL_G10_NONE_P709 : DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709;
++
++    /* scRGB falls back to sRGB where the surface has no scRGB, as on Windows without HDR. */
++    if (colour_space != DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709
++            && !swapchain->presenter->lpVtbl->CheckColorSpaceSupport(swapchain->presenter, colour_space))
++        colour_space = DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709;
++
++    if (colour_space == swapchain->presenter_colour_space)
++        return S_OK;
++
++    if (SUCCEEDED(hr = swapchain->presenter->lpVtbl->SetColorSpace(swapchain->presenter, colour_space)))
++        swapchain->presenter_colour_space = colour_space;
++    else
++        WARN("The presenter refused colour space %#x, hr %#lx.\n", colour_space, hr);
++
++    return hr;
++}
++
++/* A FIFO present waits for one refresh only. Sync intervals above 1, and a full-screen display
++ * mode slower than the real display (FineWine's emulated modes), are kept by the presenter's
++ * frame limiter instead. A negative rate engages the limiter only when presents come faster.
++ * Called with the lock held. */
++static void vk_swapchain_update_frame_rate_limit(struct vk_swapchain *swapchain, UINT sync_interval)
++{
++    double frame_rate = 0.0;
++
++    if (!swapchain->presenter2)
++        return;
++
++    if (sync_interval && (sync_interval > 1 || !swapchain->fullscreen_desc.Windowed))
++        frame_rate = -vk_swapchain_get_refresh_rate(swapchain) / sync_interval;
++
++    if (frame_rate != swapchain->frame_rate_limit)
++    {
++        swapchain->frame_rate_limit = frame_rate;
++        swapchain->presenter2->lpVtbl->SetTargetFrameRate(swapchain->presenter2, frame_rate);
++    }
++}
++
++/* The program may pass an output of another DXGI (DXMT's, when that is the prefix's Direct3D 11
++ * layer and handed the command queue's swap chain to this one). wined3d needs one of this DXGI's
++ * outputs, so the output is looked up again by its monitor. */
++static HRESULT vk_swapchain_get_own_output(struct vk_swapchain *swapchain, IDXGIOutput *output,
++        IDXGIOutput **own_output)
++{
++    unsigned int adapter_idx, output_idx;
++    DXGI_OUTPUT_DESC desc, own_desc;
++    IDXGIAdapter *adapter;
++    HRESULT hr;
++
++    if (FAILED(hr = IDXGIOutput_GetDesc(output, &desc)))
++        return hr;
++
++    for (adapter_idx = 0; SUCCEEDED(IWineDXGIFactory_EnumAdapters(swapchain->factory, adapter_idx, &adapter));
++            ++adapter_idx)
++    {
++        for (output_idx = 0; SUCCEEDED(IDXGIAdapter_EnumOutputs(adapter, output_idx, own_output)); ++output_idx)
++        {
++            if (SUCCEEDED(IDXGIOutput_GetDesc(*own_output, &own_desc)) && own_desc.Monitor == desc.Monitor)
++            {
++                IDXGIAdapter_Release(adapter);
++                return S_OK;
++            }
++            IDXGIOutput_Release(*own_output);
++        }
++        IDXGIAdapter_Release(adapter);
++    }
++
++    *own_output = NULL;
++    WARN("Output %p is on a monitor this DXGI does not have.\n", output);
++    return DXGI_ERROR_NOT_FOUND;
++}
++
++/* IUnknown methods */
++
++static HRESULT STDMETHODCALLTYPE vk_swapchain_QueryInterface(IDXGISwapChain4 *iface, REFIID iid, void **object)
++{
++    TRACE("iface %p, iid %s, object %p.\n", iface, debugstr_guid(iid), object);
++
++    if (IsEqualGUID(iid, &IID_IUnknown)
++            || IsEqualGUID(iid, &IID_IDXGIObject)
++            || IsEqualGUID(iid, &IID_IDXGIDeviceSubObject)
++            || IsEqualGUID(iid, &IID_IDXGISwapChain)
++            || IsEqualGUID(iid, &IID_IDXGISwapChain1)
++            || IsEqualGUID(iid, &IID_IDXGISwapChain2)
++            || IsEqualGUID(iid, &IID_IDXGISwapChain3)
++            || IsEqualGUID(iid, &IID_IDXGISwapChain4))
++    {
++        IUnknown_AddRef(iface);
++        *object = iface;
++        return S_OK;
++    }
++
++    WARN("%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid(iid));
++
++    *object = NULL;
++    return E_NOINTERFACE;
++}
++
++static ULONG STDMETHODCALLTYPE vk_swapchain_AddRef(IDXGISwapChain4 *iface)
++{
++    struct vk_swapchain *swapchain = vk_swapchain_from_IDXGISwapChain4(iface);
++    ULONG refcount = InterlockedIncrement(&swapchain->refcount);
++
++    TRACE("%p increasing refcount to %lu.\n", swapchain, refcount);
++
++    return refcount;
++}
++
++static void vk_swapchain_destroy(struct vk_swapchain *swapchain)
++{
++    struct wined3d_swapchain_desc wined3d_desc;
++
++    /* A swap chain released in full-screen mode gives the display mode and the window back,
++     * as wined3d's own swap chains do. */
++    if (swapchain->state)
++    {
++        wined3d_mutex_lock();
++        if (!wined3d_swapchain_state_is_windowed(swapchain->state) && swapchain->target
++                && SUCCEEDED(wined3d_swapchain_desc_from_dxgi(&wined3d_desc, swapchain->target,
++                swapchain->window, &swapchain->desc, &swapchain->fullscreen_desc)))
++        {
++            WARN("Destroying fullscreen swapchain.\n");
++            wined3d_desc.windowed = TRUE;
++            wined3d_swapchain_state_set_fullscreen(swapchain->state, &wined3d_desc, NULL);
++        }
++        wined3d_mutex_unlock();
++    }
++
++    if (swapchain->presenter2)
++        swapchain->presenter2->lpVtbl->Release(swapchain->presenter2);
++    if (swapchain->presenter1)
++        swapchain->presenter1->lpVtbl->Release(swapchain->presenter1);
++    /* This waits for the queued presents and destroys the Vulkan swap chain and surface. */
++    if (swapchain->presenter)
++        swapchain->presenter->lpVtbl->Release(swapchain->presenter);
++
++    if (swapchain->queue)
++        IUnknown_Release(swapchain->queue);
++
++    wined3d_private_store_cleanup(&swapchain->private_store);
++
++    if (swapchain->target)
++        IDXGIOutput_Release(swapchain->target);
++
++    if (swapchain->factory)
++        IWineDXGIFactory_Release(swapchain->factory);
++
++    if (swapchain->state)
++        wined3d_swapchain_state_destroy(swapchain->state);
++
++    DeleteCriticalSection(&swapchain->cs);
++}
++
++static ULONG STDMETHODCALLTYPE vk_swapchain_Release(IDXGISwapChain4 *iface)
++{
++    struct vk_swapchain *swapchain = vk_swapchain_from_IDXGISwapChain4(iface);
++    ULONG refcount = InterlockedDecrement(&swapchain->refcount);
++
++    TRACE("%p decreasing refcount to %lu.\n", swapchain, refcount);
++
++    if (!refcount)
++    {
++        vk_swapchain_destroy(swapchain);
++        free(swapchain);
++    }
++
++    return refcount;
++}
++
++/* IDXGIObject methods */
++
++static HRESULT STDMETHODCALLTYPE vk_swapchain_SetPrivateData(IDXGISwapChain4 *iface,
++        REFGUID guid, UINT data_size, const void *data)
++{
++    struct vk_swapchain *swapchain = vk_swapchain_from_IDXGISwapChain4(iface);
++
++    TRACE("iface %p, guid %s, data_size %u, data %p.\n", iface, debugstr_guid(guid), data_size, data);
++
++    return dxgi_set_private_data(&swapchain->private_store, guid, data_size, data);
++}
++
++static HRESULT STDMETHODCALLTYPE vk_swapchain_SetPrivateDataInterface(IDXGISwapChain4 *iface,
++        REFGUID guid, const IUnknown *object)
++{
++    struct vk_swapchain *swapchain = vk_swapchain_from_IDXGISwapChain4(iface);
++
++    TRACE("iface %p, guid %s, object %p.\n", iface, debugstr_guid(guid), object);
++
++    return dxgi_set_private_data_interface(&swapchain->private_store, guid, object);
++}
++
++static HRESULT STDMETHODCALLTYPE vk_swapchain_GetPrivateData(IDXGISwapChain4 *iface,
++        REFGUID guid, UINT *data_size, void *data)
++{
++    struct vk_swapchain *swapchain = vk_swapchain_from_IDXGISwapChain4(iface);
++
++    TRACE("iface %p, guid %s, data_size %p, data %p.\n", iface, debugstr_guid(guid), data_size, data);
++
++    return dxgi_get_private_data(&swapchain->private_store, guid, data_size, data);
++}
++
++static HRESULT STDMETHODCALLTYPE vk_swapchain_GetParent(IDXGISwapChain4 *iface, REFIID iid, void **parent)
++{
++    struct vk_swapchain *swapchain = vk_swapchain_from_IDXGISwapChain4(iface);
++
++    TRACE("iface %p, iid %s, parent %p.\n", iface, debugstr_guid(iid), parent);
++
++    return IWineDXGIFactory_QueryInterface(swapchain->factory, iid, parent);
++}
++
++/* IDXGIDeviceSubObject methods */
++
++static HRESULT STDMETHODCALLTYPE vk_swapchain_GetDevice(IDXGISwapChain4 *iface, REFIID iid, void **device)
++{
++    struct vk_swapchain *swapchain = vk_swapchain_from_IDXGISwapChain4(iface);
++    HRESULT hr;
++
++    TRACE("iface %p, iid %s, device %p.\n", iface, debugstr_guid(iid), device);
++
++    /* The Direct3D 12 device, as Wine's own swap chain answers; and the command queue for a
++     * program that asks for that, which is what the swap chain was created on. */
++    if (FAILED(hr = swapchain->presenter->lpVtbl->GetDevice(swapchain->presenter, iid, device)))
++        hr = IUnknown_QueryInterface(swapchain->queue, iid, device);
++
++    return hr;
++}
++
++/* IDXGISwapChain methods */
++
++static HRESULT vk_swapchain_present(struct vk_swapchain *swapchain, UINT sync_interval, UINT flags,
++        const DXGI_PRESENT_PARAMETERS *parameters)
++{
++    HRESULT hr;
++
++    if (sync_interval > 4)
++    {
++        WARN("Invalid sync interval %u.\n", sync_interval);
++        return DXGI_ERROR_INVALID_CALL;
++    }
++
++    EnterCriticalSection(&swapchain->cs);
++
++    /* Tearing needs the swap chain flag, sync interval 0 and a window. */
++    if ((flags & DXGI_PRESENT_ALLOW_TEARING)
++            && (!(swapchain->desc.Flags & DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING) || sync_interval
++            || !swapchain->fullscreen_desc.Windowed))
++    {
++        LeaveCriticalSection(&swapchain->cs);
++        WARN("Invalid tearing present.\n");
++        return DXGI_ERROR_INVALID_CALL;
++    }
++
++    /* A present to a window that is gone still goes to the presenter: it drops the frame, and
++     * it is what moves the back buffer on and releases the frame latency handle a program may
++     * be waiting on. */
++    if (!(flags & DXGI_PRESENT_TEST))
++        vk_swapchain_update_frame_rate_limit(swapchain, sync_interval);
++
++    hr = swapchain->presenter->lpVtbl->Present(swapchain->presenter, sync_interval, flags, parameters);
++    if (hr == S_OK && !(flags & DXGI_PRESENT_TEST))
++        ++swapchain->present_count;
++
++    LeaveCriticalSection(&swapchain->cs);
++
++    return hr;
++}
++
++static HRESULT STDMETHODCALLTYPE DECLSPEC_HOTPATCH vk_swapchain_Present(IDXGISwapChain4 *iface,
++        UINT sync_interval, UINT flags)
++{
++    struct vk_swapchain *swapchain = vk_swapchain_from_IDXGISwapChain4(iface);
++
++    TRACE("iface %p, sync_interval %u, flags %#x.\n", iface, sync_interval, flags);
++
++    return vk_swapchain_present(swapchain, sync_interval, flags, NULL);
++}
++
++static HRESULT STDMETHODCALLTYPE vk_swapchain_GetBuffer(IDXGISwapChain4 *iface,
++        UINT buffer_idx, REFIID iid, void **surface)
++{
++    struct vk_swapchain *swapchain = vk_swapchain_from_IDXGISwapChain4(iface);
++    HRESULT hr;
++
++    TRACE("iface %p, buffer_idx %u, iid %s, surface %p.\n",
++            iface, buffer_idx, debugstr_guid(iid), surface);
++
++    EnterCriticalSection(&swapchain->cs);
++    if (buffer_idx >= swapchain->desc.BufferCount)
++    {
++        LeaveCriticalSection(&swapchain->cs);
++        WARN("Invalid buffer index %u.\n", buffer_idx);
++        return DXGI_ERROR_INVALID_CALL;
++    }
++    hr = swapchain->presenter->lpVtbl->GetImage(swapchain->presenter, buffer_idx, iid, surface);
++    LeaveCriticalSection(&swapchain->cs);
++
++    return hr;
++}
++
++static HRESULT STDMETHODCALLTYPE DECLSPEC_HOTPATCH vk_swapchain_SetFullscreenState(IDXGISwapChain4 *iface,
++        BOOL fullscreen, IDXGIOutput *target)
++{
++    struct vk_swapchain *swapchain = vk_swapchain_from_IDXGISwapChain4(iface);
++    DXGI_SWAP_CHAIN_FULLSCREEN_DESC *fullscreen_desc = &swapchain->fullscreen_desc;
++    struct wined3d_swapchain_desc wined3d_desc;
++    DXGI_SWAP_CHAIN_DESC1 swapchain_desc;
++    HWND window = swapchain->window;
++    LONG in_set_fullscreen_state;
++    BOOL old_fs;
++    HRESULT hr;
++
++    TRACE("iface %p, fullscreen %#x, target %p.\n", iface, fullscreen, target);
++
++    if (!fullscreen && target)
++    {
++        WARN("Invalid call.\n");
++        return DXGI_ERROR_INVALID_CALL;
++    }
++
++    if (fullscreen)
++    {
++        DXGI_SWAP_CHAIN_FULLSCREEN_DESC test_fullscreen_desc = *fullscreen_desc;
++
++        test_fullscreen_desc.Windowed = FALSE;
++        if (!dxgi_validate_swapchain_fullscreen_desc(&test_fullscreen_desc))
++            return DXGI_ERROR_INVALID_CALL;
++    }
++
++    if (target)
++    {
++        if (FAILED(hr = vk_swapchain_get_own_output(swapchain, target, &target)))
++            return hr;
++    }
++    else if (FAILED(hr = IDXGISwapChain4_GetContainingOutput(iface, &target)))
++    {
++        WARN("Failed to get target output for swapchain, hr %#lx.\n", hr);
++        return hr;
++    }
++
++    EnterCriticalSection(&swapchain->cs);
++    swapchain_desc = swapchain->desc;
++    LeaveCriticalSection(&swapchain->cs);
++
++    if (FAILED(hr = wined3d_swapchain_desc_from_dxgi(&wined3d_desc, target, window, &swapchain_desc,
++            fullscreen_desc)))
++    {
++        IDXGIOutput_Release(target);
++        return hr;
++    }
++
++    /* The window procedure can call this while a change waits for the window's thread. */
++    in_set_fullscreen_state = InterlockedExchange(&swapchain->in_set_fullscreen_state, 1);
++    if (in_set_fullscreen_state)
++    {
++        WARN("Nested invocation of SetFullscreenState.\n");
++        IDXGIOutput_Release(target);
++        IDXGISwapChain4_GetFullscreenState(iface, &old_fs, NULL);
++        return old_fs == fullscreen ? S_OK : DXGI_STATUS_MODE_CHANGE_IN_PROGRESS;
++    }
++
++    wined3d_mutex_lock();
++    wined3d_desc.windowed = !fullscreen;
++    hr = wined3d_swapchain_state_set_fullscreen(swapchain->state, &wined3d_desc, NULL);
++    if (FAILED(hr))
++    {
++        IDXGIOutput_Release(target);
++        hr = DXGI_ERROR_NOT_CURRENTLY_AVAILABLE;
++        goto done;
++    }
++
++    fullscreen_desc->Windowed = wined3d_desc.windowed;
++    if (!fullscreen)
++    {
++        IDXGIOutput_Release(target);
++        target = NULL;
++    }
++
++    if (swapchain->target)
++        IDXGIOutput_Release(swapchain->target);
++    swapchain->target = target;
++    /* The display mode may have changed. */
++    swapchain->refresh_rate = 0.0;
++
++done:
++    wined3d_mutex_unlock();
++    InterlockedExchange(&swapchain->in_set_fullscreen_state, 0);
++    return hr;
++}
++
++static HRESULT STDMETHODCALLTYPE vk_swapchain_GetFullscreenState(IDXGISwapChain4 *iface,
++        BOOL *fullscreen, IDXGIOutput **target)
++{
++    struct vk_swapchain *swapchain = vk_swapchain_from_IDXGISwapChain4(iface);
++    BOOL windowed = TRUE;
++    HRESULT hr;
++
++    TRACE("iface %p, fullscreen %p, target %p.\n", iface, fullscreen, target);
++
++    if (fullscreen || target)
++        windowed = vk_swapchain_is_windowed(swapchain);
++
++    if (fullscreen)
++        *fullscreen = !windowed;
++
++    if (target)
++    {
++        if (!windowed)
++        {
++            if (!swapchain->target && FAILED(hr = IDXGISwapChain4_GetContainingOutput(iface,
++                    &swapchain->target)))
++                return hr;
++
++            *target = swapchain->target;
++            IDXGIOutput_AddRef(*target);
++        }
++        else
++        {
++            *target = NULL;
++        }
++    }
++
++    return S_OK;
++}
++
++static HRESULT STDMETHODCALLTYPE vk_swapchain_GetDesc(IDXGISwapChain4 *iface, DXGI_SWAP_CHAIN_DESC *desc)
++{
++    struct vk_swapchain *swapchain = vk_swapchain_from_IDXGISwapChain4(iface);
++    const DXGI_SWAP_CHAIN_FULLSCREEN_DESC *fullscreen_desc = &swapchain->fullscreen_desc;
++    DXGI_SWAP_CHAIN_DESC1 swapchain_desc;
++    BOOL windowed;
++
++    TRACE("iface %p, desc %p.\n", iface, desc);
++
++    if (!desc)
++    {
++        WARN("Invalid pointer.\n");
++        return E_INVALIDARG;
++    }
++
++    windowed = vk_swapchain_is_windowed(swapchain);
++
++    EnterCriticalSection(&swapchain->cs);
++    swapchain_desc = swapchain->desc;
++    LeaveCriticalSection(&swapchain->cs);
++
++    desc->BufferDesc.Width = swapchain_desc.Width;
++    desc->BufferDesc.Height = swapchain_desc.Height;
++    desc->BufferDesc.RefreshRate = fullscreen_desc->RefreshRate;
++    desc->BufferDesc.Format = swapchain_desc.Format;
++    desc->BufferDesc.ScanlineOrdering = fullscreen_desc->ScanlineOrdering;
++    desc->BufferDesc.Scaling = fullscreen_desc->Scaling;
++    desc->SampleDesc = swapchain_desc.SampleDesc;
++    desc->BufferUsage = swapchain_desc.BufferUsage;
++    desc->BufferCount = swapchain_desc.BufferCount;
++    desc->OutputWindow = swapchain->window;
++    desc->Windowed = windowed;
++    desc->SwapEffect = swapchain_desc.SwapEffect;
++    desc->Flags = swapchain_desc.Flags;
++
++    return S_OK;
++}
++
++static HRESULT vk_swapchain_resize_buffers(struct vk_swapchain *swapchain, UINT buffer_count,
++        UINT width, UINT height, DXGI_FORMAT format, UINT flags,
++        const UINT *node_masks, IUnknown * const *present_queues)
++{
++    /* Neither can be turned on or off after creation. */
++    static const UINT fixed_flags = DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT
++            | DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING;
++    DXGI_SWAP_CHAIN_DESC1 new_desc;
++    HRESULT hr;
++
++    EnterCriticalSection(&swapchain->cs);
++
++    if ((swapchain->desc.Flags ^ flags) & fixed_flags)
++    {
++        hr = E_INVALIDARG;
++        goto done;
++    }
++
++    new_desc = swapchain->desc;
++    new_desc.Flags = flags;
++
++    if (buffer_count)
++        new_desc.BufferCount = buffer_count;
++    if (!width || !height)
++    {
++        RECT client_rect;
++
++        if (!GetClientRect(swapchain->window, &client_rect))
++        {
++            WARN("Failed to get client rect, last error %#lx.\n", GetLastError());
++            hr = DXGI_ERROR_INVALID_CALL;
++            goto done;
++        }
++
++        if (!width)
++            width = client_rect.right;
++        if (!height)
++            height = client_rect.bottom;
++    }
++    /* A window without a client area gets 8x8 buffers, as on Windows. */
++    new_desc.Width = width ? width : 8;
++    new_desc.Height = height ? height : 8;
++
++    if (format)
++        new_desc.Format = format;
++
++    if (!dxgi_validate_swapchain_desc(&new_desc))
++    {
++        hr = DXGI_ERROR_INVALID_CALL;
++        goto done;
++    }
++
++    /* The presenter refuses while the program still holds a back buffer, waits for the queued
++     * presents, and restarts the back buffer index at 0. */
++    if (FAILED(hr = swapchain->presenter->lpVtbl->ChangeProperties(swapchain->presenter, &new_desc,
++            node_masks, present_queues)))
++    {
++        WARN("The presenter refused %ux%u, %u buffers, format %s, flags %#x, hr %#lx.\n", new_desc.Width,
++                new_desc.Height, new_desc.BufferCount, debug_dxgi_format(new_desc.Format), flags, hr);
++        goto done;
++    }
++
++    swapchain->desc = new_desc;
++    vk_swapchain_update_colour_space(swapchain, new_desc.Format, swapchain->colour_space);
++    hr = S_OK;
++
++done:
++    LeaveCriticalSection(&swapchain->cs);
++    return hr;
++}
++
++static HRESULT STDMETHODCALLTYPE DECLSPEC_HOTPATCH vk_swapchain_ResizeBuffers(IDXGISwapChain4 *iface,
++        UINT buffer_count, UINT width, UINT height, DXGI_FORMAT format, UINT flags)
++{
++    struct vk_swapchain *swapchain = vk_swapchain_from_IDXGISwapChain4(iface);
++
++    TRACE("iface %p, buffer_count %u, width %u, height %u, format %s, flags %#x.\n",
++            iface, buffer_count, width, height, debug_dxgi_format(format), flags);
++
++    return vk_swapchain_resize_buffers(swapchain, buffer_count, width, height, format, flags, NULL, NULL);
++}
++
++static HRESULT STDMETHODCALLTYPE DECLSPEC_HOTPATCH vk_swapchain_ResizeTarget(IDXGISwapChain4 *iface,
++        const DXGI_MODE_DESC *target_mode_desc)
++{
++    struct vk_swapchain *swapchain = vk_swapchain_from_IDXGISwapChain4(iface);
++    struct wined3d_display_mode mode;
++    HRESULT hr;
++
++    TRACE("iface %p, target_mode_desc %p.\n", iface, target_mode_desc);
++
++    if (!target_mode_desc)
++    {
++        WARN("Invalid pointer.\n");
++        return DXGI_ERROR_INVALID_CALL;
++    }
++
++    TRACE("Mode: %s.\n", debug_dxgi_mode(target_mode_desc));
++
++    if (target_mode_desc->Scaling)
++        FIXME("Ignoring scaling %#x.\n", target_mode_desc->Scaling);
++
++    wined3d_display_mode_from_dxgi(&mode, target_mode_desc);
++
++    hr = wined3d_swapchain_state_resize_target(swapchain->state, &mode);
++    /* The display mode may have changed. */
++    swapchain->refresh_rate = 0.0;
++    return hr;
++}
++
++static HRESULT STDMETHODCALLTYPE vk_swapchain_GetContainingOutput(IDXGISwapChain4 *iface, IDXGIOutput **output)
++{
++    struct vk_swapchain *swapchain = vk_swapchain_from_IDXGISwapChain4(iface);
++
++    TRACE("iface %p, output %p.\n", iface, output);
++
++    if (!output)
++        return E_INVALIDARG;
++
++    if (swapchain->target)
++    {
++        IDXGIOutput_AddRef(*output = swapchain->target);
++        return S_OK;
++    }
++
++    *output = NULL;
++    return dxgi_get_output_from_window(swapchain->factory, swapchain->window, output);
++}
++
++static HRESULT STDMETHODCALLTYPE vk_swapchain_GetFrameStatistics(IDXGISwapChain4 *iface,
++        DXGI_FRAME_STATISTICS *stats)
++{
++    struct vk_swapchain *swapchain = vk_swapchain_from_IDXGISwapChain4(iface);
++    DXGI_VK_FRAME_STATISTICS statistics;
++    LARGE_INTEGER now, frequency;
++    UINT refresh_count = 0;
++
++    TRACE("iface %p, stats %p.\n", iface, stats);
++
++    if (!stats)
++        return E_INVALIDARG;
++
++    QueryPerformanceCounter(&now);
++    QueryPerformanceFrequency(&frequency);
++
++    EnterCriticalSection(&swapchain->cs);
++
++    /* The number of presents the display has shown and when the last one was shown, from the
++     * presenter; without that, the number of presents made and now. */
++    statistics.PresentCount = swapchain->present_count;
++    statistics.PresentQPCTime = now.QuadPart;
++    if (swapchain->presenter1)
++        swapchain->presenter1->lpVtbl->GetFrameStatistics(swapchain->presenter1, &statistics);
++
++    /* The last present is put on the refresh of the current display mode it falls into. */
++    if ((LONGLONG)statistics.PresentQPCTime > swapchain->creation_qpc)
++        refresh_count = (double)((LONGLONG)statistics.PresentQPCTime - swapchain->creation_qpc)
++                * vk_swapchain_get_refresh_rate(swapchain) / (double)frequency.QuadPart;
++
++    LeaveCriticalSection(&swapchain->cs);
++
++    stats->PresentCount = statistics.PresentCount;
++    stats->PresentRefreshCount = refresh_count;
++    stats->SyncRefreshCount = refresh_count;
++    stats->SyncQPCTime.QuadPart = statistics.PresentQPCTime;
++    stats->SyncGPUTime.QuadPart = 0;
++
++    return S_OK;
++}
++
++static HRESULT STDMETHODCALLTYPE vk_swapchain_GetLastPresentCount(IDXGISwapChain4 *iface,
++        UINT *last_present_count)
++{
++    struct vk_swapchain *swapchain = vk_swapchain_from_IDXGISwapChain4(iface);
++    UINT64 count;
++
++    TRACE("iface %p, last_present_count %p.\n", iface, last_present_count);
++
++    if (!last_present_count)
++        return E_INVALIDARG;
++
++    EnterCriticalSection(&swapchain->cs);
++    count = swapchain->present_count;
++    if (swapchain->presenter1)
++        swapchain->presenter1->lpVtbl->GetLastPresentCount(swapchain->presenter1, &count);
++    LeaveCriticalSection(&swapchain->cs);
++
++    *last_present_count = count;
++    return S_OK;
++}
++
++/* IDXGISwapChain1 methods */
++
++static HRESULT STDMETHODCALLTYPE vk_swapchain_GetDesc1(IDXGISwapChain4 *iface, DXGI_SWAP_CHAIN_DESC1 *desc)
++{
++    struct vk_swapchain *swapchain = vk_swapchain_from_IDXGISwapChain4(iface);
++
++    TRACE("iface %p, desc %p.\n", iface, desc);
++
++    if (!desc)
++    {
++        WARN("Invalid pointer.\n");
++        return E_INVALIDARG;
++    }
++
++    EnterCriticalSection(&swapchain->cs);
++    *desc = swapchain->desc;
++    LeaveCriticalSection(&swapchain->cs);
++    return S_OK;
++}
++
++static HRESULT STDMETHODCALLTYPE vk_swapchain_GetFullscreenDesc(IDXGISwapChain4 *iface,
++        DXGI_SWAP_CHAIN_FULLSCREEN_DESC *desc)
++{
++    struct vk_swapchain *swapchain = vk_swapchain_from_IDXGISwapChain4(iface);
++    BOOL windowed;
++
++    TRACE("iface %p, desc %p.\n", iface, desc);
++
++    if (!desc)
++    {
++        WARN("Invalid pointer.\n");
++        return E_INVALIDARG;
++    }
++
++    windowed = vk_swapchain_is_windowed(swapchain);
++
++    *desc = swapchain->fullscreen_desc;
++    desc->Windowed = windowed;
++    return S_OK;
++}
++
++static HRESULT STDMETHODCALLTYPE vk_swapchain_GetHwnd(IDXGISwapChain4 *iface, HWND *hwnd)
++{
++    struct vk_swapchain *swapchain = vk_swapchain_from_IDXGISwapChain4(iface);
++
++    TRACE("iface %p, hwnd %p.\n", iface, hwnd);
++
++    if (!hwnd)
++    {
++        WARN("Invalid pointer.\n");
++        return DXGI_ERROR_INVALID_CALL;
++    }
++
++    *hwnd = swapchain->window;
++    return S_OK;
++}
++
++static HRESULT STDMETHODCALLTYPE vk_swapchain_GetCoreWindow(IDXGISwapChain4 *iface,
++        REFIID iid, void **core_window)
++{
++    TRACE("iface %p, iid %s, core_window %p.\n", iface, debugstr_guid(iid), core_window);
++
++    /* The swap chain belongs to a window handle, not to a core window. */
++    if (core_window)
++        *core_window = NULL;
++
++    return DXGI_ERROR_INVALID_CALL;
++}
++
++static HRESULT STDMETHODCALLTYPE DECLSPEC_HOTPATCH vk_swapchain_Present1(IDXGISwapChain4 *iface,
++        UINT sync_interval, UINT flags, const DXGI_PRESENT_PARAMETERS *present_parameters)
++{
++    struct vk_swapchain *swapchain = vk_swapchain_from_IDXGISwapChain4(iface);
++
++    TRACE("iface %p, sync_interval %u, flags %#x, present_parameters %p.\n",
++            iface, sync_interval, flags, present_parameters);
++
++    /* Dirty rectangles and scrolling are hints; the presenter shows the whole buffer. */
++    return vk_swapchain_present(swapchain, sync_interval, flags, present_parameters);
++}
++
++static BOOL STDMETHODCALLTYPE vk_swapchain_IsTemporaryMonoSupported(IDXGISwapChain4 *iface)
++{
++    TRACE("iface %p.\n", iface);
++
++    return FALSE;
++}
++
++static HRESULT STDMETHODCALLTYPE vk_swapchain_GetRestrictToOutput(IDXGISwapChain4 *iface, IDXGIOutput **output)
++{
++    TRACE("iface %p, output %p.\n", iface, output);
++
++    if (!output)
++    {
++        WARN("Invalid pointer.\n");
++        return E_INVALIDARG;
++    }
++
++    /* The factory ignores the output a swap chain is to be restricted to. */
++    *output = NULL;
++    return S_OK;
++}
++
++static HRESULT STDMETHODCALLTYPE vk_swapchain_SetBackgroundColor(IDXGISwapChain4 *iface, const DXGI_RGBA *color)
++{
++    struct vk_swapchain *swapchain = vk_swapchain_from_IDXGISwapChain4(iface);
++
++    TRACE("iface %p, color %p.\n", iface, color);
++
++    if (!color)
++        return E_INVALIDARG;
++
++    /* The colour shows around a back buffer that is not stretched over the window. The
++     * presenter always stretches, so the colour is only kept for GetBackgroundColor(). */
++    EnterCriticalSection(&swapchain->cs);
++    swapchain->background_colour = *color;
++    LeaveCriticalSection(&swapchain->cs);
++    return S_OK;
++}
++
++static HRESULT STDMETHODCALLTYPE vk_swapchain_GetBackgroundColor(IDXGISwapChain4 *iface, DXGI_RGBA *color)
++{
++    struct vk_swapchain *swapchain = vk_swapchain_from_IDXGISwapChain4(iface);
++
++    TRACE("iface %p, color %p.\n", iface, color);
++
++    if (!color)
++        return E_INVALIDARG;
++
++    EnterCriticalSection(&swapchain->cs);
++    *color = swapchain->background_colour;
++    LeaveCriticalSection(&swapchain->cs);
++    return S_OK;
++}
++
++static HRESULT STDMETHODCALLTYPE vk_swapchain_SetRotation(IDXGISwapChain4 *iface, DXGI_MODE_ROTATION rotation)
++{
++    TRACE("iface %p, rotation %#x.\n", iface, rotation);
++
++    /* The display is never rotated, so only "not rotated" can be honoured. */
++    if (rotation == DXGI_MODE_ROTATION_IDENTITY)
++        return S_OK;
++
++    FIXME("Rotation %#x is not supported.\n", rotation);
++    return DXGI_ERROR_INVALID_CALL;
++}
++
++static HRESULT STDMETHODCALLTYPE vk_swapchain_GetRotation(IDXGISwapChain4 *iface, DXGI_MODE_ROTATION *rotation)
++{
++    TRACE("iface %p, rotation %p.\n", iface, rotation);
++
++    if (!rotation)
++        return E_INVALIDARG;
++
++    *rotation = DXGI_MODE_ROTATION_IDENTITY;
++    return S_OK;
++}
++
++/* IDXGISwapChain2 methods */
++
++static HRESULT STDMETHODCALLTYPE vk_swapchain_SetSourceSize(IDXGISwapChain4 *iface, UINT width, UINT height)
++{
++    struct vk_swapchain *swapchain = vk_swapchain_from_IDXGISwapChain4(iface);
++    BOOL whole;
++
++    TRACE("iface %p, width %u, height %u.\n", iface, width, height);
++
++    EnterCriticalSection(&swapchain->cs);
++    whole = width == swapchain->desc.Width && height == swapchain->desc.Height;
++    LeaveCriticalSection(&swapchain->cs);
++
++    /* The presenter always shows the whole back buffer. */
++    if (whole)
++        return S_OK;
++
++    FIXME("Presenting only %ux%u of the back buffer is not supported.\n", width, height);
++    return E_NOTIMPL;
++}
++
++static HRESULT STDMETHODCALLTYPE vk_swapchain_GetSourceSize(IDXGISwapChain4 *iface, UINT *width, UINT *height)
++{
++    struct vk_swapchain *swapchain = vk_swapchain_from_IDXGISwapChain4(iface);
++
++    TRACE("iface %p, width %p, height %p.\n", iface, width, height);
++
++    EnterCriticalSection(&swapchain->cs);
++    if (width)
++        *width = swapchain->desc.Width;
++    if (height)
++        *height = swapchain->desc.Height;
++    LeaveCriticalSection(&swapchain->cs);
++    return S_OK;
++}
++
++static HRESULT STDMETHODCALLTYPE vk_swapchain_SetMaximumFrameLatency(IDXGISwapChain4 *iface, UINT max_latency)
++{
++    struct vk_swapchain *swapchain = vk_swapchain_from_IDXGISwapChain4(iface);
++    HRESULT hr;
++
++    TRACE("iface %p, max_latency %u.\n", iface, max_latency);
++
++    EnterCriticalSection(&swapchain->cs);
++    if (!(swapchain->desc.Flags & DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT))
++    {
++        WARN("DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT not set for swap chain %p.\n", iface);
++        hr = DXGI_ERROR_INVALID_CALL;
++    }
++    else
++    {
++        /* The presenter refuses 0 and more than 16, and releases its semaphore for a rise. */
++        hr = swapchain->presenter->lpVtbl->SetFrameLatency(swapchain->presenter, max_latency);
++    }
++    LeaveCriticalSection(&swapchain->cs);
++
++    return hr;
++}
++
++static HRESULT STDMETHODCALLTYPE vk_swapchain_GetMaximumFrameLatency(IDXGISwapChain4 *iface, UINT *max_latency)
++{
++    struct vk_swapchain *swapchain = vk_swapchain_from_IDXGISwapChain4(iface);
++    HRESULT hr = S_OK;
++
++    TRACE("iface %p, max_latency %p.\n", iface, max_latency);
++
++    if (!max_latency)
++        return E_INVALIDARG;
++
++    EnterCriticalSection(&swapchain->cs);
++    if (!(swapchain->desc.Flags & DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT))
++    {
++        WARN("DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT not set for swap chain %p.\n", iface);
++        hr = DXGI_ERROR_INVALID_CALL;
++    }
++    else
++    {
++        *max_latency = swapchain->presenter->lpVtbl->GetFrameLatency(swapchain->presenter);
++    }
++    LeaveCriticalSection(&swapchain->cs);
++
++    return hr;
++}
++
++static HANDLE STDMETHODCALLTYPE vk_swapchain_GetFrameLatencyWaitableObject(IDXGISwapChain4 *iface)
++{
++    struct vk_swapchain *swapchain = vk_swapchain_from_IDXGISwapChain4(iface);
++    HANDLE handle = NULL;
++
++    TRACE("iface %p.\n", iface);
++
++    EnterCriticalSection(&swapchain->cs);
++    if (!(swapchain->desc.Flags & DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT))
++        WARN("DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT not set for swap chain %p.\n", iface);
++    else
++        /* A duplicate of the presenter's semaphore, which the caller owns, as with Wine's
++         * own swap chain. */
++        handle = swapchain->presenter->lpVtbl->GetFrameLatencyEvent(swapchain->presenter);
++    LeaveCriticalSection(&swapchain->cs);
++
++    return handle;
++}
++
++static HRESULT STDMETHODCALLTYPE vk_swapchain_SetMatrixTransform(IDXGISwapChain4 *iface,
++        const DXGI_MATRIX_3X2_F *matrix)
++{
++    TRACE("iface %p, matrix %p.\n", iface, matrix);
++
++    /* Only swap chains made for composition have a transform. */
++    return DXGI_ERROR_INVALID_CALL;
++}
++
++static HRESULT STDMETHODCALLTYPE vk_swapchain_GetMatrixTransform(IDXGISwapChain4 *iface,
++        DXGI_MATRIX_3X2_F *matrix)
++{
++    TRACE("iface %p, matrix %p.\n", iface, matrix);
++
++    return DXGI_ERROR_INVALID_CALL;
++}
++
++/* IDXGISwapChain3 methods */
++
++static UINT STDMETHODCALLTYPE vk_swapchain_GetCurrentBackBufferIndex(IDXGISwapChain4 *iface)
++{
++    struct vk_swapchain *swapchain = vk_swapchain_from_IDXGISwapChain4(iface);
++
++    TRACE("iface %p.\n", iface);
++
++    return swapchain->presenter->lpVtbl->GetImageIndex(swapchain->presenter);
++}
++
++static HRESULT STDMETHODCALLTYPE vk_swapchain_CheckColorSpaceSupport(IDXGISwapChain4 *iface,
++        DXGI_COLOR_SPACE_TYPE colour_space, UINT *colour_space_support)
++{
++    struct vk_swapchain *swapchain = vk_swapchain_from_IDXGISwapChain4(iface);
++
++    TRACE("iface %p, colour_space %#x, colour_space_support %p.\n",
++            iface, colour_space, colour_space_support);
++
++    if (!colour_space_support)
++        return E_INVALIDARG;
++
++    EnterCriticalSection(&swapchain->cs);
++    *colour_space_support = vk_swapchain_validate_colour_space(swapchain, swapchain->desc.Format, colour_space)
++            ? DXGI_SWAP_CHAIN_COLOR_SPACE_SUPPORT_FLAG_PRESENT : 0;
++    LeaveCriticalSection(&swapchain->cs);
++
++    return S_OK;
++}
++
++static HRESULT STDMETHODCALLTYPE vk_swapchain_SetColorSpace1(IDXGISwapChain4 *iface,
++        DXGI_COLOR_SPACE_TYPE colour_space)
++{
++    struct vk_swapchain *swapchain = vk_swapchain_from_IDXGISwapChain4(iface);
++    HRESULT hr;
++
++    TRACE("iface %p, colour_space %#x.\n", iface, colour_space);
++
++    EnterCriticalSection(&swapchain->cs);
++    if (!vk_swapchain_validate_colour_space(swapchain, swapchain->desc.Format, colour_space))
++    {
++        WARN("Colour space %u not supported.\n", colour_space);
++        hr = E_INVALIDARG;
++    }
++    /* The colour space is kept even when a later back buffer format does not support it, so
++     * that it applies again when one does. */
++    else if (SUCCEEDED(hr = vk_swapchain_update_colour_space(swapchain, swapchain->desc.Format, colour_space)))
++    {
++        swapchain->colour_space = colour_space;
++    }
++    LeaveCriticalSection(&swapchain->cs);
++
++    return hr;
++}
++
++static HRESULT STDMETHODCALLTYPE DECLSPEC_HOTPATCH vk_swapchain_ResizeBuffers1(IDXGISwapChain4 *iface,
++        UINT buffer_count, UINT width, UINT height, DXGI_FORMAT format, UINT flags,
++        const UINT *node_mask, IUnknown * const *present_queue)
++{
++    struct vk_swapchain *swapchain = vk_swapchain_from_IDXGISwapChain4(iface);
++    size_t i, count;
++
++    TRACE("iface %p, buffer_count %u, width %u, height %u, format %s, flags %#x, "
++            "node_mask %p, present_queue %p.\n",
++            iface, buffer_count, width, height, debug_dxgi_format(format), flags, node_mask, present_queue);
++
++    if (!node_mask || !present_queue || buffer_count > DXGI_MAX_SWAP_CHAIN_BUFFERS)
++        return DXGI_ERROR_INVALID_CALL;
++
++    if (!(count = buffer_count))
++    {
++        EnterCriticalSection(&swapchain->cs);
++        count = swapchain->desc.BufferCount;
++        LeaveCriticalSection(&swapchain->cs);
++    }
++    /* There is one GPU node, and a present queue for every buffer. */
++    for (i = 0; i < count; ++i)
++    {
++        if (node_mask[i] > 1 || !present_queue[i])
++            return DXGI_ERROR_INVALID_CALL;
++    }
++
++    return vk_swapchain_resize_buffers(swapchain, buffer_count, width, height, format, flags,
++            node_mask, present_queue);
++}
++
++/* IDXGISwapChain4 methods */
++
++static HRESULT STDMETHODCALLTYPE vk_swapchain_SetHDRMetaData(IDXGISwapChain4 *iface,
++        DXGI_HDR_METADATA_TYPE type, UINT size, void *metadata)
++{
++    struct vk_swapchain *swapchain = vk_swapchain_from_IDXGISwapChain4(iface);
++    DXGI_VK_HDR_METADATA vk_metadata;
++    HRESULT hr;
++
++    TRACE("iface %p, type %#x, size %#x, metadata %p.\n", iface, type, size, metadata);
++
++    if (size && !metadata)
++        return E_INVALIDARG;
++
++    memset(&vk_metadata, 0, sizeof(vk_metadata));
++    vk_metadata.Type = type;
++
++    switch (type)
++    {
++        case DXGI_HDR_METADATA_TYPE_NONE:
++            break;
++
++        case DXGI_HDR_METADATA_TYPE_HDR10:
++            if (size != sizeof(DXGI_HDR_METADATA_HDR10))
++                return E_INVALIDARG;
++            vk_metadata.HDR10 = *(const DXGI_HDR_METADATA_HDR10 *)metadata;
++            break;
++
++        default:
++            FIXME("Unsupported HDR metadata type %#x.\n", type);
++            return E_INVALIDARG;
++    }
++
++    EnterCriticalSection(&swapchain->cs);
++    hr = swapchain->presenter->lpVtbl->SetHDRMetaData(swapchain->presenter, &vk_metadata);
++    LeaveCriticalSection(&swapchain->cs);
++
++    return hr;
++}
++
++static const struct IDXGISwapChain4Vtbl vk_swapchain_vtbl =
++{
++    /* IUnknown methods */
++    vk_swapchain_QueryInterface,
++    vk_swapchain_AddRef,
++    vk_swapchain_Release,
++    /* IDXGIObject methods */
++    vk_swapchain_SetPrivateData,
++    vk_swapchain_SetPrivateDataInterface,
++    vk_swapchain_GetPrivateData,
++    vk_swapchain_GetParent,
++    /* IDXGIDeviceSubObject methods */
++    vk_swapchain_GetDevice,
++    /* IDXGISwapChain methods */
++    vk_swapchain_Present,
++    vk_swapchain_GetBuffer,
++    vk_swapchain_SetFullscreenState,
++    vk_swapchain_GetFullscreenState,
++    vk_swapchain_GetDesc,
++    vk_swapchain_ResizeBuffers,
++    vk_swapchain_ResizeTarget,
++    vk_swapchain_GetContainingOutput,
++    vk_swapchain_GetFrameStatistics,
++    vk_swapchain_GetLastPresentCount,
++    /* IDXGISwapChain1 methods */
++    vk_swapchain_GetDesc1,
++    vk_swapchain_GetFullscreenDesc,
++    vk_swapchain_GetHwnd,
++    vk_swapchain_GetCoreWindow,
++    vk_swapchain_Present1,
++    vk_swapchain_IsTemporaryMonoSupported,
++    vk_swapchain_GetRestrictToOutput,
++    vk_swapchain_SetBackgroundColor,
++    vk_swapchain_GetBackgroundColor,
++    vk_swapchain_SetRotation,
++    vk_swapchain_GetRotation,
++    /* IDXGISwapChain2 methods */
++    vk_swapchain_SetSourceSize,
++    vk_swapchain_GetSourceSize,
++    vk_swapchain_SetMaximumFrameLatency,
++    vk_swapchain_GetMaximumFrameLatency,
++    vk_swapchain_GetFrameLatencyWaitableObject,
++    vk_swapchain_SetMatrixTransform,
++    vk_swapchain_GetMatrixTransform,
++    /* IDXGISwapChain3 methods */
++    vk_swapchain_GetCurrentBackBufferIndex,
++    vk_swapchain_CheckColorSpaceSupport,
++    vk_swapchain_SetColorSpace1,
++    vk_swapchain_ResizeBuffers1,
++    /* IDXGISwapChain4 methods */
++    vk_swapchain_SetHDRMetaData,
++};
++
++static inline struct vk_swapchain *vk_swapchain_from_wined3d_swapchain_state_parent(
++        struct wined3d_swapchain_state_parent *parent)
++{
++    return CONTAINING_RECORD(parent, struct vk_swapchain, state_parent);
++}
++
++/* wined3d left full-screen mode by itself, for example when the window lost the focus. */
++static void CDECL vk_swapchain_windowed_state_changed(struct wined3d_swapchain_state_parent *parent,
++        BOOL windowed)
++{
++    struct vk_swapchain *swapchain = vk_swapchain_from_wined3d_swapchain_state_parent(parent);
++
++    TRACE("parent %p, windowed %d.\n", parent, windowed);
++
++    swapchain->fullscreen_desc.Windowed = windowed;
++    swapchain->refresh_rate = 0.0;
++
++    if (windowed && swapchain->target)
++    {
++        IDXGIOutput_Release(swapchain->target);
++        swapchain->target = NULL;
++    }
++}
++
++static const struct wined3d_swapchain_state_parent_ops vk_swapchain_state_parent_ops =
++{
++    vk_swapchain_windowed_state_changed,
++};
++
++static HRESULT vk_swapchain_init(struct vk_swapchain *swapchain, IWineDXGIFactory *factory,
++        IDXGIVkSwapChainFactory *vk_factory, IUnknown *queue, HWND window,
++        const DXGI_SWAP_CHAIN_DESC1 *swapchain_desc, const DXGI_SWAP_CHAIN_FULLSCREEN_DESC *fullscreen_desc)
++{
++    struct vk_surface_factory *surface_factory;
++    struct wined3d_swapchain_desc wined3d_desc;
++    struct dxgi_factory *dxgi_factory;
++    LARGE_INTEGER now;
++    IDXGIOutput *output;
++    BOOL fullscreen;
++    HRESULT hr;
++
++    swapchain->IDXGISwapChain4_iface.lpVtbl = &vk_swapchain_vtbl;
++    swapchain->state_parent.ops = &vk_swapchain_state_parent_ops;
++    swapchain->refcount = 1;
++
++    swapchain->window = window;
++    swapchain->desc = *swapchain_desc;
++    swapchain->fullscreen_desc = *fullscreen_desc;
++    swapchain->colour_space = DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709;
++    swapchain->presenter_colour_space = DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709;
++
++    QueryPerformanceCounter(&now);
++    swapchain->creation_qpc = now.QuadPart;
++
++    InitializeCriticalSection(&swapchain->cs);
++    wined3d_private_store_init(&swapchain->private_store);
++
++    if (FAILED(hr = dxgi_get_output_from_window(factory, window, &output)))
++    {
++        WARN("Failed to get output from window %p, hr %#lx.\n", window, hr);
++        return hr;
++    }
++
++    if (FAILED(hr = wined3d_swapchain_desc_from_dxgi(&wined3d_desc, output, window, swapchain_desc,
++            fullscreen_desc)))
++    {
++        IDXGIOutput_Release(output);
++        return hr;
++    }
++
++    fullscreen = !wined3d_desc.windowed;
++    wined3d_desc.windowed = TRUE;
++
++    dxgi_factory = unsafe_impl_from_IDXGIFactory((IDXGIFactory *)factory);
++    if (FAILED(hr = wined3d_swapchain_state_create(&wined3d_desc, window, dxgi_factory->wined3d,
++            &swapchain->state_parent, &swapchain->state)))
++    {
++        IDXGIOutput_Release(output);
++        return hr;
++    }
++
++    /* A size of 0 means the window's client area, and a window without one gets 8x8 buffers,
++     * as on Windows. */
++    wined3d_swapchain_state_get_size(swapchain->state, &swapchain->desc.Width, &swapchain->desc.Height);
++    if (!swapchain->desc.Width)
++        swapchain->desc.Width = 8;
++    if (!swapchain->desc.Height)
++        swapchain->desc.Height = 8;
++
++    if (fullscreen)
++    {
++        wined3d_desc.windowed = FALSE;
++        if (FAILED(hr = wined3d_swapchain_state_set_fullscreen(swapchain->state, &wined3d_desc, NULL)))
++        {
++            IDXGIOutput_Release(output);
++            return hr;
++        }
++
++        swapchain->target = output;
++    }
++    else
++    {
++        IDXGIOutput_Release(output);
++    }
++    swapchain->fullscreen_desc.Windowed = !fullscreen;
++
++    if (!(surface_factory = calloc(1, sizeof(*surface_factory))))
++        return E_OUTOFMEMORY;
++    surface_factory->IDXGIVkSurfaceFactory_iface.lpVtbl = &vk_surface_factory_vtbl;
++    surface_factory->refcount = 1;
++    surface_factory->window = window;
++
++    hr = vk_factory->lpVtbl->CreateSwapChain(vk_factory, &surface_factory->IDXGIVkSurfaceFactory_iface,
++            &swapchain->desc, &swapchain->presenter);
++    surface_factory->IDXGIVkSurfaceFactory_iface.lpVtbl->Release(&surface_factory->IDXGIVkSurfaceFactory_iface);
++    if (FAILED(hr))
++    {
++        WARN("Failed to create the presenter, hr %#lx.\n", hr);
++        swapchain->presenter = NULL;
++        return hr;
++    }
++
++    if (FAILED(swapchain->presenter->lpVtbl->QueryInterface(swapchain->presenter,
++            &IID_IDXGIVkSwapChain1, (void **)&swapchain->presenter1)))
++        swapchain->presenter1 = NULL;
++    if (FAILED(swapchain->presenter->lpVtbl->QueryInterface(swapchain->presenter,
++            &IID_IDXGIVkSwapChain2, (void **)&swapchain->presenter2)))
++        swapchain->presenter2 = NULL;
++
++    IUnknown_AddRef(swapchain->queue = queue);
++    IWineDXGIFactory_AddRef(swapchain->factory = factory);
++
++    /* A 16-bit float swap chain is scRGB from the start, where the surface has it. */
++    vk_swapchain_update_colour_space(swapchain, swapchain->desc.Format, swapchain->colour_space);
++
++    return S_OK;
++}
++
++/* The swap chain factory of a device that is not Wine's own, or NULL. */
++IUnknown *dxgi_get_vk_swapchain_factory(IUnknown *device)
++{
++    IUnknown *vk_factory;
++
++    if (FAILED(IUnknown_QueryInterface(device, &IID_IDXGIVkSwapChainFactory, (void **)&vk_factory)))
++        return NULL;
++
++    return vk_factory;
++}
++
++HRESULT dxgi_vk_swapchain_create(IWineDXGIFactory *factory, IUnknown *vk_factory, IUnknown *device,
++        HWND window, const DXGI_SWAP_CHAIN_DESC1 *swapchain_desc,
++        const DXGI_SWAP_CHAIN_FULLSCREEN_DESC *fullscreen_desc, IDXGISwapChain1 **swapchain)
++{
++    struct D3D12_COMMAND_QUEUE_DESC queue_desc;
++    ID3D12CommandQueue *command_queue;
++    struct vk_swapchain *object;
++    HRESULT hr;
++
++    /* The checks Wine's own Direct3D 12 swap chain makes, see d3d12_swapchain_create(). */
++    if (SUCCEEDED(IUnknown_QueryInterface(device, &IID_ID3D12CommandQueue, (void **)&command_queue)))
++    {
++        queue_desc = ID3D12CommandQueue_GetDesc(command_queue);
++        ID3D12CommandQueue_Release(command_queue);
++
++        if (swapchain_desc->Format == DXGI_FORMAT_UNKNOWN)
++            return DXGI_ERROR_INVALID_CALL;
++
++        if (queue_desc.Type != D3D12_COMMAND_LIST_TYPE_DIRECT)
++            return DXGI_ERROR_INVALID_CALL;
++
++        if (window == GetDesktopWindow())
++        {
++            WARN("D3D12 swapchain cannot be created on desktop window.\n");
++            return E_ACCESSDENIED;
++        }
++
++        switch (swapchain_desc->SwapEffect)
++        {
++            case DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL:
++            case DXGI_SWAP_EFFECT_FLIP_DISCARD:
++                break;
++            default:
++                WARN("Invalid swap effect %#x.\n", swapchain_desc->SwapEffect);
++                return DXGI_ERROR_INVALID_CALL;
++        }
++    }
++
++    if (!load_vulkan())
++        return DXGI_ERROR_UNSUPPORTED;
++
++    if (!(object = calloc(1, sizeof(*object))))
++        return E_OUTOFMEMORY;
++
++    if (FAILED(hr = vk_swapchain_init(object, factory, (IDXGIVkSwapChainFactory *)vk_factory, device,
++            window, swapchain_desc, fullscreen_desc)))
++    {
++        vk_swapchain_destroy(object);
++        free(object);
++        return hr;
++    }
++
++    TRACE("Created swapchain %p on presenter %p.\n", object, object->presenter);
++
++    *swapchain = (IDXGISwapChain1 *)&object->IDXGISwapChain4_iface;
++
++    return S_OK;
++}
+--- a/dlls/winedxgi/Makefile.in
++++ b/dlls/winedxgi/Makefile.in
+@@ -16,4 +16,5 @@
+ 	output.c \
+ 	resource.c \
+ 	swapchain.c \
+-	utils.c
++	utils.c \
++	vkd3d_proton_swapchain.c

@@ -12,6 +12,9 @@
 #
 # The oldest macOS supported is 15.0, for the patcher's Wine modules (scripts/build-wine.sh) and
 # for FineWine's runtime and app. Functions from macOS 26 and 27 belong here, each behind a check.
+# One part of the runtime has a newer minimum of its own: lib/kosmickrisp (the KosmicKrisp Vulkan
+# driver, scripts/build-kosmickrisp.sh) is built for macOS 26.0 and checked against that
+# (scripts/lib/check-runtime-compat.sh).
 
 _pipe2                                  27.0   weak + NULL test (patches/x64/stage1-macos/0012, patches/runtime/0028)
 ___ulock_wait2                          11.0   __builtin_available (Wine's msync.c)
@@ -20,3 +23,10 @@ _os_sync_wait_on_address_with_timeout   14.4   __builtin_available (Wine's sync.
 _os_sync_wake_by_address_any            14.4   __builtin_available (Wine's sync.c)
 _pthread_cpu_number_np                  11.0   __builtin_available (Wine's thread.c)
 __availability_version_check            -      the check behind __builtin_available itself
+
+# Weak for another reason: Mesa declares these three weak itself (src/c11/impl/threads_posix.c,
+# for an old glibc), so they show up as weak imports of the KosmicKrisp driver. Every macOS has
+# them.
+_pthread_mutexattr_init                 -      as old as macOS; weak only by Mesa's own declaration (lib/kosmickrisp)
+_pthread_mutexattr_settype              -      as old as macOS; weak only by Mesa's own declaration (lib/kosmickrisp)
+_pthread_mutexattr_destroy              -      as old as macOS; weak only by Mesa's own declaration (lib/kosmickrisp)

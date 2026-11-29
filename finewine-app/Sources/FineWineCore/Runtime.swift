@@ -345,6 +345,65 @@ public struct WineRuntime: Equatable, Identifiable, Sendable {
     public func offers(_ backend: Direct3D9Backend) -> Bool {
         backend == .wined3d || direct3D9Spec(for: backend) != nil
     }
+
+    // MARK: KosmicKrisp and vkd3d-proton
+
+    /// The entry of `runtime.json`'s graphics list for KosmicKrisp, the second Vulkan driver
+    /// (scripts/build-kosmickrisp.sh), and the driver's file in the entry's folder.
+    public static let kosmicKrispKey = "vulkan-kosmickrisp"
+    public static let kosmicKrispLibraryName = "libvulkan_kosmickrisp.dylib"
+    /// The entry for vkd3d-proton's Direct3D 12 (scripts/build-vkd3d-proton.sh), and the files
+    /// of it a 64-bit program loads, in the entry's folder.
+    public static let vkd3dProtonKey = "vkd3d-proton-d3d12"
+    public static let vkd3dProtonFiles = ["aarch64-windows/d3d12.dll", "aarch64-windows/d3d12core.dll"]
+
+    /// The KosmicKrisp driver, if the runtime lists it and the file is there.
+    public var kosmicKrispLibrary: URL? {
+        guard let spec = manifest.graphics[Self.kosmicKrispKey], RuntimeManifest.isInsidePath(spec.dllPath) else { return nil }
+        let url = root.appendingPathComponent(spec.dllPath).appendingPathComponent(Self.kosmicKrispLibraryName)
+        return FileManager.default.fileExists(atPath: url.path) ? url : nil
+    }
+
+    /// The folder of Mesa's per-game settings that comes with the driver (`DRIRC_CONFIGDIR`),
+    /// if the runtime has one. Mesa looks for them in the folder it was built for otherwise,
+    /// which does not exist on a user's Mac.
+    public var kosmicKrispSettingsFolder: URL? {
+        guard let library = kosmicKrispLibrary else { return nil }
+        let folder = library.deletingLastPathComponent().appendingPathComponent("drirc.d", isDirectory: true)
+        var isDir: ObjCBool = false
+        return FileManager.default.fileExists(atPath: folder.path, isDirectory: &isDir) && isDir.boolValue ? folder : nil
+    }
+
+    /// Where the runtime keeps vkd3d-proton, if it lists it and its files are there.
+    public var vkd3dProtonSpec: GraphicsBackendSpec? {
+        guard let spec = manifest.graphics[Self.vkd3dProtonKey], RuntimeManifest.isInsidePath(spec.dllPath) else { return nil }
+        let folder = root.appendingPathComponent(spec.dllPath)
+        let complete = Self.vkd3dProtonFiles.allSatisfy { FileManager.default.fileExists(atPath: folder.appendingPathComponent($0).path) }
+        return complete ? spec : nil
+    }
+
+    /// Why this runtime cannot use `driver` on a Mac with macOS `macOSMajorVersion`; nil when
+    /// it can. MoltenVK always can.
+    public func unavailability(of driver: VulkanDriver,
+                               macOSMajorVersion: Int = ProcessInfo.processInfo.operatingSystemVersion.majorVersion)
+        -> VulkanChoice.Unavailable? {
+        guard driver == .kosmickrisp else { return nil }
+        if kosmicKrispLibrary == nil { return .runtimeLacksIt }
+        if macOSMajorVersion < VulkanDriver.kosmicKrispMinimumMacOS { return .macOSTooOld }
+        return nil
+    }
+
+    /// Whether the prefix setting can choose `driver` with this runtime on this Mac.
+    public func offers(_ driver: VulkanDriver,
+                       macOSMajorVersion: Int = ProcessInfo.processInfo.operatingSystemVersion.majorVersion) -> Bool {
+        unavailability(of: driver, macOSMajorVersion: macOSMajorVersion) == nil
+    }
+
+    /// Whether the runtime has what draws Direct3D 12 for `backend`. vkd3d-proton also needs
+    /// KosmicKrisp as the Vulkan driver, which `VulkanChoice` decides.
+    public func offers(_ backend: Direct3D12Backend) -> Bool {
+        backend == .vkd3d || vkd3dProtonSpec != nil
+    }
 }
 
 /// Finds, adds and removes runtimes.

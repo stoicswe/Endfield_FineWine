@@ -28,6 +28,10 @@
 # output is added by `package` whenever it exists:
 #   scripts/build-fex.sh all    x64 programs, through the FEX emulator
 #   scripts/build-dxmt.sh all   Direct3D 10 and 11, through DXMT on Metal
+#   scripts/build-kosmickrisp.sh all    the second Vulkan driver, KosmicKrisp (macOS 26 and later)
+#   scripts/build-vkd3d-proton.sh all   the second Direct3D 12, vkd3d-proton (needs KosmicKrisp)
+# The last two are optional: a runtime without them has MoltenVK and Wine's own Direct3D 12 only,
+# and the app does not offer the other two for it. KOSMICKRISP=0 leaves both out of `package`.
 # The bridge to the Mac's Steam client (scripts/build-steam-bridge.sh) is built with the runtime:
 # `apply` places its sources in the Wine tree, `build` builds it, `package` installs it.
 # STEAM_BRIDGE=0 leaves it out.
@@ -39,12 +43,15 @@
 #
 # Env: BUILD_DIR (default ./build), JOBS (default: all cores), WINE_TAG, RUNTIME_VERSION
 #      (default 1; part of the runtime's id), WINE_SRC_DIR (use an existing Wine checkout
-#      instead of cloning; it is copied, never modified).
+#      instead of cloning; it is copied, never modified), KOSMICKRISP=0 (package without
+#      KosmicKrisp and vkd3d-proton even when they are built).
 set -euo pipefail
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 . "$REPO/scripts/lib/sources-lock.sh"; lock_load   # WINE_TAG, WINE_COMMIT, BREW_*_MAJOR
 # The oldest macOS the runtime runs on; newer functions only behind a check
-# (scripts/lib/macos-gated-apis.txt, enforced by scripts/lib/check-macos-compat.sh in `package`).
+# (scripts/lib/macos-gated-apis.txt, enforced by scripts/lib/check-runtime-compat.sh in
+# `package`). One part has a newer minimum of its own, macOS 26: the KosmicKrisp driver in
+# lib/kosmickrisp, which that check treats separately.
 MACOS_MIN="15.0"
 export MACOSX_DEPLOYMENT_TARGET="$MACOS_MIN"
 BUILD_DIR="${BUILD_DIR:-$REPO/build}"
@@ -413,6 +420,27 @@ JSON
   else
     echo "note: no DXMT build; Direct3D 10 and 11 will not work (scripts/build-dxmt.sh all)"
   fi
+  # The second Vulkan driver and the second Direct3D 12, when they have been built
+  # (docs/project-information/37-kosmickrisp-and-vkd3d-proton.md). Both are optional: without
+  # them the runtime has no "vulkan-kosmickrisp" and "vkd3d-proton-d3d12" entries, and the app
+  # offers MoltenVK and Wine's own Direct3D 12 only. vkd3d-proton does not work on MoltenVK, so
+  # it goes in only together with KosmicKrisp.
+  local kk_in=0
+  if [ "${KOSMICKRISP:-1}" = 0 ]; then
+    echo "note: KOSMICKRISP=0; the runtime has MoltenVK and Wine's own Direct3D 12 only"
+  elif [ -f "$BUILD_DIR/kosmickrisp-script-out/lib/kosmickrisp/libvulkan_kosmickrisp.dylib" ]; then
+    BUILD_DIR="$BUILD_DIR" RUNTIME_DIR="$OUT" "$REPO/scripts/build-kosmickrisp.sh" runtime | tail -n 1
+    kk_in=1
+  else
+    echo "note: no KosmicKrisp build; MoltenVK is the only Vulkan driver (scripts/build-kosmickrisp.sh all)"
+  fi
+  if [ "$kk_in" = 1 ] && [ -f "$BUILD_DIR/vkd3d-proton-out/aarch64-windows/d3d12core.dll" ]; then
+    BUILD_DIR="$BUILD_DIR" RUNTIME_DIR="$OUT" WINE_OBJ="$OBJ" "$REPO/scripts/build-vkd3d-proton.sh" install | tail -n 1
+  elif [ "$kk_in" = 1 ]; then
+    echo "note: no vkd3d-proton build; Direct3D 12 is Wine's own on either Vulkan driver (scripts/build-vkd3d-proton.sh all)"
+  elif [ "${KOSMICKRISP:-1}" != 0 ] && [ -f "$BUILD_DIR/vkd3d-proton-out/aarch64-windows/d3d12core.dll" ]; then
+    echo "note: vkd3d-proton is built but left out: it needs KosmicKrisp, which is not in this runtime"
+  fi
   # Always run when the bridge was placed: it also takes its two modules out of Wine's own.
   if [ -f "$OBJ/programs/steam.exe/arm64ec-windows/steam.exe" ]; then
     "$REPO/scripts/build-steam-bridge.sh" install | tail -n 1
@@ -423,8 +451,9 @@ JSON
     echo "note: no Steam bridge; games started from Steam will not reach it (scripts/build-steam-bridge.sh all)"
   fi
   echo "runtime: $OUT ($id, $(du -sh "$OUT" | cut -f1))"
-  # Every Mac binary in the runtime must run on macOS $MACOS_MIN.
-  "$REPO/scripts/lib/check-macos-compat.sh" "$MACOS_MIN" "$OUT/bin" "$OUT/lib" \
+  # Every Mac binary in the runtime must run on macOS $MACOS_MIN, except the KosmicKrisp driver
+  # (macOS 26), which nothing else may be linked to.
+  "$REPO/scripts/lib/check-runtime-compat.sh" "$OUT" "$MACOS_MIN" \
     || die "the runtime does not run on macOS $MACOS_MIN (see above)"
   # Checked last, so that the runtime is complete for local tests even when this fails; a
   # failure here stops a release, as 'archive' checks the same.

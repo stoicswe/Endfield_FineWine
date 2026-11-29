@@ -552,6 +552,7 @@ extension PrefixService {
 
         var env = base.environment
         for (name, value) in run.steamEnvironment { env[name] = value }
+        // After what is there already: vkd3d-proton's folder, when the prefix uses it, stays first.
         let bridgePath = bridge.appendingPathComponent("wine").path
         env["WINEDLLPATH"] = [env["WINEDLLPATH"], bridgePath].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ":")
         env[SteamRun.bridgeVariable] = "1"
@@ -574,6 +575,7 @@ extension PrefixService {
         if planner.usesGLDirect(program) { GLDirect.prepareCache(inPrefix: prefix.directory, runtime: planner.runtime) }
         var plan = try steamLaunchPlan(for: run, program: program, in: prefix)
         plan.notes = glDirect.notes + plan.notes
+        if planner.usesVkd3dProtonCache(plan) { ShaderCaches.prepareVkd3dProtonDirectory(inPrefix: prefix.directory) }
         return plan
     }
 

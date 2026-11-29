@@ -2,13 +2,16 @@ import Foundation
 
 /// The compiled shaders kept on disk for the programs of a prefix, and their removal.
 ///
-/// Four things keep them. Metal keeps what it compiled per program that draws, by the
+/// Several things keep them. Metal keeps what it compiled per program that draws, by the
 /// identity of the program, which for everything a FineWine runtime starts is one of its
 /// loaders: these caches are shared by every prefix. DXMT (Direct3D 10 and 11) keeps one per
 /// executable name. DXVK (Direct3D 9 on Vulkan) keeps one per executable, in the prefix when
 /// FineWine starts it and, as DXVK does by itself, next to the executable otherwise. mtld3d
 /// (Direct3D 9 on Metal) keeps `mtld3d_shaders.bin` next to the executable, with no setting to
-/// move it. GLDirect (OpenGL on Direct3D 9, chosen per program) keeps its compiled effects in
+/// move it. vkd3d-proton (Direct3D 12 on KosmicKrisp) keeps one file per program name, in the
+/// prefix when FineWine starts it. KosmicKrisp itself keeps nothing on disk: its Mesa is built
+/// with the shader cache, but the driver never opens one, and what Metal compiles for it is in
+/// Metal's own caches. GLDirect (OpenGL on Direct3D 9, chosen per program) keeps its compiled effects in
 /// the prefix, and they are also cleared when the runtime changes (`GLDirect.prepareCache`).
 ///
 /// A cache is only ever a shortcut: removing one costs a recompilation the next time a game
@@ -35,6 +38,18 @@ public struct ShaderCaches {
         prefix.appendingPathComponent(".finewine-dxvk-cache", isDirectory: true)
     }
 
+    /// Where vkd3d-proton keeps its caches for a prefix (`VKD3D_SHADER_CACHE_PATH`): one file
+    /// per program name. vkd3d-proton does not create the folder; `prepareVkd3dProtonDirectory`
+    /// does. Without the variable it would write next to the game.
+    public static func vkd3dProtonDirectory(inPrefix prefix: URL) -> URL {
+        prefix.appendingPathComponent(".finewine-vkd3d-proton-cache", isDirectory: true)
+    }
+
+    /// Makes the folder for vkd3d-proton's caches, before a program that uses it starts.
+    public static func prepareVkd3dProtonDirectory(inPrefix prefix: URL) {
+        try? FileManager.default.createDirectory(at: vkd3dProtonDirectory(inPrefix: prefix), withIntermediateDirectories: true)
+    }
+
     /// The file mtld3d keeps its shaders and pipelines in, in the executable's folder.
     public static let mtld3dCacheName = "mtld3d_shaders.bin"
 
@@ -48,12 +63,14 @@ public struct ShaderCaches {
     public static func rendererChanged(from old: PrefixSettings?, to new: PrefixSettings) -> Bool {
         guard let old else { return false }     // a new prefix has nothing cached
         return old.graphicsBackend != new.graphicsBackend || old.direct3D9Backend != new.direct3D9Backend
+            || old.vulkanDriver != new.vulkanDriver || old.direct3D12Backend != new.direct3D12Backend
     }
 
     /// Everything that would be removed for `prefix`, whether or not it exists.
     public func locations(for prefix: Prefix) -> [URL] {
         // GLDirect's compiled effects (GLD_SHADER_CACHE), for programs that have it on.
-        var out = [Self.dxvkDirectory(inPrefix: prefix.directory), GLDirect.cacheDirectory(inPrefix: prefix.directory)]
+        var out = [Self.dxvkDirectory(inPrefix: prefix.directory), GLDirect.cacheDirectory(inPrefix: prefix.directory),
+                   Self.vkd3dProtonDirectory(inPrefix: prefix.directory)]
         for program in prefix.metadata.programs {
             guard let exe = WindowsPath.macURL(for: program.windowsPath, inPrefix: prefix.directory) else { continue }
             // DXVK by itself: <name without .exe>.dxvk-cache beside the executable

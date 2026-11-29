@@ -1,0 +1,160 @@
+win32u, winemac: a second Vulkan driver, chosen per process
+
+FINEWINE_VULKAN_DRIVER=kosmickrisp makes the process use KosmicKrisp, Mesa's Vulkan driver on
+Metal (macOS 26 and later), instead of MoltenVK. Unset, empty or "moltenvk" is MoltenVK exactly
+as before. KosmicKrisp is wanted for Direct3D 12 through vkd3d-proton, which needs Vulkan
+features MoltenVK does not have; MoltenVK stays the default and is not changed.
+
+KosmicKrisp is an ICD: it exports only the entry points the Vulkan loader calls
+(vk_icdGetInstanceProcAddr, vk_icdNegotiateLoaderICDInterfaceVersion), no Vulkan function by
+name. win32u drives it through those directly, without the Vulkan loader. An ICD gives
+vkGetDeviceProcAddr only for an instance, so a small stand-in is used until the first instance
+exists. The driver is looked for in <runtime>/lib/kosmickrisp/libvulkan_kosmickrisp.dylib,
+beside lib/wine, or where FINEWINE_VULKAN_DRIVER_PATH says (for tests). If it is missing, does
+not load (macOS before 26) or is not a driver, one error line is printed and MoltenVK is used.
+A line "finewine: Vulkan driver: KosmicKrisp" (or MoltenVK, when another driver was asked for)
+says which one the process got.
+
+winemac asked the library for vkCreateMetalSurfaceEXT by name to choose the surface extension;
+an ICD has VK_EXT_metal_surface but no such symbol, so its entry point counts too.
+
+One call in win32u used the Vulkan 1.1 name vkGetPhysicalDeviceProperties2 on an instance made
+for Vulkan 1.0 (32-bit programs, when the driver can map memory at a given address, which
+KosmicKrisp can and MoltenVK cannot). The Vulkan loader and MoltenVK hand that function out
+anyway; a driver used directly does not, and the call went to a null pointer. It now uses the
+extension's name, like the calls beside it.
+
+--- a/dlls/win32u/vulkan.c
++++ b/dlls/win32u/vulkan.c
+@@ -49,6 +49,75 @@
+ static void *vulkan_handle;
+ static struct vulkan_funcs vulkan_funcs;
+ 
++/* FineWine: a second Vulkan driver beside MoltenVK, chosen for the process with
++ * FINEWINE_VULKAN_DRIVER=kosmickrisp (Mesa's driver on Metal, macOS 26 and later). It is an
++ * ICD: it exports no vkGetInstanceProcAddr, only the entry points the Vulkan loader uses, and
++ * is driven through those directly. Anything that fails there leaves MoltenVK in use. */
++static PFN_vkGetDeviceProcAddr icd_vkGetDeviceProcAddr;
++
++/* An ICD gives vkGetDeviceProcAddr only for an instance: this stands in until one exists. */
++static PFN_vkVoidFunction VKAPI_CALL icd_get_device_proc_addr( VkDevice device, const char *name )
++{
++    if (!icd_vkGetDeviceProcAddr) return NULL;
++    return icd_vkGetDeviceProcAddr( device, name );
++}
++
++/* the driver beside this file's library: <runtime>/lib/kosmickrisp, from lib/wine/<arch>-unix */
++static BOOL get_kosmickrisp_path( char *path, size_t size )
++{
++    const char *env = getenv( "FINEWINE_VULKAN_DRIVER_PATH" );
++    Dl_info info;
++    char *p;
++    int i;
++
++    if (env && *env) return snprintf( path, size, "%s", env ) < size;
++    if (!dladdr( get_kosmickrisp_path, &info ) || !info.dli_fname) return FALSE;
++    if (snprintf( path, size, "%s", info.dli_fname ) >= size) return FALSE;
++    for (i = 0; i < 3; i++)  /* win32u.so, <arch>-unix, wine */
++    {
++        if (!(p = strrchr( path, '/' ))) return FALSE;
++        *p = 0;
++    }
++    return strlen( path ) + sizeof("/kosmickrisp/libvulkan_kosmickrisp.dylib") <= size
++           && strcat( path, "/kosmickrisp/libvulkan_kosmickrisp.dylib" );
++}
++
++static void *load_kosmickrisp(void)
++{
++    VkResult (VKAPI_CALL *negotiate)( uint32_t *version );
++    PFN_vkGetInstanceProcAddr get_instance_proc_addr;
++    uint32_t version = 7;
++    char path[1024];
++    void *handle;
++
++    if (!get_kosmickrisp_path( path, sizeof(path) ))
++    {
++        ERR( "No path for the KosmicKrisp driver, using MoltenVK.\n" );
++        return NULL;
++    }
++    if (!(handle = dlopen( path, RTLD_NOW )))
++    {
++        ERR( "Failed to load KosmicKrisp (%s), using MoltenVK.\n", dlerror() );
++        return NULL;
++    }
++    if ((negotiate = dlsym( handle, "vk_icdNegotiateLoaderICDInterfaceVersion" )) && negotiate( &version ))
++    {
++        ERR( "KosmicKrisp refused the driver interface, using MoltenVK.\n" );
++        dlclose( handle );
++        return NULL;
++    }
++    if (!(get_instance_proc_addr = dlsym( handle, "vk_icdGetInstanceProcAddr" )) ||
++        !get_instance_proc_addr( NULL, "vkCreateInstance" ))
++    {
++        ERR( "%s is not a Vulkan driver, using MoltenVK.\n", path );
++        dlclose( handle );
++        return NULL;
++    }
++    p_vkGetInstanceProcAddr = get_instance_proc_addr;
++    p_vkGetDeviceProcAddr = icd_get_device_proc_addr;
++    return handle;
++}
++
+ WINE_DECLARE_DEBUG_CHANNEL(fps);
+ 
+ static const struct vulkan_driver_funcs *driver_funcs;
+@@ -520,7 +589,9 @@
+             VkPhysicalDeviceMapMemoryPlacedPropertiesEXT map_placed_props = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAP_MEMORY_PLACED_PROPERTIES_EXT};
+             VkPhysicalDeviceProperties2 props = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2,.pNext = &map_placed_props};
+ 
+-            instance->p_vkGetPhysicalDeviceProperties2( host_physical_device, &props );
++            /* FineWine: the KHR name. A driver used without the Vulkan loader (KosmicKrisp) gives no
++             * core 1.1 function to an instance made for Vulkan 1.0; the extension is always enabled. */
++            instance->p_vkGetPhysicalDeviceProperties2KHR( host_physical_device, &props );
+             physical_device->map_placed_align = map_placed_props.minPlacedMemoryMapAlignment;
+             TRACE( "Using placed map with alignment %u\n", physical_device->map_placed_align );
+         }
+@@ -633,6 +704,8 @@
+ 
+     if ((res = convert_instance_create_info( &pool, create_info, instance ))) goto failed;
+     if ((res = p_vkCreateInstance( create_info, NULL /* allocator */, &host_instance ))) goto failed;
++    if (p_vkGetDeviceProcAddr == icd_get_device_proc_addr && !icd_vkGetDeviceProcAddr)
++        icd_vkGetDeviceProcAddr = (void *)p_vkGetInstanceProcAddr( host_instance, "vkGetDeviceProcAddr" );
+ 
+     vulkan_object_init_ptr( &instance->obj.obj, (UINT_PTR)host_instance, &client_instance->obj );
+     instance->obj.p_insert_object = vulkan_instance_insert_object;
+@@ -3168,6 +3241,12 @@
+     uint32_t count = 0;
+     VkResult res;
+ 
++    const char *driver = getenv( "FINEWINE_VULKAN_DRIVER" );
++
++    if (driver && !strcmp( driver, "kosmickrisp" )) vulkan_handle = load_kosmickrisp();
++    if (vulkan_handle) MESSAGE( "finewine: Vulkan driver: KosmicKrisp\n" );
++    else
++    {
+ #ifdef SONAME_LIBVULKAN
+     vulkan_handle = dlopen( SONAME_LIBVULKAN, RTLD_NOW );
+     if (!vulkan_handle) ERR( "Failed to load %s\n", SONAME_LIBVULKAN );
+@@ -3188,6 +3267,8 @@
+     LOAD_FUNCPTR( vkGetDeviceProcAddr );
+     LOAD_FUNCPTR( vkGetInstanceProcAddr );
+ #undef LOAD_FUNCPTR
++    if (driver && *driver && strcmp( driver, "moltenvk" )) MESSAGE( "finewine: Vulkan driver: MoltenVK\n" );
++    }
+ 
+     driver_funcs = &lazydrv_funcs;
+     vulkan_funcs.p_vkGetInstanceProcAddr = p_vkGetInstanceProcAddr;
+--- a/dlls/winemac.drv/vulkan.c
++++ b/dlls/winemac.drv/vulkan.c
+@@ -112,7 +112,10 @@
+         return STATUS_INVALID_PARAMETER;
+     }
+ 
+-    use_VK_EXT_metal_surface = !!dlsym(vulkan_handle, "vkCreateMetalSurfaceEXT");
++    /* FineWine: a driver loaded as an ICD (KosmicKrisp) exports no Vulkan functions by name;
++     * it has VK_EXT_metal_surface and not MoltenVK's older surface extension. */
++    use_VK_EXT_metal_surface = !!dlsym(vulkan_handle, "vkCreateMetalSurfaceEXT") ||
++                               !!dlsym(vulkan_handle, "vk_icdGetInstanceProcAddr");
+ 
+     *driver_funcs = &macdrv_vulkan_driver_funcs;
+     return STATUS_SUCCESS;

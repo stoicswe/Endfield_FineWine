@@ -22,6 +22,10 @@ the old values back. Threads of other processes are left as before.
 The registers do not fire: nothing is programmed into the processor, as under Rosetta, where
 this game plays.
 
+With WINEDEBUG=+seh, each NtGetContextThread and NtSetContextThread from x64 code is traced with
+its flags and debug registers, to see whether a program uses them at all.
+
+
 --- a/dlls/ntdll/signal_arm64ec.c
 +++ b/dlls/ntdll/signal_arm64ec.c
 @@ -663,11 +663,15 @@
@@ -48,10 +52,11 @@ this game plays.
      context_x64_to_arm( &arm_ctx, (ARM64EC_NT_CONTEXT *)context );
      return syscall_NtContinueEx( &arm_ctx, args );
  }
-@@ -715,14 +720,145 @@
+@@ -714,15 +719,149 @@
+     else if (pNotifyMemoryFree) pNotifyMemoryFree( *addr_ptr, *size_ptr, type, TRUE, status );
  
      leave_syscall_callback();
-     return status;
++    return status;
 +}
 +
 +/* The x64 debug registers of this process's threads.
@@ -97,7 +102,7 @@ this game plays.
 +        status = NtQueryInformationThread( dup, ThreadBasicInformation, info, sizeof(*info), NULL );
 +        NtClose( dup );
 +    }
-+    return status;
+     return status;
 +}
 +
 +/* the TEB and id of a live thread of this process, or NULL */
@@ -134,8 +139,8 @@ this game plays.
 +    memcpy( x64_dr_slot( teb ), dr, sizeof(old) );
 +    /* the thread exited meanwhile and its TEB went to a new one: give that one its own back */
 +    if (HandleToULong( teb->ClientId.UniqueThread ) != tid) memcpy( x64_dr_slot( teb ), old, sizeof(old) );
-+}
-+
+ }
+ 
 +static void x64_dr_store( TEB *teb, ULONG tid, const CONTEXT *context )
 +{
 +    DWORD64 dr[6];
@@ -173,8 +178,8 @@ this game plays.
 +    context->Dr6 = dr[4];
 +    context->Dr7 = dr[5];
 +    context->ContextFlags |= CONTEXT_AMD64_DEBUG_REGISTERS;
- }
- 
++}
++
  NTSTATUS SYSCALL_API NtGetContextThread( HANDLE handle, CONTEXT *context )
  {
 +    ULONG flags = context->ContextFlags;
@@ -192,10 +197,13 @@ this game plays.
 +            x64_dr_load( teb, tid, context );
 +        }
 +    }
++    TRACE( "handle %p flags %#lx -> %#lx Dr0 %#llx Dr1 %#llx Dr2 %#llx Dr3 %#llx Dr6 %#llx Dr7 %#llx\n", handle, flags,
++           status, (ULONGLONG)context->Dr0, (ULONGLONG)context->Dr1, (ULONGLONG)context->Dr2, (ULONGLONG)context->Dr3,
++           (ULONGLONG)context->Dr6, (ULONGLONG)context->Dr7 );
      return status;
  }
  
-@@ -834,9 +970,23 @@
+@@ -834,9 +973,26 @@
  NTSTATUS SYSCALL_API NtSetContextThread( HANDLE handle, const CONTEXT *context )
  {
      ARM64_NT_CONTEXT arm_ctx;
@@ -214,13 +222,16 @@ this game plays.
 +    }
      context_x64_to_arm( &arm_ctx, (ARM64EC_NT_CONTEXT *)context );
 -    return syscall_NtSetContextThread( handle, &arm_ctx );
++    TRACE( "handle %p flags %#lx Dr0 %#llx Dr1 %#llx Dr2 %#llx Dr3 %#llx Dr6 %#llx Dr7 %#llx rip %#llx\n", handle,
++           context->ContextFlags, (ULONGLONG)context->Dr0, (ULONGLONG)context->Dr1, (ULONGLONG)context->Dr2,
++           (ULONGLONG)context->Dr3, (ULONGLONG)context->Dr6, (ULONGLONG)context->Dr7, (ULONGLONG)context->Rip );
 +    status = syscall_NtSetContextThread( handle, &arm_ctx );
 +    if (status && teb) x64_dr_write( teb, tid, old );
 +    return status;
  }
  
  NTSTATUS SYSCALL_API NtTerminateProcess( HANDLE handle, LONG exit_code )
-@@ -1299,6 +1449,10 @@
+@@ -1299,6 +1455,10 @@
      if (rec->ExceptionCode == STATUS_EMULATION_SYSCALL) dispatch_syscall( arm_ctx );
      context_arm_to_x64( context, arm_ctx );
      if (pResetToConsistentState) pResetToConsistentState( rec, &context->AMD64_Context, arm_ctx );

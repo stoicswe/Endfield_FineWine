@@ -79,6 +79,58 @@ public enum Direct3D9Backend: String, Codable, CaseIterable, Sendable {
     }
 }
 
+/// What carries out Vulkan for a prefix's programs, and with it Direct3D 12, which runs on
+/// Vulkan. MoltenVK is the default and what every FineWine runtime has. KosmicKrisp is Mesa's
+/// Vulkan driver on Metal: it has Vulkan features MoltenVK lacks (vkd3d-proton needs them), it
+/// needs macOS 26 or later, and the runtime must have it (`WineRuntime.kosmicKrispKey`). The raw
+/// value is what the runtime reads in `FINEWINE_VULKAN_DRIVER` (runtime patch 0095).
+public enum VulkanDriver: String, Codable, CaseIterable, Sendable {
+    case moltenvk
+    case kosmickrisp
+
+    public var displayName: String {
+        switch self {
+        case .moltenvk: return tr("vulkandriver.moltenvk")
+        case .kosmickrisp: return tr("vulkandriver.kosmickrisp")
+        }
+    }
+
+    /// What the choice does, for showing under the picker.
+    public var summary: String {
+        switch self {
+        case .moltenvk: return tr("vulkandriver.moltenvk_desc")
+        case .kosmickrisp: return tr("vulkandriver.kosmickrisp_desc")
+        }
+    }
+
+    /// The first macOS KosmicKrisp runs on. The runtime itself runs on older ones.
+    public static let kosmicKrispMinimumMacOS = 26
+}
+
+/// What draws Direct3D 12: Wine's own vkd3d, or vkd3d-proton, which has Shader Model 6.5 and
+/// the rest of what newer games ask for. vkd3d-proton only works on KosmicKrisp (on MoltenVK it
+/// cannot create a device), so it is only ever used together with that driver, and only by
+/// 64-bit programs: 32-bit ones keep Wine's vkd3d.
+public enum Direct3D12Backend: String, Codable, CaseIterable, Sendable {
+    case vkd3d
+    case vkd3dProton = "vkd3d-proton"
+
+    public var displayName: String {
+        switch self {
+        case .vkd3d: return tr("d3d12backend.vkd3d")
+        case .vkd3dProton: return tr("d3d12backend.vkd3d_proton")
+        }
+    }
+
+    /// What the choice does, for showing under the picker.
+    public var summary: String {
+        switch self {
+        case .vkd3d: return tr("d3d12backend.vkd3d_desc")
+        case .vkd3dProton: return tr("d3d12backend.vkd3d_proton_desc")
+        }
+    }
+}
+
 /// The language Windows programs that are not Unicode are run in: Windows' "Language for
 /// non-Unicode programs". It picks the ANSI code page their text goes through (932 Shift-JIS,
 /// 936 GBK, 949 for Korean, 950 Big5) and the region formats; Wine's own interface keeps the
@@ -359,6 +411,13 @@ public struct PrefixSettings: Codable, Equatable, Sendable {
     /// keeps DXVK where it was chosen (and, as it re-saves only the keys it knows, writes this
     /// one back, which is how the choice survives it). mtld3d reads as off there: WineD3D.
     public private(set) var legacyDirect3DOnVulkan: Bool = false
+    /// The Vulkan driver the prefix asks for (see `VulkanDriver`). What a program is started
+    /// with is decided in one place, `VulkanChoice`: KosmicKrisp only where it can run.
+    /// MoltenVK by default.
+    public var vulkanDriver: VulkanDriver = .moltenvk
+    /// What draws Direct3D 12 (see `Direct3D12Backend`). vkd3d-proton is used only while the
+    /// Vulkan driver in use is KosmicKrisp (`VulkanChoice`). Wine's vkd3d by default.
+    public var direct3D12Backend: Direct3D12Backend = .vkd3d
 
     /// How full-screen windows are presented. A Space of their own by default, so that a game
     /// behaves like a Mac game.
@@ -462,6 +521,11 @@ public struct PrefixSettings: Codable, Equatable, Sendable {
     /// `FINEWINE_DS_RUMBLE_EMULATION=legacy`.
     public var dualSenseImprovedRumble: Bool = true
 
+    /// The variable the runtime reads the Vulkan driver from (runtime patch 0095): unset or
+    /// `moltenvk` is MoltenVK, `kosmickrisp` is KosmicKrisp. A prefix's or a program's own
+    /// variable of this name has the last word (`VulkanChoice`).
+    public static let vulkanDriverVariable = "FINEWINE_VULKAN_DRIVER"
+
     /// The PCI ids reported when `reportNvidiaGPU` is on: NVIDIA, and its GeForce RTX 5080.
     public static let reportedGPUVendorID: UInt16 = 0x10DE
     public static let reportedGPUDeviceID: UInt16 = 0x2C02
@@ -514,6 +578,9 @@ public struct PrefixSettings: Codable, Equatable, Sendable {
         direct3D9Backend = (try? c.decodeIfPresent(Direct3D9Backend.self, forKey: .direct3D9Backend))
             ?? (onVulkan ? .dxvk : d.direct3D9Backend)
         legacyDirect3DOnVulkan = direct3D9Backend == .dxvk
+        // Unknown choices (from a newer FineWine) fall back to MoltenVK and Wine's vkd3d.
+        vulkanDriver = (try? c.decodeIfPresent(VulkanDriver.self, forKey: .vulkanDriver)) ?? d.vulkanDriver
+        direct3D12Backend = (try? c.decodeIfPresent(Direct3D12Backend.self, forKey: .direct3D12Backend)) ?? d.direct3D12Backend
         gameMode = try c.decodeIfPresent(Bool.self, forKey: .gameMode) ?? d.gameMode
         steamForHoYoverse = try c.decodeIfPresent(Bool.self, forKey: .steamForHoYoverse) ?? d.steamForHoYoverse
         roundedWindows = try c.decodeIfPresent(Bool.self, forKey: .roundedWindows) ?? d.roundedWindows
@@ -673,7 +740,11 @@ public struct PrefixSettings: Codable, Equatable, Sendable {
     /// user's own variables come last so they can override anything above them.
     /// `capabilities` are the FineWine features the runtime has (`WineRuntime.capabilities`):
     /// a setting for one it lacks is left out, as nothing in that runtime would read it.
-    public func environmentVariables(supporting capabilities: Set<RuntimeCapability> = Set(RuntimeCapability.allCases))
+    /// `vulkanDriver` is the driver the programs are started with (`VulkanChoice.driver`), which
+    /// is not always the one the setting names. For MoltenVK nothing is set, as before the
+    /// choice existed.
+    public func environmentVariables(supporting capabilities: Set<RuntimeCapability> = Set(RuntimeCapability.allCases),
+                                     vulkanDriver: VulkanDriver = .moltenvk)
         -> [(name: String, value: String)] {
         func has(_ capability: RuntimeCapability) -> Bool { capabilities.contains(capability) }
         var out: [(String, String)] = [("WINEDEBUG", debugChannels.isEmpty ? "-all" : debugChannels)]
@@ -718,10 +789,12 @@ public struct PrefixSettings: Codable, Equatable, Sendable {
         if let locale = nonUnicodeLanguage.unixLocale { out.append(("LC_CTYPE", locale)) }
         let dlssThroughMetalFX = dlssThroughMetalFX && has(.dlss)
         let reportNvidiaGPU = reportNvidiaGPU && has(.gpuIdentity)
+        if vulkanDriver == .kosmickrisp { out.append((Self.vulkanDriverVariable, vulkanDriver.rawValue)) }
         if dlssThroughMetalFX {
             // Lets nvngx.dll load for Direct3D 12 and Vulkan programs, whose DLSS calls it
-            // turns into MetalFX work in MoltenVK.
-            out.append(("FINEWINE_DLSS", "1"))
+            // turns into MetalFX work in MoltenVK. KosmicKrisp does not know those requests
+            // and would misread them, so there the variable is not set.
+            if vulkanDriver == .moltenvk { out.append(("FINEWINE_DLSS", "1")) }
             // DXMT turns its NVIDIA stand-ins on with this variable: it then registers its
             // nvngx.dll where the DLSS SDK inside a game looks for NVIDIA's, and Direct3D 11
             // DLSS runs as MetalFX. Without it DXMT removes that registration.

@@ -1,0 +1,112 @@
+winevulkan: the Vulkan properties inside a layered API entry reach the driver with their chain
+
+With VK_KHR_maintenance7 a program asks a driver what it is layered on: it chains
+VkPhysicalDeviceLayeredApiPropertiesListKHR to vkGetPhysicalDeviceProperties2, and to each entry
+of that list it may chain VkPhysicalDeviceLayeredApiVulkanPropertiesKHR, which holds a whole
+VkPhysicalDeviceProperties2 with a chain of its own (vkd3d-proton puts
+VkPhysicalDeviceDriverProperties there to learn the driver ID of a Vulkan driver below).
+
+winevulkan hands the driver its own copy of the chain. In that copy the embedded
+VkPhysicalDeviceProperties2 was never set up: the generator (make_vulkan) skips every member of
+a structure marked "returnedonly" when it writes the copy towards the driver, on the grounds
+that the driver fills them in. That is wrong for a member that is itself a structure with a
+type and a chain; those two are input. So the driver, and winevulkan's own copy back to the
+program, saw a type and a "next" pointer that were whatever the memory held before, usually
+left-overs of an earlier call on the same stack. On the way back winevulkan follows that
+pointer. Any program that makes this query died with
+"err:vulkan:vkGetPhysicalDeviceProperties2 Exception 0xc0000005 in Unix call" (the fault is in
+convert_VkPhysicalDeviceProperties2_host_to_win64, reached from
+convert_VkPhysicalDeviceLayeredApiPropertiesKHR_host_to_win64), as ARM64, x64 and 32-bit, on
+MoltenVK and on KosmicKrisp alike; with other left-overs it could instead copy a stale structure
+back as the answer. D3D12CreateDevice of vkd3d-proton failed this way (its patch 0009 avoids
+the query; this is the fix of the cause).
+
+make_vulkan now treats a returnedonly member as input when it is an embedded structure (not a
+pointer, not an array) that has a chain of its own and structures that can extend it. In Wine
+11.21's vk.xml exactly one member is that: VkPhysicalDeviceLayeredApiVulkanPropertiesKHR.properties.
+The copy towards the driver now goes through convert_VkPhysicalDeviceProperties2_win64_to_host
+(and _win32_to_host), which copies the type and builds the driver's copy of the chain, as for
+the outer structure. The two functions call each other through the list, so make_vulkan
+declares them ahead, as it already did for the copy back.
+
+vulkan_thunks.c is generated. The Vulkan registry of the tree's version (1.4.363) is not kept
+in the tree and is normally downloaded, so the file was not regenerated here. Instead
+make_vulkan was run before and after the change against the registry 1.4.357 that is on the
+machine, in a scratch copy: the two results differ in six added lines of
+vulkan_thunks.c and in nothing else (no other generated file changes), and those six lines
+are what this patch adds to the tree's vulkan_thunks.c. winevulkan.dll (the Windows side) does
+not change; only winevulkan.so does.
+
+What is not changed: values a driver leaves alone still come back as whatever winevulkan's copy
+held, not as what the program had put there (true of all of winevulkan's returned structures).
+A driver that is not on Vulkan leaves the Vulkan properties of an entry alone, so a program must
+look at them only when the entry's layeredAPI is Vulkan.
+
+Test: tests/runtime/vulkan-layered-api.c.
+
+Origin: FineWine. Upstream Wine (master, vk.xml 1.4.369, looked at on 2026-11-29) has the same
+generator code and no fix. LGPL 2.1 or later, as Wine.
+
+--- a/dlls/winevulkan/make_vulkan
++++ b/dlls/winevulkan/make_vulkan
+@@ -1437,9 +1437,12 @@
+             return False
+ 
+         if direction == Direction.INPUT:
+-            # returnedonly members don't needs input conversions
++            # returnedonly members don't needs input conversions, except for embedded structs
++            # that have their own struct chain: their type and the chain are input, and the
++            # host copy has to carry them (VkPhysicalDeviceLayeredApiVulkanPropertiesKHR.properties)
+             if not self.is_pointer() and self.returnedonly:
+-                return False
++                return self.is_struct() and not self.is_static_array() and \
++                       self.struct.chain_next is not None and len(self.struct.struct_extensions) > 0
+             # pointer arrays always need input conversion
+             if conv and self.is_dynamic_array() and self.pointer_array:
+                 return True
+@@ -2430,8 +2433,10 @@
+         f.write("    }\n")
+         f.write("}\n\n")
+ 
++        f.write("static void convert_VkPhysicalDeviceProperties2_win32_to_host(struct conversion_context *ctx, const VkPhysicalDeviceProperties232 *in, VkPhysicalDeviceProperties2 *out);\n")
+         f.write("static void convert_VkPhysicalDeviceProperties2_host_to_win32(const VkPhysicalDeviceProperties2 *in, VkPhysicalDeviceProperties232 *out);\n")
+         f.write("#ifdef _WIN64\n")
++        f.write("static void convert_VkPhysicalDeviceProperties2_win64_to_host(struct conversion_context *ctx, const VkPhysicalDeviceProperties2 *in, VkPhysicalDeviceProperties2 *out);\n")
+         f.write("static void convert_VkPhysicalDeviceProperties2_host_to_win64(const VkPhysicalDeviceProperties2 *in, VkPhysicalDeviceProperties2 *out);\n")
+         f.write("#endif\n")
+ 
+--- a/dlls/winevulkan/vulkan_thunks.c
++++ b/dlls/winevulkan/vulkan_thunks.c
+@@ -11140,8 +11140,10 @@
+     }
+ }
+ 
++static void convert_VkPhysicalDeviceProperties2_win32_to_host(struct conversion_context *ctx, const VkPhysicalDeviceProperties232 *in, VkPhysicalDeviceProperties2 *out);
+ static void convert_VkPhysicalDeviceProperties2_host_to_win32(const VkPhysicalDeviceProperties2 *in, VkPhysicalDeviceProperties232 *out);
+ #ifdef _WIN64
++static void convert_VkPhysicalDeviceProperties2_win64_to_host(struct conversion_context *ctx, const VkPhysicalDeviceProperties2 *in, VkPhysicalDeviceProperties2 *out);
+ static void convert_VkPhysicalDeviceProperties2_host_to_win64(const VkPhysicalDeviceProperties2 *in, VkPhysicalDeviceProperties2 *out);
+ #endif
+ static void convert_VkAcquireNextImageInfoKHR_win32_to_unwrapped_host(const VkAcquireNextImageInfoKHR32 *in, VkAcquireNextImageInfoKHR *out)
+@@ -40382,8 +40384,10 @@
+         case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_LAYERED_API_VULKAN_PROPERTIES_KHR:
+         {
+             VkPhysicalDeviceLayeredApiVulkanPropertiesKHR *out_ext = conversion_context_alloc(ctx, sizeof(*out_ext));
++            const VkPhysicalDeviceLayeredApiVulkanPropertiesKHR *in_ext = (const VkPhysicalDeviceLayeredApiVulkanPropertiesKHR *)in_header;
+             out_ext->sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_LAYERED_API_VULKAN_PROPERTIES_KHR;
+             out_ext->pNext = NULL;
++            convert_VkPhysicalDeviceProperties2_win64_to_host(ctx, &in_ext->properties, &out_ext->properties);
+             out_header->pNext = (void *)out_ext;
+             out_header = (void *)out_ext;
+             break;
+@@ -43211,8 +43215,10 @@
+         case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_LAYERED_API_VULKAN_PROPERTIES_KHR:
+         {
+             VkPhysicalDeviceLayeredApiVulkanPropertiesKHR *out_ext = conversion_context_alloc(ctx, sizeof(*out_ext));
++            const VkPhysicalDeviceLayeredApiVulkanPropertiesKHR32 *in_ext = (const VkPhysicalDeviceLayeredApiVulkanPropertiesKHR32 *)in_header;
+             out_ext->sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_LAYERED_API_VULKAN_PROPERTIES_KHR;
+             out_ext->pNext = NULL;
++            convert_VkPhysicalDeviceProperties2_win32_to_host(ctx, &in_ext->properties, &out_ext->properties);
+             out_header->pNext = (void *)out_ext;
+             out_header = (void *)out_ext;
+             break;

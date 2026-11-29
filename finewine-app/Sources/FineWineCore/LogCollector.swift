@@ -246,7 +246,9 @@ public struct LogCollector {
         }
         lines += ["Prefix:    \(prefix.name) (\(prefix.directory.lastPathComponent))",
                   "Graphics:  \(prefix.metadata.settings.graphicsBackend.rawValue)"
-                    + ", Direct3D 9: \(prefix.metadata.settings.direct3D9Backend.rawValue)",
+                    + ", Direct3D 9: \(prefix.metadata.settings.direct3D9Backend.rawValue)"
+                    + ", Vulkan driver: \(prefix.metadata.settings.vulkanDriver.rawValue)"
+                    + ", Direct3D 12: \(prefix.metadata.settings.direct3D12Backend.rawValue)",
                   "", "Programs:"]
         lines += prefix.metadata.programs.map { "  \($0.name): \($0.windowsPath)" + ($0.arguments.isEmpty ? "" : " " + $0.arguments.joined(separator: " ")) }
         if prefix.metadata.programs.isEmpty { lines.append("  none") }
