@@ -1,0 +1,46 @@
+kk: a copy-stage barrier also waits for compute dispatches
+
+FineWine's own fix. KosmicKrisp runs vkCmdUpdateBuffer and vkCmdFillBuffer as compute
+dispatches, but vk_to_mtl_map.c turned VK_PIPELINE_STAGE_2_COPY_BIT into MTL_STAGE_BLIT only.
+vkd3d-proton uploads its query-gather map with vkCmdUpdateBuffer and orders it against the
+gather shader with a COPY -> COMPUTE barrier, which every desktop driver honours (Vulkan files
+UpdateBuffer under CLEAR, but drivers treat the transfer stages alike). On KosmicKrisp both
+dispatches landed in one compute encoder with no barrier between them, so cs_resolve_query
+could read the map buffer's previous contents. Its loop follows each entry's 'next' until ~0;
+a stale map can form a cycle, and the dispatch then never ends: Control Resonant's GPU
+timeouts (a 16-41 s command buffer, always ending in the encoder [copy_queries, update-buffer
+copy, resolve_query], followed by kIOGPUCommandBufferCallbackErrorTimeout).
+
+What changes: COPY_BIT maps to MTL_STAGE_BLIT | MTL_STAGE_DISPATCH, like ALL_TRANSFER and
+CLEAR already did. Cost: an extra dispatch barrier where an app orders copy work.
+
+How it was checked: found with patch 0029's hang diagnostics on Control Resonant (encoder
+timing pointed at the encoder; its dumped MSL matched vkd3d-proton's cs_resolve_query and
+KosmicKrisp's update-buffer copy); skipping two unrelated suspect shaders did not help. The
+driver builds; kkprobe, the heap and generated-commands native tests pass. Confirmation in
+the game is pending at the time of writing.
+
+Generated-by: LLM
+---
+diff --git a/src/kosmickrisp/bridge/vk_to_mtl_map.c b/src/kosmickrisp/bridge/vk_to_mtl_map.c
+index 03ace47..be4e069 100644
+--- a/src/kosmickrisp/bridge/vk_to_mtl_map.c
++++ b/src/kosmickrisp/bridge/vk_to_mtl_map.c
+@@ -356,9 +356,14 @@ vk_pipeline_stages_to_mtl_stages(VkPipelineStageFlagBits2 stages, bool is_src,
+           * here. */
+          result |= MTL_STAGE_BLIT | MTL_STAGE_FRAGMENT | MTL_STAGE_DISPATCH;
+       } else if (stage == VK_PIPELINE_STAGE_2_COPY_BIT) {
+-         /* vkCmdCopyQueryResults does the required barrier itself,
+-          * so we only need BLIT here. */
+-         result |= MTL_STAGE_BLIT;
++         /* vkCmdCopyQueryResults does the required barrier itself, but
++          * vkCmdUpdateBuffer and vkCmdFillBuffer run as compute dispatches
++          * here, and applications (vkd3d-proton's query gather, for one)
++          * order them with COPY, as every desktop driver allows. Without
++          * DISPATCH the reader runs on the buffer's old contents in the same
++          * compute encoder (FineWine: Control Resonant's resolve_query walked
++          * a stale linked list forever -> GPU timeout). */
++         result |= MTL_STAGE_BLIT | MTL_STAGE_DISPATCH;
+       } else if (stage == VK_PIPELINE_STAGE_2_RESOLVE_BIT) {
+          result |= MTL_STAGE_FRAGMENT;
+       } else if (stage == VK_PIPELINE_STAGE_2_BLIT_BIT) {

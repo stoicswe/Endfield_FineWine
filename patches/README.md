@@ -1120,8 +1120,25 @@ Each patch says how it was checked; all four are FineWine's own.
   MSL of the pipelines involved in `kk-shaders/` beside the log file. `FW_KK_DGC_CLAMP=n`
   (zero generated draws above n instances or 64M indices) changes rendering and is never on by
   default. The ad hoc counters and "FineWine diag:" lines of `build/kk-diag` are left out
-  (0026 covers them). Tests `kkdgc_dgcdiag`, `kkdgc_dgcreset`, `hangtest_short`; off, the
-  same benchmark as 0028 is within run-to-run spread of 0001-0025.
+  (0026 covers them). Timestamps come from at most 4 Metal counter heaps per device (Metal
+  allows 32 per process, the app's timestamp query pools included, of at most 4096 entries),
+  made when needed and handed out in blocks of 64 to command buffers, which give them back
+  after their report; no free block or a refused heap is logged once, never per buffer (the
+  first version made a heap per command buffer and, in Control Resonant, logged 5300 heap
+  errors and timed nothing). A report lists every encoder of the buffer (kind, timing, draws,
+  dispatches, libkk kernels, pipelines with debug names and MSL hashes) and dumps the MSL of
+  every pipeline in it (once per hash, at most 64 MB per process).
+  `FW_KK_SKIP_PIPELINES=<hash>[,<hash>...]` (hashes as the reports print them) leaves out the
+  draws, dispatches and generated-commands calls whose bound shaders have a listed MSL hash,
+  counts them and logs each hash once, with or without the diagnostics: a bisect switch for a
+  hang, never on by default. Tests `kkdgc_dgcdiag`, `kkdgc_dgcreset`, `hangtest_short` (and
+  2000 short command buffers, up to 250 in flight, with no heap error and every timestamp
+  back); off, the same benchmark as 0028 is within run-to-run spread of 0001-0025.
+- `0030-kk-a-copy-stage-barrier-also-waits-for-compute-dispatches.patch`: FineWine's own fix for
+  Control Resonant's GPU timeouts. `VK_PIPELINE_STAGE_2_COPY_BIT` now maps to blit and dispatch,
+  because KosmicKrisp runs `vkCmdUpdateBuffer`/`vkCmdFillBuffer` as compute dispatches; without it
+  vkd3d-proton's `cs_resolve_query` could read a stale query map in the same compute encoder and
+  loop forever on a cyclic list. Found with 0029's diagnostics; confirmation in the game pending.
 
 ## `vkd3d-proton/` — vkd3d-proton, Direct3D 12 on KosmicKrisp
 

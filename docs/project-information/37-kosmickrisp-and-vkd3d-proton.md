@@ -626,7 +626,7 @@ not run into `build/finewine-runtime`, and `/Applications/FineWine.app` does not
 | 0026 log GPU failures | `build/kk-logging` (reviewed), rebased with no conflict | `FINEWINE_KK_LOG=1` or `MESA_LOG_FILE`: Vulkan errors, device-lost reasons, failed and slow command buffers; `%n`/`%p` log names (above) |
 | 0027 per-lane atomic operands | `build/kk-atomicwa` (reviewed), rebased with no conflict | `KK_WORKAROUND_21`; `FW_KK_ATOMIC_WA=0` or `MESA_KK_DISABLE_WORKAROUNDS=21` turns it off |
 | 0028 geometry heap | part of `build/kk-diag`'s tree, plus the two review leftovers | allocations that can fail without wrapping, draws that do not fit come out empty, the heap grows (128 MB up to 2 GB) |
-| 0029 hang diagnostics | the rest of `build/kk-diag`'s tree, made opt-in | per-encoder records, watchdog timestamps, generated-command copies and reports, only with the debug-logging box or `FW_KK_*` set |
+| 0029 hang diagnostics | the rest of `build/kk-diag`'s tree, made opt-in | per-encoder records, watchdog timestamps, generated-command copies and reports, only with the debug-logging box or `FW_KK_*` set; `FW_KK_SKIP_PIPELINES` bisect switch |
 
 **0028 in more detail.** Upstream's GPU allocator added every request to the heap's bottom,
 failed ones too, and on overflow returned from the allocating thread only (KosmicKrisp has no
@@ -659,6 +659,54 @@ set. Off, each hook is one inline check of a global and the generated-commands k
 their old path behind a uniform branch. The ad hoc counters and "FineWine diag:" lines of
 `build/kk-diag` are not carried; 0026 logs failed and slow buffers.
 
+**First Control Resonant run with 0029 (2026-11-30, fresh prefix `CONTROL-Resonant-63234b5a`,
+box on).** The KosmicKrisp log had 5300 "Failed to create timestamp counter heap: Cannot create
+heap; there are too many heaps already allocated in this process or on the system" from the
+start, so no buffer had timestamps. One command buffer then ran 41,579 ms (48 encoders, 114
+draws, 83 generated sequences, 50 pipelines); its 3 generated-commands calls were sane (largest
+indexCount 1440, instanceCount 1), so garbage ExecuteIndirect arguments are ruled out. The next
+buffer (one `write_u32` kernel) failed with `kIOGPUCommandBufferCallbackErrorTimeout`. The
+per-lane atomic workaround (0027) was on. So the long work is ordinary draws or dispatches,
+most likely a shader that loops very long or forever on some data. The report named neither
+the slow buffer's encoders nor its pipelines' MSL (only the failed buffer's `write_u32`).
+
+**Why the heaps ran out, and the fix.** A native test (`newCounterHeapWithDescriptor` in a
+loop) shows Metal allows **32 counter heaps per process**, whatever their size (1, 64 or 4096
+entries), at most 4096 entries each, and a released heap's place can be used again. The app's
+timestamp query pools are counter heaps too. The first 0029 gave every command buffer its own
+4096-entry heap from the moment it recorded its first encoder until its completion handler ran,
+with a pool of up to 256: a game with more than about 30 command buffers recorded or in flight
+used them all, and every later buffer tried (and logged) a new one. Not a leak: Metal's limit is
+far lower than the pool's. Now each device makes at most 4 heaps, only when needed, cut into
+blocks of 64 timestamps; a command buffer takes blocks as its encoders need timestamps (at most
+32) and gives them back after its report or when it is reset or freed unsubmitted. A refused
+heap is logged once and the diagnostics carry on with the heaps they have; when every block is
+taken, that is logged once, those encoders are untimed, and the report counts the timestamps not
+written. The app keeps at least 28 of the 32 heaps for its query pools (31 with the watchdog's
+usual one heap).
+
+**Reports now** list, after where the GPU was slow (watchdog spans, slowest encoders, or what a
+failed buffer never finished), **every encoder** of the buffer in order (kind, timing, draws,
+dispatches, generated sequences, libkk kernels, and each pipeline as `P<n> '<debug name>'
+[vert=<hash> frag=<hash>]`; at most 4096 lines), then **every pipeline** of the buffer with its
+hashes, its MSL written to `kk-shaders/` (once per hash, at most 64 MB per process), and every
+libkk kernel used.
+
+**Bisecting: `FW_KK_SKIP_PIPELINES=<hash>[,<hash>...]`**, the 16-digit hashes the reports print
+(any stage; `0x` optional). Draws and dispatches whose bound shaders have MSL with a listed hash
+are not recorded: plain, indexed, indirect, GS/tess-emulated, and generated-commands calls
+(judged by the pipeline bound when the call is recorded, so a call that switches pipelines
+through an indirect execution set is judged by the one bound before it). Each hash is logged
+when it is first skipped (with the pipeline's debug name); the counts are logged with every
+report and when the device is destroyed. It works with or without the box, changes what is
+drawn, and is never on by default. To use it on Control: take the slow buffer's pipelines from
+the report, skip half of them, and see whether the timeout goes away. No marker inside encoders
+was added: with timestamps working, `FW_KK_HANG_TS=cmdbuf` times every encoder, and the skip
+list narrows an encoder down to a pipeline.
+
+Test driver: `build/kk-release/libvulkan_kosmickrisp-hunt.dylib` (0001-0029 as now, signed ad
+hoc), for `FINEWINE_VULKAN_DRIVER_PATH` in a test prefix.
+
 **Checked** (Apple M3, macOS 27.3, drivers loaded directly; GPU work kept short, no hang or
 stress cases):
 
@@ -674,10 +722,16 @@ stress cases):
 | `kkdgc_dgcreset reset 200` (box on, `FW_KK_HANG_MS=0.001`) | 200 call reports, 0 "never wrote" |
 | `hangtest_short` (0.4 s spin) | cmdbuf timestamps name the spin encoder and pipeline and dump its MSL; watchdog shows the 340 ms span (the test's own check expects cmdbuf's line) |
 | `kkdgc_dgcstress bench 1024 10 40` | 0001-0025 7.15 ms per frame, 0001-0029 off 7.22 (10 runs each, spread about 0.4 ms); box on the same |
+| Counter-heap limit (native test, after the Control run) | 32 heaps per process at 1, 64 or 4096 entries; 4097 entries refused ("max is 4096"); 32 again after releasing |
+| 2000 short command buffers (`hangtest_short` variant, `FW_KK_HANG_MS=0.001`, every buffer reported up to the 1000-report cap) | watchdog, 40 in flight: no heap error, 998 of 998 reports with all timestamps, 1 heap, 31 query pools left for the app; cmdbuf, 250 in flight: the same, 4 heaps, 28 query pools left; 300 at once (more than the 256 blocks): the "all 256 timestamp blocks ... are taken" line once, 88 reports count untimed encoders, no heap error |
+| `hangtest_short` after the fix | cmdbuf names encoder #2 (277 ms) and passes; watchdog has the 299 ms span; both list all 3 encoders with their pipelines and hashes and dump all 3 shaders |
+| `FW_KK_SKIP_PIPELINES` | the spin pipeline's hash: the 0.4 s buffer takes 7.5 ms (0.8 ms with the box off), 9 dispatches counted, first-skip line names 'hangtest spin pipeline'; the triangle's fragment hash: 42 draws counted |
+| `kkprobe`, `kkheap`, `kkheap heap`, `kkdgc`, `kkdgc_dgcdiag` after the fix | pass off and on; `kkdgc_dgcdiag` with `FW_KK_HANG_MS=0.001`: 11 reports and 11 call lines, no "never wrote", no heap error |
+| Benchmark after the fix (box off) | 6.22 ms per frame against 6.04 for the first 0029, medians of 8 interleaved runs (spread about 0.7 ms) |
 
-**Not checked:** a game (Control Resonant) with 0026-0029; a real failed command buffer through
-0029 (none could be forced natively); a GPU hang test (it stalls WindowServer); tessellation
-heap overflow.
+**Not checked:** the fixed 0029 in Control Resonant (the hunt driver is built, the game was
+not run); a real failed command buffer through 0029 (none could be forced natively); a GPU hang
+test (it stalls WindowServer); tessellation heap overflow.
 
 ## Decisions on the plan's open questions (user, 2026-11-29)
 
