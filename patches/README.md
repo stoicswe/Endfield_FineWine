@@ -1139,6 +1139,19 @@ Each patch says how it was checked; all four are FineWine's own.
   because KosmicKrisp runs `vkCmdUpdateBuffer`/`vkCmdFillBuffer` as compute dispatches; without it
   vkd3d-proton's `cs_resolve_query` could read a stale query map in the same compute encoder and
   loop forever on a cyclic list. Found with 0029's diagnostics; confirmation in the game pending.
+- `0032-kk-command-allocators-above-a-size-are-released-not-pooled.patch`: FineWine's own fix
+  for memory Control Resonant kept after leaving the world (21 GB at the main menu, 17 GB of
+  it IOAccelerator regions of 32 and 48 KB). A Metal 4 command allocator keeps its high-water
+  size for life; KosmicKrisp pooled them per command pool and never released them before the
+  pool went away. Now a command buffer keeps its allocator until it is reset or freed (when
+  the GPU is done with it; before, the pool's other command buffers shared it while it was
+  pending), then it is reset and pooled. Allocators over 64 MB are pooled only until they are
+  10 s old, then released when they come back or found idle (`FW_KK_ALLOCATOR_KEEP_MB`,
+  `FW_KK_ALLOCATOR_BIG_S`; releasing every time instead cost 32% frame time on 200,000-draw
+  command buffers). `vkTrimCommandPool` releases pooled allocators too. `FW_KK_ALLOCATOR_LOG=1`
+  logs every allocator that comes back. Native test `build/kk-alloc/alloctest/kkalloc`: four
+  pools held 271 MB after small frames before, 15 MB after. Number 0031 is reserved for the
+  generated-draw change. Not checked in the game.
 
 ## `vkd3d-proton/` — vkd3d-proton, Direct3D 12 on KosmicKrisp
 
