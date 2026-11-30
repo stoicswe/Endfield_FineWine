@@ -733,6 +733,93 @@ stress cases):
 not run); a real failed command buffer through 0029 (none could be forced natively); a GPU hang
 test (it stalls WindowServer); tessellation heap overflow.
 
+## Patch 0031: generated commands through Metal indirect command buffers (2026-11-30)
+
+**Why.** Measured in Control Resonant with 0029's diagnostics: KosmicKrisp recorded one Metal
+indirect draw (and a root-table bind) for every sequence up to `maxSequenceCount`, not for the
+count the game's count buffer gives. vkd3d-proton passes the command signature's
+MaxCommandCount as `maxSequenceCount`. One frame's command buffer had 247 generated-command
+calls, 3,437,860 draws (almost all empty) and 9.4 s of GPU time; one call had maxSequenceCount
+44,931, used 367 and took 729 ms. Indexed calls also ran `libkk_dgc_unroll` with 1024 threads
+per sequence up to the maximum. The game ran at about 5 fps in the world. Control's generated
+draws are indexed with an index-buffer token and no GS, tessellation or restart, so they take
+the new path.
+
+**What** (`patches/kosmickrisp/0031-kk-generated-draws-run-only-the-sequences-the-count-gives.patch`):
+
+- `libkk_dgc_process` writes the count it read into a 32-byte state buffer: the Metal ICB
+  execution range {0, count}, the unroll grid and the grid of the fill kernel. It no longer
+  reads index-buffer tokens past the count.
+- A hand-written MSL kernel (`vulkan/kk_dgc_icb.c`, built on first use) encodes one command per
+  sequence used into a Metal indirect command buffer: buffers 0 (root table), 1 (sampler
+  table), 2 (per-draw data, one upload per call) for vertex and fragment, then the draw, or
+  `reset()` when it is empty. The render encoder runs it with
+  `executeCommandsInBuffer:indirectBuffer:` and the range from the state buffer. Pipeline and
+  encoder state are inherited. Indexed draws always read 32-bit indices `libkk_dgc_unroll` wrote
+  into the geometry heap first (ICB draws have no index buffer length); without an index-buffer
+  token it reads the bound one, and the unrolled draws go to a region of the preprocess buffer
+  (`kk_dgc_layout_buffers` reserves `maxSequenceCount` x 20 bytes for DRAW_INDEXED layouts
+  without the token), not to a new allocation per call.
+- Dispatches: a compute ICB of concurrent dispatches, the same way.
+- `libkk_dgc_unroll` runs one threadgroup per sequence used on both paths.
+- Every render and compute pipeline of a device with `deviceGeneratedCommands` is made with
+  `supportIndirectCommandBuffers` (an ICB must never run a pipeline made without it: a probe
+  that did, earlier the same day, made the GPU fault and reset for every app).
+- Two ICBs per kind per command buffer, used in turn, from a device pool, returned at reset or
+  free; size `maxSequenceCount` rounded up to a multiple of 4096, about 720 bytes per command
+  whether used or not (44,931 sequences: 45,056 commands, about 31 MB). Memory is bounded: all
+  ICBs together within `FW_KK_DGC_ICB_BUDGET_MB` (default 768; idle ones are dropped first,
+  largest first, then a call that would go over takes the per-sequence path with one
+  warning); idle ones within `FW_KK_DGC_ICB_POOL_MB` (default 256) and 8 per kind, the largest
+  dropped first; an idle ICB more than twice the size needed is not taken. Reusing one in the
+  same command buffer waits on a fence the encoder that ran it updated.
+- Per-sequence path kept for: tessellation, geometry shaders and transform feedback, adjacency,
+  triangle fans and last-vertex flat shading without indices, multiview, compute shaders with
+  per-draw data, more than `FW_KK_DGC_ICB_MAX` sequences (131072), calls over the memory budget,
+  and `FW_KK_DGC_ICB=0` (which also leaves pipelines as before). `FW_KK_DGC_ICB_LOG=1` logs each
+  call's path with the ICB memory in use and idle.
+- 0029's reports count an ICB call as one draw or dispatch, encoder marked "(indirect command
+  buffer)"; the sequences used are in the "FineWine dgc:" lines.
+
+Test driver: `build/kk-release/libvulkan_kosmickrisp-hunt-run3.dylib` (0001-0031, signed ad hoc),
+for `FINEWINE_VULKAN_DRIVER_PATH`. `hunt-run2` was left as it was.
+
+**Checked** (Apple M3, macOS 27.3, drivers loaded directly; each new GPU program ran first under
+`MTL_DEBUG_LAYER=1` without an error; no GPU work longer than about 0.3 s):
+
+| Check | Result |
+|---|---|
+| Series | 0001-0031 apply to a fresh 681b4df (`git archive` of `build/mesa-kosmickrisp-src`), the tree equals `build/kk-release/mesa`, and it builds; 0032 still applies on top |
+| `build/kk-final/dgctest/kkdgc` (24 new cases; the old version is `kkdgc-before-0031.c`) | all pass with `FW_KK_DGC_ICB=1` (3 runs) and `0` (3 runs) and under `MTL_DEBUG_LAYER=1`; GS cases log "one by one (geometry shader or transform feedback)"; `FW_KK_DGC_ICB_MAX=100` sends the 4096-sequence cases one by one, also passing |
+| New cases | 4096 sequences with count 3 (draw, Vulkan and DXGI index buffers; copies past the count are white and would show), count 0, count 4096, no count buffer, conditional rendering false/true, DRAW_INDEXED without index-buffer token (firstIndex 6, vertexOffset -2), restart strips, 8-bit indices, occlusion query (48 samples, both paths), two and three calls in one render pass, dispatches (4096, count 2, a zero-group sequence, four calls across a render pass) |
+| `MTL_SHADER_VALIDATION=1`, `FW_KK_DGC_ICB=0` | every case passes, run in groups (`KKDGC_ONLY`): in one process Metal's validation crashes in its heap tracking at a commit, with the pre-0031 driver too. With validation, GPU-encoded render ICB draws draw nothing, so ICB runs are checked without it |
+| `kkprobe`, `kkheap`, `kkheap heap`, `kkdgc_dgcdiag` | pass, logging off and on, switch on and off; `kkheap heap` logs the heap growth as before; `kkdgc_dgcdiag` with `FW_KK_HANG_MS=0.001`: 22 "FineWine dgc:" lines, 11 reports, no "never wrote"; with ICBs the reports say "1 draws" per call where they said 4 |
+| Memory bounds (after review) | `kkdgc` passes with `FW_KK_DGC_ICB_BUDGET_MB=4` (8 calls go one by one, one warning), `FW_KK_DGC_ICB_POOL_MB=1` (nothing stays idle) and `FW_KK_DGC_ICB_MAX=100`; the benchmark's two 40,960-command ICBs: 57 MB |
+| `hangtest_short` (`FW_KK_HANG_MS=200`) | cmdbuf names the spin encoder and passes; watchdog shows the 314 ms span (the test's own check expects cmdbuf's line), as before |
+| Pipeline cost of `supportIndirectCommandBuffers` (native, 60 render + 60 compute pipelines from new sources) | compile 8.6 / 4.0 ms with, 9.3 / 4.2 ms without; 4000 small draws: no difference beyond the run-to-run noise (0.23-2 ms) |
+
+Benchmark (`kkdgc <driver> bench <A|B|C|D> 40000 300 <calls>`, per call, CPU record + submit and
+wait; submits kept under about 250 ms, 300 ms pauses):
+
+| Layout | before 0031 | 0031, `FW_KK_DGC_ICB=0` | 0031 |
+|---|---|---|---|
+| A: DRAW only, no root tables (200 calls) | 1.6 + 0.6 ms | 1.55 + 0.6 ms | 0.13 + 0.33 ms |
+| B: push constants + vertex buffer (8 calls) | 9.8 + 2.4 ms | 9.7 + 1.9 ms | 0.2-0.4 + 0.9-1.1 ms |
+| C: B indexed with an index-buffer token (4-8 calls) | 11.9 + 6.5 ms | 9.7 + 2.5 ms | 0.3 + 0.5 ms |
+| D: B indexed with the bound index buffer (4-8 calls) | 10.1 + 2.5 ms | 10.1 + 3.5 ms | 0.06-0.2 + 0.35-0.6 ms |
+
+Making a 65,536-command ICB costs about 25 ms of CPU once (pooled after). What remains per call
+is processing over all `maxSequenceCount` threads (cheap, most return at once), the render pass
+split every generated-commands call has, and the root-table uploads.
+
+**Not checked:** Control Resonant with run3 (draw counts in its 0029 report should now be one
+per call, sequences used in the dgc lines); ICB memory in the game (bounded by
+`FW_KK_DGC_ICB_BUDGET_MB`; if the game logs the budget warning, generated commands go one by one
+again and the budget or the two-per-kind slots need another look);
+multiview and pipeline-statistics queries with ICBs (they take or would need the old path);
+GS and tessellation stay per sequence (about 180 us each natively) - if Control's slow
+encoders show "GS/tess emulation" in the report, that needs a GPU-driven emulation pass next.
+
 ## Decisions on the plan's open questions (user, 2026-11-29)
 
 - **Mesa patches ported from Mach9's fork may be carried** (MIT; LLM-generated upstream of Mach9).

@@ -1139,6 +1139,35 @@ Each patch says how it was checked; all four are FineWine's own.
   because KosmicKrisp runs `vkCmdUpdateBuffer`/`vkCmdFillBuffer` as compute dispatches; without it
   vkd3d-proton's `cs_resolve_query` could read a stale query map in the same compute encoder and
   loop forever on a cyclic list. Found with 0029's diagnostics; confirmation in the game pending.
+- `0031-kk-generated-draws-run-only-the-sequences-the-count-gives.patch`: FineWine's own change
+  for Control Resonant's ExecuteIndirect cost. vkd3d-proton passes a command signature's
+  MaxCommandCount as `maxSequenceCount`, and KosmicKrisp recorded one Metal draw (with a root
+  table bind) per sequence up to it, empty past the count: 3,437,860 draws in one frame, 9.4 s
+  of GPU time. Now the processing kernel writes the count it read into a small state buffer, a
+  hand-written MSL kernel (`kk_dgc_icb.c`) encodes one Metal indirect command buffer (ICB)
+  command per sequence used (root table, sampler table and per-draw data as buffers, the draw,
+  or reset() when empty), and the encoder runs the ICB with that range; pipeline and encoder
+  state are inherited. Indexed draws always go through `libkk_dgc_unroll` first (ICB draws have
+  no index buffer length), which now runs one threadgroup per sequence used on both paths.
+  Dispatches use a compute ICB the same way. Every pipeline of a device with
+  `deviceGeneratedCommands` is made with `supportIndirectCommandBuffers` (no measurable compile
+  or draw cost). Two ICBs per kind per command buffer, pooled per device, sized to
+  `maxSequenceCount` rounded up to 4096 (about 720 bytes per command; 45,056: about 31 MB),
+  with fences when one is used again in the same command buffer. ICB memory is bounded by
+  `FW_KK_DGC_ICB_BUDGET_MB` (768, all ICBs; over it a call goes one by one) and
+  `FW_KK_DGC_ICB_POOL_MB` (256, idle ones). Draws with the bound index buffer unroll into the
+  preprocess buffer, not into a new allocation per call. The per-sequence path stays for
+  tessellation, geometry shaders and transform feedback, adjacency, fans and last-vertex flat
+  shading without indices, multiview, compute shaders with per-draw data, more than
+  `FW_KK_DGC_ICB_MAX` (131072) sequences, calls over the budget and `FW_KK_DGC_ICB=0`; `FW_KK_DGC_ICB_LOG=1` logs
+  each call's path. Native test `build/kk-final/dgctest/kkdgc` (24 new cases: 4096 sequences
+  with few used, count 0 and maximum, conditional rendering, bound index buffer with negative
+  vertexOffset, restart strips, 8-bit indices, occlusion, several calls, dispatches) passes
+  with the switch on and off and under `MTL_DEBUG_LAYER=1`. Benchmark per call, 40,000
+  sequences with 300 used (CPU record + submit and wait): 1.6 + 0.6 ms -> 0.13 + 0.33 ms
+  without root tables, 9.8 + 2.4 -> 0.2-0.4 + 0.9-1.1 ms with push constants and vertex
+  buffers, 11.9 + 6.5 -> 0.3 + 0.5 ms indexed. Driver `build/kk-release/libvulkan_kosmickrisp-hunt-run3.dylib`
+  (0001-0031). Not checked in the game.
 - `0032-kk-command-allocators-above-a-size-are-released-not-pooled.patch`: FineWine's own fix
   for memory Control Resonant kept after leaving the world (21 GB at the main menu, 17 GB of
   it IOAccelerator regions of 32 and 48 KB). A Metal 4 command allocator keeps its high-water
@@ -1150,8 +1179,7 @@ Each patch says how it was checked; all four are FineWine's own.
   `FW_KK_ALLOCATOR_BIG_S`; releasing every time instead cost 32% frame time on 200,000-draw
   command buffers). `vkTrimCommandPool` releases pooled allocators too. `FW_KK_ALLOCATOR_LOG=1`
   logs every allocator that comes back. Native test `build/kk-alloc/alloctest/kkalloc`: four
-  pools held 271 MB after small frames before, 15 MB after. Number 0031 is reserved for the
-  generated-draw change. Not checked in the game.
+  pools held 271 MB after small frames before, 15 MB after. Not checked in the game.
 
 ## `vkd3d-proton/` — vkd3d-proton, Direct3D 12 on KosmicKrisp
 
