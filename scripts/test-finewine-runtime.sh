@@ -41,7 +41,8 @@
 #      d3d12-caps.c, d3d12-dxil-draw.c, d3d12-minmax.c, d3d12-execute-indirect.c and the tests of 5)
 #   6e. shows an overlay while shaders compile: the counter's protocol; what MoltenVK and
 #      KosmicKrisp count (tests/moltenvk/shader-activity.c); the overlay over ARM64, x64 and 32-bit
-#      windows with injected compiles, its macOS 15 material, none for a console program
+#      windows with injected compiles, its macOS 15 material, none for a console program, on screen
+#      over a window partly past the screen's edge
 #      (tests/runtime/shader-overlay.c, shader-overlay-driver.m, shader-activity-protocol.c); and with
 #      real compiles through DXMT, MoltenVK and KosmicKrisp (tests/runtime/shader-overlay-compile.c)
 #   7. boots a second prefix with MSync on
@@ -2023,12 +2024,14 @@ if clang -dynamiclib -fobjc-arc -framework AppKit -I"$SRC/include" -o "$WORK/sha
     case "$arch" in x86_64|i686) [ -f "$RT/lib/wine/aarch64-windows/xtajit64.dll.winestub" ] || continue ;; esac
     "$cc" -O1 -o "$WORK/shader-overlay-$arch.exe" "$REPO/tests/runtime/shader-overlay.c" -luser32 -lgdi32 >>"$WORK/ov-build.log" 2>&1 \
       || { fail "could not build tests/runtime/shader-overlay.c for $arch"; continue; }
-    ov_run "$WORK/shader-overlay-$arch.exe" window "an overlay over a $arch program's window while it compiles: counts, material, fades, takes no focus"
+    ov_run "$WORK/shader-overlay-$arch.exe" window "an overlay over a $arch program's window while it compiles: counts, progress bar, material, fades, takes no focus"
   done
   if [ -f "$WORK/shader-overlay-aarch64.exe" ]; then
     ov_run "$WORK/shader-overlay-aarch64.exe" window "the overlay's macOS 15 material (NSVisualEffectView), forced for the test" \
       FINEWINE_TEST_OVERLAY_FALLBACK_MATERIAL=1 FW_OVERLAY_TEST_MATERIAL=visualeffect
     ov_run "$WORK/shader-overlay-aarch64.exe" console "no overlay for a console program that compiles"
+    ov_run "$WORK/shader-overlay-aarch64.exe" offscreen "the overlay stays on screen over a window partly past the screen's edge"
+    ov_run "$WORK/shader-overlay-aarch64.exe" mostlyoff "the overlay goes to the screen's corner when too little of the window is on screen"
   fi
 else fail "could not build tests/runtime/shader-overlay-driver.m"; tail -n 3 "$WORK/ov-build.log"; fi
 # Real compiles (tests/runtime/shader-overlay-compile.c). The overlay's trace says when it was

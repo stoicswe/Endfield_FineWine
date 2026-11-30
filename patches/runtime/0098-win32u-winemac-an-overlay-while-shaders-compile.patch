@@ -2,11 +2,11 @@ win32u, winemac: an overlay while shaders compile
 
 A game that compiles Metal shaders or pipelines stalls or stutters, and nothing on screen said
 why. Now a small capsule, "Compiling shaders… N", with "(M waiting)" when work is known to be
-pending, sits in the top-right corner of the game's window while it compiles, and fades out
-1.5 s after the last compile. There is no setting and no switch: it shows whenever a process
-with a window compiles shaders (the user's decision). Its material is Liquid Glass
-(NSGlassEffectView) on macOS 26 and later, and an NSVisualEffectView with the HUD material,
-dark, with rounded corners, on macOS 15 to 25.
+pending and a thin progress bar under the text, sits in the top-right corner of the game's
+window while it compiles, and fades out 1.5 s after the last compile. There is no setting and
+no switch: it shows whenever a process with a window compiles shaders (the user's decision).
+Its material is Liquid Glass (NSGlassEffectView) on macOS 26 and later, and an
+NSVisualEffectView with the HUD material, dark, with rounded corners, on macOS 15 to 25.
 
 include/wine/finewine_shader_activity.h (new, ABI version 1)
 - One block of counters: started, finished, queued (optional pending work), sleeping, and a
@@ -63,12 +63,32 @@ dlls/winemac.drv/cocoa_shaderoverlay.m (new), cocoa_app.m, cocoa_app.h
   Mac windows, as exclusive full-screen games make) are allowed. A console program, a program
   that only computes and one that draws off screen have no such window: nothing is shown and
   the counters still move.
-- Top right of the window's content, 16 points in, below the camera housing of a screen that
-  has one; top left when Metal's HUD is shown in this process (it sits top right).
-- The look: a capsule 28 points high, corner radius 14; a small spinner and the text in the
-  monospaced-digit system font, 12 points, medium, label colour. English only.
+- Top right of the part of the window's content that is on its screen, 16 points in, below
+  the camera housing of a screen that has one; top left when Metal's HUD is shown in this
+  process (it sits top right). Wine places windows anywhere, and constrainFrameRect: only keeps
+  the title bar below the menu bar, so a window can reach past the screen's edge (a 1920x1080
+  window on a 1470-point display, one moved partly off). When too little of the window is on
+  the screen for the capsule, it goes in that corner of the screen's visible frame instead.
+- The look: a capsule 36 points high, corner radius 18; a small spinner and the text in the
+  monospaced-digit system font, 12 points, medium, label colour, and under them a progress bar
+  3 points high as wide as that row: a rounded track in the label colour at 28 % and a fill in
+  the system accent colour, on both materials. English only.
+- The progress bar shows the share of a burst's compiles done: (finished - finished when the
+  burst began) / (that + compiling + waiting), leaving out what the stuck guard gave up on. It
+  never moves back: when more work turns up and the share falls, the bar stays where it is and
+  its rest stands for the work left now, so it moves on as that is done and is full when all
+  of it is. With nothing compiling and nothing known to be waiting for two ticks in a row, the
+  amount left is unknown and the bar is indeterminate (a short piece sliding across) instead of
+  a full bar; a single such tick only holds it. When the burst is over it is shown full for
+  0.35 s, then the capsule fades out; new work in that moment starts the bar again from empty.
+  Each change is one Core Animation animation (0.15 s), set on the 0.1 s tick only and run by
+  the window server; the bar is reset and its animations removed when the capsule hides.
 - The stuck guard: compiles that began and never ended, or a queue that never empties, with
-  nothing else moving for 60 s, no longer keep it up (logged as a warning).
+  nothing else moving for 60 s, no longer keep it up (logged as a warning). What it gave up on
+  is let go of again as compiles end and the queue drains, whichever compile or item that was:
+  a compile that begins afterwards is never hidden behind a stuck one, even when the stuck one
+  ends first. At worst the overlay stays up a while longer for a stuck one, until the guard
+  fires again. A single real compile of more than 60 s is also given up on.
 - WINEDEBUG=+fwoverlay traces it (a debug channel, not a switch).
   FINEWINE_TEST_OVERLAY_FALLBACK_MATERIAL=1 is for the tests only: the macOS 15 material on a
   newer Mac. It does not turn the overlay off.
@@ -90,8 +110,12 @@ Chromium launcher whose GPU process draws for another process's window shows not
 Tests: tests/runtime/shader-activity-protocol.c (the sleep and wake protocol, no Wine);
 tests/runtime/shader-overlay.c with tests/runtime/shader-overlay-driver.m (a window, and a
 console program, with compiles counted from a library put into the process with
-DYLD_INSERT_LIBRARIES: shown, material, text, place, never key, gone 1.5 to 3 s after the last
-compile, woken again by one compile, the app in front unchanged, nothing for a console program).
+DYLD_INSERT_LIBRARIES: shown, material, text, place, never key, the progress bar (under the
+text, advancing with the share done, never back, indeterminate when nothing is known to be
+left, full before it goes, empty again for a new burst), gone 1.5 to 3 s after the last
+compile, woken again by one compile, the app in front unchanged, nothing for a console program,
+on screen over a window partly or mostly past the screen's edge; and, by hand, about 80 s: a
+compile after the stuck guard fired keeps it up after the stuck compile ends).
 
 Origin: FineWine. LGPL 2.1 or later, as Wine.
 
@@ -196,10 +220,10 @@ index 8d5a50a..3d191e2 100644
      - (void)applicationDidBecomeActive:(NSNotification *)notification
 diff --git a/dlls/winemac.drv/cocoa_shaderoverlay.m b/dlls/winemac.drv/cocoa_shaderoverlay.m
 new file mode 100644
-index 0000000..a3184ae
+index 0000000..450c627
 --- /dev/null
 +++ b/dlls/winemac.drv/cocoa_shaderoverlay.m
-@@ -0,0 +1,574 @@
+@@ -0,0 +1,871 @@
 +/*
 + * FineWine: a small overlay over the program's window while it compiles Metal shaders.
 + *
@@ -208,9 +232,10 @@ index 0000000..a3184ae
 + * KosmicKrisp) count each Metal library and pipeline they make into one block of counters
 + * that win32u.so exports (include/wine/finewine_shader_activity.h, dlls/win32u/finewine_shader.c).
 + * While that count moves, a capsule saying "Compiling shaders… N" (and "(M waiting)" when
-+ * work is known to be pending) sits in the top-right corner of the program's window; it
-+ * fades out 1.5 s after the last compile. There is no setting: it shows whenever shaders
-+ * are compiled in a process that has a window to show it on.
++ * work is known to be pending), with a thin progress bar under the text, sits in the
++ * top-right corner of the program's window; it fades out 1.5 s after the last compile.
++ * There is no setting: it shows whenever shaders are compiled in a process that has a window
++ * to show it on.
 + *
 + * Cost. A compile costs its layer two atomic adds and one atomic load. Only the first compile
 + * after the overlay went to sleep does more: it signals a run loop source of this file's own
@@ -271,7 +296,198 @@ index 0000000..a3184ae
 +static const NSTimeInterval fade_in_time = 0.15;
 +static const NSTimeInterval fade_out_time = 0.3;
 +static const NSTimeInterval stuck_delay = 60.0;     /* in-flight compiles that never end */
-+static const CGFloat capsule_height = 28, capsule_radius = 14, edge_inset = 16;
++static const NSTimeInterval full_hold = 0.35;       /* the bar shown full, before fading out */
++static const NSTimeInterval bar_step_time = 0.15;   /* each move of the bar, a little over a tick */
++static const CGFloat capsule_height = 36, capsule_radius = 18, edge_inset = 16;
++/* inside the capsule: insets 12 (sides) and 6 (top, bottom); a 16-point row with the spinner
++ * and the text; 5 points; the bar, 3 points high, as wide as the row */
++static const CGFloat side_inset = 12, top_inset = 6, row_height = 16, bar_gap = 5, bar_height = 3;
++
++
++/* The progress bar: a track in the label colour, faint, and a fill in the system accent colour,
++ * both rounded. Its own layers, so that each move is one Core Animation animation that the
++ * window server runs; the main thread only sets a new value on a tick. Indeterminate: a short
++ * piece of the fill slides across the track, again animated by the window server. The test
++ * reads -doubleValue and -isIndeterminate. */
++@interface FWShaderOverlayProgressBar : NSView
++{
++    CALayer* track;
++    CALayer* fill;
++    double value;
++    BOOL indeterminate;
++    CGFloat shown_width;    /* the fill's width when the bar was last placed determinate */
++    BOOL was_indeterminate; /* the fill is the sliding piece, not a width of the bar */
++}
++    - (double) doubleValue;
++    - (BOOL) isIndeterminate;
++    - (void) setProgress:(double)v indeterminate:(BOOL)ind animated:(BOOL)animated;
++@end
++
++@implementation FWShaderOverlayProgressBar
++
++    - (instancetype) initWithFrame:(NSRect)frame
++    {
++        if ((self = [super initWithFrame:frame]))
++        {
++            NSDictionary* none = @{ @"bounds": [NSNull null], @"position": [NSNull null],
++                                    @"backgroundColor": [NSNull null], @"cornerRadius": [NSNull null] };
++
++            [self setWantsLayer:YES];
++            [self setLayerContentsRedrawPolicy:NSViewLayerContentsRedrawOnSetNeedsDisplay];
++            track = [[CALayer alloc] init];
++            fill = [[CALayer alloc] init];
++            [track setActions:none];
++            [fill setActions:none];
++            [track setMasksToBounds:YES];
++            [fill setAnchorPoint:CGPointMake(0, 0.5)];
++            [track addSublayer:fill];
++            [[self layer] addSublayer:track];
++        }
++        return self;
++    }
++
++    - (void) dealloc
++    {
++        [fill release];
++        [track release];
++        [super dealloc];
++    }
++
++    - (BOOL) wantsUpdateLayer { return YES; }
++    - (BOOL) isFlipped { return YES; }
++
++    /* the colours follow the appearance the material gives this view (light or dark glass) */
++    - (void) updateLayer
++    {
++        [track setBackgroundColor:[[[NSColor labelColor] colorWithAlphaComponent:0.28] CGColor]];
++        [fill setBackgroundColor:[[NSColor controlAccentColor] CGColor]];
++    }
++
++    - (void) viewDidChangeEffectiveAppearance
++    {
++        [super viewDidChangeEffectiveAppearance];
++        [self setNeedsDisplay:YES];
++    }
++
++    - (double) doubleValue { return value; }
++    - (BOOL) isIndeterminate { return indeterminate; }
++
++    - (void) place:(BOOL)animated
++    {
++        CGRect b = NSRectToCGRect([self bounds]);
++        CGFloat h = b.size.height, from, to;
++
++        [track setFrame:b];
++        [track setCornerRadius:h / 2];
++        [fill setCornerRadius:h / 2];
++        if (indeterminate)
++        {
++            CGFloat w = round(b.size.width * 0.3);
++
++            [fill removeAnimationForKey:@"step"];
++            was_indeterminate = YES;
++            [fill setBounds:CGRectMake(0, 0, w, h)];
++            [fill setPosition:CGPointMake(0, h / 2)];
++            if (![fill animationForKey:@"slide"] && b.size.width > 0)
++            {
++                CABasicAnimation* slide = [CABasicAnimation animationWithKeyPath:@"position.x"];
++                [slide setFromValue:@(-w)];
++                [slide setToValue:@(b.size.width)];
++                [slide setDuration:1.2];
++                [slide setRepeatCount:HUGE_VALF];
++                [slide setTimingFunction:[CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut]];
++                [fill addAnimation:slide forKey:@"slide"];
++            }
++            return;
++        }
++        /* Coming out of the sliding piece, grow from the width the bar last showed, not from
++         * the piece's own width. */
++        if (was_indeterminate || [fill animationForKey:@"slide"])
++            from = shown_width;
++        else
++            from = [(CALayer*)([fill presentationLayer] ?: fill) bounds].size.width;
++        [fill removeAnimationForKey:@"slide"];
++        was_indeterminate = NO;
++        to = round(b.size.width * value * 2) / 2;
++        shown_width = to;
++        [fill setPosition:CGPointMake(0, h / 2)];
++        [fill setBounds:CGRectMake(0, 0, to, h)];
++        if (animated && from != to)
++        {
++            CABasicAnimation* step = [CABasicAnimation animationWithKeyPath:@"bounds.size.width"];
++            [step setFromValue:@(from)];
++            [step setToValue:@(to)];
++            [step setDuration:bar_step_time];
++            [step setTimingFunction:[CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut]];
++            [fill addAnimation:step forKey:@"step"];
++        }
++        else
++            [fill removeAnimationForKey:@"step"];
++    }
++
++    - (void) setFrameSize:(NSSize)size
++    {
++        BOOL changed = !NSEqualSizes(size, [self frame].size);
++
++        [super setFrameSize:size];
++        if (!changed) return;
++        [fill removeAnimationForKey:@"slide"];   /* it slides across the old width */
++        [self place:NO];
++    }
++
++    - (void) setProgress:(double)v indeterminate:(BOOL)ind animated:(BOOL)animated
++    {
++        if (v < 0) v = 0;
++        if (v > 1) v = 1;
++        if (v == value && ind == indeterminate) return;
++        value = v;
++        indeterminate = ind;
++        [self place:animated];
++    }
++
++    - (void) stop
++    {
++        [fill removeAllAnimations];
++        value = 0;
++        indeterminate = NO;
++        [self place:NO];
++    }
++
++@end
++
++
++/* The capsule's content: the spinner and the text on one row, the bar under them. */
++@interface FWShaderOverlayContent : NSView
++    - (void) placeParts;
++@end
++
++@implementation FWShaderOverlayContent
++
++    - (BOOL) isFlipped { return YES; }
++
++    - (void) resizeSubviewsWithOldSize:(NSSize)old
++    {
++        [self placeParts];
++    }
++
++    - (void) placeParts
++    {
++        NSArray* views = [self subviews];
++        NSView *spin, *text, *bar_view;
++        CGFloat w = NSWidth([self bounds]), text_height;
++
++        if ([views count] < 3) return;
++        spin = views[0];
++        text = views[1];
++        bar_view = views[2];
++        text_height = ceil([text intrinsicContentSize].height);
++        [spin setFrame:NSMakeRect(side_inset, top_inset, 16, 16)];
++        [text setFrame:NSMakeRect(side_inset + 16 + 8, top_inset + floor((row_height - text_height) / 2),
++                                  MAX(0, w - side_inset - 16 - 8 - side_inset), text_height)];
++        [bar_view setFrame:NSMakeRect(side_inset, top_inset + row_height + bar_gap, MAX(0, w - 2 * side_inset), bar_height)];
++    }
++
++@end
 +
 +
 +@interface FWShaderOverlayPanel : NSPanel
@@ -293,9 +509,10 @@ index 0000000..a3184ae
 +static CFRunLoopSourceRef fw_src;
 +static CFRunLoopRef fw_main;
 +static FWShaderOverlayPanel* panel;
-+static NSStackView* stack;
++static FWShaderOverlayContent* content;
 +static NSTextField* label;
 +static NSProgressIndicator* spinner;
++static FWShaderOverlayProgressBar* bar;
 +static BOOL glass;                      /* the material is Liquid Glass */
 +static NSTimer* tick_timer;             /* non-nil while a burst is on */
 +static WineWindow* attached;            /* retained while the panel is its child */
@@ -303,12 +520,24 @@ index 0000000..a3184ae
 +static int64_t seen_queued;
 +static uint64_t stuck_allowance;        /* in-flight compiles given up on (see the stuck guard) */
 +static int64_t stuck_queue_allowance;
++static uint64_t stuck_finished_mark;    /* `finished` when the allowance was last lowered or set */
++static int64_t stuck_queue_mark;        /* the queue length on the previous tick */
 +static NSTimeInterval last_change, burst_start;
 +static unsigned int fade_generation;
 +static BOOL fading_out, logged_no_window;
 +static CGFloat width_floor;             /* the capsule only grows during a burst */
 +static NSString* shown_text;
 +static NSRect shown_frame;
++/* The bar (see +updateProgressFinished:): progress within a run of the bar, which is a burst, or the
++ * part of a burst after the bar was shown full. */
++static uint64_t prog_base;              /* `finished` when the run began */
++static double prog_shown;               /* what the bar shows; never lower within a run */
++static double prog_seg_start;           /* where the current stretch began: the value shown, */
++static uint64_t prog_seg_done;          /* and compiles done then (since prog_base) */
++static unsigned int prog_unknown_ticks; /* ticks in a row with nothing compiling or waiting */
++static BOOL prog_full;                  /* shown full, before the fade-out */
++static NSTimeInterval prog_full_since;
++static uint64_t prog_full_started, prog_full_finished;
 +
 +
 +static NSTimeInterval now(void)
@@ -387,6 +616,11 @@ index 0000000..a3184ae
 +    __atomic_store_n(&a->wake, fw_overlay_wake, __ATOMIC_RELEASE);
 +
 +    read_counters(&started, &finished, &queued);
++    /* what was compiled before now is not part of the first burst: without these the first
++     * tick would count it all as done and start the bar near full */
++    seen_started = started;
++    seen_finished = finished;
++    seen_queued = queued;
 +    TRACE("started, compiles so far: started %llu finished %llu queued %lld\n",
 +          (unsigned long long)started, (unsigned long long)finished, (long long)queued);
 +    if (started != finished || queued > 0 || go_to_sleep(started))
@@ -436,11 +670,14 @@ index 0000000..a3184ae
 +        [label setTextColor:[NSColor labelColor]];
 +        [label setLineBreakMode:NSLineBreakByClipping];
 +
-+        stack = [[NSStackView stackViewWithViews:@[spinner, label]] retain];
-+        [stack setOrientation:NSUserInterfaceLayoutOrientationHorizontal];
-+        [stack setAlignment:NSLayoutAttributeCenterY];
-+        [stack setSpacing:8];
-+        [stack setEdgeInsets:NSEdgeInsetsMake(6, 12, 6, 12)];
++        bar = [[FWShaderOverlayProgressBar alloc] initWithFrame:NSMakeRect(0, 0, 100, bar_height)];
++
++        content = [[FWShaderOverlayContent alloc] initWithFrame:rect];
++        [content addSubview:spinner];
++        [content addSubview:label];
++        [content addSubview:bar];
++        [content setAutoresizingMask:NSViewWidthSizable | NSViewHeightSizable];
++        [content placeParts];
 +
 +        glass = FALSE;
 +        if (@available(macOS 26.0, *))
@@ -451,9 +688,8 @@ index 0000000..a3184ae
 +                [g setStyle:NSGlassEffectViewStyleRegular];
 +                [g setCornerRadius:capsule_radius];
 +                [g setTintColor:nil];
-+                [stack setFrame:[g bounds]];
-+                [stack setAutoresizingMask:NSViewWidthSizable | NSViewHeightSizable];
-+                [g setContentView:stack];
++                [content setFrame:[g bounds]];
++                [g setContentView:content];
 +                material = g;
 +                glass = TRUE;
 +            }
@@ -475,14 +711,8 @@ index 0000000..a3184ae
 +            [v setState:NSVisualEffectStateActive];
 +            [v setAppearance:[NSAppearance appearanceNamed:NSAppearanceNameDarkAqua]];
 +            [v setMaskImage:mask];
-+            [stack setTranslatesAutoresizingMaskIntoConstraints:NO];
-+            [v addSubview:stack];
-+            [NSLayoutConstraint activateConstraints:@[
-+                [[stack leadingAnchor] constraintEqualToAnchor:[v leadingAnchor]],
-+                [[stack trailingAnchor] constraintEqualToAnchor:[v trailingAnchor]],
-+                [[stack topAnchor] constraintEqualToAnchor:[v topAnchor]],
-+                [[stack bottomAnchor] constraintEqualToAnchor:[v bottomAnchor]],
-+            ]];
++            [content setFrame:[v bounds]];
++            [v addSubview:content];
 +            material = v;
 +        }
 +        [panel setContentView:material];
@@ -579,31 +809,85 @@ index 0000000..a3184ae
 +            shown_text = [text copy];
 +            [label setStringValue:text];
 +        }
-+        /* insets 12 + spinner 16 + spacing 8 + text + inset 12 */
-+        width = 12 + 16 + 8 + ceil([label intrinsicContentSize].width) + 12;
++        /* inset 12 + spinner 16 + spacing 8 + text + inset 12 */
++        width = side_inset + 16 + 8 + ceil([label intrinsicContentSize].width) + side_inset;
 +        if (width > width_floor) width_floor = width;
++    }
++
++    + (void) resetProgress:(uint64_t)base
++    {
++        prog_base = base;
++        prog_shown = prog_seg_start = 0;
++        prog_seg_done = 0;
++        prog_unknown_ticks = 0;
++        prog_full = FALSE;
++        [bar setProgress:0 indeterminate:NO animated:NO];
++    }
++
++    /* Progress within the run: done / (done + compiling + waiting), where done counts the
++     * compiles finished since the run began, and what the stuck guard gave up on is left out.
++     * The bar never moves back. When more work turns up, the share done falls; then the bar
++     * stays where it is and the rest of it stands for what is left now: from there it moves as
++     * that work is done, and is full when all of it is. (So it never jumps back and never stops
++     * for long while compiles end.) With nothing compiling and nothing known to be waiting for
++     * two ticks in a row, how much is left is unknown: the bar is indeterminate rather than
++     * full; one such tick only holds it. It is shown full just before the fade-out. */
++    + (void) updateProgressFinished:(uint64_t)finished live:(uint64_t)live waiting:(uint64_t)waiting
++    {
++        uint64_t done = finished > prog_base ? finished - prog_base : 0;
++        uint64_t total = done + live + waiting;
++        double v;
++
++        if (prog_full) return;
++        if (!live && !waiting)
++        {
++            if (++prog_unknown_ticks >= 2)
++                [bar setProgress:prog_shown indeterminate:YES animated:YES];
++            return;
++        }
++        prog_unknown_ticks = 0;
++        if (prog_seg_done > done) prog_seg_done = done;
++        v = prog_seg_start + (1 - prog_seg_start) * (double)(done - prog_seg_done) / (double)(total - prog_seg_done);
++        if (v < prog_shown)
++        {
++            prog_seg_start = prog_shown;
++            prog_seg_done = done;
++            v = prog_shown;
++        }
++        prog_shown = v;
++        [bar setProgress:v indeterminate:NO animated:YES];
 +    }
 +
 +    + (NSRect) frameOver:(WineWindow*)target
 +    {
-+        NSRect content = [target contentRectForFrameRect:[target frame]];
++        NSRect area = [target contentRectForFrameRect:[target frame]];
 +        NSScreen* screen = [target screen];
-+        CGFloat top = NSMaxY(content), x;
++        CGFloat x;
 +
-+        /* not under the camera housing of a full-screen window */
++        /* Only the part of the window that is on its screen: Wine places windows anywhere, and
++         * constrainFrameRect: only keeps the title bar below the menu bar, so the window's right
++         * or top edge can be past the screen (a 1920x1080 window on a 1470-point display, a
++         * window dragged partly off, a corner in a gap between two displays). */
 +        if (screen)
 +        {
++            NSRect screen_frame = [screen frame];
 +            CGFloat housing = 0;
++
++            area = NSIntersectionRect(area, screen_frame);
++            /* not under the camera housing of a full-screen window */
 +            if (@available(macOS 12.0, *)) housing = [screen safeAreaInsets].top;
-+            if (housing > 0 && top > NSMaxY([screen frame]) - housing)
-+                top = NSMaxY([screen frame]) - housing;
++            if (housing > 0 && NSMaxY(area) > NSMaxY(screen_frame) - housing)
++                area.size.height = MAX(0, NSMaxY(screen_frame) - housing - NSMinY(area));
++            /* too little of it on screen for the capsule: the screen's own corner instead */
++            if (NSWidth(area) < width_floor + 2 * edge_inset || NSHeight(area) < capsule_height + 2 * edge_inset)
++                area = [screen visibleFrame];
 +        }
 +        /* Metal's own HUD sits top right: go to the other corner when it is shown */
 +        if ([[WineApplicationController sharedController] isMetalHUDShown])
-+            x = NSMinX(content) + edge_inset;
++            x = NSMinX(area) + edge_inset;
 +        else
-+            x = NSMaxX(content) - edge_inset - width_floor;
-+        return NSMakeRect(round(x), round(top - edge_inset - capsule_height), width_floor, capsule_height);
++            x = NSMaxX(area) - edge_inset - width_floor;
++        return NSMakeRect(round(x), round(NSMaxY(area) - edge_inset - capsule_height), width_floor, capsule_height);
 +    }
 +
 +    + (void) startFadeOut
@@ -641,6 +925,8 @@ index 0000000..a3184ae
 +        [panel setAlphaValue:1];
 +        [tick_timer invalidate];
 +        tick_timer = nil;
++        prog_full = FALSE;
++        [bar stop];
 +        width_floor = 0;
 +        shown_frame = NSZeroRect;
 +        TRACE("hidden after %llu ms, finished %llu\n",
@@ -660,6 +946,7 @@ index 0000000..a3184ae
 +            [[NSRunLoop mainRunLoop] addTimer:tick_timer forMode:NSRunLoopCommonModes];
 +            burst_start = now();
 +            logged_no_window = FALSE;
++            [self resetProgress:seen_finished];
 +            TRACE("burst began\n");
 +        }
 +        last_change = now();
@@ -676,6 +963,9 @@ index 0000000..a3184ae
 +        BOOL busy;
 +
 +        read_counters(&started, &finished, &queued);
++        /* new work after the bar was shown full: a new run of the bar, from what was done then */
++        if (prog_full && started != prog_full_started)
++            [self resetProgress:prog_full_finished];
 +        if (started != seen_started || finished != seen_finished || queued != seen_queued)
 +        {
 +            seen_started = started;
@@ -685,6 +975,22 @@ index 0000000..a3184ae
 +        }
 +        in_flight = started - finished;
 +        queued_pos = queued > 0 ? queued : 0;
++        /* The allowances shrink as compiles end and as the queue drains, whichever compile or
++         * item that was: any end after the guard fired is taken to be a stuck one. So a compile
++         * that began after them is never hidden behind them; at worst the overlay stays up a
++         * while longer for a stuck one, until the guard fires again. */
++        if (finished > stuck_finished_mark)
++        {
++            uint64_t ended = finished - stuck_finished_mark;
++            stuck_allowance = stuck_allowance > ended ? stuck_allowance - ended : 0;
++            stuck_finished_mark = finished;
++        }
++        if (queued_pos < stuck_queue_mark)
++        {
++            int64_t drained = stuck_queue_mark - queued_pos;
++            stuck_queue_allowance = stuck_queue_allowance > drained ? stuck_queue_allowance - drained : 0;
++        }
++        stuck_queue_mark = queued_pos;
 +        if (stuck_allowance > in_flight) stuck_allowance = in_flight;
 +        if (stuck_queue_allowance > queued_pos) stuck_queue_allowance = queued_pos;
 +        busy = in_flight > stuck_allowance || queued_pos > stuck_queue_allowance;
@@ -696,12 +1002,17 @@ index 0000000..a3184ae
 +            WARN("stuck: started %llu finished %llu queued %lld\n", (unsigned long long)started,
 +                 (unsigned long long)finished, (long long)queued);
 +            stuck_allowance = in_flight;
++            stuck_finished_mark = finished;
 +            stuck_queue_allowance = queued_pos;
++            stuck_queue_mark = queued_pos;
 +            busy = FALSE;
 +        }
 +
 +        if (busy || t - last_change < idle_delay)
 +            [self cancelFadeOut];
++        [self updateProgressFinished:finished
++                                live:(in_flight > stuck_allowance ? in_flight - stuck_allowance : 0)
++                             waiting:(uint64_t)(queued_pos > stuck_queue_allowance ? queued_pos - stuck_queue_allowance : 0)];
 +
 +        target = [self chooseTarget];
 +        if (!target)
@@ -766,10 +1077,20 @@ index 0000000..a3184ae
 +
 +        if (!busy && t - last_change >= idle_delay && !fading_out)
 +        {
-+            if ([panel isVisible])
-+                [self startFadeOut];
-+            else
++            if (![panel isVisible])
 +                [self hideAndSleep];
++            else if (!prog_full)
++            {
++                /* done: the bar full for a moment, then the fade-out */
++                prog_full = TRUE;
++                prog_full_since = t;
++                prog_full_started = started;
++                prog_full_finished = finished;
++                [bar setProgress:1 indeterminate:NO animated:YES];
++                TRACE("bar full, finished %llu\n", (unsigned long long)finished);
++            }
++            else if (t - prog_full_since >= full_hold)
++                [self startFadeOut];
 +        }
 +    }
 +

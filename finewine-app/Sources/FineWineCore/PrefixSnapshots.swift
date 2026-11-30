@@ -306,11 +306,15 @@ extension PrefixStore {
         try longOperation {
             guard snapshot.prefixID == prefix.id else { throw FineWineError(tr("snapshot.err_other_prefix")) }
             guard var restored = load(directory: snapshot.contents) else { throw FineWineError(tr("snapshot.err_damaged")) }
+            // Tags organise prefixes; they are not part of what a snapshot puts back. Read
+            // from the folder, as the `prefix` value may be older than a change of tags.
+            let currentTags = load(directory: prefix.directory)?.metadata.tagIDs ?? prefix.metadata.tagIDs
             try copyIn(snapshot.contents, to: prefix.directory, replacing: prefix.directory, place: prefix.place,
                        progress: progress)
             restored.directory = prefix.directory
             restored.place = prefix.place
             restored.metadata.name = prefix.name
+            restored.metadata.tagIDs = currentTags
             try save(restored)
             return restored
         }

@@ -299,6 +299,9 @@ final class LogCollectorTests: XCTestCase {
                       to: logs.appendingPathComponent("2026-11-30 10.00.00 Game.log"))
         setDate(stampDate("2026-11-30 10.30.00"), of: logs.appendingPathComponent("2026-11-30 10.00.00 Game.log"))
         sandbox.write("vkd3d\n", to: logs.appendingPathComponent("2026-11-30 10.00.00 Game debug/vkd3d-proton.log"))
+        // Dated like the rest: the window ends a minute after the newest file of the game's
+        // launch, and a file left at the time the test runs would move it (after 10.30 local).
+        setDate(stampDate("2026-11-30 10.25.00"), of: logs.appendingPathComponent("2026-11-30 10.00.00 Game debug/vkd3d-proton.log"))
         // Task Manager opened later, four times: logs with the note, folders with nothing in them
         for minute in 1...4 {
             let name = "2026-11-30 10.1\(minute).00 taskmgr"

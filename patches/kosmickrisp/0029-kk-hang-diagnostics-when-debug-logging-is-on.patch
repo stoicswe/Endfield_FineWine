@@ -1,0 +1,2492 @@
+kk: hang diagnostics when debug logging is on
+
+FineWine's own change: the diagnostics of build/kk-diag, written to find where Control
+Resonant's GPU timeouts come from, made opt-in. Patch 0026 says that a command buffer failed and how long it
+ran; it cannot say which part of a command buffer of hundreds of encoders the GPU was in, which
+pipelines ran there, or what a game's generated commands asked for. These say that.
+
+When it is on: with FINEWINE_KK_LOG=1 (FineWine's debug-logging box sets it), or when any of
+FW_KK_HANG_TS, FW_KK_HANG_MS, FW_KK_DGC_SNAP or FW_KK_DGC_CLAMP is set (the names the
+diagnostic build used). MESA_LOG_FILE alone does not turn it on. Otherwise nothing is
+recorded, allocated or written: every hook in the recording paths is an inline check of one
+global (kk_fw_hang_on), and the generated-commands kernels take their old path behind a
+uniform branch on two parameters that stay 0.
+
+What it does (vulkan/kk_fw_hang.c, .h):
+- Every Metal command buffer gets a record of its encoders: render or compute, draws,
+  dispatches, generated sequences, which libkk kernels ran, and the pipelines bound (the
+  shader, a reference on it, and the pipeline's debug name, taken in kk_CmdBindPipeline).
+- Timestamps (FW_KK_HANG_TS): "watchdog", the default with FINEWINE_KK_LOG=1, writes a
+  command-buffer timestamp (all earlier work done) after encoders with generated commands,
+  GS/tess emulation or libkk kernels (the first 32 per buffer), after every 16th encoder and
+  after the first and the last; a failed buffer is narrowed to the span between the last
+  timestamp that came back and the next. "cmdbuf" stamps around every encoder (about 0.1 ms
+  per encoder), "encoder" uses relaxed timestamps inside encoders (cheap, not trustworthy),
+  "off" none. Without FINEWINE_KK_LOG=1 the default is off. Metal 4 timestamp counter heaps
+  come from a per-device pool (bridge: mtl_command_buffer_write_timestamp,
+  mtl_counter_heap_resolve_cpu, mtl_counter_heap_invalidate).
+- Generated commands: for each vkCmdExecuteGeneratedCommandsEXT, libkk_dgc_process copies
+  what it processed into memory owned by the record (a header with the real sequence count
+  and the maxima, up to 32 suspicious sequences, and the first FW_KK_DGC_SNAP sequences,
+  default 128), and libkk_dgc_unroll copies the draws it made from them; the memory is
+  pooled per device and is not the command buffer's, because a game may reset its pool as
+  soon as its fence signals, before the report runs.
+- When a command buffer fails, or runs longer than FW_KK_HANG_MS (default 1000 ms; at most
+  1000 slow reports), its report is logged: "FineWine hang:" lines with the encoders (the
+  slowest, or the ones a failed buffer never finished), the pipelines in them, and the MSL of
+  those pipelines and libkk kernels written to kk-shaders/<hash>.<stage>.metal in the folder of
+  MESA_LOG_FILE (or FW_KK_HANG_DIR); "FineWine dgc:" lines with each generated-commands
+  call. Otherwise the record is dropped. vkQueueWaitIdle and process exit wait (2 s, 3 s at
+  most) for reports still being written, so a game that quits on device loss keeps its report.
+- FW_KK_DGC_CLAMP=n: libkk_dgc_process zeroes generated draws with more than n instances or
+  more than 64M indices or vertices, and counts them. It changes what is drawn, so it is only
+  ever on when set; it turns the diagnostics on with it.
+One line at device creation says it is on and with what.
+
+Left out of build/kk-diag's tree: its counters of render passes, draws and generated commands
+and the "FineWine diag:" lines (patch 0026 logs failed and slow command buffers), the
+maxSequenceCount log, the extra query-timeout and 64-bit-atomic lines (device-lost reasons in
+0026), and fflush calls (Mesa's file logger flushes each message; the report still flushes
+once). The geometry-heap fix that tree also carried is patch 0028.
+
+Checked on an Apple M3, macOS 27.3, with the driver loaded directly, 0001-0029
+(build/kk-release):
+- Off (no variables): build/kk-hang-audit/kkdgc_dgcdiag, kkheap, kkheap heap: no "MESA" or
+  "FineWine" line, all cases pass. Cost against a 0001-0025 driver with kkdgc_dgcstress bench
+  1024 10 40 (10240 unrolled generated draws per frame), interleaved, 10 runs each: 7.15 ms
+  per frame against 7.22 (run-to-run spread about 0.4 ms). In another set, 8 runs of each
+  driver interleaved (medians): 0001-0025 6.55 ms, 0001-0028 7.45, 0001-0029 off 6.83, and
+  0001-0029 with FINEWINE_KK_LOG=1 (records, watchdog timestamps, copies of 128 sequences per
+  call) 6.92; spread about 0.5 ms.
+- FINEWINE_KK_LOG=1 with MESA_LOG_FILE=<dir>/kosmickrisp-%n-%p.log: the start line and the
+  "on (timestamps watchdog ...)" line; no report, as nothing ran 1000 ms. With
+  FW_KK_HANG_MS=0.001 (every buffer reported): kkdgc_dgcdiag passes, 22 "FineWine dgc:" lines
+  (every call with the right sequence counts and maxima, no "never wrote", no
+  disagreement), and 10 shaders in <dir>/kk-shaders. kkdgc_dgcreset reset 200 (pool reset or
+  trimmed right after each fence): 200 call reports, 0 "never wrote".
+- build/kk-diag/hangtest/hangtest_short (0.4 s spin) with FINEWINE_KK_LOG=1
+  FW_KK_HANG_MS=200: with FW_KK_HANG_TS=cmdbuf it names the spin encoder (ran 308 ms), its
+  pipeline 'hangtest spin pipeline' and dumps its MSL; with the watchdog default the report
+  has the 340 ms span around it (the test's own check looks for cmdbuf's "slowest encoder"
+  line, so it reports a failure there).
+- FW_KK_DGC_CLAMP=1000 with one sequence of 200000 instances (kkdgc_dgcdiag big): the
+  sequence is reported "ZEROED by FW_KK_DGC_CLAMP", the call took 17 ms.
+- kkprobe, kkdgc, kkadj (patch 0028), fwcount (patch 0025's counters: 10 compiles counted,
+  as before) pass with logging off and on. kkwf and kkcull give 0027's results with
+  FW_KK_ATOMIC_WA=1 and =0.
+Not checked: a real failed command buffer (none could be forced here, see 0026) through this
+code in the release tree, and a game. A GPU hang test (hangtest 'hang') was not run: it keeps
+the GPU busy until the watchdog, which stalls the Mac's WindowServer.
+
+Generated-by: LLM
+
+diff --git a/src/kosmickrisp/bridge/mtl_command_buffer.h b/src/kosmickrisp/bridge/mtl_command_buffer.h
+index 20f4517..aba61d0 100644
+--- a/src/kosmickrisp/bridge/mtl_command_buffer.h
++++ b/src/kosmickrisp/bridge/mtl_command_buffer.h
+@@ -22,6 +22,12 @@ void mtl_command_resolve_counter_heap(mtl_command_buffer *command_buffer,
+                                       uint32_t first_index, uint32_t count,
+                                       uint64_t dst_addr);
+ 
++/* FineWine hang attribution: a timestamp written on the command buffer
++ * itself, between encoders, once all earlier work in it has completed. */
++void mtl_command_buffer_write_timestamp(mtl_command_buffer *command_buffer,
++                                        mtl_counter_heap *heap,
++                                        uint32_t index);
++
+ void mtl_command_buffer_set_label(mtl_command_buffer *cb, const char *label);
+ 
+ void mtl_command_buffer_push_debug_group(mtl_command_buffer *command_buffer,
+diff --git a/src/kosmickrisp/bridge/mtl_command_buffer.m b/src/kosmickrisp/bridge/mtl_command_buffer.m
+index b47dfcc..fe387fd 100644
+--- a/src/kosmickrisp/bridge/mtl_command_buffer.m
++++ b/src/kosmickrisp/bridge/mtl_command_buffer.m
+@@ -60,6 +60,17 @@
+    }
+ }
+ 
++void
++mtl_command_buffer_write_timestamp(mtl_command_buffer *command_buffer,
++                                   mtl_counter_heap *heap, uint32_t index)
++{
++   @autoreleasepool {
++      id<MTL4CommandBuffer> cmd_buf = (id<MTL4CommandBuffer>)command_buffer;
++      id<MTL4CounterHeap> h = (id<MTL4CounterHeap>)heap;
++      [cmd_buf writeTimestampIntoHeap:h atIndex:index];
++   }
++}
++
+ void
+ mtl_command_buffer_set_label(mtl_command_buffer *command_buffer,
+                              const char *label)
+diff --git a/src/kosmickrisp/bridge/mtl_device.h b/src/kosmickrisp/bridge/mtl_device.h
+index 8107908..61d4491 100644
+--- a/src/kosmickrisp/bridge/mtl_device.h
++++ b/src/kosmickrisp/bridge/mtl_device.h
+@@ -48,6 +48,14 @@ uint64_t mtl_device_timestamp_frequency(mtl_device *dev);
+ mtl_counter_heap *mtl_new_timestamp_counter_heap(mtl_device *dev,
+                                                  uint32_t count);
+ 
++/* FineWine hang attribution: CPU-side read of `count` timestamp entries
++ * (ticks, 0 = never written) into `out`. Returns false if Metal gives none. */
++bool mtl_counter_heap_resolve_cpu(mtl_counter_heap *heap, uint32_t first,
++                                  uint32_t count, uint64_t *out);
++/* Resets entries so they read back as 0. The GPU must not be using them. */
++void mtl_counter_heap_invalidate(mtl_counter_heap *heap, uint32_t first,
++                                 uint32_t count);
++
+ /* Resource queries */
+ void mtl_heap_buffer_size_and_align_with_length(mtl_device *device,
+                                                 uint64_t *size_B,
+diff --git a/src/kosmickrisp/bridge/mtl_device.m b/src/kosmickrisp/bridge/mtl_device.m
+index d4394ce..86b7d74 100644
+--- a/src/kosmickrisp/bridge/mtl_device.m
++++ b/src/kosmickrisp/bridge/mtl_device.m
+@@ -247,6 +247,38 @@
+    }
+ }
+ 
++bool
++mtl_counter_heap_resolve_cpu(mtl_counter_heap *heap, uint32_t first,
++                             uint32_t count, uint64_t *out)
++{
++   @autoreleasepool {
++      id<MTL4CounterHeap> h = (id<MTL4CounterHeap>)heap;
++      NSData *data = [h resolveCounterRange:NSMakeRange(first, count)];
++      if (data == nil)
++         return false;
++      size_t n = data.length / sizeof(MTL4TimestampHeapEntry);
++      if (n > count)
++         n = count;
++      const MTL4TimestampHeapEntry *e =
++         (const MTL4TimestampHeapEntry *)data.bytes;
++      for (size_t i = 0; i < n; i++)
++         out[i] = e[i].timestamp;
++      for (size_t i = n; i < count; i++)
++         out[i] = 0;
++      return true;
++   }
++}
++
++void
++mtl_counter_heap_invalidate(mtl_counter_heap *heap, uint32_t first,
++                            uint32_t count)
++{
++   @autoreleasepool {
++      id<MTL4CounterHeap> h = (id<MTL4CounterHeap>)heap;
++      [h invalidateCounterRange:NSMakeRange(first, count)];
++   }
++}
++
+ /* Resource queries */
+ /* TODO_KOSMICKRISP Return a struct */
+ void
+diff --git a/src/kosmickrisp/libkk/kk_dgc.cl b/src/kosmickrisp/libkk/kk_dgc.cl
+index f0bf0af..50ca8c7 100644
+--- a/src/kosmickrisp/libkk/kk_dgc.cl
++++ b/src/kosmickrisp/libkk/kk_dgc.cl
+@@ -26,6 +26,84 @@ libkk_dgc_index_size_B(uint32_t format, bool dx)
+    }
+ }
+ 
++/* FineWine hang diagnostics (patch 0029, kk_fw_hang.h): copies the arguments
++ * like the plain loop in libkk_dgc_process and, with fw_diag set, records what
++ * the call processed (header, suspicious sequences, the first fw_snap_n
++ * sequences) for the driver's report. With fw_clamp_inst set
++ * (FW_KK_DGC_CLAMP), draws with more instances than that or more than
++ * LIBKK_DGC_CLAMP_COUNT indices or vertices get zeroed arguments. */
++static void
++libkk_dgc_fw_copy(constant struct libkk_dgc_params *p, uint i, uint count,
++                  bool active, global uint32_t *seq, global uint32_t *cmd)
++{
++   /* Draws have 4 (vertexCount, instanceCount, firstVertex, firstInstance)
++    * or 5 (indexCount, instanceCount, firstIndex, vertexOffset,
++    * firstInstance) dwords; dispatches 3. */
++   bool is_draw = p->cmd_size_dw >= 4;
++   uint32_t a0 = active ? seq[p->cmd_src_dw + 0] : 0;
++   uint32_t a1 = active ? seq[p->cmd_src_dw + 1] : 0;
++   uint32_t a2 = active ? seq[p->cmd_src_dw + 2] : 0;
++
++   bool clamped = active && is_draw && p->fw_clamp_inst &&
++                  (a1 > p->fw_clamp_inst || a0 > LIBKK_DGC_CLAMP_COUNT);
++
++   for (uint d = 0; d < p->cmd_size_dw; d++)
++      cmd[d] = (active && !clamped) ? seq[p->cmd_src_dw + d] : 0;
++
++   global uint32_t *diag = p->fw_diag;
++   if (!diag)
++      return;
++
++   if (i == 0) {
++      diag[LIBKK_DGC_DIAG_H_MAGIC] = LIBKK_DGC_DIAG_MAGIC;
++      diag[LIBKK_DGC_DIAG_H_RAW] = p->count ? *p->count : 0xffffffffu;
++      diag[LIBKK_DGC_DIAG_H_COUNT] = count;
++   }
++   uint32_t flags = (active ? LIBKK_DGC_DIAG_F_ACTIVE : 0u) |
++                    (clamped ? LIBKK_DGC_DIAG_F_CLAMPED : 0u);
++   if (active) {
++      uint32_t a3 = p->cmd_size_dw > 3 ? seq[p->cmd_src_dw + 3] : 0;
++      uint32_t a4 = p->cmd_size_dw > 4 ? seq[p->cmd_src_dw + 4] : 0;
++      /* No subgroup operation precedes these (the per-lane atomic miscompile
++       * of KK_WORKAROUND_21 needs one in an earlier loop); the report
++       * cross-checks them against the copy anyway. */
++      atomic_fetch_max((volatile atomic_uint *)&diag[LIBKK_DGC_DIAG_H_MAX0 + 0], a0);
++      atomic_fetch_max((volatile atomic_uint *)&diag[LIBKK_DGC_DIAG_H_MAX0 + 1], a1);
++      atomic_fetch_max((volatile atomic_uint *)&diag[LIBKK_DGC_DIAG_H_MAX0 + 2], a2);
++      atomic_fetch_max((volatile atomic_int *)&diag[LIBKK_DGC_DIAG_H_MAX3S], (int)a3);
++      atomic_fetch_min((volatile atomic_int *)&diag[LIBKK_DGC_DIAG_H_MIN3S], (int)a3);
++      atomic_fetch_max((volatile atomic_uint *)&diag[LIBKK_DGC_DIAG_H_MAX4], a4);
++      if (clamped)
++         atomic_fetch_add((volatile atomic_uint *)&diag[LIBKK_DGC_DIAG_H_CLAMPED], 1u);
++
++      bool sus = is_draw ? (a1 > LIBKK_DGC_DIAG_SUS_INST ||
++                            a0 > LIBKK_DGC_DIAG_SUS_COUNT)
++                         : (a0 > LIBKK_DGC_DIAG_SUS_GROUPS ||
++                            a1 > LIBKK_DGC_DIAG_SUS_GROUPS ||
++                            a2 > LIBKK_DGC_DIAG_SUS_GROUPS);
++      if (sus) {
++         uint k = atomic_fetch_add(
++            (volatile atomic_uint *)&diag[LIBKK_DGC_DIAG_H_SUS], 1u);
++         if (k < LIBKK_DGC_DIAG_SUS_MAX) {
++            global uint32_t *e = diag + LIBKK_DGC_DIAG_HDR_DW +
++                                 k * LIBKK_DGC_DIAG_SUS_DW;
++            e[0] = i;
++            for (uint d = 0; d < 5; d++)
++               e[1 + d] = d < p->cmd_size_dw ? seq[p->cmd_src_dw + d] : 0;
++            e[6] = flags;
++         }
++      }
++   }
++   if (i < p->fw_snap_n) {
++      global uint32_t *e = diag + LIBKK_DGC_DIAG_HDR_DW +
++                           LIBKK_DGC_DIAG_SUS_MAX * LIBKK_DGC_DIAG_SUS_DW +
++                           i * LIBKK_DGC_DIAG_SNAP_DW;
++      for (uint d = 0; d < 5; d++)
++         e[d] = (active && d < p->cmd_size_dw) ? seq[p->cmd_src_dw + d] : 0;
++      e[5] = flags;
++   }
++}
++
+ KERNEL(64)
+ libkk_dgc_process(constant struct libkk_dgc_params *p)
+ {
+@@ -47,8 +125,14 @@ libkk_dgc_process(constant struct libkk_dgc_params *p)
+    global uint32_t *seq = p->stream + (uint64_t)i * p->stream_stride_dw;
+    global uint32_t *cmd = p->draws + (uint64_t)i * p->cmd_stride_dw;
+ 
+-   for (uint d = 0; d < p->cmd_size_dw; d++)
+-      cmd[d] = active ? seq[p->cmd_src_dw + d] : 0;
++   /* FineWine: both are 0 unless hang diagnostics or FW_KK_DGC_CLAMP are on;
++    * the branch is uniform. */
++   if (p->fw_diag || p->fw_clamp_inst) {
++      libkk_dgc_fw_copy(p, i, count, active, seq, cmd);
++   } else {
++      for (uint d = 0; d < p->cmd_size_dw; d++)
++         cmd[d] = active ? seq[p->cmd_src_dw + d] : 0;
++   }
+ 
+    if (p->has_ib) {
+       global uint32_t *info = p->ib_info + (uint64_t)i * 4;
+@@ -112,7 +196,8 @@ KERNEL(1024)
+ libkk_dgc_unroll(global struct poly_heap *heap, constant uint32_t *in_draws,
+                  global uint32_t *out_draws, constant uint32_t *ib_info,
+                  uint32_t in_draw_stride_el, uint32_t restart,
+-                 uint32_t flatshade_first, uint32_t mode)
++                 uint32_t flatshade_first, uint32_t mode,
++                 global uint32_t *fw_snap, uint32_t fw_snap_n)
+ {
+    uint gid = cl_group_id.x;
+    constant uint32_t *info = ib_info + gid * 4;
+@@ -128,4 +213,12 @@ libkk_dgc_unroll(global struct poly_heap *heap, constant uint32_t *in_draws,
+                         in_draws + gid * in_draw_stride_el, index_buffer,
+                         info[2], el_B, 4u, restart_index, flatshade_first, true,
+                         mode, scratch);
++
++   /* FineWine hang diagnostics (fw_snap is 0 unless they are on): thread 0
++    * wrote this draw; copy what the draw will read (plain stores, no atomics:
++    * the unroll loop uses subgroup operations). */
++   if (fw_snap && cl_local_id.x == 0 && gid < fw_snap_n) {
++      for (uint d = 0; d < 5; d++)
++         fw_snap[gid * 5 + d] = out_draws[gid * 5 + d];
++   }
+ }
+diff --git a/src/kosmickrisp/libkk/kk_dgc.h b/src/kosmickrisp/libkk/kk_dgc.h
+index faf72bf..a6fdb97 100644
+--- a/src/kosmickrisp/libkk/kk_dgc.h
++++ b/src/kosmickrisp/libkk/kk_dgc.h
+@@ -11,6 +11,38 @@
+ #define LIBKK_DGC_MAX_VBS       32
+ #define LIBKK_DGC_MAX_ATTRIBS   32
+ 
++/* FineWine hang diagnostics (kk_fw_hang.h): what libkk_dgc_process saw,
++ * written to fw_diag.
++ * Header words, then LIBKK_DGC_DIAG_SUS_MAX suspicious-sequence entries, then
++ * fw_snap_n snapshot entries (the first sequences), then (draws with an index
++ * buffer token) fw_snap_n unrolled draws written by libkk_dgc_unroll. */
++#define LIBKK_DGC_DIAG_MAGIC      0x46574447u /* "FWDG" */
++#define LIBKK_DGC_DIAG_HDR_DW     16
++#define LIBKK_DGC_DIAG_SUS_MAX    32
++#define LIBKK_DGC_DIAG_SUS_DW     8  /* seq, 5 stream dwords, flags, pad */
++#define LIBKK_DGC_DIAG_SNAP_DW    6  /* 5 stream dwords, flags */
++#define LIBKK_DGC_DIAG_UNROLL_DW  5
++/* header word indices */
++#define LIBKK_DGC_DIAG_H_MAGIC    0
++#define LIBKK_DGC_DIAG_H_RAW      1  /* *count, 0xffffffff without a count buffer */
++#define LIBKK_DGC_DIAG_H_COUNT    2  /* sequences used (after max and predicate) */
++#define LIBKK_DGC_DIAG_H_CLAMPED  3
++#define LIBKK_DGC_DIAG_H_SUS      4  /* suspicious sequences (may exceed the list) */
++#define LIBKK_DGC_DIAG_H_MAX0     5  /* max of stream dword 0..2 (unsigned) */
++#define LIBKK_DGC_DIAG_H_MAX3S    8  /* max of dword 3 as signed */
++#define LIBKK_DGC_DIAG_H_MIN3S    9  /* min of dword 3 as signed */
++#define LIBKK_DGC_DIAG_H_MAX4     10
++/* entry flags */
++#define LIBKK_DGC_DIAG_F_ACTIVE   1u
++#define LIBKK_DGC_DIAG_F_CLAMPED  2u
++/* suspicious: instanceCount > 65536 or index/vertex count > 8M (draws), any
++ * group count > 65535 (dispatches) */
++#define LIBKK_DGC_DIAG_SUS_INST   65536u
++#define LIBKK_DGC_DIAG_SUS_COUNT  (8u << 20)
++#define LIBKK_DGC_DIAG_SUS_GROUPS 65535u
++/* FW_KK_DGC_CLAMP: index/vertex counts above this are zeroed too */
++#define LIBKK_DGC_CLAMP_COUNT     (64u << 20)
++
+ struct libkk_dgc_attrib {
+    uint32_t binding;
+    uint32_t offset_B;
+@@ -59,6 +91,11 @@ struct libkk_dgc_params {
+ 
+    uint32_t attrib_count;
+    struct libkk_dgc_attrib attribs[LIBKK_DGC_MAX_ATTRIBS];
++
++   /* FineWine hang diagnostics (kk_fw_hang.h); 0 = off */
++   DEVICE(uint32_t) fw_diag;
++   uint32_t fw_snap_n;
++   uint32_t fw_clamp_inst; /* FW_KK_DGC_CLAMP */
+ };
+ 
+ #endif /* KK_DGC_H */
+diff --git a/src/kosmickrisp/vulkan/kk_cmd_buffer.c b/src/kosmickrisp/vulkan/kk_cmd_buffer.c
+index 4528e09..eae4d7c 100644
+--- a/src/kosmickrisp/vulkan/kk_cmd_buffer.c
++++ b/src/kosmickrisp/vulkan/kk_cmd_buffer.c
+@@ -6,6 +6,7 @@
+  */
+ 
+ #include "kk_cmd_buffer.h"
++#include "kk_fw_hang.h"
+ 
+ #include "kk_buffer.h"
+ #include "kk_cmd_metalfx.h"
+@@ -59,6 +60,7 @@ kk_cmd_release_resources(struct kk_device *dev, struct kk_cmd_buffer *cmd)
+    util_dynarray_clear(&cmd->post_render_writes);
+    util_dynarray_clear(&cmd->ts_resolves);
+    util_dynarray_clear(&cmd->ts_stage_map);
++   kk_fw_hang_cmd_discard(cmd);
+ 
+    /* FineWine: what MetalFX work recorded here used (kk_cmd_metalfx.c). The
+     * command buffer is reset or destroyed only once the GPU is done with it. */
+@@ -101,6 +103,7 @@ end_recording(struct kk_cmd_buffer *cmd)
+    }
+ 
+    cs_end(cmd);
++   kk_fw_hang_cmd_end(cmd);
+    mtl_end_command_buffer(cmd->metal.cmd_buf);
+    kk_cmd_pool_return_allocator(kk_cmd_buffer_pool(cmd), cmd->metal.allocator);
+    cmd->metal.allocator = NULL;
+@@ -208,6 +211,8 @@ kk_reset_cmd_buffer_internal(struct kk_cmd_buffer *cmd)
+    memset(&cmd->state, 0, sizeof(cmd->state));
+    cmd->uses_heap = false;
+    cmd->keep_heap = false;
++   cmd->fw_pipeline[0] = cmd->fw_pipeline[1] = NULL;
++   cmd->fw_in_dgc = false;
+ 
+    cmd->barrier.pending.after = 0u;
+    cmd->barrier.pending.before = 0u;
+@@ -339,8 +344,10 @@ cs_start_render(struct kk_cmd_buffer *cmd)
+    /* Ensure no other active encoder, aka compute */
+    cs_end(cmd);
+ 
++   kk_fw_hang_encoder_pre_begin(cmd);
+    cmd->metal.render = mtl_new_render_command_encoder_with_descriptor(
+       cmd->metal.cmd_buf, state->render_pass_descriptor);
++   kk_fw_hang_encoder_post_begin(cmd, cmd->metal.render, KK_FW_ENC_RENDER);
+ 
+    kk_cmd_flush_pending_barriers(cmd, cmd->metal.render);
+    kk_encoder_update_debug(cmd, cmd->metal.render);
+@@ -401,7 +408,9 @@ cs_get_compute(struct kk_cmd_buffer *cmd)
+    }
+ 
+    if (cmd->metal.compute == NULL) {
++      kk_fw_hang_encoder_pre_begin(cmd);
+       cmd->metal.compute = mtl_new_compute_command_encoder(cmd->metal.cmd_buf);
++      kk_fw_hang_encoder_post_begin(cmd, cmd->metal.compute, KK_FW_ENC_COMPUTE);
+       mtl_compute_set_argument_table(cmd->metal.compute, cmd->argument_table);
+       kk_encoder_update_debug(cmd, cmd->metal.compute);
+ 
+@@ -429,8 +438,10 @@ end_encoder(struct kk_cmd_buffer *cmd, mtl_command_encoder *encoder)
+       mtl_barrier_after_stages(encoder, kk_enabled_stages(dev), MTL_STAGE_BLIT,
+                                MTL_VISIBILITY_OPTION_RESOURCE_ALIAS);
+ 
++   kk_fw_hang_encoder_pre_end(cmd, encoder, encoder == cmd->metal.render);
+    mtl_end_encoding(encoder);
+    mtl_release(encoder);
++   kk_fw_hang_encoder_post_end(cmd);
+ 
+    /* Fold the pending timestamp counter-heap resolves into `cmd_buf` */
+    util_dynarray_foreach(&cmd->ts_resolves, struct kk_ts_resolve, r) {
+@@ -1061,6 +1072,7 @@ kk_dispatch_precomp(struct kk_cmd_buffer *cmd, struct kk_grid grid,
+ 
+    mtl_set_address(cmd->argument_table, data_gpu.gpu, 0u);
+    mtl_compute_set_pipeline_state(encoder, prog->pipeline);
++   kk_fw_hang_note_libkk(cmd, idx);
+ 
+    struct mtl_size local_size = {
+       .x = prog->info.workgroup_size[0],
+diff --git a/src/kosmickrisp/vulkan/kk_cmd_buffer.h b/src/kosmickrisp/vulkan/kk_cmd_buffer.h
+index 307b426..137a313 100644
+--- a/src/kosmickrisp/vulkan/kk_cmd_buffer.h
++++ b/src/kosmickrisp/vulkan/kk_cmd_buffer.h
+@@ -301,6 +301,10 @@ struct kk_cmd_buffer {
+    bool keep_heap;
+    /* FineWine: the geometry heap this command buffer allocates from. */
+    struct kk_bo *heap_bo;
++   /* FineWine hang diagnostics (kk_fw_hang.c), NULL / unused when off */
++   struct kk_fw_rec *fw_rec;
++   struct vk_pipeline *fw_pipeline[2];
++   bool fw_in_dgc;
+    /* Set at vkBeginCommandBuffer. One-time-submit buffers skip command
+     * enqueueing in the trampolines since they can never be replayed. */
+    bool one_time_submit;
+diff --git a/src/kosmickrisp/vulkan/kk_cmd_dgc.c b/src/kosmickrisp/vulkan/kk_cmd_dgc.c
+index 7d8bd6b..5bd59af 100644
+--- a/src/kosmickrisp/vulkan/kk_cmd_dgc.c
++++ b/src/kosmickrisp/vulkan/kk_cmd_dgc.c
+@@ -3,6 +3,7 @@
+  * SPDX-License-Identifier: MIT
+  */
+ #include "kk_cmd_dgc.h"
++#include "kk_fw_hang.h"
+ 
+ #include "kk_cmd_buffer.h"
+ #include "kk_device.h"
+@@ -135,10 +136,13 @@ kk_CmdExecuteGeneratedCommandsEXT(
+    if (pGeneratedCommandsInfo->maxSequenceCount == 0)
+       return;
+ 
++   cmd->fw_in_dgc = true;
+    if (layout->vk.dgc_info & BITFIELD_BIT(MESA_VK_DGC_DISPATCH))
+       kk_cmd_dispatch_generated(cmd, layout, pGeneratedCommandsInfo);
+    else
+       kk_cmd_draw_generated(cmd, layout, pGeneratedCommandsInfo);
++   kk_fw_hang_note_dgc(cmd, pGeneratedCommandsInfo->maxSequenceCount);
++   cmd->fw_in_dgc = false;
+ }
+ 
+ bool
+@@ -215,6 +219,23 @@ kk_dgc_prepare(struct kk_cmd_buffer *cmd,
+       params->vb_count++;
+    }
+ 
++   /* FineWine hang diagnostics: a copy of what this call's sequences were,
++    * taken by the GPU while it processes them (the app's buffers may be
++    * rewritten by later submissions before a report reads them). Nothing is
++    * allocated and the fields stay 0 unless they are on. */
++   params->fw_clamp_inst = kk_fw_dgc_clamp();
++   if (kk_fw_hang_on) {
++      struct kk_fw_dgc_alloc fw = kk_fw_hang_dgc_begin(
++         cmd, info, dispatch,
++         !!(vk->dgc_info & BITFIELD_BIT(MESA_VK_DGC_DRAW_INDEXED)),
++         params->has_ib, bufs->cmd_stride_B, vk->stride, bufs->cmds,
++         bufs->unrolled);
++      params->fw_diag = fw.diag_gpu;
++      params->fw_snap_n = fw.snap_n;
++      bufs->fw_unroll_snap = fw.unroll_gpu;
++      bufs->fw_snap_n = fw.unroll_gpu ? fw.snap_n : 0;
++   }
++
+    return true;
+ }
+ 
+diff --git a/src/kosmickrisp/vulkan/kk_cmd_dgc.h b/src/kosmickrisp/vulkan/kk_cmd_dgc.h
+index 676bf76..65748d3 100644
+--- a/src/kosmickrisp/vulkan/kk_cmd_dgc.h
++++ b/src/kosmickrisp/vulkan/kk_cmd_dgc.h
+@@ -28,6 +28,10 @@ struct kk_dgc_buffers {
+    uint32_t cmd_stride_B;
+    uint64_t ib_info;
+    uint64_t unrolled;
++   /* FineWine hang diagnostics: where libkk_dgc_unroll copies its first
++    * fw_snap_n draws (0 = nowhere). */
++   uint64_t fw_unroll_snap;
++   uint32_t fw_snap_n;
+ };
+ 
+ bool kk_dgc_prepare(struct kk_cmd_buffer *cmd,
+diff --git a/src/kosmickrisp/vulkan/kk_cmd_dispatch.c b/src/kosmickrisp/vulkan/kk_cmd_dispatch.c
+index d59ad73..b521efa 100644
+--- a/src/kosmickrisp/vulkan/kk_cmd_dispatch.c
++++ b/src/kosmickrisp/vulkan/kk_cmd_dispatch.c
+@@ -8,6 +8,7 @@
+ 
+ #include "kk_buffer.h"
+ #include "kk_cmd_buffer.h"
++#include "kk_fw_hang.h"
+ #include "kk_cmd_dgc.h"
+ #include "kk_descriptor_set_layout.h"
+ #include "kk_device.h"
+@@ -36,6 +37,8 @@ kk_flush_compute_state(struct kk_cmd_buffer *cmd)
+ 
+    mtl_compute_set_pipeline_state(
+       encoder, cmd->state.shaders[MESA_SHADER_COMPUTE]->pipeline.cs);
++   kk_fw_hang_note_dispatch(cmd, cmd->state.shaders[MESA_SHADER_COMPUTE],
++                            KK_FW_BIND_COMPUTE, false);
+ }
+ 
+ static void
+diff --git a/src/kosmickrisp/vulkan/kk_cmd_draw.c b/src/kosmickrisp/vulkan/kk_cmd_draw.c
+index 28faa1b..90a8a8c 100644
+--- a/src/kosmickrisp/vulkan/kk_cmd_draw.c
++++ b/src/kosmickrisp/vulkan/kk_cmd_draw.c
+@@ -13,6 +13,7 @@
+ #include "kk_cmd_buffer.h"
+ #include "kk_cmd_dgc.h"
+ #include "kk_debug.h"
++#include "kk_fw_hang.h"
+ #include "kk_format.h"
+ #include "kk_image_view.h"
+ #include "kk_instance.h"
+@@ -2197,6 +2198,7 @@ static void
+ kk_dispatch_draw(struct kk_cmd_buffer *cmd, struct kk_draw_data data)
+ {
+    mtl_render_encoder *enc = cs_get_render(cmd);
++   kk_fw_hang_note_draw(cmd, cmd->state.shaders[MESA_SHADER_VERTEX]);
+ 
+    if (kk_grid_is_indirect(data.grid)) {
+       if (data.index.el_size_B) {
+@@ -2495,6 +2497,8 @@ kk_launch_tess(struct kk_cmd_buffer *cmd, struct kk_draw_data draw)
+    struct kk_tess_info info = gfx->tess.info;
+ 
+    mtl_compute_encoder *enc = cs_get_compute(cmd);
++   kk_fw_hang_note_dispatch(cmd, cmd->state.shaders[MESA_SHADER_VERTEX],
++                            KK_FW_BIND_GRAPHICS, true);
+ 
+    /* Setup grids */
+    if (kk_grid_is_indirect(draw.grid)) {
+@@ -2629,6 +2633,8 @@ kk_launch_gs_prerast(struct kk_cmd_buffer *cmd,
+    enum mesa_prim mode = kk_gs_in_prim(cmd);
+ 
+    mtl_compute_encoder *enc = cs_get_compute(cmd);
++   kk_fw_hang_note_dispatch(cmd, cmd->state.shaders[MESA_SHADER_VERTEX],
++                            KK_FW_BIND_GRAPHICS, true);
+ 
+    if (restart) {
+       draw = kk_draw_without_restart(cmd, data, draw);
+@@ -3351,7 +3357,8 @@ kk_cmd_draw_generated(struct kk_cmd_buffer *cmd,
+                        kk_heap(cmd), bufs.cmds, bufs.unrolled, bufs.ib_info,
+                        bufs.cmd_stride_B / 4, data.restart,
+                        emulated ? 1 : data.flatshade_first,
+-                       emulated ? MESA_PRIM_POINTS : data.prim);
++                       emulated ? MESA_PRIM_POINTS : data.prim,
++                       bufs.fw_unroll_snap, bufs.fw_snap_n);
+       kk_dgc_barrier(cmd);
+ 
+       if (!emulated)
+diff --git a/src/kosmickrisp/vulkan/kk_device.c b/src/kosmickrisp/vulkan/kk_device.c
+index 48a6375..cd57bcb 100644
+--- a/src/kosmickrisp/vulkan/kk_device.c
++++ b/src/kosmickrisp/vulkan/kk_device.c
+@@ -6,6 +6,7 @@
+  */
+ 
+ #include "kk_device.h"
++#include "kk_fw_hang.h"
+ #include "kk_cmd_metalfx.h"
+ 
+ #include "kk_buffer.h"
+@@ -368,6 +369,7 @@ kk_CreateDevice(VkPhysicalDevice physicalDevice,
+       dev->gpu_capture_active = true;
+    }
+ 
++   kk_fw_hang_device_init(dev);
+    *pDevice = kk_device_to_handle(dev);
+ 
+    return VK_SUCCESS;
+@@ -473,6 +475,7 @@ kk_DestroyDevice(VkDevice _device, const VkAllocationCallbacks *pAllocator)
+       kk_destroy_bo(dev, dev->heap);
+    for (uint32_t i = 0; i < dev->retired_heap_count; i++)
+       kk_destroy_bo(dev, dev->retired_heaps[i]);
++   kk_fw_hang_device_finish(dev);
+ 
+    simple_mtx_destroy(&dev->atomic64.lock);
+    kk_destroy_bo(dev, dev->atomic64.bo);
+diff --git a/src/kosmickrisp/vulkan/kk_device.h b/src/kosmickrisp/vulkan/kk_device.h
+index 07d3efb..12352c5 100644
+--- a/src/kosmickrisp/vulkan/kk_device.h
++++ b/src/kosmickrisp/vulkan/kk_device.h
+@@ -115,6 +115,14 @@ struct kk_device {
+    struct kk_bo *retired_heaps[16];
+    uint32_t retired_heap_count;
+ 
++   /* FineWine hang diagnostics (kk_fw_hang.c) */
++   simple_mtx_t fw_hang_lock;
++   struct util_dynarray fw_hang_free; /* mtl_counter_heap * */
++   struct util_dynarray fw_dgc_free;  /* struct kk_bo *, generated-command copies */
++   uint32_t fw_hang_heaps;
++   uint64_t fw_hang_seq;
++   uint64_t fw_ts_freq;
++
+    bool gpu_capture_active;
+ 
+    struct {
+diff --git a/src/kosmickrisp/vulkan/kk_fw_hang.c b/src/kosmickrisp/vulkan/kk_fw_hang.c
+new file mode 100644
+index 0000000..9a8442b
+--- /dev/null
++++ b/src/kosmickrisp/vulkan/kk_fw_hang.c
+@@ -0,0 +1,1583 @@
++/*
++ * FineWine: hang diagnostics for KosmicKrisp (patch 0029). See kk_fw_hang.h.
++ */
++#include "kk_fw_hang.h"
++
++#include "kk_cmd_buffer.h"
++#include "kk_cmd_dgc.h"
++#include "kk_device.h"
++#include "kk_bo.h"
++#include "kk_entrypoints.h"
++#include "kk_physical_device.h"
++#include "kk_shader.h"
++
++#include "poly/geometry.h"
++
++#include "kosmickrisp/bridge/mtl_bridge.h"
++#include "kosmickrisp/bridge/mtl_command_buffer.h"
++#include "kosmickrisp/bridge/mtl_device.h"
++#include "kosmickrisp/bridge/mtl_encoder.h"
++
++#include "util/hash_table.h"
++#include "util/u_call_once.h"
++#include "util/u_debug.h"
++#include "util/log.h"
++#include "util/u_atomic.h"
++#include "util/u_dynarray.h"
++
++#include "vk_common_entrypoints.h"
++#include "vk_queue.h"
++#include "vk_pipeline.h"
++#include "vk_pipeline_cache.h"
++
++#include <errno.h>
++#include <limits.h>
++#include <time.h>
++#include <fcntl.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <sys/stat.h>
++#include <unistd.h>
++
++#define KK_FW_MAX_TIMED_ENCODERS 2048u
++#define KK_FW_TS_ENTRIES (2u * KK_FW_MAX_TIMED_ENCODERS)
++#define KK_FW_MAX_HEAPS 256u
++#define KK_FW_ENC_PIPES 8u
++#define KK_FW_SLOWEST 10u
++#define KK_FW_WATCH_EVERY 16u
++#define KK_FW_WATCH_FLAGGED_MAX 32u /* flagged-encoder stamps per buffer */
++#define KK_FW_SLOW_REPORT_CAP 1000u
++#define KK_FW_DGC_SNAP_DEFAULT 128u
++/* Generated-command copies live in chunks owned by the record (not the app's
++ * command buffer, whose pool the app may reset as soon as its fence signals,
++ * which is before the report runs). Chunks go back to a per-device free list. */
++#define KK_FW_DGC_CHUNK_B (256u * 1024u)
++#define KK_FW_DGC_POOL_MAX 64u /* free chunks kept per device */
++/* Per command buffer, for all generated-commands snapshots together. */
++#define KK_FW_DGC_SNAP_BUDGET_B (16ull << 20)
++#define KK_FW_DGC_CALL_LINES 64u  /* one-line call summaries per report */
++#define KK_FW_DGC_DETAIL_CALLS 32u
++#define KK_FW_DGC_SEQ_LINES 96u   /* sequence lines per report */
++#define KK_FW_DGC_SEQ_PER_CALL 8u
++
++enum kk_fw_ts_mode {
++   KK_FW_TS_CMDBUF = 0,
++   KK_FW_TS_ENCODER = 1,
++   KK_FW_TS_OFF = 2,
++   KK_FW_TS_WATCHDOG = 3,
++};
++
++enum {
++   KK_FW_F_DGC = 1u << 0,
++   KK_FW_F_POLY = 1u << 1,
++   KK_FW_F_PIPES_OVER = 1u << 2,
++   KK_FW_F_TIMED = 1u << 3,
++   KK_FW_F_TS_END = 1u << 4, /* watchdog: an end timestamp was written */
++};
++
++/* One generated-commands call, with the copy the GPU writes of it. */
++struct kk_fw_dgc_call {
++   int32_t enc;      /* encoder of its draws / dispatches, -1 unknown */
++   int32_t proc_enc; /* encoder of libkk_dgc_process */
++   uint32_t max_seq;
++   uint32_t snap_n;
++   uint32_t cmd_stride_B;
++   uint32_t stream_stride_B;
++   uint32_t clamp;
++   bool dispatch, indexed, has_ib, unroll;
++   uint64_t stream, count, preprocess, cmds, unrolled; /* GPU addresses */
++   const uint32_t *diag;   /* CPU view of the GPU-written copy */
++   const uint32_t *unroll_snap;
++};
++
++struct kk_fw_enc {
++   uint8_t kind;
++   uint8_t flags;
++   uint8_t npipes;
++   uint32_t draws;
++   uint32_t dispatches;
++   uint32_t dgc_seq;
++   uint32_t libkk_mask;
++   uint16_t pipes[KK_FW_ENC_PIPES];
++};
++
++struct kk_fw_pipe {
++   struct kk_shader *sh;
++   char *name;
++   uint8_t bind;
++   bool ref;
++};
++
++struct kk_fw_rec {
++   struct kk_device *dev;
++   mtl_counter_heap *heap;
++   struct util_dynarray encs;  /* struct kk_fw_enc */
++   struct util_dynarray pipes; /* struct kk_fw_pipe */
++   struct hash_table *map;     /* kk_shader * -> pipe id + 1 */
++   struct kk_shader *last_sh[2];
++   uint32_t last_id[2];
++   int32_t cur; /* open encoder, -1 if none */
++   char *label;
++   struct util_dynarray dgc; /* struct kk_fw_dgc_call */
++   uint64_t dgc_snap_B;
++   /* Memory for the copies, freed with the record (after the report). */
++   struct util_dynarray chunks; /* struct kk_bo *, KK_FW_DGC_CHUNK_B, pooled */
++   struct util_dynarray big;    /* struct kk_bo *, larger, not pooled */
++   uint64_t chunk_used_B;       /* in the last chunk */
++   uint32_t watch_flagged;
++};
++
++struct kk_fw_commit {
++   mtl_feedback_handler_callback cb;
++   void *user_data;
++   struct kk_fw_rec *rec;
++   uint64_t seq;
++};
++
++static struct {
++   bool init;
++   enum kk_fw_ts_mode mode;
++   double threshold_ms;
++   uint32_t dgc_clamp;
++   uint32_t dgc_snap;
++   char dir[1024];
++} fw_cfg;
++
++/* Feedback handlers wrapped / through their report (all devices). Waiters
++ * wait for the count wrapped when they start, so new submissions from other
++ * threads cannot keep them waiting. */
++static uint32_t fw_wrapped_reports, fw_finished_reports;
++
++static_assert(POLY_UNROLL_MAX_INDICES == LIBKK_DGC_CLAMP_COUNT,
++              "unroll cut-off and FW_KK_DGC_CLAMP count differ");
++
++static const char *const libkk_names[] = {
++   "dgc_process", "dgc_unroll", "predicate_indirect_gt_draw_id",
++   "predicate_indirect_eq_zero", "predicate_indirect_neq_zero",
++   "unroll_geometry", "draw_byte_count", "unroll_restart", "unroll_adjacency",
++   "prefix_sum_tess", "gs_setup_indirect", "prefix_sum_geom", "reset_query",
++   "write_u32_array", "write_u32", "copy_u32", "copy_queries",
++   "tess_setup_indirect", "tess_isoline", "tess_tri", "tess_quad",
++};
++static_assert(ARRAY_SIZE(libkk_names) == LIBKK_NUM_PROGRAMS,
++              "libkk program names out of date");
++
++bool kk_fw_hang_on = false;
++uint32_t kk_fw_dgc_clamp_inst = 0;
++
++static bool
++fw_env_set(const char *name)
++{
++   const char *v = getenv(name);
++   return v && *v;
++}
++
++static void
++fw_cfg_init_once(void)
++{
++   /* On with the debug-logging box (FINEWINE_KK_LOG=1), or when any of the
++    * diagnostics' own variables is set. */
++   bool log_box = debug_get_bool_option("FINEWINE_KK_LOG", false);
++   bool on = log_box || fw_env_set("FW_KK_HANG_TS") ||
++             fw_env_set("FW_KK_HANG_MS") || fw_env_set("FW_KK_DGC_SNAP") ||
++             fw_env_set("FW_KK_DGC_CLAMP");
++
++   /* Timestamps: sparse watchdog ones with the box, none otherwise, unless
++    * FW_KK_HANG_TS says. Command-buffer timestamps around every encoder cost
++    * about 0.1 ms per encoder and change the game's timing. */
++   const char *m = getenv("FW_KK_HANG_TS");
++   fw_cfg.mode = log_box ? KK_FW_TS_WATCHDOG : KK_FW_TS_OFF;
++   if (m && !strcmp(m, "off"))
++      fw_cfg.mode = KK_FW_TS_OFF;
++   else if (m && !strcmp(m, "encoder"))
++      fw_cfg.mode = KK_FW_TS_ENCODER;
++   else if (m && (!strcmp(m, "cmdbuf") || !strcmp(m, "1") || !strcmp(m, "on")))
++      fw_cfg.mode = KK_FW_TS_CMDBUF;
++   else if (m && !strcmp(m, "watchdog"))
++      fw_cfg.mode = KK_FW_TS_WATCHDOG;
++
++   const char *t = getenv("FW_KK_HANG_MS");
++   fw_cfg.threshold_ms = t ? atof(t) : 1000.0;
++   if (!(fw_cfg.threshold_ms > 0.0))
++      fw_cfg.threshold_ms = 1000.0;
++
++   /* Opt-in only: it changes what is drawn. */
++   const char *c = getenv("FW_KK_DGC_CLAMP");
++   fw_cfg.dgc_clamp = 0;
++   if (c && *c) {
++      unsigned long long v = strtoull(c, NULL, 0);
++      fw_cfg.dgc_clamp = v > UINT32_MAX ? UINT32_MAX : (uint32_t)v;
++   }
++
++   const char *sn = getenv("FW_KK_DGC_SNAP");
++   fw_cfg.dgc_snap = KK_FW_DGC_SNAP_DEFAULT;
++   if (sn && *sn) {
++      unsigned long long v = strtoull(sn, NULL, 0);
++      fw_cfg.dgc_snap = v > 65536 ? 65536 : (uint32_t)v;
++   }
++
++   /* Shader dumps go next to the log file. */
++   const char *d = getenv("FW_KK_HANG_DIR");
++   const char *lf = getenv("MESA_LOG_FILE");
++   fw_cfg.dir[0] = 0;
++   if (d && *d) {
++      snprintf(fw_cfg.dir, sizeof(fw_cfg.dir), "%s", d);
++   } else if (lf && *lf) {
++      snprintf(fw_cfg.dir, sizeof(fw_cfg.dir), "%s", lf);
++      char *slash = strrchr(fw_cfg.dir, '/');
++      if (slash)
++         *slash = 0;
++      else
++         snprintf(fw_cfg.dir, sizeof(fw_cfg.dir), ".");
++   }
++
++   fw_cfg.init = true;
++   kk_fw_dgc_clamp_inst = on ? fw_cfg.dgc_clamp : 0;
++   kk_fw_hang_on = on;
++}
++
++static void
++fw_cfg_init(void)
++{
++   static util_once_flag once = UTIL_ONCE_FLAG_INIT;
++   util_call_once(&once, fw_cfg_init_once);
++}
++
++static const char *
++fw_mode_name(void)
++{
++   switch (fw_cfg.mode) {
++   case KK_FW_TS_CMDBUF: return "on the command buffer";
++   case KK_FW_TS_ENCODER: return "in the encoders";
++   case KK_FW_TS_WATCHDOG: return "watchdog (sparse, on the command buffer)";
++   default: return "off";
++   }
++}
++
++static void
++fw_atexit(void)
++{
++   /* A process that exits right after a failure keeps the report. */
++   kk_fw_hang_wait_reports(3000);
++}
++
++void
++kk_fw_hang_wait_reports(uint32_t max_ms)
++{
++   uint32_t target = p_atomic_read(&fw_wrapped_reports);
++   for (uint32_t waited = 0;
++        (int32_t)(p_atomic_read(&fw_finished_reports) - target) < 0 &&
++        waited < max_ms;
++        waited++) {
++      struct timespec ts = {0, 1000000};
++      nanosleep(&ts, NULL);
++   }
++}
++
++static void
++fw_atexit_once(void)
++{
++   atexit(fw_atexit);
++}
++
++void
++kk_fw_hang_device_init(struct kk_device *dev)
++{
++   fw_cfg_init();
++   simple_mtx_init(&dev->fw_hang_lock, mtx_plain);
++   dev->fw_hang_free = UTIL_DYNARRAY_INIT;
++   dev->fw_dgc_free = UTIL_DYNARRAY_INIT;
++   dev->fw_hang_heaps = 0;
++   dev->fw_hang_seq = 0;
++   dev->fw_ts_freq = 0;
++   if (!kk_fw_hang_on)
++      return;
++
++   static util_once_flag atexit_once = UTIL_ONCE_FLAG_INIT;
++   util_call_once(&atexit_once, fw_atexit_once);
++   dev->fw_ts_freq = mtl_device_timestamp_frequency(dev->mtl_handle);
++   mesa_logw("FineWine hang diagnostics: on (timestamps %s, threshold %.0f ms, "
++             "timestamp frequency %llu Hz, shader dumps to %s/kk-shaders); "
++             "generated commands: copy of the first %u sequences per call, "
++             "clamp %s%.0u; per-lane atomic workaround (KK_WORKAROUND_21) %s",
++             fw_mode_name(), fw_cfg.threshold_ms,
++             (unsigned long long)dev->fw_ts_freq,
++             fw_cfg.dir[0] ? fw_cfg.dir : "(nowhere: MESA_LOG_FILE not set)",
++             fw_cfg.dgc_snap,
++             fw_cfg.dgc_clamp ? "on, instanceCount above " : "off",
++             fw_cfg.dgc_clamp,
++             (kk_device_physical(dev)->settings.disabled_workarounds &
++              BITFIELD64_BIT(21)) ? "off" : "on");
++}
++
++void
++kk_fw_hang_device_finish(struct kk_device *dev)
++{
++   util_dynarray_foreach(&dev->fw_hang_free, mtl_counter_heap *, h)
++      mtl_release(*h);
++   util_dynarray_fini(&dev->fw_hang_free);
++   util_dynarray_foreach(&dev->fw_dgc_free, struct kk_bo *, bo)
++      kk_destroy_bo(dev, *bo);
++   util_dynarray_fini(&dev->fw_dgc_free);
++   simple_mtx_destroy(&dev->fw_hang_lock);
++}
++
++static mtl_counter_heap *
++fw_heap_get(struct kk_device *dev)
++{
++   mtl_counter_heap *heap = NULL;
++   simple_mtx_lock(&dev->fw_hang_lock);
++   if (util_dynarray_num_elements(&dev->fw_hang_free, mtl_counter_heap *))
++      heap = util_dynarray_pop(&dev->fw_hang_free, mtl_counter_heap *);
++   else if (dev->fw_hang_heaps < KK_FW_MAX_HEAPS) {
++      heap = mtl_new_timestamp_counter_heap(dev->mtl_handle, KK_FW_TS_ENTRIES);
++      if (heap)
++         dev->fw_hang_heaps++;
++   }
++   simple_mtx_unlock(&dev->fw_hang_lock);
++
++   if (heap)
++      mtl_counter_heap_invalidate(heap, 0, KK_FW_TS_ENTRIES);
++   return heap;
++}
++
++static void
++fw_heap_put(struct kk_device *dev, mtl_counter_heap *heap)
++{
++   if (!heap)
++      return;
++   simple_mtx_lock(&dev->fw_hang_lock);
++   util_dynarray_append(&dev->fw_hang_free, heap);
++   simple_mtx_unlock(&dev->fw_hang_lock);
++}
++
++/* Gives the record's copy memory back. Runs after the report (or when a
++ * record that was never submitted is dropped), so the GPU is done with it. */
++static void
++fw_chunks_put(struct kk_fw_rec *rec)
++{
++   struct kk_device *dev = rec->dev;
++   if (util_dynarray_num_elements(&rec->chunks, struct kk_bo *)) {
++      simple_mtx_lock(&dev->fw_hang_lock);
++      util_dynarray_foreach(&rec->chunks, struct kk_bo *, bo) {
++         if (util_dynarray_num_elements(&dev->fw_dgc_free, struct kk_bo *) <
++             KK_FW_DGC_POOL_MAX) {
++            util_dynarray_append(&dev->fw_dgc_free, *bo);
++            *bo = NULL;
++         }
++      }
++      simple_mtx_unlock(&dev->fw_hang_lock);
++      util_dynarray_foreach(&rec->chunks, struct kk_bo *, bo)
++         if (*bo)
++            kk_destroy_bo(dev, *bo);
++   }
++   util_dynarray_foreach(&rec->big, struct kk_bo *, bo)
++      kk_destroy_bo(dev, *bo);
++   util_dynarray_fini(&rec->chunks);
++   util_dynarray_fini(&rec->big);
++}
++
++/* Copy memory for one call, owned by the record. Never touches the command
++ * buffer: a failure only means this call gets no copy. */
++static struct kk_ptr
++fw_rec_alloc(struct kk_fw_rec *rec, uint64_t size_B)
++{
++   struct kk_device *dev = rec->dev;
++   struct kk_bo *bo = NULL;
++   size_B = align64(size_B, 16u);
++
++   if (size_B > KK_FW_DGC_CHUNK_B) {
++      if (kk_alloc_bo(dev, &dev->vk.base, size_B, 16u, &bo) != VK_SUCCESS)
++         return (struct kk_ptr){0};
++      if (!util_dynarray_grow(&rec->big, struct kk_bo *, 1)) {
++         kk_destroy_bo(dev, bo);
++         return (struct kk_ptr){0};
++      }
++      *util_dynarray_top_ptr(&rec->big, struct kk_bo *) = bo;
++      return (struct kk_ptr){.cpu = bo->cpu, .gpu = bo->gpu};
++   }
++
++   if (util_dynarray_num_elements(&rec->chunks, struct kk_bo *)) {
++      bo = *util_dynarray_top_ptr(&rec->chunks, struct kk_bo *);
++      if (rec->chunk_used_B + size_B > bo->size_B)
++         bo = NULL;
++   }
++   if (!bo) {
++      simple_mtx_lock(&dev->fw_hang_lock);
++      if (util_dynarray_num_elements(&dev->fw_dgc_free, struct kk_bo *))
++         bo = util_dynarray_pop(&dev->fw_dgc_free, struct kk_bo *);
++      simple_mtx_unlock(&dev->fw_hang_lock);
++      if (!bo && kk_alloc_bo(dev, &dev->vk.base, KK_FW_DGC_CHUNK_B, 16u,
++                             &bo) != VK_SUCCESS)
++         return (struct kk_ptr){0};
++      if (!util_dynarray_grow(&rec->chunks, struct kk_bo *, 1)) {
++         kk_destroy_bo(dev, bo);
++         return (struct kk_ptr){0};
++      }
++      *util_dynarray_top_ptr(&rec->chunks, struct kk_bo *) = bo;
++      rec->chunk_used_B = 0;
++   }
++   struct kk_ptr p = {
++      .cpu = (uint8_t *)bo->cpu + rec->chunk_used_B,
++      .gpu = bo->gpu + rec->chunk_used_B,
++   };
++   rec->chunk_used_B += size_B;
++   return p;
++}
++
++static void
++fw_rec_free(struct kk_fw_rec *rec)
++{
++   if (!rec)
++      return;
++   util_dynarray_foreach(&rec->pipes, struct kk_fw_pipe, p) {
++      if (p->ref)
++         vk_pipeline_cache_object_unref(&rec->dev->vk,
++                                        &p->sh->vk.pipeline.cache_obj);
++      free(p->name);
++   }
++   util_dynarray_fini(&rec->pipes);
++   util_dynarray_fini(&rec->encs);
++   util_dynarray_fini(&rec->dgc);
++   fw_chunks_put(rec);
++   if (rec->map)
++      _mesa_hash_table_destroy(rec->map, NULL);
++   fw_heap_put(rec->dev, rec->heap);
++   free(rec->label);
++   free(rec);
++}
++
++static struct kk_fw_rec *
++fw_rec_get(struct kk_cmd_buffer *cmd)
++{
++   if (cmd->fw_rec)
++      return cmd->fw_rec;
++
++   struct kk_device *dev = kk_cmd_buffer_device(cmd);
++   struct kk_fw_rec *rec = calloc(1, sizeof(*rec));
++   if (!rec)
++      return NULL;
++   rec->dev = dev;
++   rec->encs = UTIL_DYNARRAY_INIT;
++   rec->pipes = UTIL_DYNARRAY_INIT;
++   rec->dgc = UTIL_DYNARRAY_INIT;
++   rec->chunks = UTIL_DYNARRAY_INIT;
++   rec->big = UTIL_DYNARRAY_INIT;
++   rec->map = _mesa_pointer_hash_table_create(NULL);
++   rec->cur = -1;
++   if (fw_cfg.mode != KK_FW_TS_OFF)
++      rec->heap = fw_heap_get(dev);
++   if (cmd->vk.base.object_name)
++      rec->label = strdup(cmd->vk.base.object_name);
++   cmd->fw_rec = rec;
++   return rec;
++}
++
++static inline struct kk_fw_enc *
++fw_cur(struct kk_cmd_buffer *cmd)
++{
++   struct kk_fw_rec *rec = cmd->fw_rec;
++   if (!rec || rec->cur < 0)
++      return NULL;
++   struct kk_fw_enc *e =
++      util_dynarray_element(&rec->encs, struct kk_fw_enc, rec->cur);
++   if (cmd->fw_in_dgc)
++      e->flags |= KK_FW_F_DGC;
++   return e;
++}
++
++static inline bool
++fw_timed(struct kk_fw_rec *rec, uint32_t idx)
++{
++   return rec->heap && idx < KK_FW_MAX_TIMED_ENCODERS;
++}
++
++void
++kk_fw_hang_encoder_pre_begin_impl(struct kk_cmd_buffer *cmd)
++{
++   struct kk_fw_rec *rec = fw_rec_get(cmd);
++   if (!rec)
++      return;
++   uint32_t idx = util_dynarray_num_elements(&rec->encs, struct kk_fw_enc);
++   if (fw_cfg.mode == KK_FW_TS_CMDBUF && fw_timed(rec, idx))
++      mtl_command_buffer_write_timestamp(cmd->metal.cmd_buf, rec->heap,
++                                         2u * idx);
++}
++
++void
++kk_fw_hang_encoder_post_begin_impl(struct kk_cmd_buffer *cmd,
++                              mtl_command_encoder *enc,
++                              enum kk_fw_enc_kind kind)
++{
++   struct kk_fw_rec *rec = cmd->fw_rec;
++   if (!rec)
++      return;
++   uint32_t idx = util_dynarray_num_elements(&rec->encs, struct kk_fw_enc);
++   struct kk_fw_enc e = {.kind = kind};
++   if (fw_timed(rec, idx)) {
++      e.flags |= KK_FW_F_TIMED;
++      if (fw_cfg.mode == KK_FW_TS_ENCODER) {
++         if (kind == KK_FW_ENC_RENDER)
++            mtl_render_write_timestamp(enc, MTL_RENDER_STAGE_VERTEX, rec->heap,
++                                       2u * idx);
++         else
++            mtl_compute_write_timestamp(enc, rec->heap, 2u * idx);
++      }
++   }
++   if (cmd->fw_in_dgc)
++      e.flags |= KK_FW_F_DGC;
++   util_dynarray_append(&rec->encs, e);
++   rec->cur = idx;
++}
++
++void
++kk_fw_hang_encoder_pre_end_impl(struct kk_cmd_buffer *cmd, mtl_command_encoder *enc,
++                           bool render)
++{
++   struct kk_fw_rec *rec = cmd->fw_rec;
++   if (!rec || rec->cur < 0)
++      return;
++   if (fw_cfg.mode == KK_FW_TS_ENCODER && fw_timed(rec, rec->cur)) {
++      if (render)
++         mtl_render_write_timestamp(enc, MTL_RENDER_STAGE_FRAGMENT, rec->heap,
++                                    2u * rec->cur + 1u);
++      else
++         mtl_compute_write_timestamp(enc, rec->heap, 2u * rec->cur + 1u);
++   }
++}
++
++void
++kk_fw_hang_encoder_post_end_impl(struct kk_cmd_buffer *cmd)
++{
++   struct kk_fw_rec *rec = cmd->fw_rec;
++   if (!rec || rec->cur < 0)
++      return;
++   if (fw_cfg.mode == KK_FW_TS_CMDBUF && fw_timed(rec, rec->cur))
++      mtl_command_buffer_write_timestamp(cmd->metal.cmd_buf, rec->heap,
++                                         2u * rec->cur + 1u);
++   if (fw_cfg.mode == KK_FW_TS_WATCHDOG && fw_timed(rec, rec->cur)) {
++      struct kk_fw_enc *e =
++         util_dynarray_element(&rec->encs, struct kk_fw_enc, rec->cur);
++      bool flagged = (e->flags & (KK_FW_F_DGC | KK_FW_F_POLY)) || e->libkk_mask;
++      if ((flagged && rec->watch_flagged++ < KK_FW_WATCH_FLAGGED_MAX) ||
++          rec->cur == 0 ||
++          (rec->cur % KK_FW_WATCH_EVERY) == KK_FW_WATCH_EVERY - 1) {
++         mtl_command_buffer_write_timestamp(cmd->metal.cmd_buf, rec->heap,
++                                            2u * rec->cur + 1u);
++         e->flags |= KK_FW_F_TS_END;
++      }
++   }
++   rec->cur = -1;
++}
++
++static uint32_t
++fw_pipe_id(struct kk_cmd_buffer *cmd, struct kk_fw_rec *rec,
++           struct kk_shader *sh, enum kk_fw_bind bind)
++{
++   if (rec->last_sh[bind] == sh)
++      return rec->last_id[bind];
++
++   uint32_t id;
++   struct hash_entry *he = _mesa_hash_table_search(rec->map, sh);
++   if (he) {
++      id = (uint32_t)(uintptr_t)he->data - 1u;
++   } else {
++      id = util_dynarray_num_elements(&rec->pipes, struct kk_fw_pipe);
++      struct kk_fw_pipe p = {.sh = sh, .bind = bind};
++      struct vk_pipeline *pl = cmd->fw_pipeline[bind];
++      if (pl && pl->base.object_name)
++         p.name = strdup(pl->base.object_name);
++      if (p_atomic_read(&sh->vk.pipeline.cache_obj.ref_cnt) >= 1) {
++         vk_pipeline_cache_object_ref(&sh->vk.pipeline.cache_obj);
++         p.ref = true;
++      }
++      util_dynarray_append(&rec->pipes, p);
++      _mesa_hash_table_insert(rec->map, sh, (void *)(uintptr_t)(id + 1u));
++   }
++   rec->last_sh[bind] = sh;
++   rec->last_id[bind] = id;
++   return id;
++}
++
++static void
++fw_enc_add_pipe(struct kk_fw_enc *e, uint32_t id)
++{
++   for (uint32_t i = e->npipes; i-- > 0;)
++      if (e->pipes[i] == id)
++         return;
++   if (e->npipes < KK_FW_ENC_PIPES && id <= UINT16_MAX)
++      e->pipes[e->npipes++] = (uint16_t)id;
++   else
++      e->flags |= KK_FW_F_PIPES_OVER;
++}
++
++void
++kk_fw_hang_note_draw_impl(struct kk_cmd_buffer *cmd, struct kk_shader *sh)
++{
++   struct kk_fw_enc *e = fw_cur(cmd);
++   if (!e)
++      return;
++   e->draws++;
++   if (sh)
++      fw_enc_add_pipe(e, fw_pipe_id(cmd, cmd->fw_rec, sh, KK_FW_BIND_GRAPHICS));
++}
++
++void
++kk_fw_hang_note_dispatch_impl(struct kk_cmd_buffer *cmd, struct kk_shader *sh,
++                         enum kk_fw_bind bind, bool poly)
++{
++   struct kk_fw_enc *e = fw_cur(cmd);
++   if (!e)
++      return;
++   e->dispatches++;
++   if (poly)
++      e->flags |= KK_FW_F_POLY;
++   if (sh)
++      fw_enc_add_pipe(e, fw_pipe_id(cmd, cmd->fw_rec, sh, bind));
++}
++
++void
++kk_fw_hang_note_libkk_impl(struct kk_cmd_buffer *cmd, uint32_t program)
++{
++   struct kk_fw_enc *e = fw_cur(cmd);
++   if (!e)
++      return;
++   e->dispatches++;
++   if (program < 32)
++      e->libkk_mask |= 1u << program;
++   /* dgc_process: name the encoder of the newest call. */
++   if (program == LIBKK_DGC_PROCESS) {
++      struct kk_fw_rec *rec = cmd->fw_rec;
++      uint32_t nc = util_dynarray_num_elements(&rec->dgc, struct kk_fw_dgc_call);
++      if (nc) {
++         struct kk_fw_dgc_call *c =
++            util_dynarray_element(&rec->dgc, struct kk_fw_dgc_call, nc - 1);
++         if (c->proc_enc < 0)
++            c->proc_enc = rec->cur;
++      }
++   }
++}
++
++void
++kk_fw_hang_note_dgc_impl(struct kk_cmd_buffer *cmd, uint32_t sequences)
++{
++   struct kk_fw_enc *e = fw_cur(cmd);
++   if (!e)
++      return;
++   e->flags |= KK_FW_F_DGC;
++   e->dgc_seq += sequences;
++   struct kk_fw_rec *rec = cmd->fw_rec;
++   uint32_t nc = util_dynarray_num_elements(&rec->dgc, struct kk_fw_dgc_call);
++   if (nc) {
++      struct kk_fw_dgc_call *c =
++         util_dynarray_element(&rec->dgc, struct kk_fw_dgc_call, nc - 1);
++      if (c->enc < 0)
++         c->enc = rec->cur;
++   }
++}
++
++struct kk_fw_dgc_alloc
++kk_fw_hang_dgc_begin(struct kk_cmd_buffer *cmd,
++                     const VkGeneratedCommandsInfoEXT *info, bool dispatch,
++                     bool indexed, bool has_ib, uint32_t cmd_stride_B,
++                     uint32_t stream_stride_B, uint64_t cmds, uint64_t unrolled)
++{
++   struct kk_fw_dgc_alloc out = {0};
++   struct kk_fw_rec *rec = fw_rec_get(cmd);
++   if (!rec)
++      return out;
++
++   bool unroll = !dispatch && indexed && has_ib;
++   uint64_t per_seq_B = 4ull * (LIBKK_DGC_DIAG_SNAP_DW +
++                                (unroll ? LIBKK_DGC_DIAG_UNROLL_DW : 0));
++   uint64_t snap = MIN2(info->maxSequenceCount, fw_cfg.dgc_snap);
++   uint64_t left = rec->dgc_snap_B < KK_FW_DGC_SNAP_BUDGET_B
++                      ? KK_FW_DGC_SNAP_BUDGET_B - rec->dgc_snap_B
++                      : 0;
++   if (snap * per_seq_B > left)
++      snap = left / per_seq_B;
++
++   uint64_t fixed_B = 4ull * (LIBKK_DGC_DIAG_HDR_DW +
++                              LIBKK_DGC_DIAG_SUS_MAX * LIBKK_DGC_DIAG_SUS_DW);
++   uint64_t snap_B = 4ull * LIBKK_DGC_DIAG_SNAP_DW * snap;
++   uint64_t size_B = fixed_B + snap * per_seq_B;
++   struct kk_ptr p = fw_rec_alloc(rec, size_B);
++   if (!p.cpu)
++      return out;
++   /* The suspicious list is read only up to its count, and libkk_dgc_process
++    * writes every snapshot entry (it runs maxSequenceCount threads); clear
++    * the header, and the snapshot and unroll copies so that a buffer that
++    * stopped early shows zeros rather than an older call's values. */
++   memset(p.cpu, 0, 4u * LIBKK_DGC_DIAG_HDR_DW);
++   if (size_B > fixed_B)
++      memset((uint8_t *)p.cpu + fixed_B, 0, size_B - fixed_B);
++   uint32_t *hdr = p.cpu;
++   hdr[LIBKK_DGC_DIAG_H_MAX3S] = (uint32_t)INT32_MIN;
++   hdr[LIBKK_DGC_DIAG_H_MIN3S] = (uint32_t)INT32_MAX;
++   rec->dgc_snap_B += snap * per_seq_B;
++
++   struct kk_fw_dgc_call c = {
++      .enc = -1,
++      .proc_enc = -1,
++      .max_seq = info->maxSequenceCount,
++      .snap_n = (uint32_t)snap,
++      .cmd_stride_B = cmd_stride_B,
++      .stream_stride_B = stream_stride_B,
++      .clamp = fw_cfg.dgc_clamp,
++      .dispatch = dispatch,
++      .indexed = indexed,
++      .has_ib = has_ib,
++      .unroll = unroll && snap,
++      .stream = info->indirectAddress,
++      .count = info->sequenceCountAddress,
++      .preprocess = info->preprocessAddress,
++      .cmds = cmds,
++      .unrolled = unroll ? unrolled : 0,
++      .diag = p.cpu,
++      .unroll_snap = unroll && snap
++                        ? (const uint32_t *)((const uint8_t *)p.cpu + fixed_B + snap_B)
++                        : NULL,
++   };
++   util_dynarray_append(&rec->dgc, c);
++
++   out.diag_gpu = p.gpu;
++   out.snap_n = (uint32_t)snap;
++   out.unroll_gpu = c.unroll ? p.gpu + fixed_B + snap_B : 0;
++   return out;
++}
++
++void
++kk_fw_hang_cmd_end_impl(struct kk_cmd_buffer *cmd)
++{
++   struct kk_fw_rec *rec = cmd->fw_rec;
++   if (!rec || fw_cfg.mode != KK_FW_TS_WATCHDOG || !cmd->metal.cmd_buf)
++      return;
++   uint32_t n = util_dynarray_num_elements(&rec->encs, struct kk_fw_enc);
++   if (!n || !fw_timed(rec, n - 1))
++      return;
++   struct kk_fw_enc *e = util_dynarray_element(&rec->encs, struct kk_fw_enc, n - 1);
++   if (e->flags & KK_FW_F_TS_END)
++      return;
++   mtl_command_buffer_write_timestamp(cmd->metal.cmd_buf, rec->heap,
++                                      2u * (n - 1) + 1u);
++   e->flags |= KK_FW_F_TS_END;
++}
++
++void
++kk_fw_hang_cmd_discard_impl(struct kk_cmd_buffer *cmd)
++{
++   fw_rec_free(cmd->fw_rec);
++   cmd->fw_rec = NULL;
++}
++
++/* ---- report ---- */
++
++static uint64_t
++fw_hash(const char *s)
++{
++   uint64_t h = 0xcbf29ce484222325ull;
++   for (; *s; s++) {
++      h ^= (uint8_t)*s;
++      h *= 0x100000001b3ull;
++   }
++   return h;
++}
++
++static const char *
++fw_stage_name(unsigned s)
++{
++   switch (s) {
++   case MESA_SHADER_VERTEX: return "vert";
++   case MESA_SHADER_TESS_CTRL: return "tesc";
++   case MESA_SHADER_TESS_EVAL: return "tese";
++   case MESA_SHADER_GEOMETRY: return "geom";
++   case MESA_SHADER_FRAGMENT: return "frag";
++   case MESA_SHADER_COMPUTE: return "comp";
++   default: return "other";
++   }
++}
++
++static void
++fw_dump(const char *file, const char *header, const char *code)
++{
++   if (!fw_cfg.dir[0])
++      return;
++   char dir[1100], path[1400];
++   snprintf(dir, sizeof(dir), "%s/kk-shaders", fw_cfg.dir);
++   mkdir(dir, 0755);
++   snprintf(path, sizeof(path), "%s/%s", dir, file);
++   int fd = open(path, O_WRONLY | O_CREAT | O_EXCL, 0644);
++   if (fd < 0)
++      return; /* already written (or unwritable) */
++   FILE *f = fdopen(fd, "w");
++   if (!f) {
++      close(fd);
++      return;
++   }
++   fprintf(f, "// %s\n%s", header, code);
++   fclose(f);
++}
++
++static void
++fw_describe_pipe(struct kk_fw_rec *rec, uint32_t id, char *done)
++{
++   if (done[id])
++      return;
++   done[id] = 1;
++   struct kk_fw_pipe *p = util_dynarray_element(&rec->pipes, struct kk_fw_pipe, id);
++   struct kk_shader *sh = p->sh;
++   char stages[512];
++   size_t len = 0;
++   stages[0] = 0;
++
++   struct fw_stage_src {
++      const struct msl_compile_data *d;
++      const char *stage;
++   } list[MESA_SHADER_STAGES + 3];
++   uint32_t n = 0;
++   for (unsigned s = 0; s < MESA_SHADER_STAGES; s++)
++      if (sh->msl_data[s].code)
++         list[n++] = (struct fw_stage_src){&sh->msl_data[s], fw_stage_name(s)};
++   if (sh->gs_main.code)
++      list[n++] = (struct fw_stage_src){&sh->gs_main, "gs-main"};
++   if (sh->gs_count.code)
++      list[n++] = (struct fw_stage_src){&sh->gs_count, "gs-count"};
++   if (sh->gs_pre.code)
++      list[n++] = (struct fw_stage_src){&sh->gs_pre, "gs-pre"};
++
++   for (uint32_t i = 0; i < n; i++) {
++      uint64_t h = fw_hash(list[i].d->code);
++      if (len < sizeof(stages))
++         len += snprintf(stages + len, sizeof(stages) - len, " %s=%016llx",
++                         list[i].stage, (unsigned long long)h);
++      char file[64], header[512];
++      snprintf(file, sizeof(file), "%016llx.%s.metal", (unsigned long long)h,
++               list[i].stage);
++      snprintf(header, sizeof(header),
++               "FineWine hang dump: stage %s, entry point %s, pipeline '%s'",
++               list[i].stage,
++               list[i].d->entrypoint_name ? list[i].d->entrypoint_name : "?",
++               p->name ? p->name : "");
++      fw_dump(file, header, list[i].d->code);
++   }
++
++   mesa_logw("FineWine hang:   P%u %s pipeline '%s' (shader %p%s):%s", id,
++             p->bind == KK_FW_BIND_GRAPHICS ? "graphics" : "compute",
++             p->name ? p->name : "(no debug name)", (void *)sh,
++             p->ref ? "" : ", not reference-counted", n ? stages : " no MSL kept");
++}
++
++static void
++fw_describe_libkk(uint32_t mask, uint32_t *done_mask)
++{
++   u_foreach_bit(i, mask & ~*done_mask) {
++      const uint32_t *bin = libkk_AppleSilicon[i];
++      const char *msl = (const char *)bin + sizeof(struct kk_precompiled_info);
++      uint64_t h = fw_hash(msl);
++      char file[96], header[128];
++      snprintf(file, sizeof(file), "libkk-%s.%016llx.comp.metal", libkk_names[i],
++               (unsigned long long)h);
++      snprintf(header, sizeof(header), "FineWine hang dump: libkk kernel %s",
++               libkk_names[i]);
++      fw_dump(file, header, msl);
++      mesa_logw("FineWine hang:   libkk %s: comp=%016llx", libkk_names[i],
++                (unsigned long long)h);
++   }
++   *done_mask |= mask;
++}
++
++struct fw_report {
++   struct kk_fw_rec *rec;
++   const uint64_t *ts; /* NULL if none */
++   uint32_t nts;
++   uint64_t t0;
++   double tick_ms;
++   char *pipe_done;
++   uint32_t libkk_done;
++   uint32_t pipe_list[256];
++   uint32_t npipe_list;
++   uint32_t libkk_list;
++};
++
++static double
++fw_ms(const struct fw_report *r, uint64_t t)
++{
++   return t ? (double)(t - r->t0) * r->tick_ms : 0.0;
++}
++
++static void
++fw_log_enc(struct fw_report *r, uint32_t i, const char *mark)
++{
++   const struct kk_fw_enc *e =
++      util_dynarray_element(&r->rec->encs, struct kk_fw_enc, i);
++   char timing[160];
++   if (r->ts && i < r->nts && fw_cfg.mode == KK_FW_TS_WATCHDOG) {
++      if (r->ts[2 * i + 1])
++         snprintf(timing, sizeof(timing), "work up to here done at +%.3f ms",
++                  fw_ms(r, r->ts[2 * i + 1]));
++      else if (e->flags & KK_FW_F_TS_END)
++         snprintf(timing, sizeof(timing),
++                  "end timestamp planned, NEVER CAME BACK");
++      else
++         snprintf(timing, sizeof(timing), "no timestamp of its own");
++   } else if (r->ts && i < r->nts) {
++      uint64_t s = r->ts[2 * i], en = r->ts[2 * i + 1];
++      uint64_t prev_end = 0;
++      if (i > 0 && i - 1 < r->nts)
++         prev_end = r->ts[2 * (i - 1) + 1];
++      char gap[48] = "";
++      if (s && prev_end && s >= prev_end)
++         snprintf(gap, sizeof(gap), ", gap before %.3f ms",
++                  (double)(s - prev_end) * r->tick_ms);
++      if (s && en)
++         snprintf(timing, sizeof(timing), "start +%.3f ms, ran %.3f ms%s",
++                  fw_ms(r, s), en >= s ? (double)(en - s) * r->tick_ms : -1.0,
++                  gap);
++      else if (s)
++         snprintf(timing, sizeof(timing),
++                  "start +%.3f ms, NEVER FINISHED (no end timestamp)%s",
++                  fw_ms(r, s), gap);
++      else if (en)
++         snprintf(timing, sizeof(timing), "no start timestamp, end +%.3f ms",
++                  fw_ms(r, en));
++      else
++         snprintf(timing, sizeof(timing), "no start and no end timestamp");
++   } else {
++      snprintf(timing, sizeof(timing), "not timed");
++   }
++
++   char libkk[256] = "";
++   size_t ll = 0;
++   u_foreach_bit(b, e->libkk_mask) {
++      if (ll < sizeof(libkk))
++         ll += snprintf(libkk + ll, sizeof(libkk) - ll, "%s%s", ll ? "," : "",
++                        libkk_names[b]);
++   }
++   char pipes[128] = "";
++   size_t pl = 0;
++   for (uint32_t k = 0; k < e->npipes; k++) {
++      if (pl < sizeof(pipes))
++         pl += snprintf(pipes + pl, sizeof(pipes) - pl, " P%u", e->pipes[k]);
++      bool seen = false;
++      for (uint32_t q = 0; q < r->npipe_list; q++)
++         seen |= r->pipe_list[q] == e->pipes[k];
++      if (!seen && r->npipe_list < ARRAY_SIZE(r->pipe_list))
++         r->pipe_list[r->npipe_list++] = e->pipes[k];
++   }
++   r->libkk_list |= e->libkk_mask;
++
++   mesa_logw("FineWine hang: %s encoder #%u %s: %s; draws %u, dispatches %u, "
++             "generated sequences %u%s%s; libkk [%s]; pipelines%s%s",
++             mark, i, e->kind == KK_FW_ENC_RENDER ? "render" : "compute", timing,
++             e->draws, e->dispatches, e->dgc_seq,
++             (e->flags & KK_FW_F_DGC) ? ", generated commands" : "",
++             (e->flags & KK_FW_F_POLY) ? ", GS/tess emulation" : "", libkk,
++             e->npipes ? pipes : " none",
++             (e->flags & KK_FW_F_PIPES_OVER) ? " (+more)" : "");
++}
++
++static int
++fw_cmp_dur_desc(const void *a, const void *b, void *ctx)
++{
++   const uint64_t *ts = ctx;
++   uint32_t ia = *(const uint32_t *)a, ib = *(const uint32_t *)b;
++   uint64_t da = ts[2 * ia + 1] - ts[2 * ia], db = ts[2 * ib + 1] - ts[2 * ib];
++   return da < db ? 1 : da > db ? -1 : 0;
++}
++
++/* ---- generated commands ---- */
++
++static const char *
++fw_dgc_kind(const struct kk_fw_dgc_call *c)
++{
++   if (c->dispatch)
++      return "dispatch";
++   if (c->indexed)
++      return c->has_ib ? "indexed draw, index buffer token (unrolled)"
++                       : "indexed draw";
++   return "draw";
++}
++
++static uint32_t
++fw_dgc_ndw(const struct kk_fw_dgc_call *c)
++{
++   return c->dispatch ? 3 : c->indexed ? 5 : 4;
++}
++
++static void
++fw_fmt_args(char *buf, size_t sz, const struct kk_fw_dgc_call *c,
++            const uint32_t *v)
++{
++   static const char *const ix[] = {"indexCount", "instanceCount", "firstIndex",
++                                    "vertexOffset", "firstInstance"};
++   static const char *const dr[] = {"vertexCount", "instanceCount",
++                                    "firstVertex", "firstInstance"};
++   static const char *const dp[] = {"x", "y", "z"};
++   const char *const *names = c->dispatch ? dp : c->indexed ? ix : dr;
++   size_t l = 0;
++   buf[0] = 0;
++   for (uint32_t d = 0; d < fw_dgc_ndw(c) && l < sz; d++) {
++      if (c->indexed && !c->dispatch && d == 3)
++         l += snprintf(buf + l, sz - l, "%s%s %d", d ? ", " : "", names[d],
++                       (int32_t)v[d]);
++      else
++         l += snprintf(buf + l, sz - l, "%s%s %u", d ? ", " : "", names[d], v[d]);
++   }
++}
++
++/* Logs one sequence: the app's stream values, the arguments the draw or
++ * dispatch read after processing, and (unrolled draws) the draw KosmicKrisp
++ * made from them. */
++static void
++fw_dgc_log_seq(const struct kk_fw_dgc_call *c, uint32_t s, const char *why,
++               const uint32_t *stream, uint32_t flags)
++{
++   uint32_t args[5] = {0};
++   if ((flags & LIBKK_DGC_DIAG_F_ACTIVE) && !(flags & LIBKK_DGC_DIAG_F_CLAMPED))
++      memcpy(args, stream, sizeof(args));
++   char in[200], outb[200], un[260] = "";
++   fw_fmt_args(in, sizeof(in), c, stream);
++   fw_fmt_args(outb, sizeof(outb), c, args);
++   if (c->unroll_snap && s < c->snap_n) {
++      const uint32_t *u = c->unroll_snap + s * LIBKK_DGC_DIAG_UNROLL_DW;
++      char ub[200];
++      struct kk_fw_dgc_call tri = *c;
++      tri.indexed = true;
++      fw_fmt_args(ub, sizeof(ub), &tri, u);
++      const char *note = "";
++      if (args[0] && !u[0] && !u[1])
++         note = args[0] > POLY_UNROLL_MAX_INDICES
++                   ? " (unroll made it empty: index count above 64M)"
++                   : " (unroll made it empty: heap full, or one draw of 128 MB or more)";
++      else if (u[1] != args[1])
++         note = " (KOSMICKRISP CHANGED instanceCount)";
++      else if (u[0] > args[0] * 2u + 6u)
++         note = " (KOSMICKRISP MADE MORE INDICES THAN IT GOT)";
++      snprintf(un, sizeof(un), " -> unrolled {%s}%s", ub, note);
++   }
++   mesa_logw("FineWine dgc:     seq %u (%s)%s: app stream {%s} -> args {%s}%s",
++             s, why,
++             !(flags & LIBKK_DGC_DIAG_F_ACTIVE) ? " [inactive]"
++             : (flags & LIBKK_DGC_DIAG_F_CLAMPED) ? " [ZEROED by FW_KK_DGC_CLAMP]"
++                                                  : "",
++             in, outb, un);
++}
++
++struct fw_dgc_totals {
++   uint32_t calls, logged_calls, detail_calls, seq_lines, quiet, sus_calls;
++   uint32_t no_kernel, suspicious, clamped;
++   uint32_t max_inst, max_count;
++};
++
++static void
++fw_report_dgc_call(struct fw_dgc_totals *t, uint32_t k,
++                   const struct kk_fw_dgc_call *c)
++{
++   const uint32_t *h = c->diag;
++   t->calls++;
++   if (h[LIBKK_DGC_DIAG_H_MAGIC] != LIBKK_DGC_DIAG_MAGIC) {
++      t->no_kernel++;
++      if (t->logged_calls++ < KK_FW_DGC_CALL_LINES)
++         mesa_logw("FineWine dgc: call %u (%s, encoder #%d, processed in #%d, "
++                   "maxSequenceCount %u): the processing kernel never wrote its "
++                   "copy (did not run, or the buffer stopped before it)",
++                   k, fw_dgc_kind(c), c->enc, c->proc_enc, c->max_seq);
++      return;
++   }
++
++   uint32_t raw = h[LIBKK_DGC_DIAG_H_RAW], count = h[LIBKK_DGC_DIAG_H_COUNT];
++   uint32_t clamped = h[LIBKK_DGC_DIAG_H_CLAMPED], nsus = h[LIBKK_DGC_DIAG_H_SUS];
++   uint32_t gmax[3] = {h[LIBKK_DGC_DIAG_H_MAX0], h[LIBKK_DGC_DIAG_H_MAX0 + 1],
++                       h[LIBKK_DGC_DIAG_H_MAX0 + 2]};
++   int32_t gmax3 = (int32_t)h[LIBKK_DGC_DIAG_H_MAX3S];
++   int32_t gmin3 = (int32_t)h[LIBKK_DGC_DIAG_H_MIN3S];
++   const uint32_t *sus = h + LIBKK_DGC_DIAG_HDR_DW;
++   const uint32_t *snap = sus + LIBKK_DGC_DIAG_SUS_MAX * LIBKK_DGC_DIAG_SUS_DW;
++
++   /* Maxima with their sequence from the copy of the first snap_n sequences. */
++   uint32_t scan = MIN2(count, c->snap_n);
++   uint32_t smax[3] = {0}, sarg[3] = {UINT32_MAX, UINT32_MAX, UINT32_MAX};
++   int32_t smax3 = INT32_MIN, smin3 = INT32_MAX;
++   uint32_t sarg3 = UINT32_MAX, sargmin3 = UINT32_MAX;
++   for (uint32_t i = 0; i < scan; i++) {
++      const uint32_t *e = snap + i * LIBKK_DGC_DIAG_SNAP_DW;
++      for (uint32_t d = 0; d < 3; d++)
++         if (sarg[d] == UINT32_MAX || e[d] > smax[d]) {
++            smax[d] = e[d];
++            sarg[d] = i;
++         }
++      if (fw_dgc_ndw(c) > 3) {
++         if ((int32_t)e[3] > smax3 || sarg3 == UINT32_MAX) {
++            smax3 = (int32_t)e[3];
++            sarg3 = i;
++         }
++         if ((int32_t)e[3] < smin3 || sargmin3 == UINT32_MAX) {
++            smin3 = (int32_t)e[3];
++            sargmin3 = i;
++         }
++      }
++   }
++
++   /* With every used sequence in the copy, the GPU's atomics must agree. */
++   bool full = count <= c->snap_n;
++   bool disagree = false;
++   if (full && count) {
++      for (uint32_t d = 0; d < 3; d++)
++         disagree |= gmax[d] != smax[d];
++      if (fw_dgc_ndw(c) > 3)
++         disagree |= gmax3 != smax3 || gmin3 != smin3;
++   }
++
++   /* For a maximum beyond the copy, find its sequence in the suspicious list. */
++   uint32_t arg[3];
++   for (uint32_t d = 0; d < 3; d++) {
++      arg[d] = full ? sarg[d] : UINT32_MAX;
++      if (!full && sarg[d] != UINT32_MAX && smax[d] == gmax[d])
++         arg[d] = sarg[d];
++      for (uint32_t j = 0; arg[d] == UINT32_MAX &&
++                           j < MIN2(nsus, LIBKK_DGC_DIAG_SUS_MAX); j++)
++         if (sus[j * LIBKK_DGC_DIAG_SUS_DW + 1 + d] == gmax[d])
++            arg[d] = sus[j * LIBKK_DGC_DIAG_SUS_DW];
++   }
++
++   bool interesting = nsus || clamped || disagree;
++   if (!c->dispatch) {
++      t->max_inst = MAX2(t->max_inst, gmax[1]);
++      t->max_count = MAX2(t->max_count, gmax[0]);
++   }
++   t->suspicious += nsus;
++   t->sus_calls += nsus != 0;
++   t->clamped += clamped;
++
++   if (!interesting && t->logged_calls >= KK_FW_DGC_CALL_LINES) {
++      t->quiet++;
++      return;
++   }
++   t->logged_calls++;
++
++   char where[160];
++   snprintf(where, sizeof(where), "stream 0x%llx stride %u, count buffer 0x%llx, "
++            "args 0x%llx stride %u%s",
++            (unsigned long long)c->stream, c->stream_stride_B,
++            (unsigned long long)c->count, (unsigned long long)c->cmds,
++            c->cmd_stride_B, c->unrolled ? ", unrolled draws" : "");
++   char ua[24];
++   if (c->unrolled)
++      snprintf(ua, sizeof(ua), " 0x%llx", (unsigned long long)c->unrolled);
++   else
++      ua[0] = 0;
++
++   char a[4][40];
++   for (uint32_t d = 0; d < 3; d++) {
++      if (arg[d] != UINT32_MAX)
++         snprintf(a[d], sizeof(a[d]), "%u @seq %u", gmax[d], arg[d]);
++      else
++         snprintf(a[d], sizeof(a[d]), "%u @seq ?", gmax[d]);
++   }
++   if (fw_dgc_ndw(c) > 3 && count && full)
++      snprintf(a[3], sizeof(a[3]), "%d..%d @seq %u/%u", gmin3, gmax3,
++               sargmin3, sarg3);
++   else if (fw_dgc_ndw(c) > 3 && count)
++      snprintf(a[3], sizeof(a[3]), "%d..%d", gmin3, gmax3);
++   else
++      snprintf(a[3], sizeof(a[3]), "-");
++
++   char rawb[16];
++   snprintf(rawb, sizeof(rawb), "%u", raw);
++
++   const char *n0 = c->dispatch ? "x" : c->indexed ? "indexCount" : "vertexCount";
++   const char *n1 = c->dispatch ? "y" : "instanceCount";
++   const char *n2 = c->dispatch ? "z" : c->indexed ? "firstIndex" : "firstVertex";
++   const char *n3 = c->indexed ? "vertexOffset" : "firstInstance";
++
++   mesa_logw("FineWine dgc: call %u %s in encoder #%d (processed in #%d): "
++             "sequences used %u of max %u (%s%s); largest %s %s, "
++             "%s %s, %s %s, %s %s; %u suspicious, %u zeroed by clamp%s; copy of "
++             "first %u%s; %s%s",
++             k, fw_dgc_kind(c), c->enc, c->proc_enc, count, c->max_seq,
++             raw == UINT32_MAX ? "no count buffer" : "count buffer said ",
++             raw == UINT32_MAX ? "" : rawb,
++             n0, a[0], n1, a[1], n2, a[2], c->dispatch ? "-" : n3,
++             c->dispatch ? "-" : a[3], nsus, clamped,
++             c->clamp ? "" : " (clamp off)", c->snap_n,
++             disagree ? "; GPU MAXIMA DISAGREE WITH THE COPY (atomics suspect)" : "",
++             where, ua);
++
++   if (!interesting || t->detail_calls >= KK_FW_DGC_DETAIL_CALLS)
++      return;
++   t->detail_calls++;
++
++   /* Sequence lines: each maximum, then the suspicious list. */
++   uint32_t shown[KK_FW_DGC_SEQ_PER_CALL], nshown = 0;
++   for (uint32_t d = 0; d < 2 && nshown < KK_FW_DGC_SEQ_PER_CALL; d++) {
++      uint32_t s = arg[d];
++      if (s == UINT32_MAX || s >= c->snap_n || t->seq_lines >= KK_FW_DGC_SEQ_LINES)
++         continue;
++      bool dup = false;
++      for (uint32_t q = 0; q < nshown; q++)
++         dup |= shown[q] == s;
++      if (dup)
++         continue;
++      shown[nshown++] = s;
++      t->seq_lines++;
++      const uint32_t *e = snap + s * LIBKK_DGC_DIAG_SNAP_DW;
++      fw_dgc_log_seq(c, s, d == 0 ? (c->dispatch ? "largest x" : "largest count")
++                                  : (c->dispatch ? "largest y" : "largest instanceCount"),
++                     e, e[5]);
++   }
++   for (uint32_t j = 0; j < MIN2(nsus, LIBKK_DGC_DIAG_SUS_MAX) &&
++                        nshown < KK_FW_DGC_SEQ_PER_CALL &&
++                        t->seq_lines < KK_FW_DGC_SEQ_LINES; j++) {
++      const uint32_t *e = sus + j * LIBKK_DGC_DIAG_SUS_DW;
++      bool dup = false;
++      for (uint32_t q = 0; q < nshown; q++)
++         dup |= shown[q] == e[0];
++      if (dup)
++         continue;
++      shown[nshown++] = e[0];
++      t->seq_lines++;
++      fw_dgc_log_seq(c, e[0], "suspicious", e + 1, e[6]);
++   }
++   if (nsus > LIBKK_DGC_DIAG_SUS_MAX || nsus > nshown)
++      mesa_logw("FineWine dgc:     (%u suspicious sequences in this call, %u shown)",
++                nsus, nshown);
++}
++
++static void
++fw_report_dgc(struct kk_fw_rec *rec)
++{
++   uint32_t n = util_dynarray_num_elements(&rec->dgc, struct kk_fw_dgc_call);
++   if (!n)
++      return;
++   struct fw_dgc_totals t = {0};
++   /* Calls with something odd first, so the line caps never hide them. */
++   for (int pass = 0; pass < 2; pass++) {
++      for (uint32_t k = 0; k < n; k++) {
++         const struct kk_fw_dgc_call *c =
++            util_dynarray_element(&rec->dgc, struct kk_fw_dgc_call, k);
++         const uint32_t *h = c->diag;
++         bool odd = h[LIBKK_DGC_DIAG_H_MAGIC] != LIBKK_DGC_DIAG_MAGIC ||
++                    h[LIBKK_DGC_DIAG_H_SUS] || h[LIBKK_DGC_DIAG_H_CLAMPED];
++         if (odd == (pass == 0))
++            fw_report_dgc_call(&t, k, c);
++      }
++   }
++   mesa_logw("FineWine dgc: %u generated-command calls in this buffer: %u with "
++             "suspicious sequences (%u sequences), %u zeroed by FW_KK_DGC_CLAMP, "
++             "%u whose copy was never written; largest instanceCount %u, largest "
++             "index/vertex count %u; %u ordinary calls not listed",
++             t.calls, t.sus_calls, t.suspicious, t.clamped, t.no_kernel, t.max_inst, t.max_count, t.quiet);
++}
++
++/* ---- watchdog timestamps ---- */
++
++static void
++fw_report_watchdog(struct fw_report *r, bool failed)
++{
++   struct kk_fw_rec *rec = r->rec;
++   const uint64_t *ts = r->ts;
++   uint32_t nts = r->nts;
++   uint32_t n = util_dynarray_num_elements(&rec->encs, struct kk_fw_enc);
++
++   int32_t last = -1;
++   for (uint32_t i = 0; i < nts; i++)
++      if (ts[2 * i + 1])
++         last = i;
++
++   if (failed) {
++      int32_t miss = -1;
++      for (uint32_t i = last + 1; i < nts; i++) {
++         const struct kk_fw_enc *e =
++            util_dynarray_element(&rec->encs, struct kk_fw_enc, i);
++         if (e->flags & KK_FW_F_TS_END) {
++            miss = i;
++            break;
++         }
++      }
++      uint32_t lo = last + 1, hi = miss >= 0 ? (uint32_t)miss : n - 1;
++      mesa_logw("FineWine hang: watchdog: all work up to encoder #%d finished "
++                "(+%.3f ms); the GPU stopped in encoders #%u..#%u%s",
++                last, last >= 0 ? fw_ms(r, ts[2 * last + 1]) : 0.0, lo, hi,
++                miss >= 0 ? " (#hi's end timestamp never came back)"
++                          : " (no later timestamp was planned)");
++      uint32_t shown = 0;
++      for (int pass = 0; pass < 2; pass++)
++         for (uint32_t i = lo; i <= hi && i < n && shown < 24; i++) {
++            const struct kk_fw_enc *e =
++               util_dynarray_element(&rec->encs, struct kk_fw_enc, i);
++            bool flagged = (e->flags & (KK_FW_F_DGC | KK_FW_F_POLY)) || e->libkk_mask;
++            if (flagged == (pass == 0)) {
++               fw_log_enc(r, i, flagged ? "STUCK IN THIS SPAN, flagged ->"
++                                        : "stuck in this span:");
++               shown++;
++            }
++         }
++   }
++
++   /* Slowest spans between consecutive end timestamps. */
++   uint32_t spans_i[KK_FW_SLOWEST], m = 0;
++   uint64_t spans_d[KK_FW_SLOWEST];
++   int32_t prev = -1;
++   for (uint32_t i = 0; i < nts; i++) {
++      if (!ts[2 * i + 1])
++         continue;
++      if (prev >= 0 && ts[2 * i + 1] >= ts[2 * prev + 1]) {
++         uint64_t dur = ts[2 * i + 1] - ts[2 * prev + 1];
++         /* keep the top KK_FW_SLOWEST, sorted descending */
++         uint32_t pos = m;
++         while (pos > 0 && spans_d[pos - 1] < dur)
++            pos--;
++         if (pos < KK_FW_SLOWEST) {
++            uint32_t end = MIN2(m, KK_FW_SLOWEST - 1);
++            for (uint32_t q = end; q > pos; q--) {
++               spans_d[q] = spans_d[q - 1];
++               spans_i[q] = spans_i[q - 1];
++            }
++            spans_d[pos] = dur;
++            spans_i[pos] = (uint32_t)prev << 16 | i;
++            if (m < KK_FW_SLOWEST)
++               m++;
++         }
++      }
++      prev = i;
++   }
++   if (m)
++      mesa_logw("FineWine hang: the %u slowest spans between watchdog timestamps:", m);
++   for (uint32_t k = 0; k < m; k++) {
++      uint32_t a = (spans_i[k] >> 16) + 1, b = spans_i[k] & 0xffff;
++      mesa_logw("FineWine hang: span encoders #%u..#%u took %.3f ms (done at +%.3f ms)",
++                a, b, (double)spans_d[k] * r->tick_ms, fw_ms(r, ts[2 * b + 1]));
++      uint32_t shown = 0;
++      for (uint32_t i = a; i <= b && shown < 4; i++) {
++         const struct kk_fw_enc *e =
++            util_dynarray_element(&rec->encs, struct kk_fw_enc, i);
++         if ((e->flags & (KK_FW_F_DGC | KK_FW_F_POLY)) || e->libkk_mask || i == b ||
++             b - a < 4) {
++            fw_log_enc(r, i, "  in span:");
++            shown++;
++         }
++      }
++   }
++}
++
++static void
++fw_report(struct kk_fw_rec *rec, const struct mtl_feedback_data *d,
++          uint64_t seq, bool failed, double ms)
++{
++   struct kk_device *dev = rec->dev;
++   uint32_t n = util_dynarray_num_elements(&rec->encs, struct kk_fw_enc);
++   uint32_t nts = rec->heap ? MIN2(n, KK_FW_MAX_TIMED_ENCODERS) : 0;
++
++   uint64_t *ts = NULL;
++   bool resolved = false;
++   uint32_t ts_written = 0;
++   if (nts) {
++      ts = calloc(2 * nts, sizeof(uint64_t));
++      if (ts)
++         resolved = mtl_counter_heap_resolve_cpu(rec->heap, 0, 2 * nts, ts);
++      if (resolved)
++         for (uint32_t i = 0; i < 2 * nts; i++)
++            ts_written += ts[i] != 0;
++   }
++
++   struct fw_report r = {.rec = rec, .ts = resolved ? ts : NULL, .nts = nts};
++   r.tick_ms = 1000.0 / (double)(dev->fw_ts_freq ? dev->fw_ts_freq : 1000000000ull);
++   r.t0 = UINT64_MAX;
++   if (r.ts)
++      for (uint32_t i = 0; i < 2 * nts; i++)
++         if (ts[i] && ts[i] < r.t0)
++            r.t0 = ts[i];
++   if (r.t0 == UINT64_MAX)
++      r.t0 = 0;
++   r.pipe_done = calloc(util_dynarray_num_elements(&rec->pipes, struct kk_fw_pipe) + 1, 1);
++
++   uint64_t draws = 0, dgc = 0;
++   util_dynarray_foreach(&rec->encs, struct kk_fw_enc, e) {
++      draws += e->draws;
++      dgc += e->dgc_seq;
++   }
++
++   mesa_logw("FineWine hang: %s command buffer '%s' (submission %llu): GPU time "
++             "%.1f ms; %u encoders (%u timed%s, timestamps %s), %llu draws, "
++             "%llu generated sequences, %u pipelines; %u of %u timestamps came back%s",
++             failed ? "FAILED" : "slow", rec->label ? rec->label : "",
++             (unsigned long long)seq, ms, n, nts,
++             n > nts && rec->heap ? ", the rest past the cap" : (rec->heap ? "" : ", no counter heap"),
++             fw_mode_name(), (unsigned long long)draws, (unsigned long long)dgc,
++             (unsigned)util_dynarray_num_elements(&rec->pipes, struct kk_fw_pipe),
++             ts_written, 2 * nts, nts && !resolved ? " (resolve gave nothing)" : "");
++   if (failed)
++      mesa_logw("FineWine hang: Metal error %d: %s", (int)d->error,
++                d->error_message ? d->error_message : "(no message)");
++
++   bool wd = fw_cfg.mode == KK_FW_TS_WATCHDOG;
++   if (wd && r.ts)
++      fw_report_watchdog(&r, failed);
++
++   if (failed) {
++      uint32_t logged = wd && r.ts ? 1 : 0;
++      if (r.ts && !wd) {
++         /* Started but no end: the GPU was inside these when it was stopped. */
++         for (uint32_t i = 0; i < nts && logged < 16; i++) {
++            if (ts[2 * i] && !ts[2 * i + 1]) {
++               fw_log_enc(&r, i, logged ? "unfinished" : "STUCK HERE ->");
++               logged++;
++            }
++         }
++         if (!logged) {
++            /* No encoder started without finishing: name the first one with
++             * no start, and the one before it. */
++            for (uint32_t i = 0; i < nts; i++) {
++               if (!ts[2 * i]) {
++                  if (i > 0)
++                     fw_log_enc(&r, i - 1, "last with timestamps:");
++                  fw_log_enc(&r, i, "first never started:");
++                  logged++;
++                  break;
++               }
++            }
++         }
++         uint32_t never = 0;
++         for (uint32_t i = 0; i < nts; i++)
++            never += !ts[2 * i] && !ts[2 * i + 1];
++         mesa_logw("FineWine hang: %u encoders have no timestamps at all (never ran or never reached)",
++                   never);
++      }
++      if (!logged) {
++         mesa_logw("FineWine hang: no usable timestamps; encoders with generated "
++                   "commands, GS/tess emulation or libkk kernels, and the last 10:");
++         uint32_t shown = 0;
++         for (uint32_t i = 0; i < n && shown < 24; i++) {
++            const struct kk_fw_enc *e =
++               util_dynarray_element(&rec->encs, struct kk_fw_enc, i);
++            if ((e->flags & (KK_FW_F_DGC | KK_FW_F_POLY)) || e->libkk_mask) {
++               fw_log_enc(&r, i, "candidate");
++               shown++;
++            }
++         }
++         for (uint32_t i = n > 10 ? n - 10 : 0; i < n; i++)
++            fw_log_enc(&r, i, "tail");
++      }
++   }
++
++   if (r.ts && !wd) {
++      uint32_t *idx = malloc(sizeof(uint32_t) * nts);
++      uint32_t m = 0;
++      if (idx) {
++         for (uint32_t i = 0; i < nts; i++)
++            if (ts[2 * i] && ts[2 * i + 1] && ts[2 * i + 1] >= ts[2 * i])
++               idx[m++] = i;
++      }
++      if (idx && m) {
++         /* Insertion sort by duration, longest first. */
++         for (uint32_t a = 1; a < m; a++) {
++            uint32_t v = idx[a];
++            int32_t b = a - 1;
++            while (b >= 0 && fw_cmp_dur_desc(&idx[b], &v, ts) > 0) {
++               idx[b + 1] = idx[b];
++               b--;
++            }
++            idx[b + 1] = v;
++         }
++         mesa_logw("FineWine hang: the %u slowest encoders:", MIN2(m, KK_FW_SLOWEST));
++         for (uint32_t k = 0; k < m && k < KK_FW_SLOWEST; k++)
++            fw_log_enc(&r, idx[k], "slow");
++      }
++      free(idx);
++   }
++
++   if (r.npipe_list || r.libkk_list) {
++      mesa_logw("FineWine hang: pipelines in the encoders above (MSL in %s/kk-shaders/<hash>.<stage>.metal):",
++                fw_cfg.dir[0] ? fw_cfg.dir : "(nowhere)");
++      for (uint32_t k = 0; k < r.npipe_list; k++)
++         fw_describe_pipe(rec, r.pipe_list[k], r.pipe_done);
++      fw_describe_libkk(r.libkk_list, &r.libkk_done);
++   }
++   fw_report_dgc(rec);
++   fflush(NULL);
++
++   free(r.pipe_done);
++   free(ts);
++}
++
++static void
++fw_feedback(struct mtl_feedback_data *d)
++{
++   struct kk_fw_commit *c = d->user_data;
++   struct kk_fw_rec *rec = c->rec;
++
++   bool failed = d->error != MTL_COMMAND_QUEUE_ERROR_NONE;
++   double ms = (d->gpu_end - d->gpu_start) * 1000.0;
++   if (failed || ms > fw_cfg.threshold_ms) {
++      static uint32_t fw_reports;
++      uint32_t nr = failed ? 0 : p_atomic_inc_return(&fw_reports);
++      if (failed || nr <= KK_FW_SLOW_REPORT_CAP)
++         fw_report(rec, d, c->seq, failed, ms);
++      if (nr == KK_FW_SLOW_REPORT_CAP) {
++         mesa_logw("FineWine hang: that was slow-buffer report %u, the last one; "
++                   "failed buffers are still reported", KK_FW_SLOW_REPORT_CAP);
++         fflush(NULL);
++      }
++   }
++   fw_rec_free(rec);
++   p_atomic_inc(&fw_finished_reports);
++
++   mtl_feedback_handler_callback cb = c->cb;
++   d->user_data = c->user_data;
++   free(c);
++   cb(d);
++}
++
++void
++kk_fw_hang_wrap_commit_impl(struct kk_cmd_buffer *cmd,
++                       mtl_feedback_handler_callback *callback,
++                       void **user_data)
++{
++   struct kk_fw_rec *rec = cmd->fw_rec;
++   if (!rec)
++      return;
++   cmd->fw_rec = NULL;
++   struct kk_fw_commit *c = calloc(1, sizeof(*c));
++   if (!c) {
++      /* The GPU will write the record's copy memory and nothing tells us when
++       * it is done: leak the record rather than free it under the GPU. */
++      return;
++   }
++   c->cb = *callback;
++   c->user_data = *user_data;
++   c->rec = rec;
++   c->seq = p_atomic_inc_return(&rec->dev->fw_hang_seq);
++   p_atomic_inc(&fw_wrapped_reports);
++   *callback = fw_feedback;
++   *user_data = c;
++}
++
++/* Remembers the pipeline bound per bind point, for its debug name. */
++VKAPI_ATTR void VKAPI_CALL
++kk_CmdBindPipeline(VkCommandBuffer commandBuffer,
++                   VkPipelineBindPoint pipelineBindPoint, VkPipeline _pipeline)
++{
++   VK_FROM_HANDLE(kk_cmd_buffer, cmd, commandBuffer);
++   VK_FROM_HANDLE(vk_pipeline, pipeline, _pipeline);
++   if (unlikely(kk_fw_hang_on)) {
++      if (pipelineBindPoint == VK_PIPELINE_BIND_POINT_GRAPHICS)
++         cmd->fw_pipeline[KK_FW_BIND_GRAPHICS] = pipeline;
++      else if (pipelineBindPoint == VK_PIPELINE_BIND_POINT_COMPUTE)
++         cmd->fw_pipeline[KK_FW_BIND_COMPUTE] = pipeline;
++   }
++   vk_common_CmdBindPipeline(commandBuffer, pipelineBindPoint, _pipeline);
++}
++
++/* vkQueueWaitIdle returns when the GPU work is done, which can be before the
++ * completion handler has written its report; a process that exits right after
++ * it (for example on device lost) would lose a FAILED report. Wait for pending
++ * reports, bounded. */
++VKAPI_ATTR VkResult VKAPI_CALL
++kk_QueueWaitIdle(VkQueue _queue)
++{
++   VkResult result = vk_common_QueueWaitIdle(_queue);
++   if (kk_fw_hang_on)
++      kk_fw_hang_wait_reports(2000);
++   return result;
++}
+diff --git a/src/kosmickrisp/vulkan/kk_fw_hang.h b/src/kosmickrisp/vulkan/kk_fw_hang.h
+new file mode 100644
+index 0000000..88881dc
+--- /dev/null
++++ b/src/kosmickrisp/vulkan/kk_fw_hang.h
+@@ -0,0 +1,222 @@
++/*
++ * FineWine: hang diagnostics for KosmicKrisp (patch 0029). Off unless asked
++ * for; see "When it is on" below.
++ *
++ * Each Metal command buffer KosmicKrisp records gets a record of its encoders
++ * (kind, draws, dispatches, generated-command use, libkk kernels and the
++ * pipelines bound) and, with timestamps on, GPU timestamps around encoders in
++ * a Metal 4 timestamp counter heap. When the command buffer completes, the
++ * record is dropped unless the buffer failed or ran longer than the
++ * threshold; then the timestamps are read on the CPU and the slowest encoders
++ * (or, for a failed buffer, the ones that never finished) are logged
++ * ("FineWine hang:" lines), with the MSL of their pipelines written to
++ * kk-shaders/ next to MESA_LOG_FILE.
++ *
++ * For every generated-commands call the GPU also copies what it processed
++ * (header with the real sequence count and maxima, up to 32 suspicious
++ * sequences, and the first FW_KK_DGC_SNAP sequences: app stream values and,
++ * for unrolled indexed draws, the draw KosmicKrisp made) into memory owned by
++ * the record (not by the command buffer: the app may reset its command pool as
++ * soon as its fence signals, before the report runs); the report ("FineWine
++ * dgc:" lines) reads that copy, then the memory goes back to a per-device
++ * pool.
++ *
++ * When it is on: with FINEWINE_KK_LOG=1 (FineWine's debug-logging box), or
++ * when any of FW_KK_HANG_TS, FW_KK_HANG_MS, FW_KK_DGC_SNAP or FW_KK_DGC_CLAMP
++ * is set. Otherwise no record is made, nothing is allocated, no timestamp is
++ * written and the generated-commands kernels take their plain path; each hook
++ * below is one load and branch of kk_fw_hang_on.
++ *
++ * Environment:
++ *   FW_KK_HANG_TS      off: records only, no timestamps;
++ *                      watchdog (the default with FINEWINE_KK_LOG=1):
++ *                      command-buffer timestamps only after encoders with
++ *                      generated commands, GS/tess emulation or libkk kernels
++ *                      (the first 32 per buffer), after every 16th encoder and
++ *                      after the first and the last encoder; a failed buffer
++ *                      is narrowed to the span between the last timestamp that
++ *                      came back and the next one;
++ *                      cmdbuf: timestamps on the command buffer around every
++ *                      encoder (each one = all earlier work done; costs
++ *                      about 0.1 ms per encoder, 2-3x slower frames);
++ *                      encoder: relaxed timestamps inside each encoder
++ *                      (cheap but not trustworthy: Metal sampled a compute
++ *                      encoder's start after its work in the native test).
++ *                      Without FINEWINE_KK_LOG=1 the default is off.
++ *   FW_KK_HANG_MS      report threshold in ms (default 1000).
++ *   FW_KK_HANG_DIR     where kk-shaders/ goes (default: the folder of
++ *                      MESA_LOG_FILE; no dumps without either).
++ *   FW_KK_DGC_SNAP     sequences copied per generated-commands call (default
++ *                      128, 0 = header and suspicious list only).
++ *   FW_KK_DGC_CLAMP    n: libkk_dgc_process zeroes draws whose instanceCount
++ *                      is above n or whose index/vertex count is above 64M,
++ *                      and counts them (an A/B test that changes rendering;
++ *                      never on by default).
++ */
++#pragma once
++
++#include <stdbool.h>
++#include <stdint.h>
++
++#include "util/macros.h"
++
++#include "kosmickrisp/bridge/mtl_types.h"
++#include "kosmickrisp/bridge/mtl_command_queue.h"
++
++#include <vulkan/vulkan_core.h>
++
++struct kk_cmd_buffer;
++struct kk_device;
++struct kk_shader;
++struct kk_fw_rec;
++
++enum kk_fw_enc_kind {
++   KK_FW_ENC_RENDER = 0,
++   KK_FW_ENC_COMPUTE = 1,
++};
++
++enum kk_fw_bind {
++   KK_FW_BIND_GRAPHICS = 0,
++   KK_FW_BIND_COMPUTE = 1,
++};
++
++/* Set once, at the first device creation, from the environment. */
++extern bool kk_fw_hang_on;
++extern uint32_t kk_fw_dgc_clamp_inst;
++
++/* Device setup / teardown of the counter-heap and copy pools. */
++void kk_fw_hang_device_init(struct kk_device *dev);
++void kk_fw_hang_device_finish(struct kk_device *dev);
++
++void kk_fw_hang_encoder_pre_begin_impl(struct kk_cmd_buffer *cmd);
++void kk_fw_hang_encoder_post_begin_impl(struct kk_cmd_buffer *cmd,
++                                        mtl_command_encoder *enc,
++                                        enum kk_fw_enc_kind kind);
++void kk_fw_hang_encoder_pre_end_impl(struct kk_cmd_buffer *cmd,
++                                     mtl_command_encoder *enc, bool render);
++void kk_fw_hang_encoder_post_end_impl(struct kk_cmd_buffer *cmd);
++void kk_fw_hang_note_draw_impl(struct kk_cmd_buffer *cmd, struct kk_shader *sh);
++void kk_fw_hang_note_dispatch_impl(struct kk_cmd_buffer *cmd,
++                                   struct kk_shader *sh, enum kk_fw_bind bind,
++                                   bool poly);
++void kk_fw_hang_note_libkk_impl(struct kk_cmd_buffer *cmd, uint32_t program);
++void kk_fw_hang_note_dgc_impl(struct kk_cmd_buffer *cmd, uint32_t sequences);
++void kk_fw_hang_cmd_end_impl(struct kk_cmd_buffer *cmd);
++void kk_fw_hang_cmd_discard_impl(struct kk_cmd_buffer *cmd);
++void kk_fw_hang_wrap_commit_impl(struct kk_cmd_buffer *cmd,
++                                 mtl_feedback_handler_callback *callback,
++                                 void **user_data);
++
++/* Recording hooks. pre_* run before the Metal call, post_* after. */
++static inline void
++kk_fw_hang_encoder_pre_begin(struct kk_cmd_buffer *cmd)
++{
++   if (unlikely(kk_fw_hang_on))
++      kk_fw_hang_encoder_pre_begin_impl(cmd);
++}
++
++static inline void
++kk_fw_hang_encoder_post_begin(struct kk_cmd_buffer *cmd,
++                              mtl_command_encoder *enc,
++                              enum kk_fw_enc_kind kind)
++{
++   if (unlikely(kk_fw_hang_on))
++      kk_fw_hang_encoder_post_begin_impl(cmd, enc, kind);
++}
++
++static inline void
++kk_fw_hang_encoder_pre_end(struct kk_cmd_buffer *cmd, mtl_command_encoder *enc,
++                           bool render)
++{
++   if (unlikely(kk_fw_hang_on))
++      kk_fw_hang_encoder_pre_end_impl(cmd, enc, render);
++}
++
++static inline void
++kk_fw_hang_encoder_post_end(struct kk_cmd_buffer *cmd)
++{
++   if (unlikely(kk_fw_hang_on))
++      kk_fw_hang_encoder_post_end_impl(cmd);
++}
++
++static inline void
++kk_fw_hang_note_draw(struct kk_cmd_buffer *cmd, struct kk_shader *sh)
++{
++   if (unlikely(kk_fw_hang_on))
++      kk_fw_hang_note_draw_impl(cmd, sh);
++}
++
++static inline void
++kk_fw_hang_note_dispatch(struct kk_cmd_buffer *cmd, struct kk_shader *sh,
++                         enum kk_fw_bind bind, bool poly)
++{
++   if (unlikely(kk_fw_hang_on))
++      kk_fw_hang_note_dispatch_impl(cmd, sh, bind, poly);
++}
++
++static inline void
++kk_fw_hang_note_libkk(struct kk_cmd_buffer *cmd, uint32_t program)
++{
++   if (unlikely(kk_fw_hang_on))
++      kk_fw_hang_note_libkk_impl(cmd, program);
++}
++
++static inline void
++kk_fw_hang_note_dgc(struct kk_cmd_buffer *cmd, uint32_t sequences)
++{
++   if (unlikely(kk_fw_hang_on))
++      kk_fw_hang_note_dgc_impl(cmd, sequences);
++}
++
++/* Before the Metal command buffer ends (watchdog: stamps the last encoder). */
++static inline void
++kk_fw_hang_cmd_end(struct kk_cmd_buffer *cmd)
++{
++   if (unlikely(kk_fw_hang_on))
++      kk_fw_hang_cmd_end_impl(cmd);
++}
++
++/* Drops a record that was never submitted (reset / destroy). */
++static inline void
++kk_fw_hang_cmd_discard(struct kk_cmd_buffer *cmd)
++{
++   if (unlikely(kk_fw_hang_on))
++      kk_fw_hang_cmd_discard_impl(cmd);
++}
++
++/* Commit: takes the command buffer's record and wraps the feedback handler,
++ * replacing the callback / user data to register. */
++static inline void
++kk_fw_hang_wrap_commit(struct kk_cmd_buffer *cmd,
++                       mtl_feedback_handler_callback *callback,
++                       void **user_data)
++{
++   if (unlikely(kk_fw_hang_on))
++      kk_fw_hang_wrap_commit_impl(cmd, callback, user_data);
++}
++
++/* Generated commands (kk_cmd_dgc.c, only when kk_fw_hang_on): allocates the
++ * GPU-written copy for one call and remembers the call in the record. Called
++ * before the processing kernel is recorded; kk_fw_hang_note_dgc names the
++ * encoder of its draws. */
++struct kk_fw_dgc_alloc {
++   uint64_t diag_gpu;   /* libkk_dgc_params.fw_diag, 0 = none */
++   uint64_t unroll_gpu; /* libkk_dgc_unroll fw_snap, 0 = none */
++   uint32_t snap_n;
++};
++struct kk_fw_dgc_alloc
++kk_fw_hang_dgc_begin(struct kk_cmd_buffer *cmd,
++                     const VkGeneratedCommandsInfoEXT *info, bool dispatch,
++                     bool indexed, bool has_ib, uint32_t cmd_stride_B,
++                     uint32_t stream_stride_B, uint64_t cmds,
++                     uint64_t unrolled);
++
++/* FW_KK_DGC_CLAMP (0 = off). */
++static inline uint32_t
++kk_fw_dgc_clamp(void)
++{
++   return kk_fw_dgc_clamp_inst;
++}
++
++/* Waits up to max_ms for reports still being written (all devices). */
++void kk_fw_hang_wait_reports(uint32_t max_ms);
+diff --git a/src/kosmickrisp/vulkan/kk_queue.c b/src/kosmickrisp/vulkan/kk_queue.c
+index fba49f5..35d5373 100644
+--- a/src/kosmickrisp/vulkan/kk_queue.c
++++ b/src/kosmickrisp/vulkan/kk_queue.c
+@@ -19,6 +19,7 @@
+ #include "vk_cmd_queue.h"
+ 
+ #include "kk_debug.h"
++#include "kk_fw_hang.h"
+ #include "util/log.h"
+ #include "util/u_atomic.h"
+ 
+@@ -144,6 +145,9 @@ kk_queue_commit(struct kk_queue *queue, struct kk_cmd_buffer *cmd,
+ {
+    assert(kk_cmd_buffer_has_work(cmd));
+ 
++   /* FineWine hang diagnostics: the report reads the record first. */
++   kk_fw_hang_wrap_commit(cmd, &callback, &user_data);
++
+    mtl_commit_options *options = mtl_new_commit_options();
+    mtl_commit_options_add_feedback_handler(options, callback, user_data);
+ 
+diff --git a/src/kosmickrisp/vulkan/meson.build b/src/kosmickrisp/vulkan/meson.build
+index 17573d5..dfbb428 100644
+--- a/src/kosmickrisp/vulkan/meson.build
++++ b/src/kosmickrisp/vulkan/meson.build
+@@ -61,6 +61,8 @@ kk_files = files(
+   'kk_cmd_clear.c',
+   'kk_cmd_copy.c',
+   'kk_cmd_dgc.c',
++  'kk_fw_hang.c',
++  'kk_fw_hang.h',
+   'kk_cmd_xfb.c',
+   'kk_cmd_dispatch.c',
+   'kk_cmd_draw.c',

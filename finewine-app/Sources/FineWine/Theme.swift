@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import FineWineCore
 
 // FineWine's look: Liquid Glass surfaces over a soft wine-coloured backdrop. Controls that float
 // (cards, pills, buttons) are glass; content inside them stays plain so it reads clearly.
@@ -304,5 +305,141 @@ struct EmptyState<Actions: View>: View {
         // height of its columns, and what sits at the bottom of the sidebar was pushed out
         // of the window (2026-11-21).
         .frame(minWidth: 0, idealWidth: 480, maxWidth: .infinity, minHeight: 0, idealHeight: 360, maxHeight: .infinity)
+    }
+}
+
+// MARK: Tags
+
+extension TagColor {
+    /// The system colour, which adapts to light and dark mode.
+    var nsColor: NSColor {
+        switch self {
+        case .red: return .systemRed
+        case .orange: return .systemOrange
+        case .yellow: return .systemYellow
+        case .green: return .systemGreen
+        case .mint: return .systemMint
+        case .teal: return .systemTeal
+        case .blue: return .systemBlue
+        case .indigo: return .systemIndigo
+        case .purple: return .systemPurple
+        case .pink: return .systemPink
+        case .brown: return .systemBrown
+        case .gray: return .systemGray
+        }
+    }
+
+    var color: Color { Color(nsColor: nsColor) }
+
+    /// A filled circle for menus, which draw SwiftUI shapes and tinted symbols in one colour;
+    /// an image that is not a template keeps its own.
+    var menuDot: Image { menuDot(size: 10) }
+
+    func menuDot(size side: CGFloat) -> Image {
+        let size = NSSize(width: side, height: side)
+        let color = nsColor
+        let image = NSImage(size: size, flipped: false) { rect in
+            color.setFill()
+            NSBezierPath(ovalIn: rect.insetBy(dx: 0.5, dy: 0.5)).fill()
+            return true
+        }
+        image.isTemplate = false
+        image.accessibilityDescription = localizedName
+        return Image(nsImage: image)
+    }
+}
+
+/// The colour dot of a tag. Decorative: the tag's name is always beside it.
+struct TagDot: View {
+    let color: TagColor
+    var size: CGFloat = 8
+
+    var body: some View {
+        Circle().fill(color.color).frame(width: size, height: size).accessibilityHidden(true)
+    }
+}
+
+/// A tag in the prefix's header, next to the other pills. The text keeps the primary colour:
+/// yellow or mint text on a light window would be hard to read.
+struct TagPill: View {
+    let tag: PrefixTag
+
+    var body: some View {
+        HStack(spacing: 5) {
+            TagDot(color: tag.color)
+            Text(tag.name).lineLimit(1)
+        }
+        .font(.caption.weight(.medium))
+        .foregroundStyle(.primary)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 3)
+        .fwGlass(tint: tag.color.color.opacity(0.18), in: Capsule())
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(tr("tags.a11y_tag", tag.name))
+    }
+}
+
+/// A small tag capsule for a sidebar row, where there is little room.
+struct TagBadge: View {
+    let tag: PrefixTag
+
+    var body: some View {
+        HStack(spacing: 3) {
+            TagDot(color: tag.color, size: 6)
+            Text(tag.name).lineLimit(1).truncationMode(.tail)
+        }
+        .font(.caption2.weight(.medium))
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, 6)
+        .padding(.vertical, 2)
+        .frame(maxWidth: 84, alignment: .leading)
+        .background(tag.color.color.opacity(0.15), in: Capsule())
+        .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+/// Lays its views out in rows, starting a new row when the next view doesn't fit.
+struct FlowLayout: Layout {
+    var spacing: CGFloat = 6
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let rows = arrange(subviews, width: proposal.width ?? .infinity)
+        let width = rows.map(\.width).max() ?? 0
+        let height = rows.map(\.height).reduce(0, +) + spacing * CGFloat(max(rows.count - 1, 0))
+        return CGSize(width: width, height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var y = bounds.minY
+        for row in arrange(subviews, width: bounds.width) {
+            var x = bounds.minX
+            for index in row.items {
+                let size = subviews[index].sizeThatFits(.unspecified)
+                subviews[index].place(at: CGPoint(x: x, y: y + (row.height - size.height) / 2), anchor: .topLeading,
+                                      proposal: ProposedViewSize(size))
+                x += size.width + spacing
+            }
+            y += row.height + spacing
+        }
+    }
+
+    private struct FlowRow { var items: [Int] = []; var width: CGFloat = 0; var height: CGFloat = 0 }
+
+    private func arrange(_ subviews: Subviews, width: CGFloat) -> [FlowRow] {
+        var rows: [FlowRow] = []
+        var current = FlowRow()
+        for index in subviews.indices {
+            let size = subviews[index].sizeThatFits(.unspecified)
+            let needed = current.items.isEmpty ? size.width : current.width + spacing + size.width
+            if !current.items.isEmpty, needed > width {
+                rows.append(current)
+                current = FlowRow()
+            }
+            current.width = current.items.isEmpty ? size.width : current.width + spacing + size.width
+            current.height = max(current.height, size.height)
+            current.items.append(index)
+        }
+        if !current.items.isEmpty { rows.append(current) }
+        return rows
     }
 }

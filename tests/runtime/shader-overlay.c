@@ -3,6 +3,10 @@
  *
  *   shader-overlay.exe window  <done file> [seconds]   a window, until <done file> exists
  *   shader-overlay.exe console <done file> [seconds]   no window at all, until <done file> exists
+ *   shader-overlay.exe offscreen <done file> [seconds] the window's right 300 pixels past the
+ *                                                      right edge of the screen
+ *   shader-overlay.exe mostlyoff <done file> [seconds] all of it but the left 100 pixels past it
+ *   shader-overlay.exe stuck <done file> 120           a window, for the driver's stuck-guard run
  *
  * The compiles themselves are made on the Mac side, by tests/runtime/shader-overlay-driver.m,
  * a library put into this process with DYLD_INSERT_LIBRARIES: it counts compiles into
@@ -47,6 +51,9 @@ static LRESULT CALLBACK wndproc( HWND hwnd, UINT msg, WPARAM wp, LPARAM lp )
 int main( int argc, char **argv )
 {
     BOOL console = argc > 1 && !strcmp( argv[1], "console" );
+    /* "offscreen": the window's right 300 pixels are past the right edge of the screen;
+     * "mostlyoff": all but its left 100 pixels are (the overlay must stay on screen) */
+    int x = 80;
     const char *done = argc > 2 ? argv[2] : NULL;
     DWORD end = GetTickCount() + (argc > 3 ? atoi( argv[3] ) : 30) * 1000;
     HWND hwnd = NULL;
@@ -60,11 +67,16 @@ int main( int argc, char **argv )
         wc.lpszClassName = "finewine-shader-overlay";
         wc.hCursor = LoadCursorA( NULL, (LPCSTR)IDC_ARROW );
         RegisterClassA( &wc );
+        if (argc > 1 && !strcmp( argv[1], "offscreen" )) x = GetSystemMetrics( SM_CXSCREEN ) - 340;
+        if (argc > 1 && !strcmp( argv[1], "mostlyoff" )) x = GetSystemMetrics( SM_CXSCREEN ) - 100;
         hwnd = CreateWindowExA( WS_EX_TOPMOST | WS_EX_NOACTIVATE, "finewine-shader-overlay", "shader overlay test",
-                                WS_OVERLAPPEDWINDOW, 80, 80, 640, 400, NULL, NULL, wc.hInstance, NULL );
+                                WS_OVERLAPPEDWINDOW, x, 80, 640, 400, NULL, NULL, wc.hInstance, NULL );
         if (!hwnd) { printf( "shader-overlay: FAILED to create a window\n" ); return 1; }
         ShowWindow( hwnd, SW_SHOWNOACTIVATE );
         UpdateWindow( hwnd );
+        /* Created there, a window is moved back onto the screen when it is shown; moved there
+         * afterwards (as a game or the user may), it stays. */
+        if (x != 80) SetWindowPos( hwnd, NULL, x, 80, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE );
     }
     printf( "shader-overlay: ready\n" );
     fflush( stdout );
@@ -82,6 +94,13 @@ int main( int argc, char **argv )
             break;
         }
         if (hwnd) while (PeekMessageA( &msg, NULL, 0, 0, PM_REMOVE )) DispatchMessageA( &msg );
+        /* the window was moved back onto the screen after all (seen once on a cold start): again */
+        if (hwnd && x != 80)
+        {
+            RECT r;
+            GetWindowRect( hwnd, &r );
+            if (r.left != x) SetWindowPos( hwnd, NULL, x, 80, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE );
+        }
         Sleep( 20 );
     }
     if (hwnd) DestroyWindow( hwnd );

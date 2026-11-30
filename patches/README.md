@@ -174,8 +174,14 @@ kernel32 patches, which cannot be built as ARM64EC), against upstream Wine 11.21
 
 - `0098-win32u-winemac-an-overlay-while-shaders-compile.patch`: while a program compiles Metal
   shaders and pipelines, the Mac driver shows a small capsule, "Compiling shaders… N" (and
-  "(M waiting)" when a layer knows of more), in the top-right corner of the program's window,
-  and fades it out 1.5 s after the last compile. There is no setting: it always shows while
+  "(M waiting)" when a layer knows of more), with a thin progress bar under the text, in the
+  top-right corner of the program's window, and fades it out 1.5 s after the last compile. The
+  bar shows the share of the burst's compiles done (done / (done + compiling + waiting)); it
+  never moves back (when more work turns up it holds and its rest stands for the work left
+  then), is indeterminate when nothing is compiling and nothing is known to wait (rather than a
+  full bar), and is shown full for 0.35 s before the fade-out. Track in the label colour, fill
+  in the accent colour, its own Core Animation layers animated by the window server and set on
+  the overlay's 0.1 s tick only. There is no setting: it always shows while
   shaders compile. `win32u.so` exports a block of counters, `finewine_shader_activity`
   (`include/wine/finewine_shader_activity.h`, ABI 1), which DXMT, mtld3d, MoltenVK and
   KosmicKrisp count into (their patches below); a compile costs two atomic adds and one load.
@@ -184,8 +190,11 @@ kernel32 patches, which cannot be built as ARM64EC), against upstream Wine 11.21
   (new `cocoa_shaderoverlay.m`) is a borderless, non-activating panel that ignores the mouse
   and can never be key, a child window of the program's frontmost visible window (one with a
   Metal view first, else one of at least 320x200), at its level, taken off during full-screen
-  transitions, top-left when the Metal HUD is shown. Liquid Glass (`NSGlassEffectView`) on
-  macOS 26 and later, a HUD `NSVisualEffectView` on macOS 15-25. Console and windowless
+  transitions, top-left when the Metal HUD is shown, always over the part of the window that
+  is on its screen (the screen's corner when too little is). A stuck guard stops compiles that
+  never end (60 s, nothing changing) from keeping it up; a later compile is never hidden by
+  it. Liquid Glass (`NSGlassEffectView`) on macOS 26 and later, a HUD `NSVisualEffectView` on
+  macOS 15-25. Console and windowless
   programs never show it. `WINEDEBUG=+fwoverlay` traces it; `FINEWINE_TEST_OVERLAY_FALLBACK_MATERIAL=1`
   forces the macOS 15 material for tests (it cannot hide the overlay). Tests:
   `tests/runtime/shader-activity-protocol.c`, `shader-overlay.c` with `shader-overlay-driver.m`,
@@ -1065,6 +1074,54 @@ says what the rebase changed and how it was checked.
   the driver's own kernels (`kk_device_lib.c`, device generated commands) never reach the
   counted functions. A pipeline found in Mesa's cache counts nothing. Test:
   `tests/moltenvk/shader-activity.c` (with the meta exclusion off, 6 + 6 meta compiles counted).
+
+Logging, a compiler workaround, the geometry heap and hang diagnostics, made in
+`build/kk-logging`, `build/kk-atomicwa` and `build/kk-diag` and put on 0001-0025 as commits in
+`build/kk-release/mesa`, which also has the build scripts and the new test `adjtest/kkadj`.
+Each patch says how it was checked; all four are FineWine's own.
+
+- `0026-kk-log-gpu-failures-and-vulkan-errors-when-asked.patch`: with `FINEWINE_KK_LOG=1`, or
+  `MESA_LOG_FILE` / `MESA_LOG_FILE_AUTO` set, the instance prints Vulkan error and device-lost
+  reasons (`enable_debug_logging`), failed command buffers with the whole Metal error (its
+  userInfo says which fault) and command buffers slower than `FINEWINE_KK_SLOW_MS` (250 ms).
+  `MESA_LOG_FILE` takes `%n` (program) and `%p` (pid) and is then opened for appending, so the
+  Steam stand-in's process no longer truncates the game's file. The driver carries the text
+  `FineWine log files %n %p`, which the app looks for before it uses `%n-%p`; keep it. Off,
+  nothing changes.
+- `0027-kk-per-lane-atomic-operands-after-subgroup-loops.patch`: `KK_WORKAROUND_21`, two
+  Metal compiler problems after loops with subgroup operations (an atomic of the loop counter
+  combined as if every lane had one lane's value; a ballot in a break branch run after the
+  loop by every lane). A NIR pass gives such atomics their value through a shuffle of the
+  lane's own value, and such breaks get `KK_WORKAROUND_9`'s condition in every shader.
+  `FW_KK_ATOMIC_WA=0` or `MESA_KK_DISABLE_WORKAROUNDS=21` turns it off. Tests `kkwf`, `kkcull`;
+  `docs/drivers/kosmickrisp/workarounds.rst` has the entry.
+- `0028-kk-the-geometry-heap-grows-and-draws-that-do-not-fit-come-out-empty.patch`: the
+  128 MB heap that index unrolling, geometry shaders and tessellation allocate from on the GPU.
+  Past its end, upstream aborted the allocating thread only (a work group waiting at a barrier
+  until the GPU watchdog) and kept adding failed requests to its bottom (which could wrap).
+  Now allocations can fail without moving the bottom past the end, failing draws come out
+  empty (restart, adjacency and generated-draw unrolling, GS and tessellation setup), the
+  GPU records what the heap would have needed for the largest failed request (the bottom, at
+  most the heap's size, plus that request), and the driver grows the heap for later command
+  buffers (up to 2 GB; old heaps freed with the device; a size the allocation refused is not
+  asked for again). Index counts above 64M are
+  treated as garbage. Left: the tessellator's per-patch point allocation still aborts its
+  thread (no barrier waits on it). Tests `kkadj` (new), `kkheap heap`. In the generated-draw
+  benchmark (`kkdgc_dgcstress bench`) 0001-0029 is within run-to-run spread of 0001-0025; a
+  first version that reserved every request with compare-and-swap cost about 10%.
+- `0029-kk-hang-diagnostics-when-debug-logging-is-on.patch`: the diagnostics of `build/kk-diag`,
+  off unless `FINEWINE_KK_LOG=1` (the debug-logging box) or one of `FW_KK_HANG_TS`,
+  `FW_KK_HANG_MS`, `FW_KK_DGC_SNAP`, `FW_KK_DGC_CLAMP` is set; off, each hook is one inline
+  check and the generated-commands kernels take their old path. On: a record of each command
+  buffer's encoders and pipelines, sparse "watchdog" timestamps by default (`FW_KK_HANG_TS`
+  off / watchdog / cmdbuf / encoder), a GPU-written copy of what each generated-commands call
+  processed (`FW_KK_DGC_SNAP`, 128 sequences), and for a failed command buffer or one slower
+  than `FW_KK_HANG_MS` (1000) a report ("FineWine hang:" and "FineWine dgc:" lines) with the
+  MSL of the pipelines involved in `kk-shaders/` beside the log file. `FW_KK_DGC_CLAMP=n`
+  (zero generated draws above n instances or 64M indices) changes rendering and is never on by
+  default. The ad hoc counters and "FineWine diag:" lines of `build/kk-diag` are left out
+  (0026 covers them). Tests `kkdgc_dgcdiag`, `kkdgc_dgcreset`, `hangtest_short`; off, the
+  same benchmark as 0028 is within run-to-run spread of 0001-0025.
 
 ## `vkd3d-proton/` — vkd3d-proton, Direct3D 12 on KosmicKrisp
 

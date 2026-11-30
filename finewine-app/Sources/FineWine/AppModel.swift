@@ -62,6 +62,14 @@ final class AppModel: ObservableObject {
     /// A tab of the prefix view to switch to (`configuration`, …), consumed by that view.
     @Published var requestedSection: String?
 
+    /// The user's tag definitions (app preferences) and the sidebar's group preferences.
+    let tagStore = PrefixTagStore()
+    let sidebarPreferences = SidebarPreferences()
+    /// The tags, in order, as `tagStore` has them; refreshed after every change.
+    @Published var tags: [PrefixTag] = PrefixTagStore().tags
+    /// Asks the manager window for the tag manager (from menus that can't reach its state).
+    @Published var showsTagManager = false
+
     /// What Discord was last told, for the settings to show.
     @Published var discordState: DiscordConnection.State = .idle
     /// The program last started in each prefix, and when: what "is being played" there.
@@ -147,7 +155,7 @@ final class AppModel: ObservableObject {
 
     /// The prefixes the sidebar and the menu bar list.
     var listedPrefixes: [Prefix] {
-        hidesSteamPrefixes ? prefixes.filter { $0.metadata.steamAppID == nil } : prefixes
+        hidesSteamPrefixes ? prefixes.filter { !$0.isSteamPrefix } : prefixes
     }
 
     /// Prefixes on drives that are not plugged in, as FineWine last saw them.
@@ -226,6 +234,7 @@ final class AppModel: ObservableObject {
         defer { watchRunningPrefixes(); measurePrefixSizes() }
         service.prefixes.refreshDrives()
         prefixes = service.prefixes.list()
+        pruneDeletedTags()
         prefixFoldersSeen = prefixFoldersOnDisk()
         drives = service.prefixes.drives.drives
         connectedDrives = Set(drives.map(\.uuid).filter { service.prefixes.drives.mountedVolume($0) != nil })
@@ -395,7 +404,7 @@ final class AppModel: ObservableObject {
     }
     var runningCount: Int { running.values.reduce(0) { $0 + $1.count } }
 
-    private func replace(_ prefix: Prefix) {
+    func replace(_ prefix: Prefix) {
         if let index = prefixes.firstIndex(where: { $0.id == prefix.id }) {
             prefixes[index] = prefix
         } else {
@@ -1309,13 +1318,14 @@ final class PIDBox: @unchecked Sendable {
 
 enum Panels {
     /// Asks for a name in a small dialog. Nil when cancelled or left empty.
-    @MainActor static func askForName(title: String, current: String) -> String? {
+    @MainActor static func askForName(title: String, current: String, action: String? = nil, placeholder: String? = nil) -> String? {
         let alert = NSAlert()
         alert.messageText = title
         let field = NSTextField(string: current)
+        field.placeholderString = placeholder
         field.frame = NSRect(x: 0, y: 0, width: 260, height: 24)
         alert.accessoryView = field
-        alert.addButton(withTitle: tr("app.rename"))
+        alert.addButton(withTitle: action ?? tr("app.rename"))
         alert.addButton(withTitle: tr("app.cancel"))
         alert.window.initialFirstResponder = field
         guard alert.runModal() == .alertFirstButtonReturn else { return nil }

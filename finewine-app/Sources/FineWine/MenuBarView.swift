@@ -131,10 +131,10 @@ struct MenuBarView: View {
             }
             .fwProminentButton()
             Spacer()
-            Button(l10n.tr("menu.donate")) { NSWorkspace.shared.open(Links.wineDonate) }
-                .fwButton()
-                .help(l10n.tr("menu.donate_help"))
             Menu {
+                Button(l10n.tr("menu.donate")) { NSWorkspace.shared.open(Links.wineDonate) }
+                    .help(l10n.tr("menu.donate_help"))
+                Divider()
                 Button("Bottle Settings…") { openWindow(id: "bottle-settings"); NSApp.activate() }
                 Button("Mod Framework (EFMI)…") { openWindow(id: "efmi-tools"); NSApp.activate() }
                 Button("Steam / NotProton…") { openWindow(id: "notproton-tools"); NSApp.activate() }

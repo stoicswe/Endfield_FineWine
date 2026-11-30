@@ -586,8 +586,8 @@ own variables wrote into its log folder, and the macOS unified-log lines for the
 prefix's processes over the last session (`macos-unified.log`; macOS hides some details as
 `<private>`). The prefix's own variables still win over the box.
 
-**KosmicKrisp patch 0026** (staged as `build/kk-logging/0026-kk-log-gpu-failures-and-vulkan-errors-when-asked.patch`,
-to move into `patches/kosmickrisp` once the shader-compilation-overlay work is done). With
+**KosmicKrisp patch 0026** (made as `build/kk-logging/0026-kk-log-gpu-failures-and-vulkan-errors-when-asked.patch`,
+now in `patches/kosmickrisp`; see "Patches 0026-0029" below). With
 `FINEWINE_KK_LOG=1` or `MESA_LOG_FILE` set, KosmicKrisp prints Vulkan error and device-lost
 reasons (a release Mesa drops them otherwise), every failed command buffer with the whole
 Metal error (the userInfo says which fault, for example
@@ -612,6 +612,72 @@ present semaphore", then `VK_ERROR_DEVICE_LOST`), and the release KosmicKrisp pr
 Once the box is there, that prefix's own `VKD3D_LOG_FILE`, `MESA_LOG_FILE` and
 `FINEWINE_VULKAN_DRIVER_PATH` (the diagnostic driver) should be removed, because they win over
 it.
+
+## Patches 0026-0029: logging, atomics workaround, geometry heap, hang diagnostics (2026-11-30)
+
+**What.** Four FineWine patches on top of 0001-0025, made as commits in a fresh clone
+`build/kk-release/mesa` (681b4df plus 0001-0025 applied as commits) and exported into
+`patches/kosmickrisp` in house style; `build/kk-release/configure.sh` and `build.sh` build it
+with `scripts/build-kosmickrisp.sh`'s flags. Not yet in a runtime: `build-kosmickrisp.sh` was
+not run into `build/finewine-runtime`, and `/Applications/FineWine.app` does not have them.
+
+| Patch | From | What it does |
+|---|---|---|
+| 0026 log GPU failures | `build/kk-logging` (reviewed), rebased with no conflict | `FINEWINE_KK_LOG=1` or `MESA_LOG_FILE`: Vulkan errors, device-lost reasons, failed and slow command buffers; `%n`/`%p` log names (above) |
+| 0027 per-lane atomic operands | `build/kk-atomicwa` (reviewed), rebased with no conflict | `KK_WORKAROUND_21`; `FW_KK_ATOMIC_WA=0` or `MESA_KK_DISABLE_WORKAROUNDS=21` turns it off |
+| 0028 geometry heap | part of `build/kk-diag`'s tree, plus the two review leftovers | allocations that can fail without wrapping, draws that do not fit come out empty, the heap grows (128 MB up to 2 GB) |
+| 0029 hang diagnostics | the rest of `build/kk-diag`'s tree, made opt-in | per-encoder records, watchdog timestamps, generated-command copies and reports, only with the debug-logging box or `FW_KK_*` set |
+
+**0028 in more detail.** Upstream's GPU allocator added every request to the heap's bottom,
+failed ones too, and on overflow returned from the allocating thread only (KosmicKrisp has no
+GPU abort): thread 0 of an unrolling work group then left the other 1023 threads at a barrier
+until the GPU watchdog ended the command buffer. Now `poly_heap_try_alloc_offs` fails cleanly:
+requests up to 32 KB use one atomic add but only while the bottom is inside the heap, larger
+ones compare-and-swap, and the bottom cannot wrap. Restart, adjacency (`libkk_unroll_adjacency`,
+a review leftover) and generated-draw unrolling make the draw empty with all threads leaving
+after the barrier; GS setup, tessellation setup and the tessellation prefix sum make their draw
+empty too. The aborting allocator (a review leftover) uses the same reservation and demand
+record; its one remaining caller, the tessellator's per-patch point allocation, runs one thread
+per patch with no barrier, so nothing waits on it, but such a patch is left without its points.
+A failed request records the bottom (at most the heap's size) plus that request, never a sum;
+requests of 128 MB or more record nothing. The driver reads the record when a submission
+completes and when a recording starts using the heap, and gives later command buffers a heap
+25% larger than asked for, rounded to a power of two. If that allocation is refused, the
+current heap stays and the refused size is never asked for again (at most half of it from then
+on), so later command buffers do not retry it; the growth is logged only once the new heap
+exists. Reserving every request with
+compare-and-swap cost about 10% of the frame time in the benchmark, so small requests take the
+atomic-add path.
+
+**0029 in more detail.** On only with `FINEWINE_KK_LOG=1` (the debug-logging box sets it) or
+when `FW_KK_HANG_TS`, `FW_KK_HANG_MS`, `FW_KK_DGC_SNAP` or `FW_KK_DGC_CLAMP` is set (the names
+the user was given for the diagnostic build). With the box: records, watchdog timestamps, a
+copy of the first 128 sequences of each generated-commands call, reports for failed buffers
+and buffers over 1000 ms, and MSL dumps in `kk-shaders/` inside the app's debug folder (next to
+`kosmickrisp-<exe>-<pid>.log`). `FW_KK_DGC_CLAMP` changes what is drawn and is only on when
+set. Off, each hook is one inline check of a global and the generated-commands kernels take
+their old path behind a uniform branch. The ad hoc counters and "FineWine diag:" lines of
+`build/kk-diag` are not carried; 0026 logs failed and slow buffers.
+
+**Checked** (Apple M3, macOS 27.3, drivers loaded directly; GPU work kept short, no hang or
+stress cases):
+
+| Check | Result |
+|---|---|
+| Series | 0001-0029 apply with `git apply` to a fresh 681b4df clone (`build/kk-release/verify`); the tree equals `build/kk-release/mesa`; both build |
+| `kkprobe`, `kkheap`, `kkdgc`, `fwcount` (0025's counters) | pass, logging off and on |
+| `kkheap heap` | frame 1 skips what did not fit and logs "the geometry heap (128 MB) was too small (144 MB asked for) ... asking for a 256 MB heap", then "the geometry heap grew from 128 MB to 256 MB"; frames 2 and 3 draw all |
+| Refused growth (temporary build whose heap allocation fails from 256 or 512 MB; not shipped) | each refused size is tried once and logged as "could not allocate a ... geometry heap; staying at ..."; later overflows say a bigger heap could not be allocated; `kkadj` passes |
+| `build/kk-release/adjtest/kkadj` (new) | adjacency draws of 72M indices and a 60M-index line strip with adjacency (480 MB) come out empty in milliseconds; an indirect GS draw of 24M vertices too; small draws work before and after; 4300 indirect adjacency draws of 139 MB (fast path) and 279 MB (compare-and-swap path) grow the heap to 256 and 512 MB, the next frame fits; clean under `MTL_DEBUG_LAYER=1` |
+| `kkwf`, `kkcull` | with 0027 on: kkwf only T7 and T10 fail (by design), kkcull 0 failing; `FW_KK_ATOMIC_WA=0`: T4 and T12 wrong, C0 and C5 fail |
+| `kkdgc_dgcdiag` | off: no `MESA` or `FineWine` line; box on: start and "on" lines only; with `FW_KK_HANG_MS=0.001`: 22 "FineWine dgc:" lines, right counts and maxima, 10 shaders dumped |
+| `kkdgc_dgcreset reset 200` (box on, `FW_KK_HANG_MS=0.001`) | 200 call reports, 0 "never wrote" |
+| `hangtest_short` (0.4 s spin) | cmdbuf timestamps name the spin encoder and pipeline and dump its MSL; watchdog shows the 340 ms span (the test's own check expects cmdbuf's line) |
+| `kkdgc_dgcstress bench 1024 10 40` | 0001-0025 7.15 ms per frame, 0001-0029 off 7.22 (10 runs each, spread about 0.4 ms); box on the same |
+
+**Not checked:** a game (Control Resonant) with 0026-0029; a real failed command buffer through
+0029 (none could be forced natively); a GPU hang test (it stalls WindowServer); tessellation
+heap overflow.
 
 ## Decisions on the plan's open questions (user, 2026-11-29)
 
