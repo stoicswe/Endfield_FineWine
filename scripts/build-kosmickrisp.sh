@@ -27,7 +27,7 @@
 #                licenses/, SOURCES            licence texts; what it was built from
 #              `install` stops if the driver needs any library outside /usr/lib and
 #              /System/Library, if its minimum macOS is not 26.0, or if a copy of it in another
-#              folder does not load and create a Vulkan device.
+#              folder does not load and create a Vulkan device; it then leaves nothing staged.
 #              With RUNTIME_DIR set, `install` also copies that folder to
 #              <RUNTIME_DIR>/lib/kosmickrisp and, when the runtime has a runtime.json, adds the
 #              "vulkan-kosmickrisp" entry, which is how the app knows the runtime has it.
@@ -348,23 +348,29 @@ PY
 }
 
 cmd_install(){
-  local built="$OBJ/src/kosmickrisp/vulkan/$DYLIB_NAME" dylib="$STAGE/$DYLIB_NAME"
+  # The driver is put together and checked in a work folder, and only moved to the staging
+  # folder once it has passed every check: `runtime` (and so scripts/build-finewine-runtime.sh
+  # package) installs whatever is staged, and does not repeat the load test. The old staged
+  # driver is removed first, so after a failed install nothing is staged at all, rather than a
+  # driver from older sources.
+  local built="$OBJ/src/kosmickrisp/vulkan/$DYLIB_NAME" work="$TOP/stage-work/kosmickrisp"
+  local dylib="$work/$DYLIB_NAME"
   log "Staging the driver in $STAGE"
   [ -f "$built" ] || die "run 'build' first"
-  rm -rf "$OUT"; mkdir -p "$STAGE/licenses" "$STAGE/drirc.d"
+  rm -rf "$OUT" "$TOP/stage-work"; mkdir -p "$work/licenses" "$work/drirc.d"
   cp "$built" "$dylib"
   # Wine opens the driver by its full path, so the name only has to be free of build paths.
   install_name_tool -id "@rpath/kosmickrisp/$DYLIB_NAME" "$dylib"
   strip -x "$dylib" 2> "$TOP/strip.log" || die "strip failed, see $TOP/strip.log"
   codesign --force --sign - "$dylib" 2>> "$TOP/strip.log" || die "codesign failed, see $TOP/strip.log"
   # Mesa's licence overview and the MIT text most of it is under; SPIRV-Tools is linked in.
-  cp "$MESA_SRC/docs/license.rst" "$STAGE/licenses/LICENSE.Mesa.rst"
-  cp "$MESA_SRC/licenses/MIT" "$STAGE/licenses/LICENSE.Mesa.MIT"
-  cp "$TOOLS_SRC/LICENSE" "$STAGE/licenses/LICENSE.SPIRV-Tools"
-  cp "$HEADERS_SRC/LICENSE" "$STAGE/licenses/LICENSE.SPIRV-Headers"
+  cp "$MESA_SRC/docs/license.rst" "$work/licenses/LICENSE.Mesa.rst"
+  cp "$MESA_SRC/licenses/MIT" "$work/licenses/LICENSE.Mesa.MIT"
+  cp "$TOOLS_SRC/LICENSE" "$work/licenses/LICENSE.SPIRV-Tools"
+  cp "$HEADERS_SRC/LICENSE" "$work/licenses/LICENSE.SPIRV-Headers"
   # Mesa's settings for single games. The driver looks for them in the prefix it was configured
   # with, which does not exist; it reads these when DRIRC_CONFIGDIR names this folder.
-  cp "$MESA_SRC/src/util/00-mesa-defaults.conf" "$MESA_SRC/src/kosmickrisp/vulkan/00-kk-defaults.conf" "$STAGE/drirc.d/" 2>/dev/null \
+  cp "$MESA_SRC/src/util/00-mesa-defaults.conf" "$MESA_SRC/src/kosmickrisp/vulkan/00-kk-defaults.conf" "$work/drirc.d/" 2>/dev/null \
     || echo "note: no settings files found in this Mesa source; drirc.d is empty"
   {
     echo "KosmicKrisp, built by scripts/build-kosmickrisp.sh for arm64, macOS $MACOS_MIN and later"
@@ -373,10 +379,13 @@ cmd_install(){
     echo "SPIRV-Headers ${MESA_SPIRV_HEADERS_GIT%.git}/tree/$(git -C "$HEADERS_SRC" rev-parse HEAD)"
     echo "Patches (patches/kosmickrisp):"
     if [ -s "$TOP/applied-patches.txt" ]; then sed 's/^/  /' "$TOP/applied-patches.txt"; else echo "  none"; fi
-  } > "$STAGE/SOURCES"
+  } > "$work/SOURCES"
   check_dylib "$dylib"
   load_test "$dylib"
-  echo "staged: $dylib ($(du -h "$dylib" | cut -f1 | tr -d ' '))"
+  # Passed: now it may be staged. A move within the build folder keeps the signature.
+  mkdir -p "$(dirname "$STAGE")"
+  mv "$work" "$STAGE"; rmdir "$TOP/stage-work"
+  echo "staged: $STAGE/$DYLIB_NAME ($(du -h "$STAGE/$DYLIB_NAME" | cut -f1 | tr -d ' '))"
 
   [ -n "$RUNTIME_DIR" ] || { echo "RUNTIME_DIR is not set: not installed into a runtime"; return 0; }
   cmd_runtime

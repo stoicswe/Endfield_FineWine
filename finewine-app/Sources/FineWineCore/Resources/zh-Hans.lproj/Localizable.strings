@@ -741,6 +741,7 @@
 "config.ds_rumble_improved_title" = "改进的振动";
 "config.ds_rumble_improved_desc" = "将游戏的旧式振动按新游戏的要求，作为手柄的改进振动发送。默认开启。";
 "validation.env_prefix_only" = "“%@” 只能针对整个容器设置（在容器的“配置”中）：手柄驱动和游戏在不同的程序中读取它，两者必须看到相同的值。";
+"validation.env_prefix_only_vulkan" = "“%@” 只能针对整个容器设置（在容器的“配置”中）：容器中的所有程序必须使用同一个 Vulkan 驱动。";
 
 /* OpenGL through Direct3D 9 (GLDirect), per program */
 "editor.graphics_card" = "图形";

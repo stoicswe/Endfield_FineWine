@@ -736,6 +736,7 @@
 "config.ds_rumble_improved_title" = "اهتزاز محسَّن";
 "config.ds_rumble_improved_desc" = "يرسل اهتزاز اللعبة بالطريقة القديمة كاهتزاز الوحدة المحسَّن، كما تطلبه الألعاب الأحدث. مُفعَّل افتراضيًا.";
 "validation.env_prefix_only" = "لا يمكن ضبط “%@” إلا للحاوية كلها، في تكوينها: يقرؤه برنامج تشغيل وحدة التحكم واللعبة في برنامجين مختلفين، ويجب أن يريا القيمة نفسها.";
+"validation.env_prefix_only_vulkan" = "لا يمكن ضبط “%@” إلا للحاوية كلها، في تكوينها: يجب أن تستخدم كل برامج الحاوية برنامج تشغيل Vulkan نفسه.";
 
 /* OpenGL through Direct3D 9 (GLDirect), per program */
 "editor.graphics_card" = "الرسوميات";

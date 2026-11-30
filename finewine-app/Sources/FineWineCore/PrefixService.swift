@@ -112,10 +112,15 @@ public struct PrefixService {
         // program started with MSync cannot join a server started without it, and fails to
         // start. Changing the mode therefore stops whatever is still running in the prefix.
         // The same goes for the Vulkan driver: what the prefix's background processes have
-        // found out about the GPU with one driver does not fit a program on the other.
-        if let applied = prefix.metadata.appliedSettings,
-           applied.syncMode != prefix.metadata.settings.syncMode || applied.vulkanDriver != prefix.metadata.settings.vulkanDriver,
-           let stop = try? planner(for: prefix).killPlan() {
+        // found out about the GPU with one driver does not fit a program on the other. The
+        // driver is compared as it is used (VulkanChoice: the setting, the prefix's own
+        // variable, the runtime's description and a game that stays on MoltenVK), not as it is
+        // stored.
+        let currentPlanner = try? planner(for: prefix)
+        if let applied = prefix.metadata.appliedSettings, let currentPlanner,
+           applied.syncMode != prefix.metadata.settings.syncMode
+            || currentPlanner.vulkanChoice(for: applied).driver != currentPlanner.vulkanChoice().driver,
+           let stop = try? currentPlanner.killPlan() {
             _ = try? runner.run(stop)
         }
 
@@ -126,7 +131,9 @@ public struct PrefixService {
 
         // Direct3D drawn another way: the shaders compiled for the old way go, so that nothing
         // of it is left for the new one. They are built again as games run.
-        if ShaderCaches.rendererChanged(from: prefix.metadata.appliedSettings, to: prefix.metadata.settings) {
+        if let currentPlanner,
+           ShaderCaches.rendererChanged(from: prefix.metadata.appliedSettings, to: prefix.metadata.settings,
+                                        planner: currentPlanner) {
             shaderCaches.clear(for: prefix)
         }
 
@@ -434,7 +441,7 @@ public struct PrefixService {
         if planner.usesGLDirect(program) { GLDirect.prepareCache(inPrefix: prefix.directory, runtime: planner.runtime) }
         var plan = try planner.plan(for: program, memoryTraceFolder: traceFolder)
         plan.notes = glDirect.notes + plan.notes
-        if planner.usesVkd3dProtonCache(plan) { ShaderCaches.prepareVkd3dProtonDirectory(inPrefix: prefix.directory) }
+        prepareToStart(plan, planner: planner, in: prefix)
         if planner.startsWineAhead {
             if planner.sharesWarmServer(plan) {
                 // Wine stays ready after the program, for the next start (a game that starts
@@ -464,6 +471,7 @@ public struct PrefixService {
     @discardableResult
     func startDialogAnswerer(for program: Program, planner: LaunchPlanner, in prefix: Prefix) -> DialogAnswererRun? {
         guard let plan = try? planner.dialogAnswererPlan(for: program) else { return nil }
+        prepareToStart(plan, planner: planner, in: prefix)
         let exited = LockedBox(false)
         guard let pid = try? runner.start(plan, logFile: logFile(for: prefix, name: program.name + " (start-up questions)"),
                                           onExit: { _ in exited.set(true) }) else { return nil }
@@ -525,11 +533,21 @@ public struct PrefixService {
         return true
     }
 
+    /// What must be in place before Wine starts a program with `plan`: vkd3d-proton's cache
+    /// folder in the prefix, when the plan's environment names it (vkd3d-proton does not make
+    /// it, and keeps no cache without it). Every start of a program in the prefix goes through
+    /// here: programs, Steam's starts, files run from the Mac, Wine's tools.
+    func prepareToStart(_ plan: LaunchPlan, planner: LaunchPlanner, in prefix: Prefix) {
+        if planner.usesVkd3dProtonCache(plan) { ShaderCaches.prepareVkd3dProtonDirectory(inPrefix: prefix.directory) }
+    }
+
     @discardableResult
     public func launch(tool: WineTool, in prefix: Prefix,
                        onExit: @escaping @Sendable (Int32) -> Void = { _ in }) throws -> Int32 {
-        try runner.start(try planner(for: prefix).plan(for: tool),
-                         logFile: logFile(for: prefix, name: tool.rawValue), onExit: onExit)
+        let planner = try planner(for: prefix)
+        let plan = try planner.plan(for: tool)
+        prepareToStart(plan, planner: planner, in: prefix)
+        return try runner.start(plan, logFile: logFile(for: prefix, name: tool.rawValue), onExit: onExit)
     }
 
     /// Runs an installer or any other executable from the Mac filesystem in the prefix.
@@ -539,8 +557,9 @@ public struct PrefixService {
         keepDesktopInPrefix(prefix)
         let planner = try planner(for: prefix)
         refreshEmulator(in: prefix, from: planner.runtime)
-        return try runner.start(try planner.plan(forExecutableAt: executable),
-                                logFile: logFile(for: prefix, name: executable.lastPathComponent), onExit: onExit)
+        let plan = try planner.plan(forExecutableAt: executable)
+        prepareToStart(plan, planner: planner, in: prefix)
+        return try runner.start(plan, logFile: logFile(for: prefix, name: executable.lastPathComponent), onExit: onExit)
     }
 
     // MARK: The x64 emulator

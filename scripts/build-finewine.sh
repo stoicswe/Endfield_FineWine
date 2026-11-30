@@ -78,7 +78,10 @@ if [ "$TARGET" != "app" ]; then
   "$REPO/scripts/build-fex.sh" toolchain
   log "3/8 Wine runtime"
   "$REPO/scripts/build-finewine-deps.sh"
-  "$REPO/scripts/build-finewine-runtime.sh" all
+  # Without KosmicKrisp and vkd3d-proton: `package` would copy in whatever an earlier run left
+  # in build/kosmickrisp-script-out and build/vkd3d-proton-out, and step 5 builds both afresh.
+  # Left out here, a runtime that step 5 skips them for has neither, as step 5 then says.
+  KOSMICKRISP=0 "$REPO/scripts/build-finewine-runtime.sh" all
   log "4/8 FEX"
   "$REPO/scripts/build-fex.sh" all
   log "5/8 DXMT"
@@ -96,6 +99,21 @@ if [ "$TARGET" != "app" ]; then
   RT_OUT="$REPO/build/finewine-runtime"
   kk_mode="${KOSMICKRISP:-auto}"; kk_built=0
   kk_build(){ RUNTIME_DIR="$RT_OUT" "$REPO/scripts/build-kosmickrisp.sh" all && RUNTIME_DIR="$RT_OUT" "$REPO/scripts/build-vkd3d-proton.sh" all; }
+  # After a failed build with KOSMICKRISP=try, KosmicKrisp may already be in the runtime without
+  # vkd3d-proton (or half of either): take both out, so the runtime matches the note.
+  kk_remove(){
+    rm -rf "$RT_OUT/lib/kosmickrisp" "$RT_OUT/lib/vkd3d-proton"
+    [ -f "$RT_OUT/runtime.json" ] || return 0
+    python3 - "$RT_OUT/runtime.json" <<'PY'
+import json, sys
+path = sys.argv[1]
+manifest = json.load(open(path))
+for key in ("vulkan-kosmickrisp", "vkd3d-proton-d3d12"):
+    manifest.get("graphics", {}).pop(key, None)
+json.dump(manifest, open(path, "w"), indent=2)
+open(path, "a").write("\n")
+PY
+  }
   case "$kk_mode" in
     0) echo "note: KOSMICKRISP=0; KosmicKrisp and vkd3d-proton are not built" ;;
     1) kk_build; kk_built=1 ;;
@@ -103,7 +121,8 @@ if [ "$TARGET" != "app" ]; then
       if kk_why="$("$REPO/scripts/build-kosmickrisp.sh" host 2>&1)"; then
         if [ "$kk_mode" = auto ]; then kk_build; kk_built=1
         elif kk_build; then kk_built=1
-        else echo "note: KosmicKrisp or vkd3d-proton did not build (KOSMICKRISP=try); the runtime has MoltenVK and Wine's own Direct3D 12 only"; fi
+        else kk_remove
+             echo "note: KosmicKrisp or vkd3d-proton did not build (KOSMICKRISP=try); the runtime has MoltenVK and Wine's own Direct3D 12 only"; fi
       else
         echo "note: KosmicKrisp and vkd3d-proton are not built: ${kk_why#ERROR: }"
         echo "      The runtime has MoltenVK and Wine's own Direct3D 12 only (KOSMICKRISP=1 makes this an error)."

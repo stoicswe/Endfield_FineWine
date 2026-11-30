@@ -128,15 +128,31 @@ public struct LaunchPlanner {
     // MARK: Vulkan driver and Direct3D 12 backend
 
     /// The Vulkan driver and Direct3D 12 backend this prefix's programs are started with
-    /// (`VulkanChoice` has the rules). `extra` are one program's own variables: a
-    /// `FINEWINE_VULKAN_DRIVER` among them, or among the prefix's, has the last word; one in
-    /// the runtime's description counts when the user set none.
-    public func vulkanChoice(extra: [EnvironmentVariable] = []) -> VulkanChoice {
+    /// (`VulkanChoice` has the rules), with `settings` (the prefix's own when nil: another set
+    /// tells what the prefix used, or will use, with this runtime on this Mac). It is the same
+    /// for every program of the prefix: a program cannot set `FINEWINE_VULKAN_DRIVER` for
+    /// itself. One in the prefix's variables has the last word; one in the runtime's
+    /// description counts as the setting would, below a game that stays on MoltenVK.
+    public func vulkanChoice(for settings: PrefixSettings? = nil) -> VulkanChoice {
+        let settings = settings ?? prefix.metadata.settings
         let name = PrefixSettings.vulkanDriverVariable
-        let users = (prefix.metadata.settings.environment + extra).last { $0.name == name }?.value
-        return VulkanChoice(settings: prefix.metadata.settings, runtime: runtime, macOSMajorVersion: macOSMajorVersion,
+        let users = settings.environment.last { $0.name == name }?.value
+        let runtimes = runtime.manifest.environment?[name].map { runtime.expand($0, prefix: prefix.directory) }
+        return VulkanChoice(settings: settings, runtime: runtime, macOSMajorVersion: macOSMajorVersion,
                             pinnedGame: GameFixes.moltenVKOnlyGame(in: prefix, profile: profile),
-                            userVariable: users ?? runtime.manifest.environment?[name])
+                            userVariable: users, runtimeVariable: runtimes)
+    }
+
+    /// The launch log's line for a `FINEWINE_DLSS` that was left out (`droppingDLSSUnderKosmicKrisp`).
+    static let droppedDLSSNote = "FineWine: left out FINEWINE_DLSS: FINEWINE_VULKAN_DRIVER is kosmickrisp, so Wine loads KosmicKrisp if it can, and KosmicKrisp would misread DLSS requests."
+
+    /// KosmicKrisp does not know the DLSS requests nvngx sends with `FINEWINE_DLSS` and would
+    /// misread them. Wine goes by the variable alone, not by FineWine's choice: whenever the
+    /// final `FINEWINE_VULKAN_DRIVER` says KosmicKrisp, the DLSS variable goes, however it got
+    /// there (the settings, or the user's own). Returns whether it was there.
+    static func droppingDLSSUnderKosmicKrisp(_ env: inout [String: String]) -> Bool {
+        guard env[PrefixSettings.vulkanDriverVariable] == VulkanDriver.kosmickrisp.rawValue else { return false }
+        return env.removeValue(forKey: "FINEWINE_DLSS") != nil
     }
 
     /// `WINEDLLPATH` with vkd3d-proton's folder in front of everything else, when it is on the
@@ -149,8 +165,16 @@ public struct LaunchPlanner {
         return ([own] + paths.filter { $0 != own }).joined(separator: ":")
     }
 
-    /// The environment every Wine process in this prefix gets.
+    /// The environment every Wine process in this prefix gets. `extra` are one program's own
+    /// variables; names only set for the whole prefix (`EnvironmentVariable.isPrefixOnly`) are
+    /// left out of them.
     public func environment(extra: [EnvironmentVariable] = []) -> [String: String] {
+        environmentAndDLSSDrop(extra: extra).env
+    }
+
+    /// `environment(extra:)`, and whether a `FINEWINE_DLSS` was left out for KosmicKrisp.
+    private func environmentAndDLSSDrop(extra: [EnvironmentVariable]) -> (env: [String: String], droppedDLSS: Bool) {
+        let extra = extra.filter { !EnvironmentVariable.isPrefixOnly($0.name) }
         var env: [String: String] = [:]
         for name in Self.inheritedVariables {
             if let value = baseEnvironment[name] { env[name] = value }
@@ -166,6 +190,10 @@ public struct LaunchPlanner {
         where EnvironmentVariable.isValidName(name) && !RuntimeManifest.reservedVariables.contains(name) {
             env[name] = runtime.expand(value, prefix: prefix.directory)
         }
+        // The runtime's Vulkan driver is not passed as it is: VulkanChoice took it in the
+        // setting's place, and a game that stays on MoltenVK overrides it. What is chosen is
+        // set below (with the settings).
+        env.removeValue(forKey: PrefixSettings.vulkanDriverVariable)
 
         // FineWine makes its own shortcut apps, so Wine's menu builder is switched off.
         var overrides = ["winemenubuilder.exe=d"]
@@ -199,7 +227,7 @@ public struct LaunchPlanner {
         }
 
         // The Vulkan driver and what draws Direct3D 12, decided together (VulkanChoice).
-        let vulkan = vulkanChoice(extra: extra)
+        let vulkan = vulkanChoice()
         if vulkan.direct3D12 == .vkd3dProton, let spec = runtime.vkd3dProtonSpec {
             // vkd3d-proton's d3d12.dll and d3d12core.dll (marked as Wine builtins) before
             // everything else on the path, DXMT's folder and DXVK's included. Its shader cache
@@ -237,7 +265,8 @@ public struct LaunchPlanner {
             .compactMap { $0 }.filter { !$0.isEmpty }
         if !mtld3dEntries.isEmpty { env[Self.mtld3dConfigVariable] = mtld3dEntries.joined(separator: ";") }
         env["WINEDLLOVERRIDES"] = overrides.joined(separator: ";")
-        return env
+        let droppedDLSS = Self.droppingDLSSUnderKosmicKrisp(&env)
+        return (env, droppedDLSS)
     }
 
     /// The folder vkd3d-proton keeps its shader cache in, as a Windows path.
@@ -517,8 +546,8 @@ public struct LaunchPlanner {
         var notes = variables.dropped.map {
             "FineWine: left out \($0) from this program's variables: it is set for the whole prefix only (its Configuration)."
         }
-        var env = environment(extra: variables.kept)
-        notes += vulkanChoice(extra: variables.kept).notes
+        var (env, droppedDLSS) = environmentAndDLSSDrop(extra: variables.kept)
+        notes += vulkanChoice().notes
         if usesGLDirect(program) {
             addGLDirectEnvironment(to: &env)
             notes.append("FineWine: OpenGL through Direct3D 9 (GLDirect) with DXVK")
@@ -550,6 +579,9 @@ public struct LaunchPlanner {
         for (name, value) in gameModeEnvironment(for: program) where env[name] == nil { env[name] = value }
         for (name, value) in dpiAwareEnvironment(for: program) where env[name] == nil { env[name] = value }
         if let memoryTraceFolder { env[Self.memoryTraceVariable] = memoryTraceFolder.path }
+        // Nothing added above may bring DLSS requests back to KosmicKrisp.
+        if Self.droppingDLSSUnderKosmicKrisp(&env) { droppedDLSS = true }
+        if droppedDLSS { notes.append(Self.droppedDLSSNote) }
         return LaunchPlan(executable: try wine(), arguments: arguments,
                           environment: env, workingDirectory: cwd ?? prefix.directory, notes: notes)
     }

@@ -741,6 +741,7 @@
 "config.ds_rumble_improved_title" = "改良された振動";
 "config.ds_rumble_improved_desc" = "ゲームの旧式の振動を、新しいゲームが求めるようにパッドの改良された振動として送ります。既定ではオンです。";
 "validation.env_prefix_only" = "「%@」はプレフィックス全体にしか設定できません（プレフィックスの「環境設定」で設定します）。コントローラのドライバとゲームが別々のプログラムでこれを読み取るため、両方が同じ値を見る必要があります。";
+"validation.env_prefix_only_vulkan" = "「%@」はプレフィックス全体にしか設定できません（プレフィックスの「環境設定」で設定します）。プレフィックスのすべてのプログラムが同じ Vulkan ドライバを使う必要があります。";
 
 /* OpenGL through Direct3D 9 (GLDirect), per program */
 "editor.graphics_card" = "グラフィックス";

@@ -575,7 +575,7 @@ extension PrefixService {
         if planner.usesGLDirect(program) { GLDirect.prepareCache(inPrefix: prefix.directory, runtime: planner.runtime) }
         var plan = try steamLaunchPlan(for: run, program: program, in: prefix)
         plan.notes = glDirect.notes + plan.notes
-        if planner.usesVkd3dProtonCache(plan) { ShaderCaches.prepareVkd3dProtonDirectory(inPrefix: prefix.directory) }
+        prepareToStart(plan, planner: planner, in: prefix)
         return plan
     }
 

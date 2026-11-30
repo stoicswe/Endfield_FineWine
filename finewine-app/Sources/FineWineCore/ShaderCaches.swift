@@ -59,11 +59,17 @@ public struct ShaderCaches {
         return URL(fileURLWithPath: String(cString: buffer), isDirectory: true)
     }
 
-    /// Whether going from `old` to `new` changes what draws Direct3D in the prefix.
-    public static func rendererChanged(from old: PrefixSettings?, to new: PrefixSettings) -> Bool {
+    /// Whether going from `old` to `new` changes what draws Direct3D in the prefix. The Vulkan
+    /// driver and the Direct3D 12 backend are compared as they are used, not as they are
+    /// stored: `planner` (the prefix's runtime, this Mac's macOS and the game that stays on
+    /// MoltenVK) tells it for each set of settings, with its own `FINEWINE_VULKAN_DRIVER`.
+    /// So a prefix pinned to MoltenVK whose setting changes clears nothing, and one whose
+    /// variable changes the driver does.
+    public static func rendererChanged(from old: PrefixSettings?, to new: PrefixSettings, planner: LaunchPlanner) -> Bool {
         guard let old else { return false }     // a new prefix has nothing cached
-        return old.graphicsBackend != new.graphicsBackend || old.direct3D9Backend != new.direct3D9Backend
-            || old.vulkanDriver != new.vulkanDriver || old.direct3D12Backend != new.direct3D12Backend
+        if old.graphicsBackend != new.graphicsBackend || old.direct3D9Backend != new.direct3D9Backend { return true }
+        let used = planner.vulkanChoice(for: old), next = planner.vulkanChoice(for: new)
+        return used.driver != next.driver || used.direct3D12 != next.direct3D12
     }
 
     /// Everything that would be removed for `prefix`, whether or not it exists.

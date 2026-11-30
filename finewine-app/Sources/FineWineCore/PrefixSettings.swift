@@ -322,10 +322,17 @@ public struct EnvironmentVariable: Codable, Equatable, Identifiable, Sendable {
     /// driver (winebus, in winedevice.exe) and the game (winecoreaudio), which must agree.
     public static let prefixOnlyPrefixes = ["FINEWINE_DS_"]
 
-    /// Whether `name` may only be set for the whole prefix (see `prefixOnlyPrefixes`).
+    /// Whole names that are only set for a whole prefix. The Vulkan driver
+    /// (`FINEWINE_VULKAN_DRIVER`, and the test-only library path that goes with it) must be the
+    /// same for every process of a prefix: its server keeps the GPU ids the first process found
+    /// with its driver, and a program on the other driver does not fit them.
+    public static let prefixOnlyNames = [PrefixSettings.vulkanDriverVariable, PrefixSettings.vulkanDriverVariable + "_PATH"]
+
+    /// Whether `name` may only be set for the whole prefix (see `prefixOnlyPrefixes` and
+    /// `prefixOnlyNames`).
     public static func isPrefixOnly(_ name: String) -> Bool {
         let upper = name.uppercased()
-        return prefixOnlyPrefixes.contains { upper.hasPrefix($0) }
+        return prefixOnlyNames.contains(upper) || prefixOnlyPrefixes.contains { upper.hasPrefix($0) }
     }
 
     /// Why the variables of one program cannot be kept as they are: a name that is only set
@@ -334,7 +341,9 @@ public struct EnvironmentVariable: Codable, Equatable, Identifiable, Sendable {
         var seen = Set<String>()
         return variables.compactMap { variable in
             guard isPrefixOnly(variable.name), seen.insert(variable.name).inserted else { return nil }
-            return tr("validation.env_prefix_only", variable.name)
+            let reason = prefixOnlyNames.contains(variable.name.uppercased())
+                ? "validation.env_prefix_only_vulkan" : "validation.env_prefix_only"
+            return tr(reason, variable.name)
         }
     }
 }

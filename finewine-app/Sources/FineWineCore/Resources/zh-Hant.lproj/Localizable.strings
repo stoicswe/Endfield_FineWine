@@ -741,6 +741,7 @@
 "config.ds_rumble_improved_title" = "改良的震動";
 "config.ds_rumble_improved_desc" = "將遊戲的舊式震動依新遊戲的要求，作為控制器的改良震動送出。預設開啟。";
 "validation.env_prefix_only" = "「%@」只能針對整個容器設定（在容器的「設定」中）：控制器驅動程式和遊戲在不同的程式中讀取它，兩者必須看到相同的值。";
+"validation.env_prefix_only_vulkan" = "「%@」只能針對整個容器設定（在容器的「設定」中）：容器中的所有程式必須使用同一個 Vulkan 驅動程式。";
 
 /* OpenGL through Direct3D 9 (GLDirect), per program */
 "editor.graphics_card" = "圖形";

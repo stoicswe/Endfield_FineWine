@@ -357,11 +357,21 @@ public struct WineRuntime: Equatable, Identifiable, Sendable {
     public static let vkd3dProtonKey = "vkd3d-proton-d3d12"
     public static let vkd3dProtonFiles = ["aarch64-windows/d3d12.dll", "aarch64-windows/d3d12core.dll"]
 
-    /// The KosmicKrisp driver, if the runtime lists it and the file is there.
+    /// Where Wine loads KosmicKrisp from whenever `FINEWINE_VULKAN_DRIVER` is `kosmickrisp`
+    /// (runtime patch 0095): a fixed place in the runtime. Wine does not read `runtime.json`.
+    public static let kosmicKrispFixedPath = "lib/kosmickrisp/" + kosmicKrispLibraryName
+
+    /// The KosmicKrisp driver, if the runtime has it: the file in the fixed place Wine loads it
+    /// from, or else the one in the folder of the runtime's entry. The fixed place counts
+    /// without an entry, since Wine uses it then too, so that FineWine and Wine agree on
+    /// whether a prefix runs on KosmicKrisp.
     public var kosmicKrispLibrary: URL? {
+        let fm = FileManager.default
+        let fixed = root.appendingPathComponent(Self.kosmicKrispFixedPath)
+        if fm.fileExists(atPath: fixed.path) { return fixed }
         guard let spec = manifest.graphics[Self.kosmicKrispKey], RuntimeManifest.isInsidePath(spec.dllPath) else { return nil }
         let url = root.appendingPathComponent(spec.dllPath).appendingPathComponent(Self.kosmicKrispLibraryName)
-        return FileManager.default.fileExists(atPath: url.path) ? url : nil
+        return fm.fileExists(atPath: url.path) ? url : nil
     }
 
     /// The folder of Mesa's per-game settings that comes with the driver (`DRIRC_CONFIGDIR`),

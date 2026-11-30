@@ -342,38 +342,42 @@ final class VulkanDriverTests: XCTestCase {
         XCTAssertEqual(env["WINEDLLPATH"], f.lib("dxvk") + ":" + f.lib("dxmt"))
     }
 
-    func testTheUsersOwnVariableHasTheLastWord() throws {
+    func testTheUsersOwnVariableHasTheLastWordForTheWholePrefixOnly() throws {
         var f = Fixture()
         f.prefix.metadata.settings.vulkanDriver = .kosmickrisp
         f.prefix.metadata.settings.direct3D12Backend = .vkd3dProton
         let game = Program(name: "Game", windowsPath: #"C:\Game\Game.exe"#,
                            environment: [EnvironmentVariable(name: "FINEWINE_VULKAN_DRIVER", value: "moltenvk")])
 
-        // one program back on MoltenVK: no vkd3d-proton for it, and DLSS as on MoltenVK
+        // A program's own copy is left out: every process of a prefix uses the same driver,
+        // as its server keeps the GPU ids the first one found. The log says so.
+        XCTAssertTrue(EnvironmentVariable.isPrefixOnly("FINEWINE_VULKAN_DRIVER"))
         var plan = try f.planner().plan(for: game)
-        XCTAssertEqual(plan.environment["FINEWINE_VULKAN_DRIVER"], "moltenvk")
-        XCTAssertEqual(plan.environment["WINEDLLPATH"], f.lib("dxmt"))
-        XCTAssertNil(plan.environment["VKD3D_SHADER_CACHE_PATH"])
-        XCTAssertNil(plan.environment["DRIRC_CONFIGDIR"])
-        XCTAssertEqual(plan.environment["FINEWINE_DLSS"], "1")
-        XCTAssertTrue(plan.notes.contains { $0.contains("Vulkan driver: MoltenVK. Direct3D 12: Wine's vkd3d.") }, "\(plan.notes)")
-        XCTAssertTrue(plan.notes.contains { $0.contains("FINEWINE_VULKAN_DRIVER") && $0.contains("own variables") })
-        XCTAssertTrue(plan.notes.contains { $0.contains("vkd3d-proton, which only works with KosmicKrisp") })
-        // the prefix's other programs keep the prefix's choice
-        XCTAssertTrue(f.planner().environment()["WINEDLLPATH"]?.hasPrefix(f.lib("vkd3d-proton") + ":") == true)
+        XCTAssertEqual(plan.environment["FINEWINE_VULKAN_DRIVER"], "kosmickrisp")
+        XCTAssertEqual(plan.environment["WINEDLLPATH"], f.lib("vkd3d-proton") + ":" + f.lib("dxmt"))
+        XCTAssertNil(plan.environment["FINEWINE_DLSS"])
+        XCTAssertTrue(plan.notes.contains("FineWine: left out FINEWINE_VULKAN_DRIVER from this program's variables: it is set for the whole prefix only (its Configuration)."), "\(plan.notes)")
+        XCTAssertTrue(plan.notes.contains("FineWine: Vulkan driver: KosmicKrisp. Direct3D 12: vkd3d-proton."), "\(plan.notes)")
+        // nor does one passed straight to the environment count
+        XCTAssertEqual(f.planner().environment(extra: game.environment)["FINEWINE_VULKAN_DRIVER"], "kosmickrisp")
 
-        // the prefix's own list does the same for every program; a program's beats the prefix's
+        // The prefix's own list does it for every program.
         f.prefix.metadata.settings.environment = [EnvironmentVariable(name: "FINEWINE_VULKAN_DRIVER", value: "moltenvk")]
         XCTAssertEqual(f.planner().vulkanChoice().driver, .moltenvk)
         XCTAssertEqual(f.planner().vulkanChoice().driverReason, .userVariable)
         XCTAssertEqual(f.planner().environment()["WINEDLLPATH"], f.lib("dxmt"))
         XCTAssertEqual(f.planner().environment()["FINEWINE_VULKAN_DRIVER"], "moltenvk")
+        XCTAssertEqual(f.planner().environment()["FINEWINE_DLSS"], "1")
+        plan = try f.planner().plan(for: Program(name: "Game", windowsPath: #"C:\Game\Game.exe"#))
+        XCTAssertTrue(plan.notes.contains { $0.contains("FINEWINE_VULKAN_DRIVER") && $0.contains("prefix's own variables") }, "\(plan.notes)")
+        XCTAssertTrue(plan.notes.contains { $0.contains("vkd3d-proton, which only works with KosmicKrisp") })
+        // a program asking for the other one is still on the prefix's
         let forced = Program(name: "Game", windowsPath: #"C:\Game\Game.exe"#,
                              environment: [EnvironmentVariable(name: "FINEWINE_VULKAN_DRIVER", value: "kosmickrisp")])
         plan = try f.planner().plan(for: forced)
-        XCTAssertEqual(plan.environment["FINEWINE_VULKAN_DRIVER"], "kosmickrisp")
-        XCTAssertEqual(plan.environment["WINEDLLPATH"], f.lib("vkd3d-proton") + ":" + f.lib("dxmt"))
-        XCTAssertNil(plan.environment["FINEWINE_DLSS"])
+        XCTAssertEqual(plan.environment["FINEWINE_VULKAN_DRIVER"], "moltenvk")
+        XCTAssertEqual(plan.environment["WINEDLLPATH"], f.lib("dxmt"))
+        XCTAssertEqual(plan.environment["FINEWINE_DLSS"], "1")
 
         // the variable asking for KosmicKrisp in a prefix set to MoltenVK
         f.prefix.metadata.settings = PrefixSettings()
@@ -382,18 +386,111 @@ final class VulkanDriverTests: XCTestCase {
         XCTAssertEqual(env["FINEWINE_VULKAN_DRIVER"], "kosmickrisp")
         XCTAssertNil(env["FINEWINE_DLSS"], "the driver in use decides, however it was chosen")
         XCTAssertEqual(env["WINEDLLPATH"], f.lib("dxmt"), "vkd3d-proton is its own setting")
-        // where KosmicKrisp cannot run the runtime falls back by itself, and so does the rest
+        // Where KosmicKrisp cannot run, the runtime falls back by itself and so does the rest,
+        // but Wine goes by the variable: no DLSS requests while it says kosmickrisp.
         env = f.planner(macOS: 15).environment()
         XCTAssertEqual(env["FINEWINE_VULKAN_DRIVER"], "kosmickrisp", "the user's variable is passed as written")
-        XCTAssertEqual(env["FINEWINE_DLSS"], "1")
+        XCTAssertNil(env["FINEWINE_DLSS"])
         XCTAssertNil(env["DRIRC_CONFIGDIR"])
         XCTAssertEqual(f.planner(macOS: 15).vulkanChoice().driverReason, .unavailable(.macOSTooOld))
+        plan = try f.planner(macOS: 15).plan(for: Program(name: "Game", windowsPath: #"C:\Game\Game.exe"#))
+        XCTAssertNil(plan.environment["FINEWINE_DLSS"])
+        XCTAssertTrue(plan.notes.contains(LaunchPlanner.droppedDLSSNote), "\(plan.notes)")
 
         // anything but "kosmickrisp" is MoltenVK to the runtime
         for value in ["", "MoltenVK", "KosmicKrisp", "other"] {
             let choice = VulkanChoice(settings: f.prefix.metadata.settings, runtime: f.runtime, macOSMajorVersion: 26, userVariable: value)
             XCTAssertEqual(choice.driver, .moltenvk, value)
         }
+    }
+
+    /// Wine (patch 0095) loads KosmicKrisp from a fixed place whenever the variable says so,
+    /// without reading runtime.json: FineWine must see the driver there too, and never let a
+    /// DLSS request reach it.
+    func testWineAndFineWineAgreeOnWhereKosmicKrispIs() throws {
+        // the driver's file in the fixed place, and no entry in runtime.json
+        let sandbox = Sandbox()
+        let root = sandbox.makeRuntime()
+        sandbox.write("dylib", to: root.appendingPathComponent("lib/kosmickrisp/libvulkan_kosmickrisp.dylib"))
+        let runtime = WineRuntime(manifest: RuntimeManifest(id: "r", name: "R", version: "1", wineVersion: "11.21"),
+                                  root: root, kind: .managed)
+        XCTAssertEqual(runtime.kosmicKrispLibrary?.path, root.appendingPathComponent("lib/kosmickrisp/libvulkan_kosmickrisp.dylib").path)
+        XCTAssertTrue(runtime.offers(.kosmickrisp, macOSMajorVersion: 26))
+        let dir = sandbox.root.appendingPathComponent("pfx")
+        try FileManager.default.createDirectory(at: dir.appendingPathComponent("drive_c/Game"), withIntermediateDirectories: true)
+        var prefix = Prefix(metadata: PrefixMetadata(name: "P", runtimeID: "r"), directory: dir)
+        prefix.metadata.settings.environment = [EnvironmentVariable(name: "FINEWINE_VULKAN_DRIVER", value: "kosmickrisp")]
+        let planner = LaunchPlanner(runtime: runtime, prefix: prefix, baseEnvironment: [:], macOSMajorVersion: 26)
+        XCTAssertEqual(planner.vulkanChoice().driver, .kosmickrisp)
+        XCTAssertNil(planner.environment()["FINEWINE_DLSS"])
+
+        // an entry whose folder is elsewhere still counts, as before
+        let f = Fixture()
+        XCTAssertNotNil(f.runtime.kosmicKrispLibrary)
+
+        // a FINEWINE_DLSS of the user's own goes too while the variable says kosmickrisp
+        var g = Fixture()
+        g.prefix.metadata.settings.vulkanDriver = .kosmickrisp
+        g.prefix.metadata.settings.environment = [EnvironmentVariable(name: "FINEWINE_DLSS", value: "1")]
+        let plan = try g.planner().plan(for: Program(name: "Game", windowsPath: #"C:\Game\Game.exe"#))
+        XCTAssertEqual(plan.environment["FINEWINE_VULKAN_DRIVER"], "kosmickrisp")
+        XCTAssertNil(plan.environment["FINEWINE_DLSS"])
+        XCTAssertTrue(plan.notes.contains(LaunchPlanner.droppedDLSSNote), "\(plan.notes)")
+        // and is kept on MoltenVK
+        g.prefix.metadata.settings.vulkanDriver = .moltenvk
+        XCTAssertEqual(g.planner().environment()["FINEWINE_DLSS"], "1")
+        XCTAssertFalse(try g.planner().plan(for: Program(name: "Game", windowsPath: #"C:\Game\Game.exe"#)).notes
+            .contains(LaunchPlanner.droppedDLSSNote))
+    }
+
+    /// A FINEWINE_VULKAN_DRIVER in the runtime's description counts as the setting would: a
+    /// game that stays on MoltenVK overrides it, and only the prefix's own variable beats that.
+    func testTheRuntimesDescriptionIsADefaultBelowThePin() throws {
+        func fixture(_ value: String) -> Fixture {
+            var f = Fixture()
+            f.runtime.manifest.environment = ["FINEWINE_VULKAN_DRIVER": value]
+            return f
+        }
+        let endfield = Program(name: "Endfield", windowsPath: #"C:\Game\Endfield.exe"#)
+        let game = Program(name: "Game", windowsPath: #"C:\Game\Game.exe"#)
+
+        // KosmicKrisp from the runtime, with the setting on MoltenVK
+        var f = fixture("kosmickrisp")
+        f.prefix.metadata.programs = [game]
+        XCTAssertEqual(f.planner().vulkanChoice().driver, .kosmickrisp)
+        XCTAssertEqual(f.planner().vulkanChoice().driverReason, .runtimeDescription)
+        var plan = try f.planner().plan(for: game)
+        XCTAssertEqual(plan.environment["FINEWINE_VULKAN_DRIVER"], "kosmickrisp")
+        XCTAssertNil(plan.environment["FINEWINE_DLSS"])
+        XCTAssertTrue(plan.notes.contains { $0.contains("set by the runtime's description") }, "\(plan.notes)")
+        XCTAssertFalse(plan.notes.contains { $0.contains("own variables") }, "not reported as the user's")
+        // on a Mac that cannot run it: MoltenVK, and the variable is not passed on
+        let older = f.planner(macOS: 15).environment()
+        XCTAssertNil(older["FINEWINE_VULKAN_DRIVER"])
+        XCTAssertEqual(older["FINEWINE_DLSS"], "1")
+
+        // with Endfield in the prefix the pin wins: the whole prefix on MoltenVK
+        f.prefix.metadata.programs = [game, endfield]
+        XCTAssertEqual(f.planner().vulkanChoice().driver, .moltenvk)
+        XCTAssertEqual(f.planner().vulkanChoice().driverReason, .pinnedGame("Arknights: Endfield"))
+        for program in [game, endfield] {
+            plan = try f.planner().plan(for: program)
+            XCTAssertNil(plan.environment["FINEWINE_VULKAN_DRIVER"], program.name)
+            XCTAssertEqual(plan.environment["FINEWINE_DLSS"], "1", program.name)
+            XCTAssertTrue(plan.notes.contains { $0.contains("Arknights: Endfield stays on MoltenVK") }, "\(plan.notes)")
+        }
+        // and the prefix's own variable beats the pin
+        f.prefix.metadata.settings.environment = [EnvironmentVariable(name: "FINEWINE_VULKAN_DRIVER", value: "kosmickrisp")]
+        XCTAssertEqual(f.planner().vulkanChoice().driverReason, .userVariable)
+        XCTAssertEqual(f.planner().environment()["FINEWINE_VULKAN_DRIVER"], "kosmickrisp")
+
+        // MoltenVK from the runtime, with the setting on KosmicKrisp: the runtime's word counts
+        var m = fixture("moltenvk")
+        m.prefix.metadata.settings.vulkanDriver = .kosmickrisp
+        XCTAssertEqual(m.planner().vulkanChoice().driver, .moltenvk)
+        XCTAssertEqual(m.planner().vulkanChoice().driverReason, .runtimeDescription)
+        XCTAssertNil(m.planner().environment()["FINEWINE_VULKAN_DRIVER"])
+        XCTAssertEqual(m.planner().environment()["FINEWINE_DLSS"], "1")
     }
 
     // MARK: Arknights: Endfield
@@ -535,19 +632,99 @@ final class VulkanDriverTests: XCTestCase {
         XCTAssertTrue(caches.clear(for: prefix).contains(cache))
         XCTAssertFalse(fm.fileExists(atPath: cache.path))
 
-        // and a change of either choice is a change of what draws
+        // Run a file and Wine's tools: the folder is made for them too.
+        XCTAssertFalse(fm.fileExists(atPath: cache.path), "cleared above")
+        _ = try service.launch(executable: prefix.driveC.appendingPathComponent("Game/Game.exe"), in: prefix)
+        XCTAssertEqual(runner.started.last?.plan.environment["VKD3D_SHADER_CACHE_PATH"], cacheForWindows)
+        XCTAssertTrue(fm.fileExists(atPath: cache.path, isDirectory: &isDir) && isDir.boolValue)
+        try fm.removeItem(at: cache)
+        _ = try service.launch(tool: .control, in: prefix)
+        XCTAssertEqual(runner.started.last?.plan.environment["VKD3D_SHADER_CACHE_PATH"], cacheForWindows)
+        XCTAssertTrue(fm.fileExists(atPath: cache.path, isDirectory: &isDir) && isDir.boolValue)
+    }
+
+    /// What is compared is the driver and backend in use, not the stored settings.
+    func testAChangeOfTheDriverInUseIsAChangeOfWhatDraws() {
+        var f = Fixture()
+        let changed = { (old: PrefixSettings, new: PrefixSettings, f: Fixture) in
+            ShaderCaches.rendererChanged(from: old, to: new, planner: f.planner())
+        }
         var other = PrefixSettings()
-        XCTAssertFalse(ShaderCaches.rendererChanged(from: PrefixSettings(), to: other))
+        XCTAssertFalse(changed(PrefixSettings(), other, f))
         other.vulkanDriver = .kosmickrisp
-        XCTAssertTrue(ShaderCaches.rendererChanged(from: PrefixSettings(), to: other))
+        XCTAssertTrue(changed(PrefixSettings(), other, f))
+        // vkd3d-proton chosen with KosmicKrisp in use; on MoltenVK it is never used
+        var kk = PrefixSettings(); kk.vulkanDriver = .kosmickrisp
+        other = kk; other.direct3D12Backend = .vkd3dProton
+        XCTAssertTrue(changed(kk, other, f))
         other = PrefixSettings(); other.direct3D12Backend = .vkd3dProton
-        XCTAssertTrue(ShaderCaches.rendererChanged(from: PrefixSettings(), to: other))
+        XCTAssertFalse(changed(PrefixSettings(), other, f), "Wine's vkd3d before and after")
+        // a Mac that cannot run KosmicKrisp: the setting changes nothing in use
+        XCTAssertFalse(ShaderCaches.rendererChanged(from: PrefixSettings(), to: kk, planner: f.planner(macOS: 15)))
+        // the prefix's own variable changes the driver in use, with the setting as it was
+        other = PrefixSettings()
+        other.environment = [EnvironmentVariable(name: "FINEWINE_VULKAN_DRIVER", value: "kosmickrisp")]
+        XCTAssertTrue(changed(PrefixSettings(), other, f))
+        XCTAssertFalse(changed(kk, other, f), "KosmicKrisp both ways")
+        // a prefix with Endfield stays on MoltenVK whatever the setting says
+        f.prefix.metadata.programs = [Program(name: "Endfield", windowsPath: #"C:\Game\Endfield.exe"#)]
+        XCTAssertFalse(changed(PrefixSettings(), kk, f))
+        // and the runtime's description counts as the setting would
+        var r = Fixture()
+        r.runtime.manifest.environment = ["FINEWINE_VULKAN_DRIVER": "kosmickrisp"]
+        XCTAssertFalse(changed(PrefixSettings(), kk, r), "KosmicKrisp both ways")
+    }
+
+    /// Stopping Wine when the driver changes goes by the driver in use too.
+    func testWineIsStoppedWhenTheDriverInUseChanges() throws {
+        let sandbox = Sandbox(), fm = FileManager.default
+        let runner = RecordingRunner()
+        let service = PrefixService(paths: sandbox.paths, runner: runner)
+        let source = sandbox.makeRuntime(manifest: RuntimeManifest(
+            id: "fw", name: "FineWine", version: "1", wineVersion: "11.21",
+            graphics: [WineRuntime.kosmicKrispKey: GraphicsBackendSpec(dllPath: "lib/kosmickrisp", overrides: [:]),
+                       WineRuntime.vkd3dProtonKey: GraphicsBackendSpec(dllPath: "lib/vkd3d-proton", overrides: [:])]))
+        sandbox.write("dylib", to: source.appendingPathComponent("lib/kosmickrisp/libvulkan_kosmickrisp.dylib"))
+        for dll in WineRuntime.vkd3dProtonFiles { sandbox.write("MZ", to: source.appendingPathComponent("lib/vkd3d-proton/\(dll)")) }
+        let runtime = try service.runtimes.installManaged(from: source)
+        try XCTSkipIf(!runtime.offers(.kosmickrisp), "this Mac runs a macOS older than 26")
+        var prefix = try service.createPrefix(name: "P", runtime: runtime, profile: nil)
+        let cache = ShaderCaches.vkd3dProtonDirectory(inPrefix: prefix.directory)
+        func stopped() -> Bool { runner.ran.contains { $0.arguments == ["-k"] } }
+
+        // the prefix's own variable: stopped, and the caches cleared
+        sandbox.write("x", to: cache.appendingPathComponent("old.cache"))
+        runner.ran.removeAll()
+        prefix.metadata.settings.environment = [EnvironmentVariable(name: "FINEWINE_VULKAN_DRIVER", value: "kosmickrisp")]
+        prefix = try service.applySettings(to: prefix)
+        XCTAssertTrue(stopped())
+        XCTAssertFalse(fm.fileExists(atPath: cache.path))
+
+        // the setting to KosmicKrisp as well: in use already, nothing stopped or cleared
+        sandbox.write("x", to: cache.appendingPathComponent("old.cache"))
+        runner.ran.removeAll()
+        prefix.metadata.settings.vulkanDriver = .kosmickrisp
+        prefix = try service.applySettings(to: prefix)
+        XCTAssertFalse(stopped())
+        XCTAssertTrue(fm.fileExists(atPath: cache.path))
+
+        // Endfield in a prefix on MoltenVK: the setting changes nothing in use
+        prefix.metadata.settings = PrefixSettings()
+        prefix = try service.applySettings(to: prefix)
+        sandbox.write("MZ", to: prefix.driveC.appendingPathComponent("Game/Endfield.exe"))
+        prefix = try service.addProgram(Program(name: "Endfield", windowsPath: #"C:\Game\Endfield.exe"#), to: prefix)
+        sandbox.write("x", to: cache.appendingPathComponent("old.cache"))
+        runner.ran.removeAll()
+        prefix.metadata.settings.vulkanDriver = .kosmickrisp
+        prefix = try service.applySettings(to: prefix)
+        XCTAssertFalse(stopped())
+        XCTAssertTrue(fm.fileExists(atPath: cache.path))
     }
 
     // MARK: Localisation
 
     func testEveryNewStringIsThereInAllSixLanguages() throws {
-        let keys = ["config.vulkan_driver_label", "config.vulkan_driver_detail", "config.kosmickrisp_needs_macos",
+        let keys = ["validation.env_prefix_only_vulkan", "config.vulkan_driver_label", "config.vulkan_driver_detail", "config.kosmickrisp_needs_macos",
                     "config.kosmickrisp_runtime_lacks", "config.kosmickrisp_pinned_game", "config.kosmickrisp_limits",
                     "config.d3d12_label", "config.vkd3d_proton_needs_kosmickrisp", "config.vkd3d_proton_runtime_lacks",
                     "vulkandriver.moltenvk", "vulkandriver.kosmickrisp", "vulkandriver.moltenvk_desc",

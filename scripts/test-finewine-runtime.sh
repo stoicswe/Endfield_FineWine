@@ -44,6 +44,9 @@
 set -uo pipefail
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 RT="${1:-$REPO/build/finewine-runtime}"
+# A full path: the folders put on WINEDLLPATH below are named from it, and Wine does not find
+# libraries through a path that starts at the current folder.
+[ -d "$RT" ] && RT="$(cd "$RT" && pwd)"
 SRC="$REPO/build/finewine-runtime-src"
 OBJ="$REPO/build/finewine-runtime-build"
 WORK="$(mktemp -d)"
@@ -1618,7 +1621,22 @@ else
     echo "$list"
   }
   # program [variable=value...] -> the program's output and what Wine and the Direct3D layer say
-  kk_run(){ local exe="$1"; shift; env "$@" "$RT/bin/wine" "$exe" </dev/null 2>&1 | tr -d '\r'; }
+  # Written to a file, not a pipe: a prefix's background programs inherit a pipe and can keep
+  # it open for some seconds after the program has ended, and the check would wait for them.
+  # With a time limit (perl's alarm stands in for `timeout`, which macOS does not have): an x64
+  # program here has been seen to spin for many minutes. A program stopped at the limit leaves
+  # a mark that kk_late finds, so that the check fails and says why.
+  kk_limit=120
+  mkdir -p "$WORK/kk-late"
+  kk_run(){
+    local exe="$1" name; shift
+    name="$(basename "$exe")"; rm -f "$WORK/kk-late/$name"
+    env "$@" perl -e "alarm $kk_limit; exec @ARGV" "$RT/bin/wine" "$exe" </dev/null >"$WORK/kk-run.log" 2>&1
+    # 142: ended by the alarm's signal
+    [ $? = 142 ] && { : >"$WORK/kk-late/$name"; pkill -f "$name" 2>/dev/null; }
+    tr -d '\r' <"$WORK/kk-run.log"
+  }
+  kk_late(){ [ -f "$WORK/kk-late/$(basename "$1")" ]; }   # program -> stopped at the time limit?
   kk_built(){ # source file, programs... -> fails the check unless every program was built
     local src="$1"; shift
     [ $# = "$kk_count" ] && return 0
@@ -1646,6 +1664,7 @@ else
     out="$(kk_run "$exe" WINEDEBUG=fixme-all FINEWINE_VULKAN_DRIVER=kosmickrisp FINEWINE_VULKAN_DRIVER_PATH=/nonexistent/libvulkan_kosmickrisp.dylib \
            | grep -a 'finewine: \|using MoltenVK\|^gpu: \|^vulkan-device: ')"
     was="$bad"
+    kk_late "$exe" && bad="$bad $(basename "$exe" .exe)(timed out after $kk_limit s)"
     case "$out" in *"vulkan-device: ok"*) ;; *) bad="$bad $(basename "$exe" .exe)" ;; esac
     case "$out" in *"finewine: Vulkan driver: MoltenVK"*) ;; *) bad="$bad $(basename "$exe" .exe)(MoltenVK not named)" ;; esac
     case "$out" in *"Failed to load KosmicKrisp"*"using MoltenVK"*) ;; *) bad="$bad $(basename "$exe" .exe)(no error line)" ;; esac
@@ -1657,6 +1676,7 @@ else
   bad=""
   for exe in $kk_layered; do
     out="$(kk_run "$exe" | grep -a '^gpu: \|^layered APIs\|^  [0-9]*: \|^vulkan-layered-api: ')"
+    kk_late "$exe" && bad="$bad $(basename "$exe" .exe)/MoltenVK(timed out after $kk_limit s)"
     case "$out" in *"vulkan-layered-api: ok"*) ;; *) bad="$bad $(basename "$exe" .exe)/MoltenVK"; echo "$out" | tail -n 2 ;; esac
   done
 
@@ -1665,6 +1685,7 @@ else
   if "$RT/bin/wine" wineboot --init </dev/null >"$WORK/kk-boot.log" 2>&1 && [ -f "$WINEPREFIX/.update-timestamp" ]; then
     for exe in $kk_layered; do
       out="$(kk_run "$exe" | grep -a 'finewine: \|^gpu: \|^layered APIs\|^  [0-9]*: \|^vulkan-layered-api: ')"
+      kk_late "$exe" && bad="$bad $(basename "$exe" .exe)/KosmicKrisp(timed out after $kk_limit s)"
       case "$out" in *"Vulkan driver: KosmicKrisp"*"vulkan-layered-api: ok"*) ;; *) bad="$bad $(basename "$exe" .exe)/KosmicKrisp"; echo "$out" | tail -n 2 ;; esac
     done
     if [ -n "$kk_layered" ] && [ -z "$bad" ]; then pass "a Vulkan driver asked what it is layered on, the way vkd3d-proton asks, answers on MoltenVK and on KosmicKrisp: $kk_archs"
@@ -1673,6 +1694,7 @@ else
     bad=""; kk_gpu=""
     for exe in $kk_device; do
       out="$(kk_run "$exe" | grep -a 'finewine: \|^gpu: \|^vulkan-device: ')"
+      kk_late "$exe" && bad="$bad $(basename "$exe" .exe)(timed out after $kk_limit s)"
       case "$out" in *"finewine: Vulkan driver: KosmicKrisp"*"vulkan-device: ok"*) kk_gpu="$(echo "$out" | sed -n 's/^gpu: //p' | tail -n 1)" ;;
         *) bad="$bad $(basename "$exe" .exe)"; echo "$out" | tail -n 3 ;; esac
     done
@@ -1689,15 +1711,19 @@ else
          && ! "$MINGW" -O1 -I"$UPVKH" -o "$WORK/vulkan-upscale.exe" "$REPO/tests/runtime/vulkan-upscale.c" -luser32 -lgdi32 >"$WORK/kk-upscale-build.log" 2>&1; then
       fail "could not build tests/runtime/vulkan-upscale.c"; tail -n 3 "$WORK/kk-upscale-build.log"
     else
-      env FINEWINE_GAME_PRESENCE=0 "$RT/bin/wine" "$WORK/vulkan-upscale.exe" 2 >"$WORK/kk-up.log" 2>&1 </dev/null
+      # Each run with a time limit, as for kk_run: the program presents for 2 seconds.
+      up_limit=60; up_late=""
+      env FINEWINE_GAME_PRESENCE=0 perl -e "alarm $up_limit; exec @ARGV" "$RT/bin/wine" "$WORK/vulkan-upscale.exe" 2 >"$WORK/kk-up.log" 2>&1 </dev/null
+      [ $? = 142 ] && { up_late="$up_late timed-out(after $up_limit s)"; pkill -f vulkan-upscale.exe 2>/dev/null; }
       # a render size: the display's modes are set up when Wine's server starts
       "$RT/bin/wineserver" -k 2>/dev/null; "$RT/bin/wineserver" -w 2>/dev/null
-      env FINEWINE_GAME_PRESENCE=0 FINEWINE_RENDER_SCALE=75 "$RT/bin/wine" "$WORK/vulkan-upscale.exe" 2 >"$WORK/kk-up-size.log" 2>&1 </dev/null
+      env FINEWINE_GAME_PRESENCE=0 FINEWINE_RENDER_SCALE=75 perl -e "alarm $up_limit; exec @ARGV" "$RT/bin/wine" "$WORK/vulkan-upscale.exe" 2 >"$WORK/kk-up-size.log" 2>&1 </dev/null
+      [ $? = 142 ] && { up_late="$up_late timed-out-at-render-size(after $up_limit s)"; pkill -f vulkan-upscale.exe 2>/dev/null; }
       "$RT/bin/wineserver" -k 2>/dev/null; "$RT/bin/wineserver" -w 2>/dev/null
       kk_line='s/.*vulkan-upscale: ok frames \([0-9]*\) extent \([0-9]*x[0-9]*\) screen \([0-9]*\)x\([0-9]*\).*/\1 \2 \3 \4/p'
       base="$(tr -d '\r' <"$WORK/kk-up.log" | sed -n "$kk_line")"
       sized="$(tr -d '\r' <"$WORK/kk-up-size.log" | sed -n "$kk_line")"
-      bad=""
+      bad="$up_late"
       grep -aq 'finewine: Vulkan driver: KosmicKrisp' "$WORK/kk-up.log" || bad="$bad not-KosmicKrisp"
       grep -aq 'finewine: Vulkan driver: KosmicKrisp' "$WORK/kk-up-size.log" || bad="$bad not-KosmicKrisp(render size)"
       if [ -n "$base" ] && [ -n "$sized" ]; then
@@ -1721,6 +1747,7 @@ else
     bad=""
     for exe in $kk_clear; do
       out="$(kk_run "$exe" | grep -a 'finewine: \|^adapter\|^d3d12-clear: ')"
+      kk_late "$exe" && bad="$bad $(basename "$exe" .exe)(timed out after $kk_limit s)"
       case "$out" in *"Vulkan driver: KosmicKrisp"*"d3d12-clear: ok"*) ;; *) bad="$bad $(basename "$exe" .exe)"; echo "$out" | tail -n 2 ;; esac
       case "$out" in *"adapter: Apple "*"vendor 106b"*) ;; *) bad="$bad $(basename "$exe" .exe)(adapter)" ;; esac
     done
@@ -1734,8 +1761,9 @@ else
       echo "  - vkd3d-proton checks skipped: this runtime has no lib/vkd3d-proton (scripts/build-vkd3d-proton.sh all)"
     else
       mkdir -p "$WORK/vkd3d-proton-cache"
-      kk_proton(){ # program [dll path] -> its output and vkd3d-proton's log
-        kk_run "$1" WINEDLLPATH="${2:-$RT/lib/vkd3d-proton}" VKD3D_DEBUG=info VKD3D_SHADER_CACHE_PATH="$WORK/vkd3d-proton-cache"
+      kk_proton(){ # program [dll path [variable=value...]] -> its output and vkd3d-proton's log
+        local exe="$1" path="${2:-$RT/lib/vkd3d-proton}"; shift; [ $# = 0 ] || shift
+        kk_run "$exe" WINEDLLPATH="$path" VKD3D_DEBUG=info VKD3D_SHADER_CACHE_PATH="$WORK/vkd3d-proton-cache" "$@"
       }
       # What games check before they start: Shader Model 6.5 and resource binding tier 3 are
       # what Wine's vkd3d does not offer (6.0 and, on MoltenVK, tier 1).
@@ -1751,6 +1779,7 @@ else
         level="$(echo "$out" | sed -n 's/^maximum feature level: \([0-9_]*\) .*/\1/p')"
         # shellcheck disable=SC2086
         set -- ${sm:-0 0}
+        kk_late "$exe" && bad="$bad $(basename "$exe" .exe)(timed out after $kk_limit s)"
         case "$out" in *"d3d12-caps: ok"*) ;; *) bad="$bad $(basename "$exe" .exe)"; echo "$out" | grep -a '^d3d12-caps\|^D3D12CreateDevice' | tail -n 2 ;; esac
         case "$out" in *"vkd3d-proton - build:"*) ;; *) bad="$bad $(basename "$exe" .exe)(not vkd3d-proton)" ;; esac
         [ "$1" -gt 6 ] || { [ "$1" = 6 ] && [ "$2" -ge 5 ]; } || bad="$bad $(basename "$exe" .exe)(shader model $1.$2)"
@@ -1762,13 +1791,22 @@ else
 
       # The same render, read back, swap chains and presents as above, with vkd3d-proton behind
       # Wine's DXGI (runtime patch 0096) and behind DXMT's, which hands Direct3D 12 on to Wine's.
+      # Which DXGI it was is read from DXMT's log: only DXMT's dxgi writes <program>_dxgi.log into
+      # DXMT_LOG_PATH (it opens the file with its first message, and vkd3d-proton's question for
+      # an interface DXMT does not have is always one), and Wine's dxgi writes none.
       bad=""; kk_fronts="Wine's DXGI"
       [ -f "$RT/lib/dxmt/aarch64-windows/d3d11.dll" ] && kk_fronts="Wine's DXGI and DXMT's"
       for exe in $kk_clear; do
         for mode in builtin dxmt; do
           [ "$mode" = dxmt ] && [ ! -f "$RT/lib/dxmt/aarch64-windows/d3d11.dll" ] && continue
           path="$RT/lib/vkd3d-proton"; [ "$mode" = dxmt ] && path="$RT/lib/vkd3d-proton:$RT/lib/dxmt"
-          out="$(kk_proton "$exe" "$path" | grep -a 'finewine: \|vkd3d-proton - build:\|^adapter\|^waitable\|^d3d12-clear: ')"
+          rm -rf "$WORK/kk-dxmt-log"; mkdir -p "$WORK/kk-dxmt-log"
+          out="$(kk_proton "$exe" "$path" DXMT_LOG_PATH="$WORK/kk-dxmt-log" DXMT_LOG_LEVEL=info \
+                 | grep -a 'finewine: \|vkd3d-proton - build:\|^adapter\|^waitable\|^d3d12-clear: ')"
+          kk_late "$exe" && bad="$bad $(basename "$exe" .exe)/$mode(timed out after $kk_limit s)"
+          dxmt_log="$WORK/kk-dxmt-log/$(basename "$exe" .exe)_dxgi.log"
+          if [ "$mode" = dxmt ]; then [ -s "$dxmt_log" ] || bad="$bad $(basename "$exe" .exe)/$mode(not DXMT's DXGI)"
+          else [ ! -e "$dxmt_log" ] || bad="$bad $(basename "$exe" .exe)/$mode(DXMT's DXGI, not Wine's)"; fi
           case "$out" in *"d3d12-clear: ok"*) ;; *) bad="$bad $(basename "$exe" .exe)/$mode"; echo "$out" | tail -n 2 | cut -c1-200 ;; esac
           case "$out" in *"vkd3d-proton - build:"*) ;; *) bad="$bad $(basename "$exe" .exe)/$mode(not vkd3d-proton)" ;; esac
           case "$out" in *"Vulkan driver: KosmicKrisp"*) ;; *) bad="$bad $(basename "$exe" .exe)/$mode(not KosmicKrisp)" ;; esac
@@ -1787,6 +1825,7 @@ else
       kk_built d3d12-dxil-draw.c $kk_dxil || kk_dxil=""
       for exe in $kk_dxil; do
         out="$(kk_proton "$exe" | grep -a 'vkd3d-proton - build:\|^draw, \|^compute, \|^d3d12-dxil-draw: ')"
+        kk_late "$exe" && bad="$bad $(basename "$exe" .exe)(timed out after $kk_limit s)"
         case "$out" in *"d3d12-dxil-draw: ok"*) ;; *) bad="$bad $(basename "$exe" .exe)"; echo "$out" | grep -a 'FAILED\|failed' | head -n 4 | cut -c1-200 ;; esac
         case "$out" in *"vkd3d-proton - build:"*) ;; *) bad="$bad $(basename "$exe" .exe)(not vkd3d-proton)" ;; esac
         said="$(echo "$out" | grep -ac '^\(draw\|compute\), .*: ok$') checks, $(echo "$out" | grep -ac ': skipped') skipped"

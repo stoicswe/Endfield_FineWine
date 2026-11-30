@@ -80,22 +80,30 @@ Contents: [What it does](#what-it-does) · [Build](#build) ·
   (`FINEWINE_DS_MOTOR_POWER`, `FINEWINE_DS_RUMBLE`, the haptics gains).
 - **Vulkan driver and Direct3D 12 backend** (a runtime with KosmicKrisp and vkd3d-proton, runtime
   patches 0095-0097). Two settings for the whole prefix. "Vulkan driver" is MoltenVK by default;
-  KosmicKrisp can be chosen on macOS 26 or later when the runtime has it (the
-  `vulkan-kosmickrisp` entry of `runtime.json` and the driver's file). "Direct3D 12" is Wine's
+  KosmicKrisp can be chosen on macOS 26 or later when the runtime has the driver's file (in
+  `lib/kosmickrisp`, where Wine loads it from, or in the folder of the `vulkan-kosmickrisp`
+  entry of `runtime.json`). "Direct3D 12" is Wine's
   vkd3d by default; vkd3d-proton (the `vkd3d-proton-d3d12` entry), for newer games that ask for
   Shader Model 6.5 or resource binding tier 3, can be chosen while the driver is KosmicKrisp. A
   choice that cannot be used is greyed out with the reason, and a prefix that has it stored
   (from another runtime or Mac) falls back to MoltenVK and Wine's vkd3d: vkd3d-proton is never
   used with MoltenVK. With KosmicKrisp a program gets `FINEWINE_VULKAN_DRIVER=kosmickrisp` and
-  Mesa's settings folder from the runtime (`DRIRC_CONFIGDIR`), and no `FINEWINE_DLSS`; with
+  Mesa's settings folder from the runtime (`DRIRC_CONFIGDIR`), and no `FINEWINE_DLSS` (which is
+  also left out, with a line in the log, whenever the variable reaching Wine says `kosmickrisp`,
+  however it was set); with
   vkd3d-proton its folder goes first on `WINEDLLPATH` and its shader cache into the prefix
-  (`VKD3D_SHADER_CACHE_PATH`, cleared with the other caches). A default prefix is started exactly
+  (`VKD3D_SHADER_CACHE_PATH`, made before any start and cleared with the other caches). A default prefix is started exactly
   as before. Not working with KosmicKrisp yet, for Vulkan and Direct3D 12 programs: DLSS through
   MetalFX, MetalFX upscaling, FineWine's ray tracing and the NVIDIA GPU report; Direct3D 10 and
   11 on DXMT are not affected. Every program of a prefix must use the same driver, so applying a
-  change of it stops the prefix's programs. Arknights: Endfield stays on MoltenVK: a prefix with
-  the game in it uses MoltenVK whatever the setting says. A `FINEWINE_VULKAN_DRIVER` among the
-  prefix's or a program's own variables has the last word. Each launch log starts with the
+  change of the driver in use stops the prefix's programs (and a change of the driver or the
+  Direct3D 12 backend in use clears the shader caches); a change of the stored setting that the
+  prefix does not follow does neither. A `FINEWINE_VULKAN_DRIVER` in the runtime's description
+  counts as the setting would. Arknights: Endfield stays on MoltenVK: a prefix with the game in
+  it uses MoltenVK whatever the setting or the runtime's description says. A
+  `FINEWINE_VULKAN_DRIVER` among the prefix's own variables has the last word; a program's own
+  variables may not set it (the program editor refuses it, and a launch leaves it out and says
+  so in its log). Each launch log starts with the
   driver and backend used and, when a choice was not followed, why. See
   [37-kosmickrisp-and-vkd3d-proton.md](../docs/project-information/37-kosmickrisp-and-vkd3d-proton.md).
 - **OpenGL through Direct3D 9 (GLDirect).** A program's own choice, in its editor, for 32-bit

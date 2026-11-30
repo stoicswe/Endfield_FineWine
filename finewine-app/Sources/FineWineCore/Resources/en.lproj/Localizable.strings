@@ -783,6 +783,7 @@
 "config.ds_rumble_improved_title" = "Improved rumble";
 "config.ds_rumble_improved_desc" = "Sends a game's old-style rumble as the pad's improved rumble, as newer games ask for it. On by default.";
 "validation.env_prefix_only" = "“%@” can only be set for the whole prefix, in its Configuration: the controller driver and the game read it in different programs, and both must see the same value.";
+"validation.env_prefix_only_vulkan" = "“%@” can only be set for the whole prefix, in its Configuration: every program of a prefix must use the same Vulkan driver.";
 
 /* OpenGL through Direct3D 9 (GLDirect), per program */
 "editor.graphics_card" = "Graphics";

@@ -376,6 +376,30 @@ The window check cannot see whether a present was called suboptimal (the test pr
 it); it requires at least 20 frames a second and the 75% screen. The whole suite has not been
 run with this section in it: only the section, cut out of the script into a scratch runner.
 
+**Second run of the section (same day, later).** Run four more times from the scratch runner
+against the trial runtime. Two runs with the runtime's full path passed every check, with the
+same results as above (221 to 244 frames in the window check). The other two showed:
+
+- A runtime folder given as a path from the current folder (`scripts/test-finewine-runtime.sh
+  build/finewine-runtime-kk`) made the three vkd3d-proton checks fail: the folder goes on
+  `WINEDLLPATH`, and Wine found no vkd3d-proton there. The script now turns the folder into a
+  full path first, and with that the three checks pass for such a path. The section's
+  programs also write to a file instead of a pipe, so a check does not wait for the prefix's
+  background programs to let go of the pipe.
+- **An x64 test program sometimes spins for minutes, not fixed.** All four runs stood still
+  for 6 to 16 minutes at one program. In the two runs where the place is known it was an x64
+  program: the fall-back device check (344 seconds, then it passed), and `d3d12-clear` on
+  Wine's vkd3d with KosmicKrisp. That one was looked at
+  (`build/kk-phase6-pkg/spin-sample.txt`): the program had not finished its work; its Windows
+  thread waited in `macdrv_destroy_cocoa_window` → `OnMainThread`, and the main thread used a
+  whole core inside a signal handler (`_sigtramp` → ntdll) reached from the release of that
+  request's block (`cocoa_event.m`). It was ended by hand after 9 minutes, so that run shows
+  the check as failed; the checks after it passed. The same programs take 1 to 11 seconds
+  when run by themselves. Whether this is the rare window-destroy hang seen before, something
+  in the hand-rebuilt `winemac.so` and `win32u.so` of the trial runtime, or the Mac being busy
+  (load 6 to 7 during these runs) is not known. The suite has no time limit for a program,
+  so such a spin holds the whole suite up.
+
 **Found while checking.** In the trial runtime `win32u.so`, `winemac.so` and `winevulkan.so`
 are built for macOS 27.3, not 15.0: they were rebuilt by hand with `make` in
 `build/finewine-runtime-build` without `MACOSX_DEPLOYMENT_TARGET=15.0`, which the build script

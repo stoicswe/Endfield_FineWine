@@ -4,20 +4,23 @@ import Foundation
 /// and why. This is the one place that decides it; the environment, the DLL search path, the
 /// launch log and the configuration screen all go by its answer.
 ///
-/// The rules. KosmicKrisp is used only when it is asked for, the runtime has it (its entry in
-/// `runtime.json` and the driver's file) and the Mac runs macOS 26 or later; in every other
+/// The rules. KosmicKrisp is used only when it is asked for, the runtime has it (the driver's
+/// file, `WineRuntime.kosmicKrispLibrary`) and the Mac runs macOS 26 or later; in every other
 /// case MoltenVK is. vkd3d-proton is used only when the prefix asks for it, the driver in use
 /// is KosmicKrisp and the runtime has it; in every other case Wine's vkd3d is. So vkd3d-proton
 /// is never paired with MoltenVK, on which it cannot create a device.
 ///
-/// Who asks, the last one winning: the prefix's setting; a game that stays on MoltenVK
-/// (`GameFixes.moltenVKOnlyGame`), which overrides the setting; and a `FINEWINE_VULKAN_DRIVER`
-/// variable of the user's (the prefix's list or a program's), which overrides both, as the
-/// user's variables do everywhere.
+/// Who asks, the last one winning: the prefix's setting, or in its place a
+/// `FINEWINE_VULKAN_DRIVER` in the runtime's description (`runtime.json`'s environment); a game
+/// that stays on MoltenVK (`GameFixes.moltenVKOnlyGame`), which overrides both; and a
+/// `FINEWINE_VULKAN_DRIVER` in the prefix's own variables, which overrides everything, as the
+/// user's variables do everywhere. A program cannot set the variable for itself
+/// (`EnvironmentVariable.isPrefixOnly`): every process of a prefix uses the same driver.
 public struct VulkanChoice: Equatable, Sendable {
     /// Why KosmicKrisp cannot be used.
     public enum Unavailable: Equatable, Sendable {
-        /// The runtime has no KosmicKrisp entry, or the driver's file is missing.
+        /// The runtime has no KosmicKrisp driver file, neither in the fixed place Wine loads
+        /// it from nor in the folder of its `runtime.json` entry.
         case runtimeLacksIt
         /// The Mac runs a macOS older than 26.
         case macOSTooOld
@@ -27,11 +30,15 @@ public struct VulkanChoice: Equatable, Sendable {
     public enum DriverReason: Equatable, Sendable {
         /// The prefix's setting, as it is.
         case setting
-        /// The user's own `FINEWINE_VULKAN_DRIVER`, which named this driver.
+        /// The user's own `FINEWINE_VULKAN_DRIVER` (in the prefix's variables), which named this driver.
         case userVariable
-        /// The setting says KosmicKrisp, and a game in the prefix stays on MoltenVK.
+        /// A `FINEWINE_VULKAN_DRIVER` in the runtime's description, which takes the setting's place.
+        case runtimeDescription
+        /// The setting (or the runtime's description) says KosmicKrisp, and a game in the
+        /// prefix stays on MoltenVK.
         case pinnedGame(String)
-        /// KosmicKrisp was asked for (by the setting or the user's variable) and cannot be used.
+        /// KosmicKrisp was asked for (by the setting, the runtime's description or the user's
+        /// variable) and cannot be used.
         case unavailable(Unavailable)
     }
 
@@ -52,9 +59,12 @@ public struct VulkanChoice: Equatable, Sendable {
     /// - Parameters:
     ///   - macOSMajorVersion: the Mac's macOS (26 for macOS 26).
     ///   - pinnedGame: the name of a game in the prefix that stays on MoltenVK, if there is one.
-    ///   - userVariable: the value of the user's own `FINEWINE_VULKAN_DRIVER`, if they set one.
+    ///   - userVariable: the value of the user's own `FINEWINE_VULKAN_DRIVER` (the prefix's
+    ///     variables), if they set one. It overrides everything.
+    ///   - runtimeVariable: the value of a `FINEWINE_VULKAN_DRIVER` in the runtime's
+    ///     description. It counts as the setting would, so the pin still overrides it.
     public init(settings: PrefixSettings, runtime: WineRuntime, macOSMajorVersion: Int,
-                pinnedGame: String? = nil, userVariable: String? = nil) {
+                pinnedGame: String? = nil, userVariable: String? = nil, runtimeVariable: String? = nil) {
         let unavailable = runtime.unavailability(of: .kosmickrisp, macOSMajorVersion: macOSMajorVersion)
         if let userVariable {
             // The runtime takes exactly "kosmickrisp" for KosmicKrisp and anything else for
@@ -66,16 +76,25 @@ public struct VulkanChoice: Equatable, Sendable {
             } else {
                 (driver, driverReason) = (.kosmickrisp, .userVariable)
             }
-        } else if settings.vulkanDriver == .kosmickrisp {
-            if let pinnedGame {
+        } else {
+            // The runtime's description in the setting's place, read the way the runtime reads
+            // the variable.
+            let asked: VulkanDriver, reason: DriverReason
+            if let runtimeVariable {
+                asked = runtimeVariable == VulkanDriver.kosmickrisp.rawValue ? .kosmickrisp : .moltenvk
+                reason = .runtimeDescription
+            } else {
+                (asked, reason) = (settings.vulkanDriver, .setting)
+            }
+            if asked != .kosmickrisp {
+                (driver, driverReason) = (.moltenvk, reason)
+            } else if let pinnedGame {
                 (driver, driverReason) = (.moltenvk, .pinnedGame(pinnedGame))
             } else if let unavailable {
                 (driver, driverReason) = (.moltenvk, .unavailable(unavailable))
             } else {
-                (driver, driverReason) = (.kosmickrisp, .setting)
+                (driver, driverReason) = (.kosmickrisp, reason)
             }
-        } else {
-            (driver, driverReason) = (.moltenvk, .setting)
         }
 
         if settings.direct3D12Backend == .vkd3dProton {
@@ -101,9 +120,11 @@ public struct VulkanChoice: Equatable, Sendable {
         case .setting:
             break
         case .userVariable:
-            notes.append("FineWine: the Vulkan driver is set by \(PrefixSettings.vulkanDriverVariable) in the prefix's or the program's own variables, not by the prefix's setting.")
+            notes.append("FineWine: the Vulkan driver is set by \(PrefixSettings.vulkanDriverVariable) in the prefix's own variables, not by the prefix's setting.")
+        case .runtimeDescription:
+            notes.append("FineWine: the Vulkan driver is set by the runtime's description (\(PrefixSettings.vulkanDriverVariable) in its runtime.json), not by the prefix's setting.")
         case .pinnedGame(let game):
-            notes.append("FineWine: the prefix asks for KosmicKrisp, but \(game) stays on MoltenVK, and every program of a prefix uses the same driver; MoltenVK is used.")
+            notes.append("FineWine: KosmicKrisp is asked for, but \(game) stays on MoltenVK, and every program of a prefix uses the same driver; MoltenVK is used.")
         case .unavailable(.runtimeLacksIt):
             notes.append("FineWine: KosmicKrisp is asked for, but this runtime does not have it; MoltenVK is used.")
         case .unavailable(.macOSTooOld):
