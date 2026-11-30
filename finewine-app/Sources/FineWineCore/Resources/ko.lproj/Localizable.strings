@@ -255,6 +255,7 @@
 "config.kosmickrisp_runtime_lacks" = "“%@” 런타임에는 KosmicKrisp가 포함되어 있지 않으므로, 지원 런타임을 선택할 때까지 MoltenVK가 사용됩니다.";
 "config.kosmickrisp_pinned_game" = "%@은(는) MoltenVK로 유지됩니다. 프리픽스의 모든 프로그램이 같은 드라이버를 쓰므로, 이 프리픽스에서는 MoltenVK가 사용됩니다.";
 "config.kosmickrisp_limits" = "KosmicKrisp에서는 Vulkan 및 Direct3D 12 프로그램에서 다음 기능이 아직 작동하지 않습니다: MetalFX를 통한 DLSS, MetalFX 업스케일링, FineWine의 레이 트레이싱, “NVIDIA GPU로 보고”. DXMT로 실행되는 Direct3D 10/11 프로그램은 영향을 받지 않습니다.";
+"config.kosmickrisp_limits_with_dlss" = "KosmicKrisp에서는 Vulkan 및 Direct3D 12 프로그램에서 다음 기능이 아직 작동하지 않습니다: MetalFX 업스케일링, FineWine의 레이 트레이싱, “NVIDIA GPU로 보고”. MetalFX를 통한 DLSS는 이 런타임의 KosmicKrisp에서 작동합니다. DXMT로 실행되는 Direct3D 10/11 프로그램은 영향을 받지 않습니다.";
 "config.d3d12_label" = "Direct3D 12";
 "config.vkd3d_proton_needs_kosmickrisp" = "vkd3d-proton은 Vulkan 드라이버가 KosmicKrisp일 때만 작동하므로, KosmicKrisp가 사용될 때까지 Direct3D 12 프로그램에는 Wine의 vkd3d가 사용됩니다.";
 "config.vkd3d_proton_runtime_lacks" = "“%@” 런타임에는 vkd3d-proton이 포함되어 있지 않으므로, 지원 런타임을 선택할 때까지 Direct3D 12 프로그램에는 Wine의 vkd3d가 사용됩니다.";
@@ -317,6 +318,8 @@
 "config.debug_footnote" = "Wine 디버그 채널(WINEDEBUG). “-all”은 출력을 끄고 가장 빠르며, “err+all”은 오류만 기록합니다.";
 "config.streamline_log_title" = "DLSS 레이어(NVIDIA Streamline) 로그 기록";
 "config.streamline_log_desc" = "게임은 NVIDIA의 Streamline을 통해 DLSS와 프레임 생성을 사용합니다. Streamline은 수행한 모든 확인과 실패한 항목을 기록할 수 있습니다. 켜면 Streamline을 쓰는 게임이 이 프리픽스의 C: 드라이브 최상위에 “%@” 파일을 기록합니다. 게임이 DLSS를 제공하지 않는 이유를 찾기 위한 것이며, 평소에는 꺼 두세요.";
+"config.debug_logging_title" = "디버그 로그";
+"config.debug_logging_desc" = "게임이 실패하는 이유를 찾기 위한 것입니다. Wine, 그래픽 레이어, Vulkan 드라이버, 에뮬레이터가 오류와 그때 하던 작업을 실행할 때마다 실행 로그 옆의 로그 폴더에 기록합니다. ‘버그 신고용 로그 수집’은 마지막 세션의 macOS GPU 메시지와 함께 이 로그들을 추가합니다. 게임의 로딩이나 실행이 조금 느려질 수 있으니 다 확인하면 끄세요. 위에 입력한 Wine 디버그 채널은 그대로 유지됩니다.";
 "config.msync_note" = "MSync는 이를 지원하도록 빌드된 런타임(FineWine 기본 런타임에 포함)이 필요합니다. 변경 전 실행 중인 프로그램을 모두 닫으십시오.";
 "config.graphics_note" = "“%@” 런타임에는 %@이(가) 포함되어 있지 않으므로, 지원 런타임을 선택할 때까지 WineD3D가 사용됩니다.";
 "config.changes_running" = "변경 사항은 이후 시작되는 프로그램에 적용됩니다. 현재 실행 중인 프로그램은 기존 설정을 유지합니다.";
@@ -431,11 +434,11 @@
 "d3d9backend.mtld3d_desc" = "Direct3D 9 게임을 Metal로 직접 그립니다. 다른 두 방식보다 훨씬 빠른 경우가 많으며, Siliconium은 고전 Call of Duty에서 150~160fps를 측정했습니다. 새로운 방식이므로 화면이 잘못 그려지는 게임에서는 다른 방식을 선택하십시오.";
 "vulkandriver.moltenvk" = "MoltenVK";
 "vulkandriver.kosmickrisp" = "KosmicKrisp";
-"vulkandriver.moltenvk_desc" = "MoltenVK: FineWine이 지금까지 써 온 Metal 기반 Vulkan입니다. 기본값입니다.";
-"vulkandriver.kosmickrisp_desc" = "KosmicKrisp: Mesa의 새로운 Metal용 Vulkan 드라이버로, MoltenVK에 없는 Vulkan 기능을 갖추고 있습니다. vkd3d-proton에 필요합니다. 새로운 방식이므로 화면이 잘못 그려지거나 시작되지 않는 게임에서는 MoltenVK를 선택하십시오.";
+"vulkandriver.moltenvk_desc" = "MoltenVK: FineWine이 지금까지 써 온 Metal 기반 Vulkan입니다. macOS 15의 기본값이며, KosmicKrisp가 기본값이 되기 전에 만든 프리픽스의 기본값입니다.";
+"vulkandriver.kosmickrisp_desc" = "KosmicKrisp: Mesa의 새로운 Metal용 Vulkan 드라이버로, MoltenVK에 없는 Vulkan 기능을 갖추고 있습니다. vkd3d-proton에 필요합니다. 새로운 방식이므로 화면이 잘못 그려지거나 시작되지 않는 게임에서는 MoltenVK를 선택하십시오. macOS 26 이상에서는 새 프리픽스가 이것을 사용합니다.";
 "d3d12backend.vkd3d" = "vkd3d (내장)";
 "d3d12backend.vkd3d_proton" = "vkd3d-proton";
-"d3d12backend.vkd3d_desc" = "Wine 자체의 Direct3D 12입니다. 기본값입니다.";
+"d3d12backend.vkd3d_desc" = "Wine 자체의 Direct3D 12입니다. MoltenVK를 쓸 때의 기본값입니다.";
 "d3d12backend.vkd3d_proton_desc" = "Proton의 Direct3D 12로, Wine의 vkd3d로는 시작되지 않는 최신 게임을 위한 것입니다(GPU가 Shader Model 6.5나 resource binding tier 3을 지원하지 않는다고 표시하는 게임 등). 64비트 프로그램용이며, 32비트 프로그램은 Wine의 vkd3d를 그대로 씁니다. 새로운 방식이므로 화면이 잘못 그려지거나 시작되지 않는 게임에서는 다른 방식을 선택하십시오.";
 "backend.scope_note" = "Direct3D 9, 10, 11의 렌더링 방식을 선택합니다. Direct3D 12 및 Vulkan은 아래에서 선택한 Vulkan 드라이버를 통해 항상 지원됩니다.";
 
@@ -704,7 +707,7 @@
 /* Collecting logs for a bug report */
 "context.collect_logs" = "로그 수집…";
 "tools.collect_logs_label" = "버그 신고용 로그 수집";
-"tools.collect_logs_detail" = "FineWine 로그, 프로그램 자체 로그, 충돌 보고서를 하나의 zip 파일로 묶어 이슈에 첨부할 수 있게 합니다. 경로의 계정 이름은 제거됩니다. 게임 자체 로그에는 게임 계정 정보가 들어 있을 수 있으니 게시하기 전에 파일을 확인하세요.";
+"tools.collect_logs_detail" = "FineWine 로그, 프로그램 자체 로그, 충돌 보고서를 하나의 zip 파일로 묶어 이슈에 첨부할 수 있게 합니다. 디버그 로그가 켜져 있으면 레이어 로그와 macOS GPU 메시지도 추가됩니다. 경로의 계정 이름은 제거됩니다. 게임 자체 로그에는 게임 계정 정보가 들어 있을 수 있으니 게시하기 전에 파일을 확인하세요.";
 "tools.collect_logs_btn" = "로그 수집…";
 "splash.collecting_logs" = "로그 수집 중…";
 "dialog.err_collect_logs" = "로그를 수집할 수 없습니다";

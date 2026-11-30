@@ -1,0 +1,289 @@
+kk, wsi/metal: a layer's drawables made resident per blit, not per queue
+
+Metal 4 needs a CAMetalLayer's residency set resident for the work that renders to its
+drawables. Each swapchain added its layer's set to the device's MTL4 command queue, and a queue
+takes at most 32 distinct residency sets, so a process with more than about 31 windows with
+live swapchains on one device aborted ("residency set limit of 32 exceeded"). The only work
+that touches a drawable is the swapchain's blit into it, recorded at acquire: the WSI now hands
+the drawable to the driver right after it begins that command buffer, and KosmicKrisp marks the
+layer's residency set as used by the command buffer (useResidencySet:), also when it records
+the commands again. Nothing is added to the queue, and the get_mtl4_command_queue hook is gone.
+
+Ported unchanged from Mach9's Mesa fork (athei/mesa, branch macos-patched), commit
+9a6dbc6e75dc9094403cf8264f41d5342112bb0d "kk,wsi/metal: Make a layer's drawables resident per
+blit, not per queue" by Alexander Theißen. MIT licence, as Mesa. The code is LLM-generated
+upstream of Mach9; carrying it was a user decision (2026-11-29). It applies cleanly on top of
+0005 and 0013 to 0015.
+
+Checked for 0012 to 0016 together on an Apple M3 (macOS 27.3, ProMotion display) in Wine with a
+copy of tests/runtime/vulkan-upscale.c that counts results (480x300 FIFO swapchain, 3 seconds):
+at the normal size 0 of 345 presents suboptimal, about 120 frames a second (the panel's rate);
+at FINEWINE_RENDER_SCALE=75 0 of 347 suboptimal, screen 1134x736, the same rate, so 0005 still
+holds. The same program on the trial runtime's KosmicKrisp library gave 0 of 353 and 349 of 349
+(that library does not have 0005). vulkan-device, d3d12-clear and d3d12-dxil-draw (vkd3d-proton)
+pass for ARM64 and x64 with all of 0001 to 0016. Not checked: more than 32 windows.
+
+diff --git a/src/kosmickrisp/bridge/mtl_bridge.h b/src/kosmickrisp/bridge/mtl_bridge.h
+index 2e5f83e..595425e 100644
+--- a/src/kosmickrisp/bridge/mtl_bridge.h
++++ b/src/kosmickrisp/bridge/mtl_bridge.h
+@@ -38,6 +38,11 @@
+ 
+ mtl_texture *mtl_drawable_get_texture(void *drawable_ptr);
+ 
++/* Makes the drawable's textures resident for the command buffer, which has
++ * to be recording, through the residency set of the drawable's layer. */
++void mtl_command_buffer_use_drawable_residency(mtl_command_buffer *cmd_buf,
++                                               void *drawable_ptr);
++
+ void *mtl_retain(void *handle);
+ void mtl_release(void *handle);
+ 
+diff --git a/src/kosmickrisp/bridge/mtl_bridge.m b/src/kosmickrisp/bridge/mtl_bridge.m
+index a5ef514..693c56b 100644
+--- a/src/kosmickrisp/bridge/mtl_bridge.m
++++ b/src/kosmickrisp/bridge/mtl_bridge.m
+@@ -12,11 +12,13 @@
+ 
+ #include "util/macros.h"
+ 
++#include <Metal/MTL4CommandBuffer.h>
+ #include <Metal/MTLCommandBuffer.h>
+ #include <Metal/MTLCommandQueue.h>
+ #include <Metal/MTLDevice.h>
+ #include <Metal/MTLHeap.h>
+ #include <Metal/MTLEvent.h>
++#include <Metal/MTLResidencySet.h>
+ 
+ #include <QuartzCore/CAMetalLayer.h>
+ 
+@@ -31,6 +33,19 @@
+    }
+ }
+ 
++void
++mtl_command_buffer_use_drawable_residency(mtl_command_buffer *cmd_buf,
++                                          void *drawable_ptr)
++{
++   @autoreleasepool {
++      id<MTL4CommandBuffer> buffer = (id<MTL4CommandBuffer>)cmd_buf;
++      id<CAMetalDrawable> drawable = (id<CAMetalDrawable>)drawable_ptr;
++      id<MTLResidencySet> residency_set = drawable.layer.residencySet;
++      if (residency_set)
++         [buffer useResidencySet:residency_set];
++   }
++}
++
+ void *
+ mtl_retain(void *handle)
+ {
+diff --git a/src/kosmickrisp/bridge/stubs/mtl_bridge.c b/src/kosmickrisp/bridge/stubs/mtl_bridge.c
+index 10628fc..61fa6da 100644
+--- a/src/kosmickrisp/bridge/stubs/mtl_bridge.c
++++ b/src/kosmickrisp/bridge/stubs/mtl_bridge.c
+@@ -12,6 +12,12 @@ mtl_drawable_get_texture(void *drawable_ptr)
+    return NULL;
+ }
+ 
++void
++mtl_command_buffer_use_drawable_residency(mtl_command_buffer *cmd_buf,
++                                          void *drawable_ptr)
++{
++}
++
+ void *
+ mtl_retain(void *handle)
+ {
+diff --git a/src/kosmickrisp/vulkan/kk_queue.c b/src/kosmickrisp/vulkan/kk_queue.c
+index 3c28e13..5ec32f3 100644
+--- a/src/kosmickrisp/vulkan/kk_queue.c
++++ b/src/kosmickrisp/vulkan/kk_queue.c
+@@ -157,6 +157,10 @@ rerecord_and_commit_cmd_buffer(struct kk_queue *queue,
+    if (result != VK_SUCCESS)
+       goto release;
+ 
++   /* The drawable is not part of the recorded commands. */
++   if (cmd->drawable)
++      mtl_command_buffer_use_drawable_residency(rerecord->metal.cmd_buf,
++                                                cmd->drawable);
+    vk_cmd_queue_execute(&cmd->vk.cmd_queue, rerecord_handle,
+                         &dev->vk.dispatch_table);
+ 
+diff --git a/src/kosmickrisp/vulkan/kk_wsi.c b/src/kosmickrisp/vulkan/kk_wsi.c
+index d863766..fe5f9e7 100644
+--- a/src/kosmickrisp/vulkan/kk_wsi.c
++++ b/src/kosmickrisp/vulkan/kk_wsi.c
+@@ -82,23 +82,17 @@ kk_wsi_cmd_blit_image(VkCommandBuffer vk_cmd, const VkBlitImageInfo2 *blit_info,
+    kk_CmdBlitImage2(vk_cmd, blit_info);
+ }
+ 
++/* Called while the blit command buffer that writes the drawable records.
++ * The drawable's textures are in the residency set of its layer, which the
++ * command buffer uses, rather than the queue: a queue takes at most 32
++ * residency sets, and a process can have more windows than that. */
+ static void
+ kk_encode_drawable_present(VkCommandBuffer vk_cmd, void *drawable)
+ {
+    VK_FROM_HANDLE(kk_cmd_buffer, cmd, vk_cmd);
+    mtl_retain(drawable);
+    cmd->drawable = drawable;
+-}
+-
+-static void *
+-kk_get_mtl4_command_queue(VkDevice device)
+-{
+-   VK_FROM_HANDLE(kk_device, dev, device);
+-   if (dev->has_queue) {
+-      return dev->queue.mtl_handle;
+-   }
+-
+-   return NULL;
++   mtl_command_buffer_use_drawable_residency(cmd->metal.cmd_buf, drawable);
+ }
+ 
+ static struct vk_queue *
+@@ -129,7 +123,6 @@ kk_init_wsi(struct kk_physical_device *pdev)
+    wsi->metal.bind_drawable_to_vkimage = kk_bind_drawable_to_vkimage;
+    wsi->metal.encode_drawable_present = kk_encode_drawable_present;
+    wsi->metal.cmd_blit_image = kk_wsi_cmd_blit_image;
+-   wsi->metal.get_mtl4_command_queue = kk_get_mtl4_command_queue;
+    wsi->get_blit_queue = kk_get_blit_queue;
+ 
+    pdev->vk.wsi_device = wsi;
+diff --git a/src/vulkan/wsi/wsi_common.h b/src/vulkan/wsi/wsi_common.h
+index fef8aee..446feb9 100644
+--- a/src/vulkan/wsi/wsi_common.h
++++ b/src/vulkan/wsi/wsi_common.h
+@@ -152,13 +152,13 @@ struct wsi_device {
+    } win32;
+ 
+    struct {
+-      /* Metal4 requires making CAMetalLayer's residencySet resident for the
+-       * queue that will render to it. We need a way to query the queue to
+-       * make it possible. */
+-      void *(*get_mtl4_command_queue)(VkDevice device);
+       VkResult (*bind_drawable_to_vkimage)(VkImage image, void *drawable);
+       /* Does not transfer the ownership to the command buffer. The command
+-       * buffer must retain the drawable to ensure lifespan. */
++       * buffer must retain the drawable to ensure lifespan. Called while the
++       * command buffer records, before the blit: Metal4 requires the
++       * CAMetalLayer's residencySet to be resident for the work that renders
++       * to its drawables, and the driver makes it so for the command buffer
++       * rather than its queue, which takes at most 32 residency sets. */
+       void (*encode_drawable_present)(VkCommandBuffer cmd, void *drawable);
+       /* Required to work around Metal4 presentation bug. */
+       void (*cmd_blit_image)(VkCommandBuffer cmd,
+diff --git a/src/vulkan/wsi/wsi_common_metal.c b/src/vulkan/wsi/wsi_common_metal.c
+index fc8b3a7..b3fd16e 100644
+--- a/src/vulkan/wsi/wsi_common_metal.c
++++ b/src/vulkan/wsi/wsi_common_metal.c
+@@ -669,6 +669,8 @@ wsi_cmd_blit_image_to_image(const struct wsi_swapchain *chain,
+          continue;
+       }
+ 
++      wsi->metal.encode_drawable_present(image->blit.cmd_buffers[i], metal_image->drawable);
++
+       VkImageMemoryBarrier img_mem_barriers[] = {
+          {
+             .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+@@ -770,8 +772,6 @@ wsi_cmd_blit_image_to_image(const struct wsi_swapchain *chain,
+                               img_mem_barrier_count, img_mem_barriers);
+ 
+       result = wsi->EndCommandBuffer(image->blit.cmd_buffers[i]);
+-
+-      wsi->metal.encode_drawable_present(image->blit.cmd_buffers[i], metal_image->drawable);
+    }
+ 
+    return result;
+@@ -1379,12 +1379,6 @@ wsi_metal_swapchain_destroy(struct wsi_swapchain *wsi_chain,
+    mtx_unlock(&present_info->mutex);
+    wsi_metal_release_present_info(present_info);
+ 
+-   if (chain->base.wsi->metal.get_mtl4_command_queue) {
+-      void *mtl4_queue = chain->base.wsi->metal.get_mtl4_command_queue(chain->base.device);
+-      if (mtl4_queue)
+-         wsi_metal_layer_remove_queue_resident(chain->layer, mtl4_queue);
+-   }
+-
+    wsi_metal_layer_release(chain->layer);
+ 
+    wsi_swapchain_finish(&chain->base);
+@@ -1541,16 +1535,6 @@ wsi_metal_surface_create_swapchain(VkIcdSurfaceBase *icd_surface,
+    }
+    wsi_metal_swapchain_query_refresh_rate(chain);
+ 
+-   /* The queue counts the adds of a residency set, so each swapchain adds
+-    * the layer's set once and removes it once, also while a swapchain that
+-    * replaces this one on the same layer is alive.
+-    */
+-   void *mtl4_queue = NULL;
+-   if (wsi_device->metal.get_mtl4_command_queue)
+-      mtl4_queue = wsi_device->metal.get_mtl4_command_queue(chain->base.device);
+-   if (mtl4_queue)
+-      wsi_metal_layer_make_queue_resident(chain->layer, mtl4_queue);
+-
+    uint32_t created_image_count = 0;
+    for (uint32_t i = 0; i < chain->base.image_count; i++) {
+       result = wsi_metal_create_image(chain, &chain->base.image_info,
+@@ -1573,9 +1557,6 @@ fail_init_images:
+    for (uint32_t i = 0; i < created_image_count; i++)
+       wsi_metal_destroy_image(chain, &chain->images[i]);
+ 
+-   if (mtl4_queue)
+-      wsi_metal_layer_remove_queue_resident(chain->layer, mtl4_queue);
+-
+    wsi_metal_release_present_info(chain->present_info);
+ 
+ fail_present_info:
+diff --git a/src/vulkan/wsi/wsi_common_metal_layer.h b/src/vulkan/wsi/wsi_common_metal_layer.h
+index 77b6a0d..36fec47 100644
+--- a/src/vulkan/wsi/wsi_common_metal_layer.h
++++ b/src/vulkan/wsi/wsi_common_metal_layer.h
+@@ -109,12 +109,4 @@ wsi_metal_layer_blit_and_present(struct wsi_metal_layer_blit_context *context,
+ void
+ wsi_metal_layer_present(CAMetalDrawable **drawable_ptr, double min_duration);
+ 
+-void
+-wsi_metal_layer_make_queue_resident(const CAMetalLayer *metal_layer,
+-   void *mtl4_command_queue);
+-
+-void
+-wsi_metal_layer_remove_queue_resident(const CAMetalLayer *metal_layer,
+-   void *mtl4_command_queue);
+-
+ #endif // WSI_COMMON_METAL_LAYER_H
+diff --git a/src/vulkan/wsi/wsi_common_metal_layer.m b/src/vulkan/wsi/wsi_common_metal_layer.m
+index a248c80..d7e5ec9 100644
+--- a/src/vulkan/wsi/wsi_common_metal_layer.m
++++ b/src/vulkan/wsi/wsi_common_metal_layer.m
+@@ -544,30 +544,3 @@ - (void)dealloc
+       *drawable_ptr = nil;
+    }
+ }
+-
+-void
+-wsi_metal_layer_make_queue_resident(const CAMetalLayer *metal_layer,
+-   void *mtl4_command_queue)
+-{
+-/* Metal4 was introduced in macOS26 */
+-#if defined(MAC_OS_VERSION_26_0) && __MAC_OS_X_VERSION_MIN_REQUIRED >= MAC_OS_VERSION_26_0
+-   @autoreleasepool {
+-      id<MTL4CommandQueue> queue = (id<MTL4CommandQueue>)mtl4_command_queue;
+-      [queue addResidencySet:metal_layer.residencySet];
+-      [metal_layer.residencySet requestResidency];
+-   }
+-#endif
+-}
+-
+-void
+-wsi_metal_layer_remove_queue_resident(const CAMetalLayer *metal_layer,
+-   void *mtl4_command_queue)
+-{
+-/* Metal4 was introduced in macOS26 */
+-#if defined(MAC_OS_VERSION_26_0) && __MAC_OS_X_VERSION_MIN_REQUIRED >= MAC_OS_VERSION_26_0
+-   @autoreleasepool {
+-      id<MTL4CommandQueue> queue = (id<MTL4CommandQueue>)mtl4_command_queue;
+-      [queue removeResidencySet:metal_layer.residencySet];
+-   }
+-#endif
+-}

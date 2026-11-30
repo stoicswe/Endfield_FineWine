@@ -1,0 +1,517 @@
+wsi/metal: FIFO presents paced by a minimum duration instead of display sync
+
+FIFO turned the layer's displaySyncEnabled on, which holds every frame to the next vsync. On a
+variable refresh rate panel (ProMotion) a frame that misses one refresh then waits for the
+next, so a game that renders somewhat below the panel's maximum and goes straight to the
+display in full screen is shown at a fraction of that rate. Display sync now stays off in every
+present mode, as in the Metal presenters of DXMT and mtld3d, and a FIFO present goes out with
+presentAfterMinimumDuration: of one refresh period of the screen that shows the layer
+(NSScreen.maximumFramesPerSecond, asked on the main thread at swapchain creation and every 32
+presents). IMMEDIATE presents at once. A layer that shows nothing (hidden, minimised, covered,
+locked screen) would let FIFO run as fast as the program renders, so after 16 paced presents
+in a row that were not shown each is held on the CPU for one period until one is shown again.
+The present mode a present uses is the swapchain's current one, which set_present_mode updates.
+Mach9's commit message has the details.
+
+Ported unchanged from Mach9's Mesa fork (athei/mesa, branch macos-patched), commit
+073a4f86c344ad4b5fd2cc026b66bdfeb421a671 "wsi/metal: Pace FIFO presents with a minimum
+duration, not display sync" by Alexander Theißen. MIT licence, as Mesa. The code is
+LLM-generated upstream of Mach9; carrying it was a user decision (2026-11-29). It applies
+cleanly on top of 0005, whose stretch and suboptimal rules it does not touch.
+
+Checked with 0014 to 0016, see 0016.
+
+diff --git a/src/vulkan/wsi/wsi_common_metal.c b/src/vulkan/wsi/wsi_common_metal.c
+index f1cf426..6d59f6c 100644
+--- a/src/vulkan/wsi/wsi_common_metal.c
++++ b/src/vulkan/wsi/wsi_common_metal.c
+@@ -9,6 +9,7 @@
+ #include "vk_util.h"
+ 
+ #include "util/cnd_monotonic.h"
++#include "util/os_time.h"
+ #include "util/timespec.h"
+ #include "util/u_vector.h"
+ 
+@@ -352,8 +353,34 @@ struct wsi_metal_present_info {
+ 
+    struct u_cnd_monotonic present_id_cond;
+    uint64_t present_id;
++
++   /* The highest refresh rate in Hz of the screen showing the layer, which
++    * paces FIFO presents. The main thread writes it. */
++   uint32_t refresh_rate;
++   /* Set while a refresh rate query is queued on the main thread, so there
++    * is never more than one. */
++   uint32_t refresh_rate_pending;
++
++   /* Paced presents in a row that Metal let go without showing them
++    * (presentedTime 0). The presented handlers write it. */
++   uint32_t undisplayed_run;
+ };
+ 
++/* Paced presents in a row that come back not shown before the swapchain
++ * paces its presents on the CPU (wsi_metal_swapchain_hold_unshown). A window
++ * that has just come on screen leaves its first few drawables unshown, and
++ * one that is being covered a few more, so the run has to be longer than
++ * those. At 120 Hz a window that shows nothing reaches it in about 130 ms. */
++#define WSI_METAL_UNDISPLAYED_LIMIT 16
++
++/* The refresh rate FIFO presents are paced at until the main thread has
++ * looked at the screen, and when no screen reports one. */
++#define WSI_METAL_DEFAULT_REFRESH_RATE 60
++
++/* The screen is looked at again once per this many presents, which is how a
++ * window moved onto a screen with another refresh rate is noticed. */
++#define WSI_METAL_REFRESH_RATE_PRESENTS 32
++
+ struct wsi_metal_swapchain {
+    struct wsi_swapchain base;
+ 
+@@ -364,6 +391,11 @@ struct wsi_metal_swapchain {
+ 
+    struct wsi_metal_layer_blit_context *blit_context;
+    struct wsi_metal_present_info *present_info;
++   uint32_t presents_since_refresh_rate;
++
++   /* When the CPU hold last let a paced present go, in os_time_get_nano()
++    * time, or 0 before the first hold. */
++   int64_t unshown_release_ns;
+ 
+    uint32_t current_image_index;
+ 
+@@ -413,6 +445,7 @@ wsi_metal_create_present_info()
+    }
+ 
+    info->ref_count = 1;
++   info->refresh_rate = WSI_METAL_DEFAULT_REFRESH_RATE;
+    return info;
+ }
+ 
+@@ -679,25 +712,112 @@ wsi_metal_swapchain_set_present_mode(struct wsi_swapchain *wsi_chain,
+                                      VkPresentModeKHR mode)
+ {
+    struct wsi_metal_swapchain *chain = (struct wsi_metal_swapchain *)wsi_chain;
+-   const bool immediate_mode = mode == VK_PRESENT_MODE_IMMEDIATE_KHR;
+-   wsi_metal_layer_set_immediate(chain->surface->pLayer, immediate_mode);
++   chain->base.present_mode = mode;
+ }
+ 
+ static void
+-wsi_metal_present_complete(void *present_info_ptr, uint64_t present_id)
++wsi_metal_refresh_rate_complete(void *present_info_ptr, uint32_t refresh_rate)
+ {
+    struct wsi_metal_present_info *present_info = present_info_ptr;
+ 
+-   mtx_lock(&present_info->mutex);
+-   if (present_id > present_info->present_id) {
+-      present_info->present_id = present_id;
+-      u_cnd_monotonic_broadcast(&present_info->present_id_cond);
++   /* Without a screen to ask, the rate in use stays. */
++   if (refresh_rate)
++      p_atomic_set(&present_info->refresh_rate, refresh_rate);
++   p_atomic_set(&present_info->refresh_rate_pending, 0);
++
++   wsi_metal_release_present_info(present_info);
++}
++
++static void
++wsi_metal_swapchain_query_refresh_rate(struct wsi_metal_swapchain *chain)
++{
++   struct wsi_metal_present_info *present_info = chain->present_info;
++
++   if (p_atomic_cmpxchg(&present_info->refresh_rate_pending, 0, 1) != 0)
++      return;
++
++   chain->presents_since_refresh_rate = 0;
++   wsi_metal_retain_present_info(present_info);
++   wsi_metal_layer_query_refresh_rate(chain->surface->pLayer,
++                                      wsi_metal_refresh_rate_complete,
++                                      present_info);
++}
++
++/* How long after the previous frame was shown this present may be shown, in
++ * seconds. Display sync is off, so this is what keeps FIFO presents to one
++ * per refresh of the screen. On a variable refresh rate screen it caps the
++ * rate at the screen's maximum and, when the layer goes straight to the
++ * display, lets the screen follow anything slower. The other FIFO variants
++ * are paced the same way, should the surface ever offer them; the other
++ * modes present as soon as they can. */
++static double
++wsi_metal_swapchain_min_present_duration(const struct wsi_metal_swapchain *chain)
++{
++   switch (chain->base.present_mode) {
++   case VK_PRESENT_MODE_FIFO_KHR:
++   case VK_PRESENT_MODE_FIFO_RELAXED_KHR:
++   case VK_PRESENT_MODE_FIFO_LATEST_READY_KHR:
++      return 1.0 / p_atomic_read(&chain->present_info->refresh_rate);
++   default:
++      return 0.0;
++   }
++}
++
++/* The presented handler of a present. A paced present that was not shown
++ * extends the run of undisplayed ones, a shown one ends it; present_id is 0
++ * for a present nobody waits for. */
++static void
++wsi_metal_present_complete(void *present_info_ptr, uint64_t present_id,
++                           bool paced, double presented_time)
++{
++   struct wsi_metal_present_info *present_info = present_info_ptr;
++
++   if (paced) {
++      if (presented_time > 0.0)
++         p_atomic_set(&present_info->undisplayed_run, 0);
++      else
++         p_atomic_inc(&present_info->undisplayed_run);
++   }
++
++   if (present_id) {
++      mtx_lock(&present_info->mutex);
++      if (present_id > present_info->present_id) {
++         present_info->present_id = present_id;
++         u_cnd_monotonic_broadcast(&present_info->present_id_cond);
++      }
++      mtx_unlock(&present_info->mutex);
+    }
+-   mtx_unlock(&present_info->mutex);
+ 
+    wsi_metal_release_present_info(present_info);
+ }
+ 
++/* Holds a paced present on the CPU while the window shows nothing.
++ *
++ * presentAfterMinimumDuration: counts the duration from when the previous
++ * drawable of the layer was shown. While the layer shows nothing (a hidden,
++ * minimized or covered window, or a locked screen), every present comes back
++ * at once with presentedTime 0 and the duration has nothing to count from,
++ * so FIFO would run as fast as the application renders. After
++ * WSI_METAL_UNDISPLAYED_LIMIT such presents in a row, each paced present
++ * waits here until one duration after the previous one this hold let go, or
++ * goes at once if it comes later than that, until a present is shown again.
++ * A late wake-up (timer coalescing in a background process) lets the
++ * presents that queued up meanwhile go at once, so the rate holds on
++ * average. */
++static void
++wsi_metal_swapchain_hold_unshown(struct wsi_metal_swapchain *chain,
++                                 double min_duration)
++{
++   const int64_t now = os_time_get_nano();
++   int64_t at = now;
++
++   if (chain->unshown_release_ns)
++      at = MAX2(chain->unshown_release_ns + (int64_t)(min_duration * 1e9), now);
++   if (at > now)
++      os_time_nanosleep_until(at);
++   chain->unshown_release_ns = at;
++}
++
+ static VkResult
+ wsi_metal_swapchain_queue_present(struct wsi_swapchain *wsi_chain,
+                                      uint32_t image_index,
+@@ -711,22 +831,36 @@ wsi_metal_swapchain_queue_present(struct wsi_swapchain *wsi_chain,
+ 
+    struct wsi_metal_image *image = &chain->images[image_index];
+ 
+-   if (present_id && wsi_chain->present_wait_enabled) {
++   if (++chain->presents_since_refresh_rate >= WSI_METAL_REFRESH_RATE_PRESENTS)
++      wsi_metal_swapchain_query_refresh_rate(chain);
++   const double min_duration = wsi_metal_swapchain_min_present_duration(chain);
++   const bool paced = min_duration > 0.0;
++
++   /* Paced presents always get a handler, which tells whether they were
++    * shown. */
++   if (!wsi_chain->present_wait_enabled)
++      present_id = 0;
++   if (present_id || paced) {
+       wsi_metal_retain_present_info(chain->present_info);
+       wsi_metal_layer_add_presented_handler(
+          image->drawable, wsi_metal_present_complete, chain->present_info,
+-         present_id);
++         present_id, paced);
+    }
+ 
++   if (paced &&
++       p_atomic_read(&chain->present_info->undisplayed_run) >=
++          WSI_METAL_UNDISPLAYED_LIMIT)
++      wsi_metal_swapchain_hold_unshown(chain, min_duration);
++
+    if (wsi_chain->wsi->sw) {
+       wsi_metal_layer_blit_and_present(chain->blit_context,
+          &image->drawable,
+          image->base.cpu_map,
+          chain->extent.width, chain->extent.height,
+-         image->base.row_pitches[0]);
++         image->base.row_pitches[0], min_duration);
+    } else {
+       /* Blit is already recorded, just present now */
+-      wsi_metal_layer_present(&image->drawable);
++      wsi_metal_layer_present(&image->drawable, min_duration);
+    }
+ 
+    /* The application asked for its images to be stretched to the surface, so
+@@ -910,8 +1044,6 @@ wsi_metal_surface_create_swapchain(VkIcdSurfaceBase *icd_surface,
+    const int num_images = pCreateInfo->minImageCount;
+    const bool opaque_composition =
+       pCreateInfo->compositeAlpha & VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
+-   const bool immediate_mode =
+-      pCreateInfo->presentMode == VK_PRESENT_MODE_IMMEDIATE_KHR;
+ 
+    /* Non-software implementations need to work around a Metal bug
+     * when presenting through Metal4. This is accomplished through
+@@ -931,7 +1063,7 @@ wsi_metal_surface_create_swapchain(VkIcdSurfaceBase *icd_surface,
+    VkResult result = wsi_metal_layer_configure(metal_surface->pLayer,
+       pCreateInfo->imageExtent.width, pCreateInfo->imageExtent.height,
+       num_images, pCreateInfo->imageFormat, pCreateInfo->imageColorSpace,
+-      layer_opaque, immediate_mode, framebuffer_only);
++      layer_opaque, framebuffer_only);
+    if (result != VK_SUCCESS)
+       return result;
+ 
+@@ -1003,6 +1135,15 @@ wsi_metal_surface_create_swapchain(VkIcdSurfaceBase *icd_surface,
+       goto fail_present_info;
+    }
+ 
++   /* A swapchain recreated for a resize keeps presenting at the rate of the
++    * one it replaces while the main thread looks at the screen again. */
++   if (pCreateInfo->oldSwapchain != VK_NULL_HANDLE) {
++      VK_FROM_HANDLE(wsi_metal_swapchain, old_chain, pCreateInfo->oldSwapchain);
++      chain->present_info->refresh_rate =
++         p_atomic_read(&old_chain->present_info->refresh_rate);
++   }
++   wsi_metal_swapchain_query_refresh_rate(chain);
++
+    if (wsi_device->metal.get_mtl4_command_queue) {
+       void *mtl4_queue = wsi_device->metal.get_mtl4_command_queue(chain->base.device);
+       if (mtl4_queue)
+diff --git a/src/vulkan/wsi/wsi_common_metal_layer.h b/src/vulkan/wsi/wsi_common_metal_layer.h
+index c55a0f4..e29d5ee 100644
+--- a/src/vulkan/wsi/wsi_common_metal_layer.h
++++ b/src/vulkan/wsi/wsi_common_metal_layer.h
+@@ -19,15 +19,23 @@ void
+ wsi_metal_layer_size(const CAMetalLayer *metal_layer,
+    uint32_t *width, uint32_t *height);
+ 
++/* Calls refresh_rate_handler with the highest refresh rate in Hz of the
++ * screen showing the layer, or 0 when no screen reports one. AppKit's views,
++ * windows and screens belong to the main thread: called on the main thread,
++ * the handler runs before this returns; called anywhere else, the query is
++ * queued on the main dispatch queue and the handler runs there later, so in
++ * a process whose main thread never services that queue the swapchain keeps
++ * its initial rate. */
+ void
+-wsi_metal_layer_set_immediate(const CAMetalLayer *metal_layer,
+-                              bool enable_immediate);
++wsi_metal_layer_query_refresh_rate(const CAMetalLayer *metal_layer,
++                                   void (*refresh_rate_handler)(void *, uint32_t),
++                                   void *data);
+ 
+ VkResult
+ wsi_metal_layer_configure(const CAMetalLayer *metal_layer,
+    uint32_t width, uint32_t height, uint32_t image_count,
+    VkFormat format, VkColorSpaceKHR color_space,
+-   bool enable_opaque, bool enable_immediate, bool framebuffer_only);
++   bool enable_opaque, bool framebuffer_only);
+ 
+ void
+ wsi_metal_layer_set_stretch(const CAMetalLayer *metal_layer);
+@@ -42,10 +50,15 @@ wsi_metal_layer_acquire_drawable(const CAMetalLayer *metal_layer);
+ void
+ wsi_metal_release_drawable(CAMetalDrawable *drawable_ptr);
+ 
++/* Calls presented_handler(data, present_id, paced, presented_time) once
++ * Metal has shown the drawable, with the time it was shown, or has let it go
++ * without showing it, with 0. present_id and paced are passed through. */
+ void
+ wsi_metal_layer_add_presented_handler(CAMetalDrawable *drawable_ptr,
+-                                      void (*presented_handler)(void *, uint64_t),
+-                                      void *present_info_ptr, uint64_t present_id);
++                                      void (*presented_handler)(void *, uint64_t,
++                                                                bool, double),
++                                      void *data, uint64_t present_id,
++                                      bool paced);
+ 
+ struct wsi_metal_layer_blit_context;
+ 
+@@ -58,9 +71,14 @@ wsi_destroy_metal_layer_blit_context(struct wsi_metal_layer_blit_context *contex
+ void
+ wsi_metal_layer_blit_and_present(struct wsi_metal_layer_blit_context *context,
+    CAMetalDrawable **drawable_ptr, void *buffer,
+-   uint32_t width, uint32_t height, uint32_t row_pitch);
++   uint32_t width, uint32_t height, uint32_t row_pitch,
++   double min_duration);
++
++/* Presents the drawable no sooner than min_duration seconds after the
++ * previous drawable of the layer was shown, or as soon as it can when
++ * min_duration is 0. */
+ void
+-wsi_metal_layer_present(CAMetalDrawable **drawable_ptr);
++wsi_metal_layer_present(CAMetalDrawable **drawable_ptr, double min_duration);
+ 
+ void
+ wsi_metal_layer_make_queue_resident(const CAMetalLayer *metal_layer,
+diff --git a/src/vulkan/wsi/wsi_common_metal_layer.m b/src/vulkan/wsi/wsi_common_metal_layer.m
+index 9e3dd75..5bfa967 100644
+--- a/src/vulkan/wsi/wsi_common_metal_layer.m
++++ b/src/vulkan/wsi/wsi_common_metal_layer.m
+@@ -8,8 +8,12 @@
+ 
+ #include "vk_format.h"
+ 
++#import <AppKit/AppKit.h>
+ #import <QuartzCore/CAMetalLayer.h>
+ #import <Metal/Metal.h>
++#include <objc/runtime.h>
++
++#include "util/macros.h"
+ 
+ void
+ wsi_metal_layer_size(const CAMetalLayer *metal_layer,
+@@ -135,18 +139,67 @@
+    return VK_SUCCESS;
+ }
+ 
++/* The highest refresh rate in Hz of the screen showing the layer, or 0 when
++ * no screen reports one. Main thread only: the walk goes through the view
++ * and the window that host the layer, which only the main thread may touch.
++ *
++ * AppKit is looked up rather than linked. A process that never loaded it has
++ * no views and no screens to ask.
++ */
++static uint32_t
++screen_max_refresh_rate(const CAMetalLayer *metal_layer)
++{
++   Class view_class = objc_getClass("NSView");
++   Class screen_class = objc_getClass("NSScreen");
++   if (!view_class || !screen_class)
++      return 0;
++
++   /* A layer-backed view is the delegate of its layer. The layer we got may
++    * also be a sublayer of one. */
++   NSScreen *screen = nil;
++   for (CALayer *layer = (CALayer *)metal_layer; layer; layer = layer.superlayer) {
++      id delegate = layer.delegate;
++      if ([delegate isKindOfClass:view_class]) {
++         screen = ((NSView *)delegate).window.screen;
++         break;
++      }
++   }
++   /* A layer outside any window, or a window entirely offscreen. */
++   if (!screen)
++      screen = [screen_class mainScreen];
++   if (!screen)
++      return 0;
++
++   NSInteger rate = screen.maximumFramesPerSecond;
++   return rate > 0 ? (uint32_t)MIN2(rate, 1000) : 0;
++}
++
+ void
+-wsi_metal_layer_set_immediate(const CAMetalLayer *metal_layer,
+-                              bool enable_immediate)
++wsi_metal_layer_query_refresh_rate(const CAMetalLayer *metal_layer,
++                                   void (*refresh_rate_handler)(void *, uint32_t),
++                                   void *data)
+ {
+-   metal_layer.displaySyncEnabled = !enable_immediate;
++   if ([NSThread isMainThread]) {
++      @autoreleasepool {
++         refresh_rate_handler(data, screen_max_refresh_rate(metal_layer));
++      }
++      return;
++   }
++
++   CAMetalLayer *layer = [(CAMetalLayer *)metal_layer retain];
++   dispatch_async(dispatch_get_main_queue(), ^{
++      @autoreleasepool {
++         refresh_rate_handler(data, screen_max_refresh_rate(layer));
++      }
++      [layer release];
++   });
+ }
+ 
+ VkResult
+ wsi_metal_layer_configure(const CAMetalLayer *metal_layer,
+    uint32_t width, uint32_t height, uint32_t image_count,
+    VkFormat format, VkColorSpaceKHR color_space,
+-   bool enable_opaque, bool enable_immediate, bool framebuffer_only)
++   bool enable_opaque, bool framebuffer_only)
+ {
+    @autoreleasepool {
+       MTLPixelFormat metal_format;
+@@ -170,7 +223,14 @@
+       metal_layer.maximumDrawableCount = image_count;
+       metal_layer.drawableSize = (CGSize){.width = width, .height = height};
+       metal_layer.opaque = enable_opaque;
+-      metal_layer.displaySyncEnabled = !enable_immediate;
++      /* Display sync stays off in every present mode. FIFO presents are
++       * paced with a minimum duration instead (wsi_metal_layer_present).
++       * When the layer goes straight to the display (fullscreen), that lets
++       * a variable refresh rate panel follow an application that renders
++       * below its maximum rate rather than holding each frame to the next
++       * vsync; in a window the compositor still shows frames on the panel's
++       * refresh. */
++      metal_layer.displaySyncEnabled = NO;
+       metal_layer.pixelFormat = metal_format;
+ 
+       metal_layer.colorspace = cg_color_space;
+@@ -298,13 +358,15 @@
+ 
+ void
+ wsi_metal_layer_add_presented_handler(CAMetalDrawable *drawable_ptr,
+-                                      void (*presented_handler)(void *, uint64_t),
+-                                      void *present_info_ptr, uint64_t present_id)
++                                      void (*presented_handler)(void *, uint64_t,
++                                                                bool, double),
++                                      void *data, uint64_t present_id,
++                                      bool paced)
+ {
+    @autoreleasepool {
+       id<CAMetalDrawable> drawable = (id<CAMetalDrawable>)drawable_ptr;
+       [drawable addPresentedHandler: ^(id<MTLDrawable> mtlDrwbl) {
+-         presented_handler(present_info_ptr, present_id);
++         presented_handler(data, present_id, paced, mtlDrwbl.presentedTime);
+       }];
+    }
+ }
+@@ -341,7 +403,8 @@
+ void
+ wsi_metal_layer_blit_and_present(struct wsi_metal_layer_blit_context *context,
+    CAMetalDrawable **drawable_ptr, void *buffer,
+-   uint32_t width, uint32_t height, uint32_t row_pitch)
++   uint32_t width, uint32_t height, uint32_t row_pitch,
++   double min_duration)
+ {
+    @autoreleasepool {
+       id<CAMetalDrawable> drawable = [(id<CAMetalDrawable>)*drawable_ptr autorelease];
+@@ -365,7 +428,10 @@
+          destinationLevel:0
+          destinationOrigin:MTLOriginMake(0, 0, 0)];
+       [commandEncoder endEncoding];
+-      [commandBuffer presentDrawable:drawable];
++      if (min_duration > 0.0)
++         [commandBuffer presentDrawable:drawable afterMinimumDuration:min_duration];
++      else
++         [commandBuffer presentDrawable:drawable];
+       [commandBuffer commit];
+ 
+       *drawable_ptr = nil;
+@@ -373,11 +439,16 @@
+ }
+ 
+ void
+-wsi_metal_layer_present(CAMetalDrawable **drawable_ptr)
++wsi_metal_layer_present(CAMetalDrawable **drawable_ptr, double min_duration)
+ {
+    @autoreleasepool {
+       id<CAMetalDrawable> drawable = [(id<CAMetalDrawable>)*drawable_ptr autorelease];
+-      [drawable present];
++      /* The duration counts from when the previous drawable of the layer was
++       * shown. */
++      if (min_duration > 0.0)
++         [drawable presentAfterMinimumDuration:min_duration];
++      else
++         [drawable present];
+ 
+       *drawable_ptr = nil;
+    }

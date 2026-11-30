@@ -81,7 +81,10 @@ public enum Direct3D9Backend: String, Codable, CaseIterable, Sendable {
 }
 
 /// What carries out Vulkan for a prefix's programs, and with it Direct3D 12, which runs on
-/// Vulkan. MoltenVK is the default and what every FineWine runtime has. KosmicKrisp is Mesa's
+/// Vulkan. MoltenVK is what every FineWine runtime has, and what a prefix uses when the setting
+/// is missing, as in every prefix made before KosmicKrisp became the default; new prefixes on
+/// macOS 26+ with a runtime that has KosmicKrisp store KosmicKrisp (`PrefixService.createPrefix`).
+/// KosmicKrisp is Mesa's
 /// Vulkan driver on Metal: it has Vulkan features MoltenVK lacks (vkd3d-proton needs them), it
 /// needs macOS 26 or later, and the runtime must have it (`WineRuntime.kosmicKrispKey`). The raw
 /// value is what the runtime reads in `FINEWINE_VULKAN_DRIVER` (runtime patch 0095).
@@ -423,10 +426,15 @@ public struct PrefixSettings: Codable, Equatable, Sendable {
     public private(set) var legacyDirect3DOnVulkan: Bool = false
     /// The Vulkan driver the prefix asks for (see `VulkanDriver`). What a program is started
     /// with is decided in one place, `VulkanChoice`: KosmicKrisp only where it can run.
-    /// MoltenVK by default.
+    /// MoltenVK when the setting is missing, as in every prefix made before KosmicKrisp became
+    /// the default; new prefixes on macOS 26+ with a runtime that has KosmicKrisp store
+    /// KosmicKrisp (`PrefixService.createPrefix`).
     public var vulkanDriver: VulkanDriver = .moltenvk
     /// What draws Direct3D 12 (see `Direct3D12Backend`). vkd3d-proton is used only while the
-    /// Vulkan driver in use is KosmicKrisp (`VulkanChoice`). Wine's vkd3d by default.
+    /// Vulkan driver in use is KosmicKrisp (`VulkanChoice`). Wine's vkd3d when the setting is
+    /// missing, as in every prefix made before KosmicKrisp became the default; new prefixes on
+    /// macOS 26+ with a runtime that has KosmicKrisp and vkd3d-proton store vkd3d-proton
+    /// (`PrefixService.createPrefix`).
     public var direct3D12Backend: Direct3D12Backend = .vkd3d
 
     /// How full-screen windows are presented. A Space of their own by default, so that a game
@@ -552,6 +560,16 @@ public struct PrefixSettings: Codable, Equatable, Sendable {
     public var streamlineLog: Bool = false
     /// The log's file name, at the top of the prefix's C: drive.
     public static let streamlineLogName = "streamline.log"
+    /// Turns on the logging needed to find out why a game fails, in every layer, written per
+    /// launch beside the launch log. Off by default; off changes nothing.
+    public var debugLogging: Bool = false
+    /// The Wine debug channels used with `debugLogging` while the channel field is still the
+    /// default ("-all" or empty): errors and fixmes of every channel, thread names, and which
+    /// DLLs load, with the time and process of each line. Not `warn+seh`: Wine writes a line for
+    /// every exception raised and every OutputDebugString, which games with anti-cheat and
+    /// web-view launchers do all the time, so a long session's log would grow to gigabytes; an
+    /// exception that ends a program is reported as an error anyway.
+    public static let debugLoggingWineChannels = "+timestamp,+pid,err+all,fixme+all,warn+threadname,+loaddll"
 
     public init() {}
 
@@ -579,6 +597,7 @@ public struct PrefixSettings: Codable, Equatable, Sendable {
         compactBlockRecords = try c.decodeIfPresent(Bool.self, forKey: .compactBlockRecords) ?? d.compactBlockRecords
         debugChannels = try c.decodeIfPresent(String.self, forKey: .debugChannels) ?? d.debugChannels
         streamlineLog = try c.decodeIfPresent(Bool.self, forKey: .streamlineLog) ?? d.streamlineLog
+        debugLogging = try c.decodeIfPresent(Bool.self, forKey: .debugLogging) ?? d.debugLogging
         macAppearance = try c.decodeIfPresent(Bool.self, forKey: .macAppearance) ?? d.macAppearance
         dlssThroughMetalFX = try c.decodeIfPresent(Bool.self, forKey: .dlssThroughMetalFX) ?? d.dlssThroughMetalFX
         reportNvidiaGPU = try c.decodeIfPresent(Bool.self, forKey: .reportNvidiaGPU) ?? d.reportNvidiaGPU
@@ -752,9 +771,11 @@ public struct PrefixSettings: Codable, Equatable, Sendable {
     /// a setting for one it lacks is left out, as nothing in that runtime would read it.
     /// `vulkanDriver` is the driver the programs are started with (`VulkanChoice.driver`), which
     /// is not always the one the setting names. For MoltenVK nothing is set, as before the
-    /// choice existed.
+    /// choice existed. `kosmicKrispTakesDLSS` says whether the runtime's KosmicKrisp carries out
+    /// the MetalFX request DLSS turns into (`WineRuntime.kosmicKrispTakesMetalFXRequests`).
     public func environmentVariables(supporting capabilities: Set<RuntimeCapability> = Set(RuntimeCapability.allCases),
-                                     vulkanDriver: VulkanDriver = .moltenvk)
+                                     vulkanDriver: VulkanDriver = .moltenvk,
+                                     kosmicKrispTakesDLSS: Bool = false)
         -> [(name: String, value: String)] {
         func has(_ capability: RuntimeCapability) -> Bool { capabilities.contains(capability) }
         var out: [(String, String)] = [("WINEDEBUG", debugChannels.isEmpty ? "-all" : debugChannels)]
@@ -793,6 +814,35 @@ public struct PrefixSettings: Codable, Equatable, Sendable {
             out.append(("SL_LOG_PATH", "C:\\"))
             out.append(("SL_LOG_NAME", Self.streamlineLogName))
         }
+        if debugLogging {
+            // What the layers that only write to stderr (into the launch log) say. The files
+            // of the layers that write their own (DXMT, DXVK, vkd3d-proton, KosmicKrisp) are
+            // set by LaunchPlanner, which knows the launch's folder.
+            // Left out on purpose, as they slow a game down too much or write too much to
+            // leave on while playing: Wine's +seh and +relay; MoltenVK's MVK_CONFIG_DEBUG and
+            // MVK_CONFIG_TRACE_VULKAN_CALLS; DXMT's and DXVK's debug and trace levels;
+            // vkd3d-proton's VKD3D_LOG_BUFFERED and the VKD3D_CONFIG options vk_debug,
+            // log_memory_budget, breadcrumbs and fault; Mesa's MESA_KK_DEBUG,
+            // MESA_KK_GPU_CAPTURE* and MESA_VK_ABORT_ON_DEVICE_LOSS; Metal's MTL_DEBUG_LAYER and
+            // MTL_SHADER_VALIDATION; FEX's code dumps and disassembly; mtld3d's RUST_LOG (it
+            // stays at info, and its log is collected already).
+            // Wine: only in place of the default; channels the user typed are kept.
+            if debugChannels.isEmpty || debugChannels == "-all" { out[0] = ("WINEDEBUG", Self.debugLoggingWineChannels) }
+            // Wine's vkd3d keeps err/fixme/message with this; vkd3d-proton's API channel.
+            out.append(("VKD3D_DEBUG", "fixme"))
+            // vkd3d-proton's shader channel (Wine's vkd3d does not read it).
+            out.append(("VKD3D_SHADER_DEBUG", "fixme"))
+            out.append(("DXMT_LOG_LEVEL", "info"))
+            // MoltenVK at info, to stderr (the launch log).
+            out.append(("MVK_CONFIG_LOG_LEVEL", "3"))
+            if has(.emulator) { out.append(("FEX_SILENTLOG", "0")) }
+            if vulkanDriver == .kosmickrisp {
+                out.append(("MESA_LOG_LEVEL", "info"))
+                // KosmicKrisp patch 0026: Vulkan errors, device-lost reasons, failed and slow
+                // command buffers. A driver without it ignores the variable.
+                out.append(("FINEWINE_KK_LOG", "1"))
+            }
+        }
         // Wine takes the ANSI code page from LC_CTYPE, and the interface language from
         // LC_MESSAGES or LANG (or, with neither, the Mac's language), which stay as they are.
         // LC_ALL would override LC_CTYPE, so the environment drops it (LaunchPlanner).
@@ -802,9 +852,9 @@ public struct PrefixSettings: Codable, Equatable, Sendable {
         if vulkanDriver == .kosmickrisp { out.append((Self.vulkanDriverVariable, vulkanDriver.rawValue)) }
         if dlssThroughMetalFX {
             // Lets nvngx.dll load for Direct3D 12 and Vulkan programs, whose DLSS calls it
-            // turns into MetalFX work in MoltenVK. KosmicKrisp does not know those requests
-            // and would misread them, so there the variable is not set.
-            if vulkanDriver == .moltenvk { out.append(("FINEWINE_DLSS", "1")) }
+            // turns into MetalFX work in the Vulkan driver. A KosmicKrisp built without that
+            // request would misread it, so on such a one the variable is not set.
+            if vulkanDriver == .moltenvk || kosmicKrispTakesDLSS { out.append(("FINEWINE_DLSS", "1")) }
             // DXMT turns its NVIDIA stand-ins on with this variable: it then registers its
             // nvngx.dll where the DLSS SDK inside a game looks for NVIDIA's, and Direct3D 11
             // DLSS runs as MetalFX. Without it DXMT removes that registration.

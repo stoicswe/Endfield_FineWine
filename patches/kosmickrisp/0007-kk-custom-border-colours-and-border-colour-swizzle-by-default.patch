@@ -1,0 +1,518 @@
+kk: custom border colours and border colour swizzle reported by default
+
+Direct3D 12 samplers can have any border colour (D3D12_SAMPLER_DESC.BorderColor, and the
+static sampler border colours with a format-less colour). vkd3d-proton creates them with
+VK_EXT_custom_border_color and VK_FORMAT_UNDEFINED as the colour's format, which needs
+customBorderColorWithoutFormat. Unpatched KosmicKrisp has the lowering for custom border
+colours but reports the extension only behind KK_DEBUG's experimental custom_border flag, so
+vkd3d-proton falls back to the nearest built-in colour (transparent black, opaque black or
+opaque white) and an engine that clamps to a coloured or grey border samples the wrong value.
+
+Now VK_EXT_custom_border_color and VK_EXT_border_color_swizzle are reported by default and the
+experimental flag is gone. Custom border colours also apply to depth comparisons: the sampler
+keeps its compare op in the sampler flags of the sampled-image descriptor, the view says when
+its depth format is UNORM (a new image_flags field, read through a new NIR texture query
+nir_texop_image_flags_kk), and the shader compares the reference with the border depth and
+weighs the comparison results the way the filter weighs texels. Everything else about the
+existing lowering is unchanged.
+
+Ported from Mach9's Mesa fork (athei/mesa, branch macos-patched), commit
+c4667264f43a3649a5f4714047caaa8dbd3c8767 "kk,nir: Advertise custom border colors by default"
+by Alexander Theißen, which says it is based on patches from the Hadron project
+(https://github.com/Broyojo/hadron). MIT licence, as Mesa. The code is LLM-generated upstream
+of Mach9; carrying it was a user decision (2026-11-29).
+
+Changes made to fit the locked Mesa commit 681b4df and the patches carried here:
+- kk_descriptor_types.h: Mach9's descriptor has a sparse residency field (its commit 0009,
+  not carried); here image_flags takes part of the padding instead, so the descriptor stays
+  64 bytes.
+- kk_sampler.c: the compare op bits are added to the sampler flags whether or not min/max is
+  emulated (0006 sets those flags only for a MIN or MAX sampler); the min/max emulation looks
+  only at the reduction bits, so it does not change.
+- docs/drivers/kosmickrisp.rst keeps this Mesa's wording for image_view_min_lod.
+
+Checked on an Apple M3 (macOS 27.3) with a native test that loads the driver directly
+(build/kk-render-build/r2test/kkborder.c): both extensions and customBorderColors,
+customBorderColorWithoutFormat and borderColorSwizzle report 1 (maxCustomBorderColorSamplers
+4096); with samplers made the way vkd3d-proton makes them, 13 of 13 results exact: RGBA8
+inside and outside (left and below) a nearest sampler, the half-and-half value on the edge with
+a linear one, opaque white, a (B,G,R,A) view with the matching component mapping (the border
+comes back swizzled), a D32 comparison (LESS_OR_EQUAL against border 0.25 with references 0.4
+and 0.2, nearest and linear), and an R32_UINT integer border. The driver still creates a device
+with every extension and feature (kkprobe, 149 extensions). Before this patch the test found
+neither extension.
+
+diff --git a/docs/drivers/kosmickrisp.rst b/docs/drivers/kosmickrisp.rst
+index fdb3d28..71b0ff4 100644
+--- a/docs/drivers/kosmickrisp.rst
++++ b/docs/drivers/kosmickrisp.rst
+@@ -81,7 +81,6 @@ KosmicKrisp specific environment variables:
+ - ``MESA_KK_GPU_CAPTURE_DIRECTORY``: Metal capture will be saved to the specified directory. Defaults to Xcode if no path is provided.
+ - ``MESA_KK_DISABLE_WORKAROUNDS``: Provide ``all`` to disable all workarounds. Otherwise, provide a comma separated list to disable wanted workarounds e.g. ``1,3,4`` to disable workaround 1, 3 and 4.
+ - ``MESA_KK_EXPERIMENTAL``: Enables advertising experimental features which may not provide full correctness or may negatively impact performance when enabled. Provide ``all`` to advertise all listed features.
+-  - ``custom_border`` to advertise ``VK_EXT_custom_border_color`` and ``VK_EXT_border_color_swizzle``.
+   - ``image_view_min_lod`` to advertise ``VK_EXT_image_view_min_lod`` for M1-M5 GPUs.
+   - ``optimize_e5r9g9b9`` to use allowGPUOptimizedContents with this format, which causes some CTS tests for vkCmdCopyImage() to fail
+ 
+diff --git a/src/compiler/nir/nir.c b/src/compiler/nir/nir.c
+index 393cbb8..4d2f3f8 100644
+--- a/src/compiler/nir/nir.c
++++ b/src/compiler/nir/nir.c
+@@ -3495,6 +3495,7 @@ nir_tex_instr_need_sampler(const nir_tex_instr *instr)
+    case nir_texop_samples_identical:
+    case nir_texop_descriptor_amd:
+    case nir_texop_image_min_lod_agx:
++   case nir_texop_image_flags_kk:
+    case nir_texop_fragment_mask_fetch_amd:
+    case nir_texop_fragment_fetch_amd:
+    case nir_texop_txs_lod0_intel:
+@@ -3564,6 +3565,7 @@ nir_tex_instr_result_size(const nir_tex_instr *instr)
+    case nir_texop_lod_bias:
+    case nir_texop_fragment_mask_fetch_amd:
+    case nir_texop_image_min_lod_agx:
++   case nir_texop_image_flags_kk:
+    case nir_texop_has_custom_border_color_agx:
+    case nir_texop_sparse_residency_intel:
+    case nir_texop_sparse_residency_txf_intel:
+@@ -3622,6 +3624,7 @@ nir_tex_instr_is_query(const nir_tex_instr *instr)
+    case nir_texop_custom_border_color_agx:
+    case nir_texop_has_custom_border_color_agx:
+    case nir_texop_sampler_minmax_kk:
++   case nir_texop_image_flags_kk:
+    case nir_texop_hdr_dim_nv:
+    case nir_texop_tex_type_nv:
+    case nir_texop_sample_pos_nv:
+diff --git a/src/compiler/nir/nir.h b/src/compiler/nir/nir.h
+index 34c0e12..fe081a7 100644
+--- a/src/compiler/nir/nir.h
++++ b/src/compiler/nir/nir.h
+@@ -2704,6 +2704,8 @@ typedef enum nir_texop {
+    nir_texop_custom_border_color_agx,
+    /** Returns the sampler's emulated min/max reduction flags */
+    nir_texop_sampler_minmax_kk,
++   /** Returns the image view's KosmicKrisp flags */
++   nir_texop_image_flags_kk,
+    /** Maps to TXQ.DIMENSION */
+    nir_texop_hdr_dim_nv,
+    /** Maps to TXQ.TEXTURE_TYPE */
+diff --git a/src/compiler/nir/nir_print.c b/src/compiler/nir/nir_print.c
+index 5be1ec6..4c34f0f 100644
+--- a/src/compiler/nir/nir_print.c
++++ b/src/compiler/nir/nir_print.c
+@@ -2027,6 +2027,9 @@ print_tex_instr(nir_tex_instr *instr, print_state *state)
+    case nir_texop_sampler_minmax_kk:
+       fprintf(fp, "sampler_minmax_kk ");
+       break;
++   case nir_texop_image_flags_kk:
++      fprintf(fp, "image_flags_kk ");
++      break;
+    case nir_texop_hdr_dim_nv:
+       fprintf(fp, "hdr_dim_nv ");
+       break;
+diff --git a/src/compiler/nir/nir_validate.c b/src/compiler/nir/nir_validate.c
+index ae3954b..6f806e3 100644
+--- a/src/compiler/nir/nir_validate.c
++++ b/src/compiler/nir/nir_validate.c
+@@ -1110,6 +1110,9 @@ validate_tex_src_texture_deref(nir_tex_instr *instr, validate_state *state,
+    case nir_texop_custom_border_color_agx:
+    case nir_texop_sampler_minmax_kk:
+       break;
++   case nir_texop_image_flags_kk:
++      validate_assert(state, instr->dest_type == nir_type_uint32);
++      break;
+    case nir_texop_lod:
+    case nir_texop_lod_bias:
+       validate_assert(state, nir_alu_type_get_base_type(instr->dest_type) == nir_type_float);
+diff --git a/src/compiler/spirv/spirv_to_nir.c b/src/compiler/spirv/spirv_to_nir.c
+index 0404709..6cb032c 100644
+--- a/src/compiler/spirv/spirv_to_nir.c
++++ b/src/compiler/spirv/spirv_to_nir.c
+@@ -3231,6 +3231,7 @@ vtn_handle_texture(struct vtn_builder *b, SpvOp opcode,
+       vtn_fail("unexpected nir_texop_*_agx");
+       break;
+    case nir_texop_sampler_minmax_kk:
++   case nir_texop_image_flags_kk:
+       vtn_fail("unexpected nir_texop_*_kk");
+       break;
+    case nir_texop_hdr_dim_nv:
+diff --git a/src/kosmickrisp/vulkan/kk_debug.c b/src/kosmickrisp/vulkan/kk_debug.c
+index 4108441..11d94b3 100644
+--- a/src/kosmickrisp/vulkan/kk_debug.c
++++ b/src/kosmickrisp/vulkan/kk_debug.c
+@@ -20,7 +20,6 @@ enum kk_experimental kk_mesa_experimental_flags = 0;
+ 
+ const struct debug_named_value experimental_flags[] = {
+    {"all", UINT64_MAX},
+-   {"custom_border", KK_EXPERIMENTAL_CUSTOM_BORDER},
+    {"image_view_min_lod", KK_EXPERIMENTAL_IMAGE_VIEW_MIN_LOD},
+    {"optimize_e5b9g9r9", KK_EXPERIMENTAL_OPTIMIZE_E5B9G9R9},
+    {NULL, 0},
+diff --git a/src/kosmickrisp/vulkan/kk_debug.h b/src/kosmickrisp/vulkan/kk_debug.h
+index d29718a..b5cb602 100644
+--- a/src/kosmickrisp/vulkan/kk_debug.h
++++ b/src/kosmickrisp/vulkan/kk_debug.h
+@@ -19,8 +19,6 @@ extern enum kk_debug kk_mesa_debug_flags;
+ #define KK_DEBUG(flag) unlikely(kk_mesa_debug_flags &KK_DEBUG_##flag)
+ 
+ enum kk_experimental {
+-   /* Advertise custom border features */
+-   KK_EXPERIMENTAL_CUSTOM_BORDER = 1ull << 0,
+    /* Advertise image view min LOD feature */
+    KK_EXPERIMENTAL_IMAGE_VIEW_MIN_LOD = 1ull << 1,
+    /* Using allowGPUOptimizedContents for this format causes
+diff --git a/src/kosmickrisp/vulkan/kk_descriptor_set.c b/src/kosmickrisp/vulkan/kk_descriptor_set.c
+index 2d31a4a..66e9458 100644
+--- a/src/kosmickrisp/vulkan/kk_descriptor_set.c
++++ b/src/kosmickrisp/vulkan/kk_descriptor_set.c
+@@ -16,9 +16,11 @@
+ #include "kk_image_view.h"
+ #include "kk_physical_device.h"
+ #include "kk_sampler.h"
++#include "kk_shader.h"
+ 
+ #include "util/format/u_format.h"
+ #include "util/half_float.h"
++#include "vk_format.h"
+ 
+ static inline uint32_t
+ align_u32(uint32_t v, uint32_t a)
+@@ -80,6 +82,10 @@ get_sampled_image_view_desc(VkDescriptorType descriptor_type,
+          float min_lod = MAX2(view->vk.min_lod - view->vk.base_mip_level, 0.0);
+          desc[plane].image_min_lod_fp16 = _mesa_float_to_half(min_lod);
+          desc[plane].image_min_lod_uint16 = min_lod;
++
++         if ((view->vk.aspects & VK_IMAGE_ASPECT_DEPTH_BIT) &&
++             vk_format_is_unorm(vk_format_depth_only(view->vk.view_format)))
++            desc[plane].image_flags |= KK_IMAGE_FLAG_UNORM_DEPTH;
+       }
+    }
+ 
+diff --git a/src/kosmickrisp/vulkan/kk_descriptor_types.h b/src/kosmickrisp/vulkan/kk_descriptor_types.h
+index 1f2a099..e0becf8 100644
+--- a/src/kosmickrisp/vulkan/kk_descriptor_types.h
++++ b/src/kosmickrisp/vulkan/kk_descriptor_types.h
+@@ -28,7 +28,9 @@ struct kk_sampled_image_descriptor {
+ 
+    uint16_t sampler_minmax_flags;
+    uint32_t border[4];
+-   uint64_t pad_to_power_2[3];
++   uint16_t image_flags;
++   uint16_t pad16[3];
++   uint64_t pad_to_power_2[2];
+ };
+ 
+ static_assert(sizeof(struct kk_sampled_image_descriptor) == 64,
+diff --git a/src/kosmickrisp/vulkan/kk_nir_lower_custom_border.c b/src/kosmickrisp/vulkan/kk_nir_lower_custom_border.c
+index 232fc1d..63c931e 100644
+--- a/src/kosmickrisp/vulkan/kk_nir_lower_custom_border.c
++++ b/src/kosmickrisp/vulkan/kk_nir_lower_custom_border.c
+@@ -32,14 +32,68 @@ has_custom_border(nir_builder *b, nir_tex_instr *tex)
+                                   1, nir_type_bool1, false, false);
+ }
+ 
++static nir_def *
++compare_depth(nir_builder *b, nir_def *op, nir_def *ref, nir_def *depth)
++{
++   nir_def *lt = nir_flt(b, ref, depth);
++   nir_def *eq = nir_feq(b, ref, depth);
++   nir_def *gt = nir_flt(b, depth, ref);
++   nir_def *res = nir_imm_false(b);
++   res = nir_bcsel(b, nir_ieq_imm(b, op, VK_COMPARE_OP_LESS), lt, res);
++   res = nir_bcsel(b, nir_ieq_imm(b, op, VK_COMPARE_OP_EQUAL), eq, res);
++   res = nir_bcsel(b, nir_ieq_imm(b, op, VK_COMPARE_OP_LESS_OR_EQUAL),
++                   nir_ior(b, lt, eq), res);
++   res = nir_bcsel(b, nir_ieq_imm(b, op, VK_COMPARE_OP_GREATER), gt, res);
++   res = nir_bcsel(b, nir_ieq_imm(b, op, VK_COMPARE_OP_NOT_EQUAL),
++                   nir_inot(b, eq), res);
++   res = nir_bcsel(b, nir_ieq_imm(b, op, VK_COMPARE_OP_GREATER_OR_EQUAL),
++                   nir_ior(b, gt, eq), res);
++   res = nir_bcsel(b, nir_ieq_imm(b, op, VK_COMPARE_OP_ALWAYS),
++                   nir_imm_true(b), res);
++   return res;
++}
++
++static bool
++uses_are_alu(nir_def *def)
++{
++   nir_foreach_use_including_if(use, def) {
++      if (nir_src_is_if(use) ||
++          nir_src_use_instr(use)->type != nir_instr_type_alu)
++         return false;
++   }
++   return true;
++}
++
++static void
++rewrite_sparse_uses(nir_builder *b, nir_def *def, nir_def *value,
++                    nir_def *code)
++{
++   nir_foreach_use_safe(use, def) {
++      nir_alu_instr *alu = nir_instr_as_alu(nir_src_use_instr(use));
++      nir_alu_src *src = container_of(use, nir_alu_src, src);
++      unsigned comps = nir_ssa_alu_instr_src_components(alu, src - alu->src);
++
++      b->cursor = nir_before_instr(&alu->instr);
++      nir_def *chans[NIR_MAX_VEC_COMPONENTS];
++      for (unsigned c = 0; c < comps; c++) {
++         unsigned swz = src->swizzle[c];
++         chans[c] = swz == value->num_components ? code
++                                                 : nir_channel(b, value, swz);
++      }
++
++      nir_src_rewrite(&src->src, nir_vec(b, chans, comps));
++      for (unsigned c = 0; c < NIR_MAX_VEC_COMPONENTS; c++)
++         src->swizzle[c] = c < comps ? c : 0;
++   }
++}
++
+ static bool
+ lower(nir_builder *b, nir_tex_instr *tex, UNUSED void *_data)
+ {
+    if (!nir_tex_instr_need_sampler(tex) || nir_tex_instr_is_query(tex))
+       return false;
+ 
+-   /* XXX: this is a really weird edge case, is this even well-defined? */
+-   if (tex->is_shadow)
++   if (tex->is_sparse && !uses_are_alu(&tex->def))
+       return false;
+ 
+    b->cursor = nir_after_instr(&tex->instr);
+@@ -48,53 +102,118 @@ lower(nir_builder *b, nir_tex_instr *tex, UNUSED void *_data)
+    nir_instr *orig = nir_instr_clone(b->shader, &tex->instr);
+    nir_builder_instr_insert(b, orig);
+    nir_def *clamp_to_1 = &nir_instr_as_tex(orig)->def;
++   nir_def *code = tex->is_sparse ? nir_channel(b, clamp_to_1, 4) : NULL;
++   if (tex->is_sparse)
++      clamp_to_1 = nir_trim_vector(b, clamp_to_1, 4);
+ 
+    nir_push_if(b, has_custom);
+    nir_def *replaced = NULL;
+    {
+-      /* Sample again, this time with clamp-to-0 instead of clamp-to-1 */
+-      nir_instr *clone_instr = nir_instr_clone(b->shader, &tex->instr);
+-      nir_builder_instr_insert(b, clone_instr);
+-
+-      nir_tex_instr *tex_0 = nir_instr_as_tex(clone_instr);
+-      nir_def *clamp_to_0 = &tex_0->def;
+-
+-      tex_0->backend_flags |= KK_TEXTURE_FLAG_CLAMP_TO_0;
+-
+       /* Grab the border colour */
+-      nir_def *border = query_custom_border(b, tex_0);
+-
+-      if (tex->op == nir_texop_tg4) {
+-         border = nir_replicate(b, nir_channel(b, border, tex->component), 4);
+-      }
+-
+-      /* Combine together with the border */
+-      if (nir_alu_type_get_base_type(tex->dest_type) == nir_type_float &&
+-          tex->op != nir_texop_tg4) {
+-
+-         /* For floats, lerp together:
+-          *
+-          * For border texels:  (1 * border) + (0 * border      ) = border
+-          * For regular texels: (x * border) + (x * (1 - border)) = x.
+-          *
+-          * Linear filtering is linear (duh), so lerping is compatible.
+-          */
+-         replaced = nir_flrp(b, clamp_to_0, clamp_to_1, border);
+-         b->shader->info.flrp_lowered = false;
++      nir_def *border = query_custom_border(b, tex);
++
++      if (tex->is_shadow) {
++         nir_def *flags = nir_channel(
++            b,
++            nir_build_texture_query(b, tex, nir_texop_sampler_minmax_kk, 3,
++                                    nir_type_uint32, false, false),
++            0);
++         nir_def *op = nir_iand_imm(
++            b, nir_ushr_imm(b, flags, KK_SAMPLER_COMPARE_OP_SHIFT),
++            KK_SAMPLER_COMPARE_OP_MASK);
++         nir_def *image_flags = nir_build_texture_query(
++            b, tex, nir_texop_image_flags_kk, 1, nir_type_uint32, false, false);
++         nir_def *unorm =
++            nir_test_mask(b, image_flags, KK_IMAGE_FLAG_UNORM_DEPTH);
++
++         int ref_idx = nir_tex_instr_src_index(tex, nir_tex_src_comparator);
++         nir_def *ref_src = tex->src[ref_idx].src.ssa;
++         nir_def *ref = nir_f2f32(b, ref_src);
++         nir_def *depth = nir_f2f32(b, nir_channel(b, border, 0));
++         ref = nir_bcsel(b, unorm, nir_fsat(b, ref), ref);
++         depth = nir_bcsel(b, unorm, nir_fsat(b, depth), depth);
++         nir_def *at_border = compare_depth(b, op, ref, depth);
++         nir_def *at_one = compare_depth(b, op, ref, nir_imm_float(b, 1.0));
++
++         nir_def *exact = nir_ior(b, nir_ieq_imm(b, op, VK_COMPARE_OP_EQUAL),
++                                  nir_ieq_imm(b, op, VK_COMPARE_OP_NOT_EQUAL));
++         nir_def *split_ref =
++            nir_bcsel(b, exact, nir_imm_floatN_t(b, 1.0, ref_src->bit_size),
++                      nir_imm_floatN_t(b, 0.5, ref_src->bit_size));
++
++         nir_tex_instr *split_1 =
++            nir_instr_as_tex(nir_instr_clone(b->shader, &tex->instr));
++         nir_builder_instr_insert(b, &split_1->instr);
++         nir_src_rewrite(&split_1->src[ref_idx].src, split_ref);
++
++         nir_tex_instr *split_0 =
++            nir_instr_as_tex(nir_instr_clone(b->shader, &tex->instr));
++         split_0->backend_flags |= KK_TEXTURE_FLAG_CLAMP_TO_0;
++         nir_builder_instr_insert(b, &split_0->instr);
++         nir_src_rewrite(&split_0->src[ref_idx].src, split_ref);
++
++         nir_def *weight_1 = &split_1->def;
++         nir_def *weight_0 = &split_0->def;
++         if (tex->is_sparse) {
++            weight_1 = nir_trim_vector(b, weight_1, 4);
++            weight_0 = nir_trim_vector(b, weight_0, 4);
++         }
++         nir_def *weight = nir_fabs(b, nir_fsub(b, weight_1, weight_0));
++
++         unsigned bit_size = clamp_to_1->bit_size;
++         nir_def *delta = nir_fsub(b, nir_b2fN(b, at_border, bit_size),
++                                   nir_b2fN(b, at_one, bit_size));
++         replaced = nir_ffma(b, weight, delta, clamp_to_1);
+       } else {
+-         /* For integers, just select componentwise since there is no linear
+-          * filtering. Gathers also use this path since they are unfiltered in
+-          * each component.
+-          */
+-         replaced = nir_bcsel(b, nir_ieq(b, clamp_to_0, clamp_to_1), clamp_to_0,
+-                              border);
++         /* Sample again, this time with clamp-to-0 instead of clamp-to-1 */
++         nir_instr *clone_instr = nir_instr_clone(b->shader, &tex->instr);
++         nir_builder_instr_insert(b, clone_instr);
++
++         nir_tex_instr *tex_0 = nir_instr_as_tex(clone_instr);
++         nir_def *clamp_to_0 = &tex_0->def;
++         if (tex->is_sparse)
++            clamp_to_0 = nir_trim_vector(b, clamp_to_0, 4);
++
++         tex_0->backend_flags |= KK_TEXTURE_FLAG_CLAMP_TO_0;
++
++         if (tex->op == nir_texop_tg4) {
++            border =
++               nir_replicate(b, nir_channel(b, border, tex->component), 4);
++         }
++
++         /* Combine together with the border */
++         if (nir_alu_type_get_base_type(tex->dest_type) == nir_type_float &&
++             tex->op != nir_texop_tg4) {
++
++            /* For floats, lerp together:
++             *
++             * For border texels:  (1 * border) + (0 * border      ) = border
++             * For regular texels: (x * border) + (x * (1 - border)) = x.
++             *
++             * Linear filtering is linear (duh), so lerping is compatible.
++             */
++            replaced = nir_flrp(b, clamp_to_0, clamp_to_1, border);
++            b->shader->info.flrp_lowered = false;
++         } else {
++            /* For integers, just select componentwise since there is no
++             * linear filtering. Gathers also use this path since they are
++             * unfiltered in each component.
++             */
++            replaced = nir_bcsel(b, nir_ieq(b, clamp_to_0, clamp_to_1),
++                                 clamp_to_0, border);
++         }
+       }
+    }
+    nir_pop_if(b, NULL);
+ 
+    /* Put it together with a phi */
+    nir_def *phi = nir_if_phi(b, replaced, clamp_to_1);
+-   nir_def_replace(&tex->def, phi);
++   if (tex->is_sparse) {
++      rewrite_sparse_uses(b, &tex->def, phi, code);
++      nir_instr_remove(&tex->instr);
++   } else {
++      nir_def_replace(&tex->def, phi);
++   }
+    return true;
+ }
+ 
+diff --git a/src/kosmickrisp/vulkan/kk_nir_lower_descriptors.c b/src/kosmickrisp/vulkan/kk_nir_lower_descriptors.c
+index 5a6871e..e9480b5 100644
+--- a/src/kosmickrisp/vulkan/kk_nir_lower_descriptors.c
++++ b/src/kosmickrisp/vulkan/kk_nir_lower_descriptors.c
+@@ -570,6 +570,18 @@ lower_tex(nir_builder *b, nir_tex_instr *tex,
+       return true;
+    }
+ 
++   if (tex->op == nir_texop_image_flags_kk) {
++      unsigned offs =
++         offsetof(struct kk_sampled_image_descriptor, image_flags);
++
++      nir_def *flags = load_resource_deref_desc(
++         b, 1, 16, nir_src_as_deref(nir_src_for_ssa(texture)),
++         plane_offset_B + offs, ctx);
++
++      nir_def_replace(&tex->def, nir_u2u32(b, flags));
++      return true;
++   }
++
+    if (tex->op == nir_texop_has_custom_border_color_agx) {
+       unsigned offs = offsetof(struct kk_sampled_image_descriptor,
+                                clamp_0_sampler_index_or_negative);
+diff --git a/src/kosmickrisp/vulkan/kk_physical_device.c b/src/kosmickrisp/vulkan/kk_physical_device.c
+index 8d74ac1..c58d51b 100644
+--- a/src/kosmickrisp/vulkan/kk_physical_device.c
++++ b/src/kosmickrisp/vulkan/kk_physical_device.c
+@@ -171,10 +171,10 @@ kk_get_device_extensions(const struct kk_instance *instance,
+       .EXT_attachment_feedback_loop_layout = true,
+       .EXT_attachment_feedback_loop_dynamic_state = true,
+       .EXT_blend_operation_advanced = true,
+-      .EXT_border_color_swizzle = KK_EXPERIMENTAL(CUSTOM_BORDER),
++      .EXT_border_color_swizzle = true,
+       .EXT_calibrated_timestamps = true,
+       .EXT_conditional_rendering = true,
+-      .EXT_custom_border_color = KK_EXPERIMENTAL(CUSTOM_BORDER),
++      .EXT_custom_border_color = true,
+       .EXT_custom_resolve = true,
+       .EXT_debug_marker = true,
+       .EXT_depth_clip_control = true,
+diff --git a/src/kosmickrisp/vulkan/kk_sampler.c b/src/kosmickrisp/vulkan/kk_sampler.c
+index d652597..36e484e 100644
+--- a/src/kosmickrisp/vulkan/kk_sampler.c
++++ b/src/kosmickrisp/vulkan/kk_sampler.c
+@@ -254,6 +254,15 @@ kk_CreateSampler(VkDevice device, const VkSamplerCreateInfo *pCreateInfo,
+                                ? _mesa_float_to_half(pCreateInfo->mipLodBias)
+                                : 0;
+ 
++   /* The compare op is needed by the custom border colour lowering of
++    * depth comparisons, so it is passed whether min/max is emulated or not */
++   const uint16_t compare_flags =
++      pCreateInfo->compareEnable
++         ? (pCreateInfo->compareOp & KK_SAMPLER_COMPARE_OP_MASK)
++              << KK_SAMPLER_COMPARE_OP_SHIFT
++         : 0;
++   sampler->minmax_flags = compare_flags;
++
+    const VkSamplerReductionModeCreateInfo *reduction_info =
+       vk_find_struct_const(pCreateInfo->pNext,
+                            SAMPLER_REDUCTION_MODE_CREATE_INFO);
+@@ -275,7 +284,8 @@ kk_CreateSampler(VkDevice device, const VkSamplerCreateInfo *pCreateInfo,
+              : 0) |
+          (pCreateInfo->unnormalizedCoordinates
+              ? KK_SAMPLER_MINMAX_UNNORMALIZED
+-             : 0);
++             : 0) |
++         compare_flags;
+    }
+ 
+    *pSampler = kk_sampler_to_handle(sampler);
+diff --git a/src/kosmickrisp/vulkan/kk_shader.h b/src/kosmickrisp/vulkan/kk_shader.h
+index 1607f61..79194ec 100644
+--- a/src/kosmickrisp/vulkan/kk_shader.h
++++ b/src/kosmickrisp/vulkan/kk_shader.h
+@@ -202,6 +202,10 @@ bool kk_nir_lower_fs_multiview(nir_shader *nir, uint32_t view_mask);
+ #define KK_SAMPLER_MINMAX_MAG_LINEAR 0x8
+ #define KK_SAMPLER_MINMAX_MIP_LINEAR 0x10
+ #define KK_SAMPLER_MINMAX_UNNORMALIZED 0x20
++#define KK_SAMPLER_COMPARE_OP_SHIFT 6
++#define KK_SAMPLER_COMPARE_OP_MASK  0x7
++
++#define KK_IMAGE_FLAG_UNORM_DEPTH 0x1
+ 
+ bool kk_nir_lower_custom_border(nir_shader *nir);
+ bool kk_nir_lower_denorm_preserve(nir_shader *nir);

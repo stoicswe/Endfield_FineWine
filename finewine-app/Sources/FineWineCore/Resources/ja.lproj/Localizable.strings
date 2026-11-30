@@ -255,6 +255,7 @@
 "config.kosmickrisp_runtime_lacks" = "「%@」には KosmicKrisp が含まれていないため、含まれるランタイムを選択するまで MoltenVK が使用されます。";
 "config.kosmickrisp_pinned_game" = "%@ は MoltenVK のまま動かします。プレフィックス内のプログラムはすべて同じドライバを使うため、このプレフィックスでは MoltenVK が使用されます。";
 "config.kosmickrisp_limits" = "KosmicKrisp では、Vulkan と Direct3D 12 のプログラムで次の機能がまだ使えません：MetalFX による DLSS、MetalFX アップスケーリング、FineWine のレイトレーシング、「NVIDIA GPU として報告」。DXMT で動く Direct3D 10/11 のプログラムには影響しません。";
+"config.kosmickrisp_limits_with_dlss" = "KosmicKrisp では、Vulkan と Direct3D 12 のプログラムで次の機能がまだ使えません：MetalFX アップスケーリング、FineWine のレイトレーシング、「NVIDIA GPU として報告」。MetalFX による DLSS は、このランタイムの KosmicKrisp で使えます。DXMT で動く Direct3D 10/11 のプログラムには影響しません。";
 "config.d3d12_label" = "Direct3D 12";
 "config.vkd3d_proton_needs_kosmickrisp" = "vkd3d-proton は Vulkan ドライバが KosmicKrisp のときだけ動作するため、KosmicKrisp が使われるまで Direct3D 12 のプログラムには Wine の vkd3d が使用されます。";
 "config.vkd3d_proton_runtime_lacks" = "「%@」には vkd3d-proton が含まれていないため、含まれるランタイムを選択するまで Direct3D 12 のプログラムには Wine の vkd3d が使用されます。";
@@ -317,6 +318,8 @@
 "config.debug_footnote" = "Wine デバッグチャンネル (WINEDEBUG)。「-all」は完全非表示で最速、「err+all」はエラーを記録します。";
 "config.streamline_log_title" = "DLSS レイヤー（NVIDIA Streamline）のログを記録";
 "config.streamline_log_desc" = "ゲームは NVIDIA の Streamline を通じて DLSS とフレーム生成を利用します。Streamline は、行ったすべての確認と失敗した項目を記録できます。オンにすると、Streamline を使うゲームがこのプレフィックスの C: ドライブ直下に「%@」を書き出します。ゲームが DLSS を表示しない原因を調べるためのもので、通常はオフのままにしてください。";
+"config.debug_logging_title" = "デバッグログ";
+"config.debug_logging_desc" = "ゲームが動かない原因を調べるためのものです。Wine、グラフィックスレイヤー、Vulkan ドライバ、エミュレータが、エラーとその時の処理内容を、起動ごとのログフォルダ（起動ログの隣）に書き出します。「バグ報告用にログを収集」は、直前のセッションの macOS の GPU メッセージとあわせてこれらを追加します。ゲームの読み込みや動作が少し遅くなることがあるため、調べ終わったらオフにしてください。上で入力した Wine のデバッグチャンネルはそのまま使われます。";
 "config.msync_note" = "MSync は対応ビルドのランタイム（FineWine 標準ランタイムに付属）が必要です。変更前に実行中のプログラムを停止してください。";
 "config.graphics_note" = "「%@」には %@ が含まれていないため、含まれるランタイムを選択するまで WineD3D が使用されます。";
 "config.changes_running" = "変更はこの後に起動するプログラムから適用されます。実行中のものは旧設定を維持します。";
@@ -431,11 +434,11 @@
 "d3d9backend.mtld3d_desc" = "Direct3D 9 のゲームを Metal で直接描画します。ほかの 2 つより大幅に速いことが多く、Siliconium は初期の Call of Duty で 150〜160 fps を計測しています。新しい方式のため、描画がおかしいゲームでは別の方式を選んでください。";
 "vulkandriver.moltenvk" = "MoltenVK";
 "vulkandriver.kosmickrisp" = "KosmicKrisp";
-"vulkandriver.moltenvk_desc" = "MoltenVK：FineWine がこれまで使ってきた、Metal 上の Vulkan です。既定の設定です。";
-"vulkandriver.kosmickrisp_desc" = "KosmicKrisp：Mesa の新しい Metal 向け Vulkan ドライバで、MoltenVK にない Vulkan の機能を備えています。vkd3d-proton にはこれが必要です。新しい方式のため、描画がおかしい、または起動しないゲームでは MoltenVK を選んでください。";
+"vulkandriver.moltenvk_desc" = "MoltenVK：FineWine がこれまで使ってきた、Metal 上の Vulkan です。macOS 15 での既定であり、KosmicKrisp が既定になる前に作られたプレフィックスでも既定です。";
+"vulkandriver.kosmickrisp_desc" = "KosmicKrisp：Mesa の新しい Metal 向け Vulkan ドライバで、MoltenVK にない Vulkan の機能を備えています。vkd3d-proton にはこれが必要です。新しい方式のため、描画がおかしい、または起動しないゲームでは MoltenVK を選んでください。macOS 26 以降では、新しいプレフィックスはこれを使います。";
 "d3d12backend.vkd3d" = "vkd3d (内蔵)";
 "d3d12backend.vkd3d_proton" = "vkd3d-proton";
-"d3d12backend.vkd3d_desc" = "Wine 自身の Direct3D 12 です。既定の設定です。";
+"d3d12backend.vkd3d_desc" = "Wine 自身の Direct3D 12 です。MoltenVK での既定です。";
 "d3d12backend.vkd3d_proton_desc" = "Proton の Direct3D 12 です。Wine の vkd3d では起動できない新しいゲーム向けです（GPU が Shader Model 6.5 や resource binding tier 3 に対応していないと表示されるゲームなど）。64 ビットのプログラム用で、32 ビットのプログラムは Wine の vkd3d のままです。新しい方式のため、描画がおかしい、または起動しないゲームではもう一方を選んでください。";
 "backend.scope_note" = "Direct3D 9、10、11 の描画方式を選択します。Direct3D 12 と Vulkan は、下で選んだ Vulkan ドライバ経由で常に利用可能です。";
 
@@ -704,7 +707,7 @@
 /* Collecting logs for a bug report */
 "context.collect_logs" = "ログを収集…";
 "tools.collect_logs_label" = "バグ報告用にログを収集";
-"tools.collect_logs_detail" = "FineWine のログ、プログラム自身のログ、クラッシュレポートを 1 つの zip ファイルにまとめ、Issue に添付できるようにします。パス内のアカウント名は削除されます。 ゲーム自身のログにはゲームアカウントの情報が含まれる場合があるため、投稿前に内容を確認してください。";
+"tools.collect_logs_detail" = "FineWine のログ、プログラム自身のログ、クラッシュレポートを 1 つの zip ファイルにまとめ、Issue に添付できるようにします。デバッグログがオンのときは、各レイヤーのログと macOS の GPU メッセージも追加されます。パス内のアカウント名は削除されます。 ゲーム自身のログにはゲームアカウントの情報が含まれる場合があるため、投稿前に内容を確認してください。";
 "tools.collect_logs_btn" = "ログを収集…";
 "splash.collecting_logs" = "ログを収集中…";
 "dialog.err_collect_logs" = "ログを収集できませんでした";

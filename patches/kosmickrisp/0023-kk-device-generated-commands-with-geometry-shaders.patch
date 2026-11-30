@@ -1,0 +1,212 @@
+kk: device-generated commands with geometry shaders
+
+vkd3d-proton uses VK_EXT_device_generated_commands only when the driver supports it for every
+graphics stage and compute (libs/vkd3d/device.c, vkd3d_init_device_caps); otherwise it prints
+"Not all relevant pipeline stages are supported by EXT_dgc. Skipping." and turns the feature
+off. Patch 0022 reports vertex, tessellation, fragment and compute, not geometry.
+
+This lets generated draws run through the geometry shader emulation and reports
+VK_SHADER_STAGE_ALL_GRAPHICS | VK_SHADER_STAGE_COMPUTE_BIT. A generated indexed draw that goes
+through tessellation or a geometry shader has its index buffer copied as it is (points mode,
+no decomposition) instead of unrolled to triangles, since the emulated stage assembles the
+primitives itself, and the geometry heap stays allocated across all the draws of one command
+(keep_heap). Indirect tessellation draws, which every generated draw is, dispatch their vertex
+and tessellation control passes with exact thread counts (indirect dispatch with the
+threadgroup size in the buffer, as the geometry shader path already does).
+
+Ported from Mach9's Mesa fork (athei/mesa, branch macos-patched), commit
+a86f1cbe89f93f68236b3cbe05960eedc5d7a72e "kk: Support geometry shaders in device-generated
+commands" by Alexander Theißen, based on patches from the Hadron project
+(https://github.com/Broyojo/hadron). MIT licence, as Mesa. LLM-generated upstream of Mach9.
+Generated-by: LLM (this port).
+
+Changes made to fit 681b4df with patches 0001-0005 and dgc-0001 (now 0022):
+- The reset of keep_heap goes next to that of uses_heap in kk_reset_cmd_buffer_internal, whose
+  surroundings differ here.
+- "Is a geometry stage emulated" asks kk_gs_info(cmd), not whether a geometry shader is bound:
+  transform feedback (patch 0001) emulates one for vertex-only pipelines too. Mach9 makes the
+  same change in its transform feedback commit (441644ace), whose hunk patch 0001 dropped.
+Not ported: the DGC part of Mach9's 0b60c6c99 ("Fix draw and geometry shader emulation issues
+found by the CTS"), which keeps primitive restart for strips drawn through a geometry shader;
+it depends on poly changes in the same commit.
+
+Rebased onto patches 0006-0022 when it was added as 0023 (made as
+build/kk-dgc-patches/dgc-0002): every hunk applied with offsets only; kk_launch_tess, the
+tessellation kernel and the heap reset were not touched by 0006-0021.
+
+diff --git a/src/kosmickrisp/libkk/kk_tessellation.cl b/src/kosmickrisp/libkk/kk_tessellation.cl
+index c4a9cae..2e6ee31 100644
+--- a/src/kosmickrisp/libkk/kk_tessellation.cl
++++ b/src/kosmickrisp/libkk/kk_tessellation.cl
+@@ -17,7 +17,7 @@ libkk_tess_setup_indirect(
+    uint32_t in_index_size_B, uint64_t vertex_outputs /* bitfield */,
+ 
+    /* Tess control invocation counter if active, else zero */
+-   global uint32_t *tcs_statistic)
++   global uint32_t *tcs_statistic, uint32_t vs_wg_size)
+ {
+    uint count = indirect[0], instance_count = indirect[1];
+    unsigned in_patches = count / p->input_patch_size;
+@@ -80,14 +80,20 @@ libkk_tess_setup_indirect(
+    grids[0] = count;
+    grids[1] = instance_count;
+    grids[2] = 1;
++   grids[3] = vs_wg_size;
++   grids[4] = 1;
++   grids[5] = 1;
+ 
+    /* TCS grid size */
+-   grids[3] = in_patches * p->output_patch_size;
+-   grids[4] = instance_count;
+-   grids[5] = 1;
++   grids[6] = in_patches * p->output_patch_size;
++   grids[7] = instance_count;
++   grids[8] = 1;
++   grids[9] = p->output_patch_size;
++   grids[10] = 1;
++   grids[11] = 1;
+ 
+    /* Tess grid size */
+-   grids[6] = unrolled_patches;
+-   grids[7] = 1;
+-   grids[8] = 1;
++   grids[12] = unrolled_patches;
++   grids[13] = 1;
++   grids[14] = 1;
+ }
+diff --git a/src/kosmickrisp/vulkan/kk_cmd_buffer.c b/src/kosmickrisp/vulkan/kk_cmd_buffer.c
+index 351c270..4528e09 100644
+--- a/src/kosmickrisp/vulkan/kk_cmd_buffer.c
++++ b/src/kosmickrisp/vulkan/kk_cmd_buffer.c
+@@ -207,6 +207,7 @@ kk_reset_cmd_buffer_internal(struct kk_cmd_buffer *cmd)
+ 
+    memset(&cmd->state, 0, sizeof(cmd->state));
+    cmd->uses_heap = false;
++   cmd->keep_heap = false;
+ 
+    cmd->barrier.pending.after = 0u;
+    cmd->barrier.pending.before = 0u;
+diff --git a/src/kosmickrisp/vulkan/kk_cmd_buffer.h b/src/kosmickrisp/vulkan/kk_cmd_buffer.h
+index 78b3aa5..d02fcb2 100644
+--- a/src/kosmickrisp/vulkan/kk_cmd_buffer.h
++++ b/src/kosmickrisp/vulkan/kk_cmd_buffer.h
+@@ -298,6 +298,7 @@ struct kk_cmd_buffer {
+ 
+    /* Does the command buffer use the geometry heap? */
+    bool uses_heap;
++   bool keep_heap;
+    /* Set at vkBeginCommandBuffer. One-time-submit buffers skip command
+     * enqueueing in the trampolines since they can never be replayed. */
+    bool one_time_submit;
+@@ -415,7 +416,8 @@ kk_cmd_buffer_dirty_all_gfx(struct kk_cmd_buffer *cmd)
+    /* We just flushed out the heap use. If we want to use it again, we'll need
+     * to queue a free for it again.
+     */
+-   cmd->uses_heap = false;
++   if (!cmd->keep_heap)
++      cmd->uses_heap = false;
+ }
+ 
+ void kk_cmd_release_dynamic_ds_state(struct kk_cmd_buffer *cmd);
+diff --git a/src/kosmickrisp/vulkan/kk_cmd_draw.c b/src/kosmickrisp/vulkan/kk_cmd_draw.c
+index 82ac4dc..59a39f9 100644
+--- a/src/kosmickrisp/vulkan/kk_cmd_draw.c
++++ b/src/kosmickrisp/vulkan/kk_cmd_draw.c
+@@ -1458,8 +1458,7 @@ kk_upload_tess_params(struct kk_cmd_buffer *cmd, struct poly_tess_params *out,
+       args.counts = addr + count_offs;
+    } else {
+       /* Allocate 3x indirect global+local grids for VS/TCS/tess */
+-      uint32_t grid_stride = sizeof(uint32_t) * 3;
+-      gfx->tess.indirect_ptr = kk_pool_alloc(cmd, grid_stride * 3, 4);
++      gfx->tess.indirect_ptr = kk_pool_alloc(cmd, sizeof(uint32_t) * 15, 4);
+ 
+       struct kk_ptr ptr = kk_pool_alloc(cmd, draw_stride_B, 4);
+       gfx->tess.out_draws_addr = ptr.gpu;
+@@ -2390,6 +2389,7 @@ kk_launch_tess(struct kk_cmd_buffer *cmd, struct kk_draw_data draw)
+          .vp = gfx->per_draw_data.vertex_params,
+          .vertex_outputs = vs->info.outputs_written,
+          .tcs_statistic = 0,
++         .vs_wg_size = KK_POLY_WG_SIZE,
+       };
+ 
+       if (draw.index.el_size_B) {
+@@ -2404,12 +2404,10 @@ kk_launch_tess(struct kk_cmd_buffer *cmd, struct kk_draw_data draw)
+                                        MTL_STAGE_DISPATCH,
+                                        MTL_VISIBILITY_OPTION_RESOURCE_ALIAS);
+ 
+-      uint32_t grid_stride = sizeof(uint32_t) * 3;
+-      grid_vs = kk_grid_indirect(gfx->tess.indirect_ptr.gpu + 0u * grid_stride);
+-      grid_tcs =
+-         kk_grid_indirect(gfx->tess.indirect_ptr.gpu + 1u * grid_stride);
+-      grid_tess =
+-         kk_grid_indirect(gfx->tess.indirect_ptr.gpu + 2u * grid_stride);
++      uint64_t grids = gfx->tess.indirect_ptr.gpu;
++      grid_vs = kk_grid_indirect_local(grids);
++      grid_tcs = kk_grid_indirect_local(grids + 6u * sizeof(uint32_t));
++      grid_tess = kk_grid_indirect(grids + 12u * sizeof(uint32_t));
+    } else {
+       uint32_t patches = draw.grid.size.x / input_patch_size;
+       grid_vs = grid_tcs = kk_grid_2d(draw.grid.size.x, draw.grid.size.y);
+@@ -2753,6 +2751,9 @@ kk_draw_flushed(struct kk_cmd_buffer *cmd, struct kk_draw_command *data,
+     * So we can use the chained stages there. */
+    kk_cmd_barrier_chain_clear_stage(cmd, MTL_STAGE_VERTEX);
+ 
++   bool keep_heap = cmd->keep_heap;
++   cmd->keep_heap |= cmd->uses_heap;
++
+    for (uint32_t i = 0; i < data->draw_count; i++) {
+       struct kk_draw_data draw_data = build_draw_data(cmd, data, i);
+       uint64_t root = roots && roots->base ? roots->base + i * roots->stride_B : 0;
+@@ -2786,6 +2787,8 @@ kk_draw_flushed(struct kk_cmd_buffer *cmd, struct kk_draw_command *data,
+ 
+       kk_dispatch_draw(cmd, draw_data);
+    }
++
++   cmd->keep_heap = keep_heap;
+ }
+ 
+ static void
+@@ -3225,18 +3228,24 @@ kk_cmd_draw_generated(struct kk_cmd_buffer *cmd,
+    kk_set_draw_state(cmd, &data);
+ 
+    if (params.has_ib && data.indexed) {
++      bool emulated = cmd->state.shaders[MESA_SHADER_TESS_EVAL] ||
++                      kk_gs_info(cmd);
++
+       libkk_dgc_unroll(cmd, kk_grid_1d(1024 * info->maxSequenceCount), true,
+                        kk_heap(cmd), bufs.cmds, bufs.unrolled, bufs.ib_info,
+-                       bufs.cmd_stride_B / 4, data.restart, data.flatshade_first,
+-                       data.prim);
++                       bufs.cmd_stride_B / 4, data.restart,
++                       emulated ? 1 : data.flatshade_first,
++                       emulated ? MESA_PRIM_POINTS : data.prim);
+ 
+-      data.prim = u_decomposed_prim(data.prim);
++      if (!emulated)
++         data.prim = u_decomposed_prim(data.prim);
+       data.index_buffer.addr = dev->heap->gpu + sizeof(struct poly_heap);
+       data.index_buffer.range = dev->heap->size_B - sizeof(struct poly_heap);
+       data.index_buffer_el_size_B = 4u;
+       data.restart_index = UINT32_MAX;
+       data.restart = false;
+-      data.flatshade_first = true;
++      if (!emulated)
++         data.flatshade_first = true;
+       data.unrolled = true;
+       data.indirect_command.addr = bufs.unrolled;
+       data.indirect_command.stride = sizeof(VkDrawIndexedIndirectCommand);
+diff --git a/src/kosmickrisp/vulkan/kk_physical_device.c b/src/kosmickrisp/vulkan/kk_physical_device.c
+index 9b21b68..3cfbaee 100644
+--- a/src/kosmickrisp/vulkan/kk_physical_device.c
++++ b/src/kosmickrisp/vulkan/kk_physical_device.c
+@@ -880,9 +880,7 @@ kk_get_device_properties(
+          VK_INDIRECT_COMMANDS_INPUT_MODE_VULKAN_INDEX_BUFFER_EXT |
+          VK_INDIRECT_COMMANDS_INPUT_MODE_DXGI_INDEX_BUFFER_EXT,
+       .supportedIndirectCommandsShaderStages =
+-         VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_TESSELLATION_CONTROL_BIT |
+-         VK_SHADER_STAGE_TESSELLATION_EVALUATION_BIT |
+-         VK_SHADER_STAGE_FRAGMENT_BIT | VK_SHADER_STAGE_COMPUTE_BIT,
++         VK_SHADER_STAGE_ALL_GRAPHICS | VK_SHADER_STAGE_COMPUTE_BIT,
+       .supportedIndirectCommandsShaderStagesPipelineBinding = 0,
+       .supportedIndirectCommandsShaderStagesShaderBinding = 0,
+       .deviceGeneratedCommandsTransformFeedback = false,

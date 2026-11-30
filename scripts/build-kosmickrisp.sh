@@ -30,7 +30,8 @@
 #              folder does not load and create a Vulkan device; it then leaves nothing staged.
 #              With RUNTIME_DIR set, `install` also copies that folder to
 #              <RUNTIME_DIR>/lib/kosmickrisp and, when the runtime has a runtime.json, adds the
-#              "vulkan-kosmickrisp" entry, which is how the app knows the runtime has it.
+#              "vulkan-kosmickrisp" entry, which is how the app knows the runtime has it, with
+#              "metalfx": true when the driver takes FineWine's MetalFX request (DLSS).
 #              `runtime` does only that last part, from the folder `install` staged, and needs
 #              neither the sources nor the build tools: scripts/build-finewine-runtime.sh
 #              package uses it to put the driver back into the runtime it has just made.
@@ -336,12 +337,23 @@ C
 # runtime that has this entry and the library in the folder it names (and only on macOS 26 and
 # later). The folder is not a Windows library folder and is never put on WINEDLLPATH; the entry
 # has the same shape as the others so that one reader serves them all.
-register_in_runtime_json(){   # <runtime.json>
-  python3 - "$1" <<'PY'
+# "metalfx": true says the driver carries out FineWine's MetalFX request (patches/kosmickrisp
+# 0019), the one nvngx.dll records for DLSS in Direct3D 12 and Vulkan programs; without it the
+# app leaves FINEWINE_DLSS out for prefixes on KosmicKrisp (WineRuntime.kosmicKrispTakesMetalFXRequests).
+# It goes by the driver itself, not by the patch list: the marker the driver puts in its
+# driverInfo, which is also what nvngx.dll looks for before it sends a request.
+METALFX_MARKER="FineWine MetalFX"
+register_in_runtime_json(){   # <runtime.json> <dylib>
+  local metalfx=false
+  if LC_ALL=C grep -a -q -F "$METALFX_MARKER" "$2"; then metalfx=true; fi
+  python3 - "$1" "$metalfx" <<'PY'
 import json, sys
 path = sys.argv[1]
 manifest = json.load(open(path))
-manifest.setdefault("graphics", {})["vulkan-kosmickrisp"] = {"dllPath": "lib/kosmickrisp", "overrides": {}}
+entry = {"dllPath": "lib/kosmickrisp", "overrides": {}}
+if sys.argv[2] == "true":
+    entry["metalfx"] = True
+manifest.setdefault("graphics", {})["vulkan-kosmickrisp"] = entry
 json.dump(manifest, open(path, "w"), indent=2)
 open(path, "a").write("\n")
 PY
@@ -402,8 +414,8 @@ cmd_runtime(){
   cp -R "$STAGE" "$RUNTIME_DIR/lib/kosmickrisp"
   check_dylib "$RUNTIME_DIR/lib/kosmickrisp/$DYLIB_NAME"
   if [ -f "$RUNTIME_DIR/runtime.json" ]; then
-    register_in_runtime_json "$RUNTIME_DIR/runtime.json"
-    echo "runtime.json: vulkan-kosmickrisp"
+    register_in_runtime_json "$RUNTIME_DIR/runtime.json" "$RUNTIME_DIR/lib/kosmickrisp/$DYLIB_NAME"
+    echo "runtime.json: vulkan-kosmickrisp ($(python3 -c 'import json,sys; e=json.load(open(sys.argv[1]))["graphics"]["vulkan-kosmickrisp"]; print("takes MetalFX requests" if e.get("metalfx") else "no MetalFX requests")' "$RUNTIME_DIR/runtime.json"))"
   else
     echo "no runtime.json in $RUNTIME_DIR: not registered"
   fi

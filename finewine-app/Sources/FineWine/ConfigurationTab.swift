@@ -412,6 +412,11 @@ struct ConfigurationTab: View {
                     .textFieldStyle(.roundedBorder)
                     .font(.body.monospaced())
                 Divider()
+                Toggle(isOn: $draft.debugLogging) {
+                    Text(l10n.tr("config.debug_logging_title"))
+                    Text(l10n.tr("config.debug_logging_desc"))
+                }
+                Divider()
                 Toggle(isOn: $draft.streamlineLog) {
                     Text(l10n.tr("config.streamline_log_title"))
                     Text(l10n.tr("config.streamline_log_desc", PrefixSettings.streamlineLogName))
@@ -533,6 +538,10 @@ struct ConfigurationTab: View {
         guard draft.vulkanDriver == .kosmickrisp else { return [] }
         if let game = GameFixes.moltenVKOnlyGame(in: prefix, profile: model.profile(for: prefix)) {
             return [l10n.tr("config.kosmickrisp_pinned_game", game)]
+        }
+        // DLSS works there when the runtime's KosmicKrisp carries out FineWine's MetalFX request.
+        if selectedRuntime?.kosmicKrispTakesMetalFXRequests == true {
+            return [l10n.tr("config.kosmickrisp_limits_with_dlss")]
         }
         return [l10n.tr("config.kosmickrisp_limits")]
     }

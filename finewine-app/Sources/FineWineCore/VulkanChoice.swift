@@ -55,6 +55,9 @@ public struct VulkanChoice: Equatable, Sendable {
     public var driverReason: DriverReason
     public var direct3D12: Direct3D12Backend
     public var direct3D12Reason: BackendReason
+    /// Whether the runtime's KosmicKrisp carries out the MetalFX request DLSS turns into
+    /// (`WineRuntime.kosmicKrispTakesMetalFXRequests`).
+    public var kosmicKrispTakesDLSS: Bool
 
     /// - Parameters:
     ///   - macOSMajorVersion: the Mac's macOS (26 for macOS 26).
@@ -66,6 +69,7 @@ public struct VulkanChoice: Equatable, Sendable {
     public init(settings: PrefixSettings, runtime: WineRuntime, macOSMajorVersion: Int,
                 pinnedGame: String? = nil, userVariable: String? = nil, runtimeVariable: String? = nil) {
         let unavailable = runtime.unavailability(of: .kosmickrisp, macOSMajorVersion: macOSMajorVersion)
+        kosmicKrispTakesDLSS = runtime.kosmicKrispTakesMetalFXRequests
         if let userVariable {
             // The runtime takes exactly "kosmickrisp" for KosmicKrisp and anything else for
             // MoltenVK. It also falls back to MoltenVK by itself where KosmicKrisp cannot load.
@@ -138,7 +142,9 @@ public struct VulkanChoice: Equatable, Sendable {
         case .runtimeLacksIt:
             notes.append("FineWine: the prefix asks for vkd3d-proton, but this runtime does not have it; Wine's vkd3d is used.")
         }
-        if driver == .kosmickrisp {
+        if driver == .kosmickrisp, kosmicKrispTakesDLSS {
+            notes.append("FineWine: with KosmicKrisp, MetalFX upscaling, FineWine's ray tracing and the NVIDIA GPU report do not apply to Vulkan and Direct3D 12 programs yet; DLSS through MetalFX does. Direct3D 10 and 11 through DXMT are not affected.")
+        } else if driver == .kosmickrisp {
             notes.append("FineWine: with KosmicKrisp, DLSS through MetalFX, MetalFX upscaling, FineWine's ray tracing and the NVIDIA GPU report do not apply to Vulkan and Direct3D 12 programs yet. Direct3D 10 and 11 through DXMT are not affected.")
         }
         return notes

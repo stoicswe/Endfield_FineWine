@@ -1,9 +1,10 @@
 # KosmicKrisp and vkd3d-proton: a second Vulkan driver and Direct3D 12 backend
 
-**Status (2026-11-29): phases 1 to 4 passed in the trial runtime. vkd3d-proton on KosmicKrisp
-reports resource binding tier 3 and Shader Model 6.5, runs DXIL shaders up to 6.5 correctly and
-presents to a window. The app settings and packaging (phase 6) are in progress. Not tried with
-Control Resonant yet.** This page records why, what was decided, what was measured and the phased
+**Status (2026-11-30): phases 1 to 4 and 6 done, phase 8 built and checked off screen and in a
+test window, rendering fixes for phase 5 and device generated commands built. The packaged
+runtime and `finewine-app/build/FineWine.app` ship KosmicKrisp with patches 0001-0024 (review
+fixes included) and vkd3d-proton; the full suite passes (109 checks, 12 of them for KosmicKrisp
+and vkd3d-proton). Next: Control Resonant again, to see whether the grey world is gone.** This page records why, what was decided, what was measured and the phased
 plan. It was written when work stopped for the day, so the next session can start from it.
 
 ## Why
@@ -30,7 +31,8 @@ on Metal, Vulkan 1.4 conformant), and every other Mac project found running vkd3
 
 - KosmicKrisp becomes a **second Vulkan driver beside MoltenVK**, chosen per prefix, for
   macOS 26 and later. MoltenVK stays the default and is not changed (macOS 15, Arknights:
-  Endfield).
+  Endfield). *Changed 2026-11-30 for new prefixes, see "KosmicKrisp the default for new
+  prefixes" below.*
 - The **runtime floor stays macOS 15**; only the KosmicKrisp library requires 26.
 - **vkd3d-proton** is ported as a Direct3D 12 backend to use with KosmicKrisp.
 - FineWine's **ray tracing and MetalFX** work in MoltenVK is to be ported to KosmicKrisp.
@@ -414,6 +416,203 @@ new steps (only their code paths, on a scratch copy of the trial runtime); the C
 (a virtual machine may not be able to run the driver's load test, hence `KOSMICKRISP=try`
 there; it also needs network access to Mesa's GitLab and to PyPI); macOS 15 itself.
 
+## Rendering fixes and phase 8 (2026-11-30)
+
+**Why.** Control Resonant started on KosmicKrisp + vkd3d-proton (Shader Model 6.5, binding
+tier 3, feature level 11_1) and drew its UI, but the 3D world was a uniform grey haze. The
+probe had shown the gaps: no samplerFilterMinmax (vkd3d-proton then quietly makes Direct3D 12
+MINIMUM/MAXIMUM samplers averaging ones, `libs/vkd3d/resource.c`; engines build depth pyramids
+and occlusion culling on them), custom border colours only behind an experimental flag, no
+VK_EXT_dynamic_rendering_unused_attachments (vkd3d-proton warns it is needed "for correct
+operation"), no fillModeNonSolid, compute derivatives or 64-bit atomics.
+
+**What was added** (`patches/kosmickrisp`, details in `patches/README.md`):
+
+| Patch | From | What it fixes |
+|---|---|---|
+| 0006 | Mach9 31852efe, a30df858 | min/max reduction emulated before Apple family 10 |
+| 0007 | Mach9 c4667264 | custom border colours and border colour swizzle by default |
+| 0008 | Mach9 87d726df + FineWine fix | compute shader derivatives (global id in quad groups) |
+| 0009 | Mach9 a8a4de11 | 64-bit atomics (with 0008: Shader Model 6.6) |
+| 0010 | part of Mach9 e9f4bc19 | wireframe polygons |
+| 0011 | Mach9 11053cf4, acd5376e | Vulkan CTS fixes for shaders, images, limits |
+| 0012-0016 | Mach9 0349fadc, 073a4f86, 4bf71394, 5fcb98bc, 9a6dbc6e | barrier, FIFO pacing, layer references, held presents, drawable residency |
+| 0017 | FineWine | render pipelines follow the pass's colour attachments (unused attachments extension) |
+| 0018 | FineWine | stand-in attachment where a pipeline blends into a slot the pass leaves out |
+| 0019 | FineWine | MetalFX as a command (DLSS SR and FG), "FineWine MetalFX" in driverInfo |
+| 0020 | FineWine | swap chain smaller than its window upscaled with MTL4FXSpatialScaler |
+| 0021 | FineWine | reported GPU ids, except to engine "vkd3d" |
+
+0017 is the strongest suspect for the grey world: before it, on Apple's tile memory a pipeline
+whose colour attachments were not the pass's wrote each G-buffer target with the next one's
+colour and the last one with zeros (22 of 76 native checks failed; vkd3d-proton's
+unknown-RTV-format test showed the same). Min/max (0006) is the other: without it every
+MINIMUM/MAXIMUM result was an average.
+
+DXMT patch 0015: nvngx.dll sends DLSS requests for Direct3D 12 on vkd3d-proton through
+`ID3D12DXVKInteropDevice1` (`BeginVkCommandBufferInterop` / `End`), and only to a driver that
+takes them (MoltenVK, or "FineWine MetalFX" in `driverInfo`); NVAPI gained
+`SetCreatePipelineStateOptions`, the one call Control Resonant asked for that was missing, and
+the other Direct3D 12 answers dxvk-nvapi gives. `scripts/build-kosmickrisp.sh` writes
+`"metalfx": true` into the `vulkan-kosmickrisp` entry of `runtime.json` when the driver carries
+that marker, and the app then keeps `FINEWINE_DLSS` for prefixes on KosmicKrisp
+(`WineRuntime.kosmicKrispTakesMetalFXRequests`); a runtime without the flag behaves as before.
+
+**Integration.** The three MetalFX patches were made on 0001-0005 and rebased here as
+0019-0021. 0019 only met 0009 and 0018 in `kk_device.h`. 0020 met 0013-0016 in the Metal window
+code: since 0015 drawables are fetched on a queue of the swap chain's own, so the drawable size
+is now set before a fetch starts and the size of the drawable an acquire gets decides between
+blit and upscale; the layer is the swap chain's own reference (0014); the
+`get_mtl4_command_queue` hook that 0016 removed is not added back. The whole series 0001-0021
+applies with `git apply` to a fresh 681b4df and gives the tree that was built.
+
+**Measured** (Apple M3, macOS 27.3, packaged runtime `build/finewine-runtime`, full suite
+`scripts/test-finewine-runtime.sh`: 108 passed, 0 failed, in 6.5 minutes; the native tests are
+in `build/kk-render-build` and `build/kk-metalfx-build`):
+
+| Check | Result |
+|---|---|
+| `d3d12-caps.c` on vkd3d-proton | feature level 11_1, **shader model 6.6** (was 6.5), binding tier 3 |
+| `d3d12-minmax.c` on vkd3d-proton (new suite check) | minimum and maximum results reduce, no averages, ARM64 and x64 |
+| `d3d12-dxil-draw.c`, `d3d12-clear.c` on vkd3d-proton, both DXGIs | ok, ARM64 and x64 |
+| Window present on KosmicKrisp (now also with upscaling off) | 235 frames in 2 s, 480x300 upscaled by MetalFX to 960x600, not with `FINEWINE_METALFX_AUTO=0`; 237 frames at render size 75% (screen 1134x736 of 1512x982) |
+| DLSS on KosmicKrisp (new suite checks, `FINEWINE_DLSS=1`) | Vulkan through nvngx, Direct3D 12 on Wine's vkd3d, Direct3D 12 on vkd3d-proton (through vkd3d-proton's own device): super resolution and frame generation, ARM64 and x64 |
+| MoltenVK sections (DLSS, upscaling, ray tracing, ...) | unchanged, pass |
+| Native, per patch | min/max 15472 checks, border colours 13, derivatives 384, 64-bit atomics 9, fill mode 3, attachments 90 of 90 under Metal validation |
+| Builds | `otool` minos 15.0 on all 29 `lib/wine/aarch64-unix/*.so`, 26.0 on `lib/kosmickrisp`; app Swift tests 404, 0 failures |
+
+**Not checked:** Control Resonant itself with these patches (the game was running from
+/Applications during this work and was not touched; `/Applications/FineWine.app` does not have
+them yet: the new app is `finewine-app/build/FineWine.app`); HDR swap chains with the upscale; a
+window resized while upscaled; two swap chains of different sizes in turn; multisampled and
+multiview passes with a stand-in attachment; the cost of the per-pipeline render pipeline
+variants and of the 64-bit atomic locks in a real game. Device generated commands
+(`build/kk-dgc-patches`, `tests/runtime/d3d12-execute-indirect.c`) were from a separate track;
+they are now 0022-0024 (below).
+
+**Review fixes (2026-11-30, later).** A review of the integrated series 0001-0024 (with the
+device generated commands of `build/kk-dgc-patches` rebased as 0022-0024) found five faults;
+each is fixed in the patch that brought it, and the series still applies with `git apply` to a
+fresh 681b4df and gives the tree that was built (working copy `build/kk-final/mesa`):
+
+| Patch | Fault | Fix |
+|---|---|---|
+| 0006 | the custom border lowering ran before the min/max emulation: a MIN/MAX sampler with a custom border got a blend of two reductions | min/max runs first; clamp-to-border case in `kkminmax` (old driver: 4 groups wrong, new: 16336 exact) |
+| 0019 | MetalFX effects were made again whenever the render subrect changed (dynamic resolution reset history every frame, freed objects in use) | made for the whole input texture, subrect per frame (`inputContentWidth`, dynamic resolution on); `kkdynres`: 24 frames of changing sizes, one effect |
+| 0019 | autoreleased texture views and replaced effects could be freed before the GPU ran them | the command buffer keeps every Metal object it recorded with until reset (`kk_cmd_buffer::metal_objects`) |
+| 0019 | "FineWine MetalFX" was reported on any device; without MetalFX only the corner of the colour was copied | marker only where MTL4FXTemporalScaler runs; fallback scales with a filtered blit |
+| 0020 | one spatial scaler per device, made again and freed under GPU work when swap chains of different sizes presented in turn; drawableSize set while a timed-out fetch could be in nextDrawable | one scaler per swap chain (`destroy_upscale_state` hook); drawableSize set on the fetch queue just before nextDrawable |
+
+Found on the way: MetalFX writes only into private storage (Metal's validation layer stopped
+every MetalFX test at "outputTexture must have private storage mode"; KosmicKrisp's images are
+in shared heaps), so 0019 sends such outputs through a texture of its own; the MetalFX tests
+now also pass under `MTL_DEBUG_LAYER=1`. FineWine's MoltenVK patch 0004 has the same dynamic
+resolution fault (the request's input size is in its rebuild key and becomes
+`desc.inputWidth`); it was not changed here. Checked: native kkminmax, kkdgc,
+kkxfb, kkmetalfx, kkextra, kkdynres; in Wine, ARM64 and x64 on the packaged runtime with the
+new driver: d3d12-execute-indirect, d3d12-unused-rtv, d3d12-minmax, d3d12-dxil-draw,
+d3d12-clear, dlss-d3d12 on vkd3d-proton and on Wine's vkd3d, DLSS for Vulkan through nvngx.dll,
+vulkan-upscale.c with upscaling on, off and at render size 75%. Not checked: two swap chains
+of different sizes presenting in turn, a device without MetalFX (the marker and the blit
+fallback are only reached there through a request without depth and motion), a game.
+
+## Device generated commands and review fixes (2026-11-30, release build)
+
+**Why.** vkd3d-proton builds Direct3D 12 command signatures that change root constants or
+vertex and index buffer views per command (ExecuteIndirect, GPU-driven drawing) on
+VK_EXT_device_generated_commands. Without it each command draws with the state bound before,
+another way to get a wrong world.
+
+**What.** `patches/kosmickrisp/0022` and `0023` (Mach9 e1c0fdbf and a86f1cbe: the extension,
+then the geometry stage, without which vkd3d-proton turns the feature off) and `0024`
+(FineWine: barriers between the generation kernels and the draws that read what they wrote).
+They were made on 0001-0005 and rebased onto 0006-0021; one hunk, the extension list, was placed
+by hand. The review fixes above went into 0006, 0019 and 0020 themselves; 0024's description
+was rewrapped. `scripts/build-kosmickrisp.sh all` applies all 24 to a fresh 681b4df and gives
+the tree of the working copy `build/kk-final/mesa` (2136cc8b). `scripts/test-finewine-runtime.sh`
+gained `d3d12-execute-indirect.c` in the KosmicKrisp section (vkd3d-proton, ARM64 and x64, fails
+on vkd3d-proton's "Device generated commands is not supported" line too).
+
+**Measured** (Apple M3, macOS 27.3; runtime from the full chain `build-kosmickrisp.sh all`,
+`build-finewine-runtime.sh package`, the fex, dxmt, dxvk, mtld3d and gldirect installs,
+`build-app.sh`):
+
+| Check | Result |
+|---|---|
+| `build-kosmickrisp.sh all` | "applied 24 patches"; load test "KosmicKrisp Mesa 27.0.0-devel (git-681b4df9a5), FineWine MetalFX on Apple M3, Vulkan 1.4.368, device created" |
+| `runtime.json` | `vulkan-kosmickrisp`: `dllPath` lib/kosmickrisp, `metalfx` true |
+| Full suite | 109 passed, 0 failed, in about 6 minutes; KosmicKrisp section 12 checks, among them ExecuteIndirect (6 checks), min/max (9), SM6 shaders (7, none skipped), DLSS through vkd3d-proton, window 226 frames in 2 s |
+| Native `kkdgc` on the staged driver | 12 of 12 cases, 10 runs of 10, and with `MTL_DEBUG_LAYER=1` |
+| Builds | minos 15.0 on all 29 `lib/wine/aarch64-unix/*.so`, 26.0 on `lib/kosmickrisp`; `diff -rq` of the app's `Contents/Resources/Runtime` and `build/finewine-runtime`: no differences; app Swift tests 404, 6 skipped, 0 failures |
+
+**Not checked:** a game (Control Resonant) with 0022-0024; indirect execution sets, mesh and ray
+tracing tokens (not supported, as in Mach9); what per-sequence draws cost with many thousands of
+sequences. `/Applications/FineWine.app` was not touched and does not have this build.
+
+## KosmicKrisp the default for new prefixes, and debug logging (2026-11-30)
+
+**Decision (user, 2026-11-30):** KosmicKrisp is the default on macOS 26 and later, for new
+prefixes only.
+
+- **New prefixes** made by FineWine (the new-prefix sheet, the installer path, Steam Play's
+  prefix) on macOS 26 or later, with a runtime that has KosmicKrisp, are created with
+  Vulkan driver = KosmicKrisp and, when the runtime has it, Direct3D 12 = vkd3d-proton. Both
+  are stored in the prefix's `finewine.json` before Wine's first start, so `wineboot --init`
+  already runs on KosmicKrisp. The one place is `PrefixService.createPrefix`.
+- **Existing prefixes keep exactly what they have.** A prefix whose `finewine.json` has no
+  driver keys is MoltenVK with Wine's vkd3d, as before; there is no migration. Imported
+  CrossOver bottles, copies, moves, snapshot copies and restores keep their stored values too.
+- **macOS 15**, or a runtime without KosmicKrisp: nothing changes.
+- **Arknights: Endfield** stays on MoltenVK: a prefix made from the Endfield profile stores
+  nothing new, and `Endfield.exe` is still pinned to MoltenVK at launch in any prefix.
+- A profile that already picks a driver or backend keeps its choice.
+
+**Debug logging (per prefix setting).** One box turns on the logging needed to find out why a
+game fails, in every layer. Each start gets its own folder beside its launch log,
+`~/Library/Application Support/FineWine/Logs/<prefix>/<yyyy-MM-dd HH.mm.ss> <name> debug/`, so
+logs that open their file with "w" cannot wipe the previous start's:
+
+| File in the debug folder | Written by |
+|---|---|
+| `kosmickrisp-<exe>-<pid>.log` | KosmicKrisp (`MESA_LOG_FILE` with `%n-%p`, only with a driver that has patch 0026) |
+| `kosmickrisp-failed-msl/<pid>-<n>.metal` | KosmicKrisp: shaders Metal refused to compile |
+| `vkd3d-proton.log` | vkd3d-proton (`VKD3D_LOG_FILE`) |
+| `<exe>_d3d11.log`, `_dxgi`, `_d3d12`, `_nvngx`, `_nvapi` | DXMT |
+| `<exe>_d3d9.log` | DXVK |
+
+Wine, Wine's vkd3d, MoltenVK and FEX write to stderr, which stays in the launch log
+(`<stamp> <name>.log`). Collect Logs adds the debug folders, any other `*.log` the prefix's
+own variables wrote into its log folder, and the macOS unified-log lines for the GPU and the
+prefix's processes over the last session (`macos-unified.log`; macOS hides some details as
+`<private>`). The prefix's own variables still win over the box.
+
+**KosmicKrisp patch 0026** (staged as `build/kk-logging/0026-kk-log-gpu-failures-and-vulkan-errors-when-asked.patch`,
+to move into `patches/kosmickrisp` once the shader-compilation-overlay work is done). With
+`FINEWINE_KK_LOG=1` or `MESA_LOG_FILE` set, KosmicKrisp prints Vulkan error and device-lost
+reasons (a release Mesa drops them otherwise), every failed command buffer with the whole
+Metal error (the userInfo says which fault, for example
+`kIOGPUCommandBufferCallbackErrorTimeout`) and command buffers slower than
+`FINEWINE_KK_SLOW_MS` (default 250 ms, 0 = off). `MESA_LOG_FILE` takes `%p` and `%n` and is
+then opened for appending, so steam.exe from the Steam stand-in no longer truncates the game's
+file. The driver carries the text `FineWine log files %n %p`; the app looks for it before it
+uses `%n-%p`.
+
+Checked natively on the M3 (build `build/kk-logging`, test `build/kk-logging/test/kkfault.c`):
+one file per process, appending, Vulkan errors printed only when asked, slow command buffers
+logged, kkprobe unchanged. Not forced here: a failed command buffer (the GPU drops writes to
+unmapped addresses, and neither 21 s of work nor an endless compute loop was stopped by a
+watchdog); that line is the diagnostic build's, which logged a real GPU timeout from Control
+Resonant.
+
+**Why the Control Resonant launch log went quiet after start-up:** not a capture fault. The
+launch log is the process's stdout and stderr, inherited by steam.exe and the game. During
+play nothing wrote there any more: the prefix has `WINEDEBUG=-all`, its own `VKD3D_LOG_FILE`
+sends vkd3d-proton to `vkd3d-proton.log` (which holds the device loss: "Failed to wait for
+present semaphore", then `VK_ERROR_DEVICE_LOST`), and the release KosmicKrisp printed nothing.
+Once the box is there, that prefix's own `VKD3D_LOG_FILE`, `MESA_LOG_FILE` and
+`FINEWINE_VULKAN_DRIVER_PATH` (the diagnostic driver) should be removed, because they win over
+it.
+
 ## Decisions on the plan's open questions (user, 2026-11-29)
 
 - **Mesa patches ported from Mach9's fork may be carried** (MIT; LLM-generated upstream of Mach9).
@@ -456,8 +655,8 @@ there; it also needs network access to Mesa's GitLab and to PyPI); macOS 15 itse
 
 ## Also unfinished from the night before (Call of Duty: Infinite Warfare)
 
-- `build/finewine-runtime` is half-installed (a packaging run was stopped); rerun the full build
-  chain before testing anything from it. `/Applications/FineWine.app` is the build with patch 0094.
+- `build/finewine-runtime` was half-installed then; the full chain was run again on 2026-11-30
+  (release build above), so it is complete now. `/Applications/FineWine.app` is the build with patch 0094.
 - Not yet built: the `FINEWINE_STEAM_OVERLAY=0` switch in the Steam bridge and the context
   trace in ntdll (both edited in source, see page 36). The Infinite Warfare prefix already has
   the variable set.

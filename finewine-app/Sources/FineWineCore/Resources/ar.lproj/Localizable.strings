@@ -254,6 +254,7 @@
 "config.kosmickrisp_runtime_lacks" = "“%@” لا يتضمن KosmicKrisp، لذا ستستخدم البرامج MoltenVK حتى يتم اختيار بيئة تشغيل تحتوي عليه.";
 "config.kosmickrisp_pinned_game" = "تبقى %@ على MoltenVK، وكل برنامج في الحاوية يستخدم برنامج التشغيل نفسه، لذا تستخدم هذه الحاوية MoltenVK.";
 "config.kosmickrisp_limits" = "لا يعمل بعد مع KosmicKrisp لبرامج Vulkan و Direct3D 12: ‏DLSS عبر MetalFX، وتكبير MetalFX، وتتبع الأشعة الخاص بـ FineWine، و«الإبلاغ عن وحدة معالجة رسوميات NVIDIA». لا تتأثر برامج Direct3D 10 و11 على DXMT.";
+"config.kosmickrisp_limits_with_dlss" = "لا يعمل بعد مع KosmicKrisp لبرامج Vulkan و Direct3D 12: ‏تكبير MetalFX، وتتبع الأشعة الخاص بـ FineWine، و«الإبلاغ عن وحدة معالجة رسوميات NVIDIA». يعمل ‏DLSS عبر MetalFX مع KosmicKrisp في بيئة التشغيل هذه. لا تتأثر برامج Direct3D 10 و11 على DXMT.";
 "config.d3d12_label" = "Direct3D 12";
 "config.vkd3d_proton_needs_kosmickrisp" = "لا يعمل vkd3d-proton إلا مع KosmicKrisp كبرنامج تشغيل Vulkan، لذا تستخدم برامج Direct3D 12 ‏vkd3d الخاص بـ Wine إلى أن يُستخدم KosmicKrisp.";
 "config.vkd3d_proton_runtime_lacks" = "“%@” لا يتضمن vkd3d-proton، لذا ستستخدم برامج Direct3D 12 ‏vkd3d الخاص بـ Wine حتى يتم اختيار بيئة تشغيل تحتوي عليه.";
@@ -316,6 +317,8 @@
 "config.debug_footnote" = "قنوات تصحيح أخطاء Wine (WINEDEBUG). “-all” صامت وأسرع؛ “err+all” يسجل الأخطاء. تنتقل المخرجات إلى سجلات الحاوية.";
 "config.streamline_log_title" = "تسجيل طبقة DLSS (NVIDIA Streamline)";
 "config.streamline_log_desc" = "تصل الألعاب إلى DLSS وتوليد الإطارات عبر Streamline من NVIDIA، الذي يستطيع تدوين كل فحص يجريه وأي فحص يفشل. عند تفعيل هذا الخيار، تكتب اللعبة التي تستخدمه الملف “%@” في أعلى القرص C: لهذه الحاوية. لمعرفة سبب عدم عرض لعبة ما لخيار DLSS؛ اتركه متوقفاً في غير ذلك.";
+"config.debug_logging_title" = "سجلات التصحيح";
+"config.debug_logging_desc" = "لمعرفة سبب فشل لعبة. يدوّن Wine وطبقات الرسوميات وبرنامج تشغيل Vulkan والمحاكي الأخطاء وما كانت تفعله، في مجلد سجلات لكل تشغيل بجانب سجل التشغيل. يضيفها «جمع السجلات لتقرير خطأ»، مع رسائل macOS الخاصة بوحدة معالجة الرسوميات لآخر جلسة. قد تُحمَّل الألعاب أو تعمل أبطأ قليلاً، لذا أوقفه حين تنتهي. تبقى قنوات تصحيح Wine التي كتبتها أعلاه كما هي.";
 "config.msync_note" = "يحتاج MSync إلى بيئة تشغيل مبنية معه؛ بيئة تشغيل FineWine مبنية معه. يجب أن يستخدم كل برنامج في الحاوية نفس الإعداد، لذا أوقف البرامج قيد التشغيل قبل تغييره.";
 "config.graphics_note" = "“%@” لا يتضمن %@، لذا ستستخدم البرامج WineD3D حتى يتم اختيار بيئة تشغيل تحتوي عليه.";
 "config.changes_running" = "تسري التغييرات على البرامج التي تبدأ بعد هذا. تحتفظ البرامج قيد التشغيل بإعداداتها القديمة.";
@@ -429,11 +432,11 @@
 "d3d9backend.mtld3d_desc" = "يرسم ألعاب Direct3D 9 بـ Metal مباشرة، وغالباً أسرع بكثير من الخيارين الآخرين: قاس Siliconium من 150 إلى 160 إطاراً في الثانية في ألعاب Call of Duty الكلاسيكية. جديد: إن ظهرت لعبة بشكل خاطئ فاختر غيره.";
 "vulkandriver.moltenvk" = "MoltenVK";
 "vulkandriver.kosmickrisp" = "KosmicKrisp";
-"vulkandriver.moltenvk_desc" = "MoltenVK: ‏Vulkan على Metal، كما كان في FineWine دائماً. الخيار الافتراضي.";
-"vulkandriver.kosmickrisp_desc" = "KosmicKrisp: برنامج تشغيل Vulkan الأحدث من Mesa على Metal، وفيه ميزات Vulkan لا توجد في MoltenVK؛ ويحتاج إليه vkd3d-proton. جديد: إن ظهرت لعبة بشكل خاطئ أو لم تبدأ فاختر MoltenVK.";
+"vulkandriver.moltenvk_desc" = "MoltenVK: ‏Vulkan على Metal، كما كان في FineWine دائماً. الخيار الافتراضي على macOS 15، وللحاويات التي أُنشئت قبل أن يصبح KosmicKrisp هو الافتراضي.";
+"vulkandriver.kosmickrisp_desc" = "KosmicKrisp: برنامج تشغيل Vulkan الأحدث من Mesa على Metal، وفيه ميزات Vulkan لا توجد في MoltenVK؛ ويحتاج إليه vkd3d-proton. جديد: إن ظهرت لعبة بشكل خاطئ أو لم تبدأ فاختر MoltenVK. تستخدمه الحاويات الجديدة على macOS 26 والإصدارات الأحدث.";
 "d3d12backend.vkd3d" = "vkd3d (مدمج)";
 "d3d12backend.vkd3d_proton" = "vkd3d-proton";
-"d3d12backend.vkd3d_desc" = "Direct3D 12 الخاص بـ Wine. الخيار الافتراضي.";
+"d3d12backend.vkd3d_desc" = "Direct3D 12 الخاص بـ Wine. الخيار الافتراضي مع MoltenVK.";
 "d3d12backend.vkd3d_proton_desc" = "Direct3D 12 الخاص بـ Proton، للألعاب الأحدث التي لا يستطيع vkd3d الخاص بـ Wine تشغيلها (قد تقول اللعبة إن وحدة معالجة الرسوميات لا تدعم Shader Model 6.5 أو resource binding tier 3). لبرامج 64 بت؛ أما برامج 32 بت فتبقى على vkd3d الخاص بـ Wine. جديد: إن ظهرت لعبة بشكل خاطئ أو لم تبدأ فاختر الخيار الآخر.";
 "backend.scope_note" = "يحدد هذا كيفية رسم Direct3D 9 و 10 و 11. أما Direct3D 12 و Vulkan فمتاحان دائماً، عبر برنامج تشغيل Vulkan المختار أدناه.";
 
@@ -699,7 +702,7 @@
 /* Collecting logs for a bug report */
 "context.collect_logs" = "جمع السجلات…";
 "tools.collect_logs_label" = "جمع السجلات لتقرير خطأ";
-"tools.collect_logs_detail" = "يضع سجلات FineWine وسجلات البرامج نفسها وتقارير الأعطال في ملف zip واحد لإرفاقه ببلاغ. يُحذف اسم حسابك من المسارات. قد تذكر سجلات اللعبة نفسها حساب اللعبة الخاص بك، لذا راجع الملف قبل نشره.";
+"tools.collect_logs_detail" = "يضع سجلات FineWine وسجلات البرامج نفسها وتقارير الأعطال في ملف zip واحد لإرفاقه ببلاغ. عند تفعيل سجلات التصحيح، تُضاف أيضاً سجلات الطبقات ورسائل macOS الخاصة بوحدة معالجة الرسوميات. يُحذف اسم حسابك من المسارات. قد تذكر سجلات اللعبة نفسها حساب اللعبة الخاص بك، لذا راجع الملف قبل نشره.";
 "tools.collect_logs_btn" = "جمع السجلات…";
 "splash.collecting_logs" = "جارٍ جمع السجلات…";
 "dialog.err_collect_logs" = "تعذّر جمع السجلات";

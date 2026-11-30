@@ -172,6 +172,24 @@ This directory does not contain Wine itself — only diffs to be applied to a Wi
 Applied by `scripts/build-finewine-runtime.sh` on top of `patches/ARM` (minus the two x86-only
 kernel32 patches, which cannot be built as ARM64EC), against upstream Wine 11.21.
 
+- `0098-win32u-winemac-an-overlay-while-shaders-compile.patch`: while a program compiles Metal
+  shaders and pipelines, the Mac driver shows a small capsule, "Compiling shaders… N" (and
+  "(M waiting)" when a layer knows of more), in the top-right corner of the program's window,
+  and fades it out 1.5 s after the last compile. There is no setting: it always shows while
+  shaders compile. `win32u.so` exports a block of counters, `finewine_shader_activity`
+  (`include/wine/finewine_shader_activity.h`, ABI 1), which DXMT, mtld3d, MoltenVK and
+  KosmicKrisp count into (their patches below); a compile costs two atomic adds and one load.
+  The first compile after the overlay went idle signals a run-loop source of the overlay's own
+  (no allocation, no lock); between bursts there is no timer, window or observer. The overlay
+  (new `cocoa_shaderoverlay.m`) is a borderless, non-activating panel that ignores the mouse
+  and can never be key, a child window of the program's frontmost visible window (one with a
+  Metal view first, else one of at least 320x200), at its level, taken off during full-screen
+  transitions, top-left when the Metal HUD is shown. Liquid Glass (`NSGlassEffectView`) on
+  macOS 26 and later, a HUD `NSVisualEffectView` on macOS 15-25. Console and windowless
+  programs never show it. `WINEDEBUG=+fwoverlay` traces it; `FINEWINE_TEST_OVERLAY_FALLBACK_MATERIAL=1`
+  forces the macOS 15 material for tests (it cannot hide the overlay). Tests:
+  `tests/runtime/shader-activity-protocol.c`, `shader-overlay.c` with `shader-overlay-driver.m`,
+  `shader-overlay-compile.c`, and `tests/moltenvk/shader-activity.c`.
 - `0097-winevulkan-the-vulkan-properties-inside-a-layered-api-entry-reach-the-driver.patch`:
   a program that asks a Vulkan driver what it is layered on (VK_KHR_maintenance7, with
   `VkPhysicalDeviceLayeredApiVulkanPropertiesKHR` chained to a list entry) died with
@@ -646,6 +664,13 @@ builds for the CrossOver payloads do not get these. Apache-2.0, like MoltenVK.
   is drawn off screen and upscaled into the drawable with MetalFX's spatial scaler at present:
   what `patches/dxmt/0004` does for Direct3D 11, for Vulkan and Direct3D 12. Same switches as
   DXMT (`FINEWINE_METALFX_AUTO`, `finewine.metalfx.<process id>`, `FINEWINE_METALFX_SWAPCHAIN=0`).
+- `0008-shader-and-pipeline-compiles-reach-the-finewine-overlay.patch`: the Metal libraries,
+  function specializations and pipeline states MoltenVK compiles for the program, including
+  the pipeline cache's background replay, count into runtime 0098's `finewine_shader_activity`
+  block (`Utility/finewine_shader_activity.h`, `MVKFineWineShaderActivity.h`), on the calling
+  thread. Support shaders, the watermark and library cache hits do not count; a pipeline
+  already in MoltenVK's caches still counts its pipeline state and specializations, which Metal
+  makes again. Test: `tests/moltenvk/shader-activity.c`.
 
 The patches apply as a series on `0001`. Details and limits are in
 [`docs/project-information/21-metal4-and-ray-tracing.md`](../docs/project-information/21-metal4-and-ray-tracing.md).
@@ -794,6 +819,24 @@ FEX's Windows ARM64EC build is installed in the runtime as `xtajit64.dll`, and i
   Siliconium).
 - `0014-config-god-of-war-gets-the-unfused-multiply-add-of-shadow-of-the-tomb-raider.patch`:
   DXMT's `defuseFma` for God of War's depth prepass (white specks, MacGameFix).
+- `0015-nvngx-nvapi-dlss-for-direct3d-12-on-vkd3d-proton.patch`: DLSS for Direct3D 12 on
+  vkd3d-proton. nvngx.dll asks the command list's device for `ID3D12DXVKInteropDevice1`, takes
+  each resource's VkImage from it and records FineWine's MetalFX request between
+  `BeginVkCommandBufferInterop` and `EndVkCommandBufferInterop`, with a full barrier on either
+  side; Wine's vkd3d keeps the two FineWine GUIDs of runtime patch 0009. The request goes only to
+  a driver that takes it (MoltenVK's driver id, or "FineWine MetalFX" in `driverInfo`, checked
+  once for the process and once for vkd3d-proton's device); elsewhere DLSS is reported as not
+  available. NVAPI gains the Direct3D 12 calls Control Resonant asks for
+  (`SetCreatePipelineStateOptions`) and those dxvk-nvapi answers for an Ada GPU (shader
+  extensions off, graphics and ray tracing caps, meta commands none, Reflex markers as no-ops);
+  the depth-bounds calls are left out, as KosmicKrisp has no depth bounds.
+- `0016-winemetal-shader-and-pipeline-compiles-reach-the-finewine-overlay.patch`: DXBC→AIR
+  translations (`SM50Compile` and the tessellation and geometry stage thunks, 64-bit and
+  32-bit; any thread) and the pipeline states made on Direct3D 11's pipeline workers count into
+  runtime 0098's `finewine_shader_activity` block. The workers mark themselves once with the
+  new `WMTSetShaderCompileThread` (unix call 146, exported by both `winemetal.dll` builds);
+  DXMT's own clear, copy and presenter pipelines and DXMT shader-cache hits do not count.
+  Direct3D 12 is not touched.
 - `build-arm64ec-finewine.txt` is the meson cross file `scripts/build-dxmt.sh` builds DXMT with.
   It is DXMT's own ARM64EC cross file plus one linker flag (see the comment in the file).
 
@@ -837,7 +880,7 @@ docs/project-information/36 for how it is used and what Wine still lacks for it.
 llvm-mingw's clang needs no source changes, only `-Wno-error=incompatible-pointer-types`
 (set in the script).
 
-## `mtld3d/` — mtld3d's Mac side, for 32-bit programs
+## `mtld3d/` — mtld3d's Mac side
 
 Applied by `scripts/build-mtld3d.sh build` to github.com/athei/mtld3d at the commit of the
 release in `finewine-sources.lock` (`MTLD3D_*`). Only `mtld3d.so` is built from source (Rust,
@@ -850,6 +893,12 @@ the crates its `unix/Cargo.lock` pins); the DLLs are the release's.
   completion cell handed back to the 32-bit side loses the base again. The base is 0 in every
   other process. With a built `mtld3d.so` the script also installs the release's
   `i386-windows` DLLs.
+- `0002-shader-and-pipeline-compiles-reach-the-finewine-overlay.patch`: `mtld3d.so` counts
+  each MSL library and render pipeline it compiles (`compile_shader_library`,
+  `create_render_pipeline`; live and prewarm) into runtime 0098's block, through a Rust mirror
+  of the header (`unix/unix/src/shader_activity.rs`), and reports the prewarm list as `queued`.
+  Its helper pipelines (present, blit, clears, uploads, depth transfer) stay out. The Metal view
+  exists before the prewarm starts (`AttachMetalLayer` comes before `spawn_native_encoder`).
 
 ## `kosmickrisp/` — KosmicKrisp, the runtime's second Vulkan driver
 
@@ -893,6 +942,129 @@ user's decision). See docs/project-information/37.
   every present (712 of 712 at render size 75%), which makes a program create its swap chain
   again after every frame. It now reports stretching, honours the request for it, and
   presents without that result (0 of 713). Checked with `tests/runtime/vulkan-upscale.c`.
+
+Rendering fixes for Direct3D 12 games on vkd3d-proton (phase 5, Control Resonant's grey
+world). 0006 to 0016 are ported from Mach9's fork (commit ids, the author and the MIT licence
+in each patch; several say they are based on Hadron's patches); 0017 and 0018 are FineWine's.
+Each was checked with a native test that loads the driver directly (in
+`build/kk-render-build`) and the Wine-side tests named below.
+
+- `0006-kk-sampler-min-max-reduction-emulated-before-apple-family-10.patch`: samplerFilterMinmax
+  on every Apple GPU. Metal samplers have a reduction mode only from Apple family 10, so on an
+  M1 to M4 vkd3d-proton made Direct3D 12 MINIMUM/MAXIMUM samplers (depth pyramids, occlusion
+  culling) into averaging ones. Before family 10 the shader now does the reduction itself
+  (new `kk_nir_lower_sampler_minmax.c`). Mach9 31852efe and a30df858 plus one hunk of its sparse
+  commit. 15472 native checks exact; `tests/runtime/d3d12-minmax.c` gives reductions, not
+  averages, through vkd3d-proton. Review fix: the pass runs before the custom border colour
+  lowering, so border texels take part in a MIN/MAX reduction with the border colour (before,
+  a blend of two reductions); a clamp-to-border case added to the native test, 16336 exact.
+- `0007-kk-custom-border-colours-and-border-colour-swizzle-by-default.patch`:
+  VK_EXT_custom_border_color (with format-less colours, as vkd3d-proton makes them) and
+  VK_EXT_border_color_swizzle reported without the experimental flag; depth comparisons take
+  the border too. Mach9 c4667264. 13 of 13 native checks.
+- `0008-kk-compute-shader-derivatives.patch`: VK_KHR_compute_shader_derivatives (quad and linear
+  groups), one of the three things vkd3d-proton needs for Shader Model 6.6. Mach9 87d726df, plus
+  FineWine's fix: in quad groups the global invocation id is rebuilt from the shuffled local id
+  (before it, dFdy was 0 and implicit LODs one level too coarse). 384 of 384 native checks.
+- `0009-kk-64-bit-atomics-on-buffers-shared-memory-and-r64-images.patch`: 64-bit atomics on
+  buffers, shared memory and R64 images, lowered to a lock arena (Metal has almost none). With
+  0008, vkd3d-proton logs "Enabling support for SM 6.6". Mach9 a8a4de11, seven hunks placed by
+  hand. 9 of 9 native checks.
+- `0010-kk-wireframe-polygons-through-metal-triangle-fill-mode.patch`: fillModeNonSolid through
+  Metal's triangle fill mode (lines only; points are drawn as lines). Part of Mach9 e9f4bc19.
+- `0011-kk-shader-image-and-limit-fixes-found-by-the-vulkan-cts.patch`: Mach9's corrections from
+  the Vulkan CTS that can touch a Direct3D 12 game (fragment output types and swizzles, a 32-bit
+  sampler LOD bias, alpha to coverage, 3D image views and copies, limits). Mach9 11053cf4 and
+  acd5376e; three-component 32-bit texel buffers left out.
+- `0012-util-the-emulated-barrier-returns-to-one-serial-thread.patch`: Mesa's emulated
+  pthread barrier (macOS has none) let every thread through as the serial one. Mach9 0349fadc.
+- `0013-wsi-metal-fifo-presents-paced-by-a-minimum-duration.patch`: FIFO paced by a minimum
+  present duration of one refresh instead of display sync, so ProMotion panels are not held to
+  a fraction of their rate. Mach9 073a4f86.
+- `0014-wsi-metal-the-surface-and-its-swapchains-keep-a-reference-to-the-layer.patch`: the
+  surface and its swap chains retain the CAMetalLayer (Wine releases it when a window goes).
+  Mach9 4bf71394.
+- `0015-wsi-metal-presents-the-compositor-holds-are-not-waited-on.patch`: a covered or minimised
+  window no longer blocks vkd3d-proton's present waits; nextDrawable runs on a queue of the
+  swap chain's own. Mach9 5fcb98bc.
+- `0016-kk-wsi-metal-drawables-made-resident-per-blit-not-per-queue.patch`: a layer's residency
+  set is used by the blit command buffer instead of being added to the queue (at most 32 per
+  queue). Mach9 9a6dbc6e. 0012 to 0016 together: 0 suboptimal presents at 100% and 75% render
+  size, about 120 frames a second.
+- `0017-kk-render-pipelines-follow-the-color-attachments-of-the-render-pass.patch`:
+  VK_EXT_dynamic_rendering_unused_attachments, which vkd3d-proton says it needs "for correct
+  operation". On Apple GPUs a pipeline whose colour attachments are not the pass's writes the
+  later attachments at the wrong tile offsets (each G-buffer target got the next one's colour,
+  the last zeros). Render pipelines are now built per set of pass formats. FineWine's own; 84
+  of 84 native checks.
+- `0018-kk-a-color-attachment-a-fragment-function-blends-with-gets-a-stand-in.patch`: a pass
+  with no attachment where the pipeline blends (a null RTV in a blended slot) gets a memoryless
+  stand-in, as Metal refuses such a pipeline. FineWine's own; with 0017, 90 of 90 native checks
+  under Metal API validation, and vkd3d-proton's unknown-RTV-format test passes.
+
+MetalFX and DLSS (phase 8), FineWine's own, the KosmicKrisp counterparts of
+`patches/moltenvk/0004` to `0006`; they carry Mesa's `Generated-by: LLM` trailer.
+
+- `0019-kk-metalfx-as-a-command-for-dlss-on-direct3d-12-and-vulkan.patch`: the MetalFX request
+  nvngx.dll records for DLSS (`vkCmdPushConstants` with a null layout and the stage mask
+  0x584D5746) is taken in `kk_CmdPushConstants2KHR`: temporal upscale (MTL4FXTemporalScaler),
+  frame interpolation (MTL4FXFrameInterpolator), release. The command recorder in
+  `vk_cmd_queue_gen.py` skips a null layout, so replayed and secondary command buffers work.
+  `driverInfo` ends in ", FineWine MetalFX", which nvngx.dll (`patches/dxmt/0015`) looks for
+  before it sends a request and `scripts/build-kosmickrisp.sh` looks for before it writes
+  `"metalfx": true` into the runtime's `vulkan-kosmickrisp` entry (the app then keeps
+  `FINEWINE_DLSS` for prefixes on KosmicKrisp). Review fixes: effects are made for the whole
+  input texture and take the render subrect per frame (dynamic resolution no longer makes them
+  again every frame); the command buffer keeps every Metal object it recorded with
+  (`kk_cmd_buffer::metal_objects`) until it is reset; outputs not in private storage go
+  through a texture of our own; without MetalFX the colour is scaled to the output with a
+  filtered blit; the marker is only reported where MTL4FXTemporalScaler runs.
+- `0020-wsi-metal-kk-upscale-a-swapchain-smaller-than-its-window-with-metalfx.patch`: a swap
+  chain 5% to 4x smaller than its window gets drawables of the window's size and MTL4FXSpatialScaler
+  in place of the present blit; the same switch as MoltenVK's (`FINEWINE_METALFX_AUTO`,
+  `finewine.metalfx.<pid>`, `FINEWINE_METALFX_SWAPCHAIN=0`). Rebased onto 0013 to 0016: the
+  drawable size is set before a fetch starts, and each drawable's own size decides blit or upscale.
+  Review fixes: one scaler per swap chain (new `destroy_upscale_state` hook), and the drawable
+  size is set on the fetch queue just before `nextDrawable`, never under a fetch still running.
+- `0021-kk-report-the-gpu-a-prefix-asks-for-except-to-vkd3d.patch`: `FINEWINE_GPU_VENDOR_ID`,
+  `_DEVICE_ID` and `_NAME` written into the device's properties (so the pipeline cache header
+  matches), except for instances whose engine is "vkd3d": vkd3d-proton turns on NVIDIA-only code
+  paths for vendor 0x10de, and Direct3D 12 games get the adapter from DXGI and NVAPI anyway.
+
+Device generated commands (ExecuteIndirect with per-command state), made on 0001-0005 as
+`build/kk-dgc-patches/dgc-0001` to `0003` and rebased onto 0006-0021 as 0022-0024; each patch
+says what the rebase changed and how it was checked.
+
+- `0022-kk-device-generated-commands.patch`: VK_EXT_device_generated_commands, which
+  vkd3d-proton builds Direct3D 12 command signatures that change root constants, root
+  descriptors, vertex or index buffer views per command on; without it each command draws
+  with the state bound before ("Device generated commands is not supported by
+  implementation"). A libkk kernel (`kk_dgc.cl`) writes a root table and Metal indirect
+  arguments per sequence, then one indirect draw or dispatch per sequence. Mach9 e1c0fdbf
+  (based on Hadron's patches), MIT; three hunks placed by hand for 681b4df, and the
+  extension-list line placed by hand in the rebase (0007 and 0017 had added extensions
+  around it).
+- `0023-kk-device-generated-commands-with-geometry-shaders.patch`: the geometry stage too, as
+  vkd3d-proton turns the feature off unless every graphics stage and compute is supported;
+  generated draws run through the geometry and tessellation emulation. Mach9 a86f1cbe; the
+  "is a geometry stage emulated" test asks `kk_gs_info` (transform feedback, 0001, emulates
+  one too).
+- `0024-kk-device-generated-commands-wait-for-what-their-kernels-wrote.patch`: FineWine's own.
+  Metal 4 orders nothing by itself, and nothing ordered the generation kernels before the
+  draws and dispatches that read what they wrote (draws with zeroed arguments in some runs, a
+  generated dispatch that never wrote). Barriers after each generation kernel, and
+  VK_PIPELINE_STAGE_2_COMMAND_PREPROCESS_BIT_EXT mapped to Metal's dispatch stage. Native
+  test `kkdgc` 12 of 12 cases in 10 runs of 10, also under Metal validation;
+  `tests/runtime/d3d12-execute-indirect.c` passes through vkd3d-proton, ARM64 and x64 (a suite
+  check; with a driver of 0001-0021 it fails 6 of 6).
+- `0025-kk-shader-and-pipeline-compiles-reach-the-finewine-overlay.patch`: FineWine's own.
+  KosmicKrisp's compute and graphics libraries and pipeline states, and the render-pipeline
+  variants of 0017, count into runtime 0098's `finewine_shader_activity` block. Mesa's
+  `vk_meta` pipelines (clears, blits, resolves) are left out through a thread-local depth
+  counter around the three pipeline-creating calls in the common `src/vulkan/runtime/vk_meta.c`;
+  the driver's own kernels (`kk_device_lib.c`, device generated commands) never reach the
+  counted functions. A pipeline found in Mesa's cache counts nothing. Test:
+  `tests/moltenvk/shader-activity.c` (with the meta exclusion off, 6 + 6 meta compiles counted).
 
 ## `vkd3d-proton/` — vkd3d-proton, Direct3D 12 on KosmicKrisp
 

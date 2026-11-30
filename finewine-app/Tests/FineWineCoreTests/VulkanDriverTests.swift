@@ -70,12 +70,13 @@ final class VulkanDriverTests: XCTestCase {
         var runtime: WineRuntime
         var prefix: Prefix
 
-        init(kosmicKrisp: Bool = true, vkd3dProton: Bool = true, settingsFolder: Bool = true) {
+        init(kosmicKrisp: Bool = true, vkd3dProton: Bool = true, settingsFolder: Bool = true, kosmicKrispMetalFX: Bool? = nil) {
             let root = sandbox.makeRuntime()
             var graphics = ["dxmt": GraphicsBackendSpec(dllPath: "lib/dxmt", overrides: [:]),
                             "dxvk-d3d9": GraphicsBackendSpec(dllPath: "lib/dxvk", overrides: [:])]
             if kosmicKrisp {
-                graphics[WineRuntime.kosmicKrispKey] = GraphicsBackendSpec(dllPath: "lib/kosmickrisp", overrides: [:])
+                graphics[WineRuntime.kosmicKrispKey] = GraphicsBackendSpec(dllPath: "lib/kosmickrisp", overrides: [:],
+                                                                           metalfx: kosmicKrispMetalFX)
                 sandbox.write("dylib", to: root.appendingPathComponent("lib/kosmickrisp/libvulkan_kosmickrisp.dylib"))
                 if settingsFolder {
                     sandbox.write("conf", to: root.appendingPathComponent("lib/kosmickrisp/drirc.d/00-kk-defaults.conf"))
@@ -404,6 +405,63 @@ final class VulkanDriverTests: XCTestCase {
         }
     }
 
+    /// A KosmicKrisp that carries out FineWine's MetalFX request (`"metalfx": true` in its
+    /// runtime.json entry) gets DLSS for Direct3D 12 and Vulkan programs, as MoltenVK does; one
+    /// without the flag, or with it false, does not.
+    func testDLSSReachesAKosmicKrispThatTakesTheMetalFXRequest() throws {
+        var f = Fixture(kosmicKrispMetalFX: true)
+        XCTAssertTrue(f.runtime.kosmicKrispTakesMetalFXRequests)
+        f.prefix.metadata.settings.vulkanDriver = .kosmickrisp
+        f.prefix.metadata.settings.direct3D12Backend = .vkd3dProton
+        let env = f.planner().environment()
+        XCTAssertEqual(env["FINEWINE_VULKAN_DRIVER"], "kosmickrisp")
+        XCTAssertEqual(env["FINEWINE_DLSS"], "1")
+        XCTAssertEqual(env["DXMT_ENABLE_NVEXT"], "1")
+        var plan = try f.planner().plan(for: Program(name: "Game", windowsPath: #"C:\Game\Game.exe"#))
+        XCTAssertEqual(plan.environment["FINEWINE_DLSS"], "1")
+        XCTAssertFalse(plan.notes.contains(LaunchPlanner.droppedDLSSNote), "\(plan.notes)")
+        XCTAssertTrue(plan.notes.contains { $0.contains("DLSS through MetalFX does") }, "\(plan.notes)")
+        XCTAssertFalse(plan.notes.contains { $0.contains("DLSS through MetalFX, MetalFX upscaling") }, "\(plan.notes)")
+        // a FINEWINE_DLSS of the user's own stays as well
+        f.prefix.metadata.settings.dlssThroughMetalFX = false
+        f.prefix.metadata.settings.environment = [EnvironmentVariable(name: "FINEWINE_DLSS", value: "1")]
+        plan = try f.planner().plan(for: Program(name: "Game", windowsPath: #"C:\Game\Game.exe"#))
+        XCTAssertEqual(plan.environment["FINEWINE_DLSS"], "1")
+        // and the setting off still means off
+        f.prefix.metadata.settings.environment = []
+        XCTAssertNil(f.planner().environment()["FINEWINE_DLSS"])
+
+        // the flag false, or missing: no DLSS requests reach KosmicKrisp
+        for flag in [false, nil] as [Bool?] {
+            var g = Fixture(kosmicKrispMetalFX: flag)
+            XCTAssertFalse(g.runtime.kosmicKrispTakesMetalFXRequests)
+            g.prefix.metadata.settings.vulkanDriver = .kosmickrisp
+            XCTAssertNil(g.planner().environment()["FINEWINE_DLSS"], "\(String(describing: flag))")
+            plan = try g.planner().plan(for: Program(name: "Game", windowsPath: #"C:\Game\Game.exe"#))
+            XCTAssertTrue(plan.notes.contains { $0.contains("DLSS through MetalFX, MetalFX upscaling") }, "\(plan.notes)")
+        }
+
+        // the flag only counts with the driver's file there
+        let sandbox = Sandbox()
+        let root = sandbox.makeRuntime()
+        let runtime = WineRuntime(manifest: RuntimeManifest(id: "r", name: "R", version: "1", wineVersion: "11.21",
+                                                            graphics: [WineRuntime.kosmicKrispKey: GraphicsBackendSpec(dllPath: "lib/kosmickrisp", overrides: [:], metalfx: true)]),
+                                  root: root, kind: .managed)
+        XCTAssertFalse(runtime.kosmicKrispTakesMetalFXRequests)
+    }
+
+    /// runtime.json's `"metalfx": true` in the KosmicKrisp entry, as scripts/build-kosmickrisp.sh
+    /// writes it; entries without it read as before and are written back without it.
+    func testTheMetalFXFlagOfTheKosmicKrispEntryIsRead() throws {
+        let json = #"{"dllPath": "lib/kosmickrisp", "overrides": {}, "metalfx": true}"#
+        let spec = try JSONDecoder().decode(GraphicsBackendSpec.self, from: Data(json.utf8))
+        XCTAssertEqual(spec, GraphicsBackendSpec(dllPath: "lib/kosmickrisp", overrides: [:], metalfx: true))
+        let plain = try JSONDecoder().decode(GraphicsBackendSpec.self, from: Data(#"{"dllPath": "lib/dxmt", "overrides": {}}"#.utf8))
+        XCTAssertNil(plain.metalfx)
+        let written = String(decoding: try JSONEncoder().encode(plain), as: UTF8.self)
+        XCTAssertFalse(written.contains("metalfx"), written)
+    }
+
     /// Wine (patch 0095) loads KosmicKrisp from a fixed place whenever the variable says so,
     /// without reading runtime.json: FineWine must see the driver there too, and never let a
     /// DLSS request reach it.
@@ -583,7 +641,10 @@ final class VulkanDriverTests: XCTestCase {
     func testVkd3dProtonsCacheIsInThePrefixMadeBeforeAStartAndClearedWithTheOthers() throws {
         let sandbox = Sandbox(), fm = FileManager.default
         let runner = RecordingRunner()
-        let service = PrefixService(paths: sandbox.paths, runner: runner)
+        var service = PrefixService(paths: sandbox.paths, runner: runner)
+        // made as on macOS 15, so that it starts on MoltenVK (on 26 a new prefix is made on
+        // KosmicKrisp); the planner still goes by this Mac's macOS
+        service.macOSMajorVersion = 15
         let source = sandbox.makeRuntime(manifest: RuntimeManifest(
             id: "fw", name: "FineWine", version: "1", wineVersion: "11.21",
             graphics: [WineRuntime.kosmicKrispKey: GraphicsBackendSpec(dllPath: "lib/kosmickrisp", overrides: [:]),
@@ -679,7 +740,10 @@ final class VulkanDriverTests: XCTestCase {
     func testWineIsStoppedWhenTheDriverInUseChanges() throws {
         let sandbox = Sandbox(), fm = FileManager.default
         let runner = RecordingRunner()
-        let service = PrefixService(paths: sandbox.paths, runner: runner)
+        var service = PrefixService(paths: sandbox.paths, runner: runner)
+        // made as on macOS 15, so that it starts on MoltenVK (on 26 a new prefix is made on
+        // KosmicKrisp); the planner still goes by this Mac's macOS
+        service.macOSMajorVersion = 15
         let source = sandbox.makeRuntime(manifest: RuntimeManifest(
             id: "fw", name: "FineWine", version: "1", wineVersion: "11.21",
             graphics: [WineRuntime.kosmicKrispKey: GraphicsBackendSpec(dllPath: "lib/kosmickrisp", overrides: [:]),
@@ -725,7 +789,7 @@ final class VulkanDriverTests: XCTestCase {
 
     func testEveryNewStringIsThereInAllSixLanguages() throws {
         let keys = ["validation.env_prefix_only_vulkan", "config.vulkan_driver_label", "config.vulkan_driver_detail", "config.kosmickrisp_needs_macos",
-                    "config.kosmickrisp_runtime_lacks", "config.kosmickrisp_pinned_game", "config.kosmickrisp_limits",
+                    "config.kosmickrisp_runtime_lacks", "config.kosmickrisp_pinned_game", "config.kosmickrisp_limits", "config.kosmickrisp_limits_with_dlss",
                     "config.d3d12_label", "config.vkd3d_proton_needs_kosmickrisp", "config.vkd3d_proton_runtime_lacks",
                     "vulkandriver.moltenvk", "vulkandriver.kosmickrisp", "vulkandriver.moltenvk_desc",
                     "vulkandriver.kosmickrisp_desc", "d3d12backend.vkd3d", "d3d12backend.vkd3d_proton",

@@ -1,0 +1,103 @@
+kk: report the GPU a prefix asks for, except to vkd3d
+
+FineWine's own change, the KosmicKrisp counterpart of the GPU ids in patches/moltenvk/0004 and
+0005. Programs offer DLSS only on an NVIDIA adapter, so a prefix can ask for the GPU to be
+reported as another one (an NVIDIA GeForce RTX 5080 is 10de:2c02). FINEWINE_GPU_VENDOR_ID and
+FINEWINE_GPU_DEVICE_ID, in hexadecimal, and FINEWINE_GPU_NAME replace the vendor id, device id
+and name of VkPhysicalDeviceProperties. They are written into the physical device's properties,
+so the pipeline cache header carries the ids the application is told: Unity checks one against
+the other and otherwise throws its whole cache away (patches/moltenvk/0005). driverID stays
+VK_DRIVER_ID_MESA_KOSMICKRISP. Inside Wine the name is Wine's business (runtime patch 0010
+takes FINEWINE_GPU_NAME for every driver).
+
+Not for an instance whose engine name is "vkd3d", which is what vkd3d-proton and Wine's vkd3d
+call themselves. A Direct3D 12 device has no vendor of its own: programs learn the adapter
+from DXGI, NVAPI and D3DKMT, which FineWine answers elsewhere (runtime 0010, DXMT 0005), so
+nothing a game sees needs the Vulkan ids. vkd3d-proton however takes vendor 0x10de as NVIDIA
+hardware and changes what it builds on it: SSBOs with less alignment than the driver asks for
+(libs/vkd3d/device.c, "we skirt the rules"), constant buffers through push descriptors and
+hoisted static tables instead of raw addresses (state.c), a descriptor heap path that needs
+texel buffers and SSBOs to alias (state.c), 2D views turned into 2D arrays (resource.c). None
+of that is written for Apple's GPU. DXVK and native Vulkan games get the reported ids.
+
+Checked on an Apple M3, macOS 27.3:
+- With the variables set, an instance with engine name "vkd3d" sees 106b:0064 and its pipeline
+  cache header says 106b:0064; another instance sees 10de:2c02 and its header says 10de:2c02.
+  Without them both see 106b:0064 (driver loaded directly).
+- In Wine (x64 under FEX): engine "vkd3d" sees vendor 106b, engine "DXVK" 10de:2c02, both
+  named "NVIDIA GeForce RTX 5080" (Wine's name); tests/moltenvk/metalfx.c with the ids set
+  reports "NVIDIA GeForce RTX 5080, vendor 10de, device 2c02" and "metalfx: ok";
+  tests/runtime/d3d12-dxil-draw.c on vkd3d-proton with the ids set: all seven checks ok.
+
+Generated-by: LLM
+
+diff --git a/src/kosmickrisp/vulkan/kk_physical_device.c b/src/kosmickrisp/vulkan/kk_physical_device.c
+index 9d21fbf..1bd1805 100644
+--- a/src/kosmickrisp/vulkan/kk_physical_device.c
++++ b/src/kosmickrisp/vulkan/kk_physical_device.c
+@@ -29,6 +29,9 @@
+ #include "vk_drm_syncobj.h"
+ #include "vk_shader_module.h"
+ 
++#include <stdlib.h>
++#include <string.h>
++
+ static uint32_t
+ kk_get_vk_version()
+ {
+@@ -546,6 +549,46 @@ kk_get_device_features(
+    };
+ }
+ 
++/* FineWine: a prefix can ask for the GPU to be reported as another one,
++ * because programs only offer DLSS on an NVIDIA adapter, as with FineWine's
++ * MoltenVK (patches/moltenvk/0004 and 0005). FINEWINE_GPU_VENDOR_ID and
++ * FINEWINE_GPU_DEVICE_ID, in hexadecimal, and FINEWINE_GPU_NAME replace the
++ * vendor id, device id and name. They are written into the physical device's
++ * properties, so the pipeline cache header carries the same ids the
++ * application is told and a program that checks one against the other (Unity
++ * does) keeps its cache. driverID stays VK_DRIVER_ID_MESA_KOSMICKRISP.
++ *
++ * Not for vkd3d (engine name "vkd3d": vkd3d-proton and Wine's vkd3d). A
++ * Direct3D 12 device has no vendor of its own: programs learn the adapter from
++ * DXGI, NVAPI and D3DKMT, which FineWine answers elsewhere. vkd3d-proton
++ * however takes vendor 0x10de as NVIDIA hardware and changes how it builds
++ * shaders and descriptors on it: SSBOs with less alignment than the driver
++ * asks for (device.c), constant buffers through push descriptors and hoisted
++ * static tables instead of raw addresses, a descriptor heap path that needs
++ * texel buffers and SSBOs to alias (state.c), 2D views turned into 2D arrays
++ * (resource.c). None of that is safe on Apple's GPU. */
++static void
++kk_finewine_apply_reported_gpu(const struct kk_instance *instance,
++                               struct vk_properties *properties)
++{
++   const char *engine = instance->vk.app_info.engine_name;
++   if (engine && strcmp(engine, "vkd3d") == 0)
++      return;
++
++   const char *vendor = getenv("FINEWINE_GPU_VENDOR_ID");
++   const char *device = getenv("FINEWINE_GPU_DEVICE_ID");
++   const char *name = getenv("FINEWINE_GPU_NAME");
++   uint32_t vendor_id = vendor ? (uint32_t)strtoul(vendor, NULL, 16) : 0u;
++   uint32_t device_id = device ? (uint32_t)strtoul(device, NULL, 16) : 0u;
++   if (vendor_id)
++      properties->vendorID = vendor_id;
++   if (device_id)
++      properties->deviceID = device_id;
++   if (name && name[0])
++      snprintf(properties->deviceName, sizeof(properties->deviceName), "%s",
++               name);
++}
++
+ static void
+ kk_get_device_properties(
+    const struct kk_physical_device *pdev, const struct kk_instance *instance,
+@@ -938,6 +981,8 @@ kk_get_device_properties(
+    snprintf(properties->deviceName, sizeof(properties->deviceName), "%s",
+             gpu_name);
+ 
++   kk_finewine_apply_reported_gpu(instance, properties);
++
+    /* Not sure if there are layout specific things, so for now just reporting
+     * all layouts from extensions.
+     */

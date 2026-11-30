@@ -1,0 +1,396 @@
+kk: render pipelines follow the color attachments of the render pass (VK_EXT_dynamic_rendering_unused_attachments)
+
+vkd3d-proton gives a Direct3D 12 PSO's RTVFormats to the Vulkan pipeline and the views
+OMSetRenderTargets bound to the render pass, so a draw often runs a pipeline whose color
+attachments are not the pass's: a PSO slot that is DXGI_FORMAT_UNKNOWN where a render target
+is bound, a PSO format where the slot has a null RTV, or a PSO with more or fewer targets than
+were bound. Vulkan allows the second (an attachment with no image view), and
+VK_EXT_dynamic_rendering_unused_attachments the first; vkd3d-proton does all three and warns
+that the extension "is required for correct operation". Unpatched KosmicKrisp does not have it.
+
+On Apple GPUs that is not a validation nit. The fragment function stores into tile memory at
+offsets laid out from the render pipeline's color attachment pixel formats, so a pipeline
+attachment the pass does not have, or the other way round, moves every later attachment, and a
+pipeline attachment without a format writes zeros to the pass's attachment. FineWine's native
+test (three attachments RGBA8, RGBA16F, RGBA8, a fragment shader writing a different colour to
+each) measured on an Apple M3, before this patch: with the pipeline's format UNDEFINED at slot
+0 and a view bound there, attachment 0 got garbage, attachment 1 got attachment 2's colour
+reinterpreted as half floats (0.375 0.5 1689 -16.8) and attachment 2 got zeros; with no view at
+slot 0 and a format in the pipeline (core Vulkan) attachment 1 came back (-0 nan 0.125 0.25)
+and attachment 2 (0 0.21 0 0.22). 22 of 76 checks failed. A Direct3D 12 test through
+vkd3d-proton (vkd3d-proton's test_unknown_rtv_format with a real render target in slot 0) gave
+each target the colour of the next one and the last one zeros. An engine's G-buffer passes
+draw this way, which fits Control Resonant's world coming out as a uniform grey haze.
+
+Now each graphics pipeline keeps its Metal libraries and function descriptors, and at bind
+time kk_flush_pipeline() hands kk_shader_render_pipeline() the pixel formats of the pass's
+color attachments (by Metal index). When they are the pipeline's own the pipeline's render
+pipeline is used as before. Otherwise a render pipeline is built from the same functions with
+the pass's formats: an attachment the pipeline leaves out (UNDEFINED) gets the pass's format
+and a Metal write mask of none, an attachment the pass leaves out loses its format, and a
+format that differs takes the pass's. The variants are built on first use and kept with the
+shader, one per distinct set of formats, under a lock (several command buffers can record at
+once). The extension and its feature are reported. Depth and stencil formats need nothing:
+Metal 4 render pipelines carry none, and vkd3d-proton gives the pipeline the bound DSV's
+format.
+
+Metal refuses a fragment function that reads (blends with) an attachment the pass leaves out
+("Shaders reads from a color attachment whose pixel format is MTLPixelFormatInvalid");
+KosmicKrisp blends in the shader, so that is any blended slot with a null RTV. With this patch
+alone that pipeline falls back to its own render pipeline, as before, with a one-time warning;
+patch 0018 gives such a pass a stand-in attachment.
+
+FineWine's own work, not from Mach9 or another fork (none of the reference forks has the
+extension). Checked on an Apple M3 (macOS 27.3). With 0001 to 0017 the native test passed 84 of
+84 checks (pipeline UNDEFINED at each slot with a view bound, views missing where the pipeline
+has a format, both together, with blending, depth attachments either side, attachment counts
+that differ); its one case that blends at a missing slot still failed, as described above.
+With 0018 as well it passes 90 of 90, also under Metal API validation with no errors; the Direct3D
+12 test passes all four cases for ARM64 and x64, and vkd3d-proton no longer warns about the
+extension. The R2 tests (border colours, derivatives, 64-bit atomics, fill modes, sliced 3D
+views, min/max samplers) and vulkan-device, d3d12-clear and d3d12-dxil-draw pass as before.
+Not checked: multisampled attachments, multiview, and the game itself.
+
+diff --git a/src/kosmickrisp/vulkan/kk_cmd_draw.c b/src/kosmickrisp/vulkan/kk_cmd_draw.c
+index a46ab4f..138b854 100644
+--- a/src/kosmickrisp/vulkan/kk_cmd_draw.c
++++ b/src/kosmickrisp/vulkan/kk_cmd_draw.c
+@@ -1077,7 +1077,23 @@ kk_flush_pipeline(struct kk_cmd_buffer *cmd)
+ 
+    if (IS_SHADER_DIRTY(VERTEX)) {
+       struct kk_shader *vs = cmd->state.shaders[MESA_SHADER_VERTEX];
+-      mtl_render_set_pipeline_state(enc, vs->pipeline.gfx.render);
++      const struct kk_rendering_state *render = &gfx->render;
++
++      /* The pixel formats of the pass's color attachments, by Metal index */
++      enum mtl_pixel_format pass_formats[MAX_DRAW_BUFFERS];
++      for (uint32_t i = 0u; i < MAX_DRAW_BUFFERS; ++i)
++         pass_formats[i] = MTL_PIXEL_FORMAT_INVALID;
++      for (uint32_t i = 0u; i < render->color_att_count; ++i) {
++         uint8_t logical_index = render->color_map[i];
++         if (render->color_att[i].iview == NULL ||
++             logical_index >= MAX_DRAW_BUFFERS)
++            continue;
++         pass_formats[logical_index] =
++            vk_format_to_mtl_pixel_format(render->color_att[i].vk_format);
++      }
++
++      mtl_render_set_pipeline_state(
++         enc, kk_shader_render_pipeline(device, vs, pass_formats));
+       if (gfx->depth_stencil_state)
+          mtl_set_depth_stencil_state(enc, gfx->depth_stencil_state);
+    }
+diff --git a/src/kosmickrisp/vulkan/kk_physical_device.c b/src/kosmickrisp/vulkan/kk_physical_device.c
+index 00d50d8..7fc0c73 100644
+--- a/src/kosmickrisp/vulkan/kk_physical_device.c
++++ b/src/kosmickrisp/vulkan/kk_physical_device.c
+@@ -180,6 +180,7 @@ kk_get_device_extensions(const struct kk_instance *instance,
+       .EXT_debug_marker = true,
+       .EXT_depth_clip_control = true,
+       .EXT_depth_clip_enable = true,
++      .EXT_dynamic_rendering_unused_attachments = true,
+       .EXT_extended_dynamic_state3 = true,
+       .EXT_external_memory_metal = true,
+       .EXT_external_memory_host = true,
+@@ -470,6 +471,10 @@ kk_get_device_features(
+       /* VK_EXT_depth_clip_control */
+       .depthClipControl = true,
+ 
++      /* VK_EXT_dynamic_rendering_unused_attachments, see
++       * kk_shader_render_pipeline() */
++      .dynamicRenderingUnusedAttachments = true,
++
+       /* VK_EXT_depth_clip_enable */
+       .depthClipEnable = true,
+ 
+diff --git a/src/kosmickrisp/vulkan/kk_shader.c b/src/kosmickrisp/vulkan/kk_shader.c
+index fcc6a84..5377766 100644
+--- a/src/kosmickrisp/vulkan/kk_shader.c
++++ b/src/kosmickrisp/vulkan/kk_shader.c
+@@ -33,6 +33,22 @@
+ #include "vk_nir_convert_ycbcr.h"
+ #include "vk_pipeline.h"
+ 
++#include "util/simple_mtx.h"
++#include "util/u_dynarray.h"
++
++/* Render pipelines of one pipeline for render passes with other color
++ * attachments than it was created with, see kk_shader_render_pipeline(). */
++struct kk_render_variant {
++   enum mtl_pixel_format formats[MAX_DRAW_BUFFERS];
++   mtl_render_pipeline_state *render;
++};
++
++struct kk_render_variants {
++   simple_mtx_t lock;
++   bool warned;
++   struct util_dynarray entries; /* struct kk_render_variant */
++};
++
+ static const nir_shader_compiler_options *
+ kk_get_nir_options(struct vk_physical_device *vk_pdev, mesa_shader_stage stage,
+                    UNUSED const struct vk_pipeline_robustness_state *rs)
+@@ -1283,7 +1299,29 @@ kk_shader_destroy(struct vk_device *vk_dev, struct kk_shader *shader,
+       pipe->gfx.pre_render_count = 0u;
+ 
+       /* Graphics pipeline. */
+-      mtl_release(pipe->gfx.render);
++      if (pipe->gfx.variants) {
++         struct kk_render_variants *v = pipe->gfx.variants;
++         util_dynarray_foreach(&v->entries, struct kk_render_variant, e) {
++            if (e->render != pipe->gfx.render)
++               mtl_release(e->render);
++         }
++         util_dynarray_fini(&v->entries);
++         simple_mtx_destroy(&v->lock);
++         free(v);
++         pipe->gfx.variants = NULL;
++      }
++      if (pipe->gfx.render)
++         mtl_release(pipe->gfx.render);
++      if (pipe->gfx.vertex_function)
++         mtl_release(pipe->gfx.vertex_function);
++      if (pipe->gfx.vertex_library)
++         mtl_release(pipe->gfx.vertex_library);
++      if (pipe->gfx.fragment_function)
++         mtl_release(pipe->gfx.fragment_function);
++      if (pipe->gfx.fragment_library)
++         mtl_release(pipe->gfx.fragment_library);
++      pipe->gfx.vertex_function = pipe->gfx.fragment_function = NULL;
++      pipe->gfx.vertex_library = pipe->gfx.fragment_library = NULL;
+       if (pipe->gfx.ds_handle)
+          mtl_release(pipe->gfx.ds_handle);
+       pipe->gfx.render = NULL;
+@@ -2003,6 +2041,11 @@ gather_graphics_pipeline_create_info(
+       vk_primitive_topology_to_mtl_primitive_topology_class(topology);
+ }
+ 
++static mtl_render_pipeline_state *
++kk_new_render_pipeline(struct kk_device *device, struct kk_shader *vs,
++                       const enum mtl_pixel_format *rt_formats,
++                       uint32_t discard_mask);
++
+ static VkResult
+ kk_compile_graphics_pipeline(struct kk_device *device, struct kk_shader *vs)
+ {
+@@ -2058,34 +2101,60 @@ kk_compile_graphics_pipeline(struct kk_device *device, struct kk_shader *vs)
+    }
+ 
+    const struct msl_compile_data *vs_data = &vs->msl_data[vs_stage];
+-   mtl_library *vertex_library = mtl_new_library(
++   pipe->gfx.vertex_library = mtl_new_library(
+       device->mtl_compiler_handle, vs_data->code, pdev->info.msl_version,
+       MTL_MATH_MODE_FAST, MTL_MATH_FLOATING_POINT_FUNCTIONS_FAST);
+-   if (vertex_library == NULL)
++   if (pipe->gfx.vertex_library == NULL)
+       return VK_ERROR_INVALID_SHADER_NV;
+ 
+-   mtl_function_descriptor *vertex_function =
+-      mtl_new_library_function_descriptor(vertex_library,
+-                                          vs_data->entrypoint_name);
++   pipe->gfx.vertex_function = mtl_new_library_function_descriptor(
++      pipe->gfx.vertex_library, vs_data->entrypoint_name);
+ 
+    const struct msl_compile_data *fs_data = &vs->msl_data[MESA_SHADER_FRAGMENT];
+-   mtl_library *fragment_library = mtl_new_library(
++   pipe->gfx.fragment_library = mtl_new_library(
+       device->mtl_compiler_handle, fs_data->code, pdev->info.msl_version,
+       MTL_MATH_MODE_FAST, MTL_MATH_FLOATING_POINT_FUNCTIONS_FAST);
+-   if (fragment_library == NULL) {
+-      result = VK_ERROR_INVALID_SHADER_NV;
+-      goto destroy_vertex;
++   if (pipe->gfx.fragment_library == NULL)
++      return VK_ERROR_INVALID_SHADER_NV;
++   pipe->gfx.fragment_function = mtl_new_library_function_descriptor(
++      pipe->gfx.fragment_library, fs_data->entrypoint_name);
++
++   if (vs->info.vs.has_ds) {
++      pipe->gfx.ds_handle = kk_compile_ds_state(device, &vs->info);
+    }
+-   mtl_function_descriptor *fragment_function =
+-      mtl_new_library_function_descriptor(fragment_library,
+-                                          fs_data->entrypoint_name);
++
++   pipe->gfx.render =
++      kk_new_render_pipeline(device, vs, vs->info.vs.rt_formats, 0u);
++   if (pipe->gfx.render == NULL)
++      return VK_ERROR_INVALID_SHADER_NV;
++
++   pipe->gfx.variants = calloc(1, sizeof(*pipe->gfx.variants));
++   if (pipe->gfx.variants) {
++      simple_mtx_init(&pipe->gfx.variants->lock, mtx_plain);
++      util_dynarray_init(&pipe->gfx.variants->entries, NULL);
++   }
++
++   return result;
++}
++
++/* The render pipeline of vs for the given color attachment pixel formats
++ * (indexed like Metal's color attachments, MTL_PIXEL_FORMAT_INVALID where
++ * there is none), with Metal's write mask of the attachments in
++ * discard_mask set to none.
++ */
++static mtl_render_pipeline_state *
++kk_new_render_pipeline(struct kk_device *device, struct kk_shader *vs,
++                       const enum mtl_pixel_format *rt_formats,
++                       uint32_t discard_mask)
++{
++   struct kk_pipeline_handles *pipe = &vs->pipeline;
+ 
+    mtl_render_pipeline_descriptor *pipeline_descriptor =
+       mtl_new_render_pipeline_descriptor();
+    mtl_render_pipeline_descriptor_set_vertex_shader(pipeline_descriptor,
+-                                                    vertex_function);
+-   mtl_render_pipeline_descriptor_set_fragment_shader(pipeline_descriptor,
+-                                                      fragment_function);
++                                                    pipe->gfx.vertex_function);
++   mtl_render_pipeline_descriptor_set_fragment_shader(
++      pipeline_descriptor, pipe->gfx.fragment_function);
+ 
+    /* Layered rendering in Metal requires setting primitive topology class */
+    mtl_render_pipeline_descriptor_set_input_primitive_topology(
+@@ -2096,13 +2165,9 @@ kk_compile_graphics_pipeline(struct kk_device *device, struct kk_shader *vs)
+     * color_attachment_count entries.
+     */
+    for (uint8_t i = 0; i < MAX_DRAW_BUFFERS; ++i) {
+-      if (vs->info.vs.rt_formats[i] != MTL_PIXEL_FORMAT_INVALID)
++      if (rt_formats[i] != MTL_PIXEL_FORMAT_INVALID)
+          mtl_render_pipeline_descriptor_set_color_attachment_format(
+-            pipeline_descriptor, i, vs->info.vs.rt_formats[i]);
+-   }
+-
+-   if (vs->info.vs.has_ds) {
+-      pipe->gfx.ds_handle = kk_compile_ds_state(device, &vs->info);
++            pipeline_descriptor, i, rt_formats[i]);
+    }
+ 
+    if (vs->info.vs.view_mask) {
+@@ -2121,23 +2186,89 @@ kk_compile_graphics_pipeline(struct kk_device *device, struct kk_shader *vs)
+                                                            true);
+       mtl_render_pipeline_descriptor_set_alpha_to_one(
+          pipeline_descriptor, vs->info.vs.alpha_to_one);
++      if (!(discard_mask & BITFIELD_BIT(0)))
++         mtl_render_pipeline_descriptor_set_color_attachment_blend(
++            pipeline_descriptor, 0, &vs->info.vs.rt0_blend);
++   }
++
++   u_foreach_bit(i, discard_mask) {
++      const struct mtl_color_attachment_blend none = {
++         .write_mask = 0u,
++      };
+       mtl_render_pipeline_descriptor_set_color_attachment_blend(
+-         pipeline_descriptor, 0, &vs->info.vs.rt0_blend);
++         pipeline_descriptor, i, &none);
+    }
+ 
+-   pipe->gfx.render =
++   mtl_render_pipeline_state *render =
+       mtl_new_render_pipeline(device->mtl_compiler_handle, pipeline_descriptor);
+-   if (pipe->gfx.render == NULL)
+-      result = VK_ERROR_INVALID_SHADER_NV;
+-
+    mtl_release(pipeline_descriptor);
+-   mtl_release(fragment_function);
+-   mtl_release(fragment_library);
+-destroy_vertex:
+-   mtl_release(vertex_function);
+-   mtl_release(vertex_library);
++   return render;
++}
++
++/* Metal wants the color attachment pixel formats of a render pipeline to be
++ * the ones of the render pass: on Apple GPUs the fragment function stores
++ * into tile memory at offsets laid out from the pipeline's formats, so an
++ * attachment the pipeline has and the pass does not (or the other way round)
++ * moves every later one, and a pipeline attachment without a format writes
++ * zeros to the pass's attachment. Vulkan allows the pass to leave out an
++ * attachment the pipeline has, and VK_EXT_dynamic_rendering_unused_attachments
++ * also a pipeline to leave out (VK_FORMAT_UNDEFINED) an attachment the pass
++ * has; vkd3d-proton does both, from D3D12 PSOs whose render target formats
++ * are not the bound render targets. For such a pass this returns a render
++ * pipeline built from the same functions with the pass's formats: attachments
++ * the pipeline leaves out keep the pass's format with a write mask of none,
++ * attachments the pass leaves out lose theirs. Built on first use and kept
++ * with the shader; the shader's own render pipeline when the formats are the
++ * same, or when a variant cannot be built.
++ */
++mtl_render_pipeline_state *
++kk_shader_render_pipeline(struct kk_device *dev, struct kk_shader *vs,
++                          const enum mtl_pixel_format *pass_formats)
++{
++   struct kk_pipeline_handles *pipe = &vs->pipeline;
++   const enum mtl_pixel_format *own = vs->info.vs.rt_formats;
+ 
+-   return result;
++   if (!memcmp(own, pass_formats, sizeof(vs->info.vs.rt_formats)) ||
++       pipe->gfx.variants == NULL)
++      return pipe->gfx.render;
++
++   struct kk_render_variants *v = pipe->gfx.variants;
++   mtl_render_pipeline_state *render = NULL;
++
++   simple_mtx_lock(&v->lock);
++   util_dynarray_foreach(&v->entries, struct kk_render_variant, e) {
++      if (!memcmp(e->formats, pass_formats, sizeof(e->formats))) {
++         render = e->render;
++         break;
++      }
++   }
++
++   if (render == NULL) {
++      uint32_t discard_mask = 0u;
++      for (uint32_t i = 0u; i < MAX_DRAW_BUFFERS; ++i) {
++         if (own[i] == MTL_PIXEL_FORMAT_INVALID &&
++             pass_formats[i] != MTL_PIXEL_FORMAT_INVALID)
++            discard_mask |= BITFIELD_BIT(i);
++      }
++      render = kk_new_render_pipeline(dev, vs, pass_formats, discard_mask);
++      if (render == NULL) {
++         /* Metal refuses a fragment function that reads (blends with) an
++          * attachment the pass leaves out */
++         if (!v->warned)
++            mesa_logw("kk: no render pipeline for a pass without some of "
++                      "the pipeline's color attachments (one it blends "
++                      "with?), its other attachments may be wrong");
++         v->warned = true;
++         render = pipe->gfx.render;
++      }
++
++      struct kk_render_variant e = {.render = render};
++      memcpy(e.formats, pass_formats, sizeof(e.formats));
++      util_dynarray_append(&v->entries, e);
++   }
++   simple_mtx_unlock(&v->lock);
++
++   return render;
+ }
+ 
+ static bool
+diff --git a/src/kosmickrisp/vulkan/kk_shader.h b/src/kosmickrisp/vulkan/kk_shader.h
+index 6d8ab91..47f9cd1 100644
+--- a/src/kosmickrisp/vulkan/kk_shader.h
++++ b/src/kosmickrisp/vulkan/kk_shader.h
+@@ -139,6 +139,14 @@ struct kk_pipeline_handles {
+          mtl_compute_pipeline_state *gs_pre;
+          mtl_depth_stencil_state *ds_handle;
+          uint32_t pre_render_count;
++         /* Kept to build render pipelines for render passes whose color
++          * attachments are not the ones the pipeline was created with, see
++          * kk_shader_render_pipeline(). */
++         mtl_library *vertex_library;
++         mtl_library *fragment_library;
++         mtl_function_descriptor *vertex_function;
++         mtl_function_descriptor *fragment_function;
++         struct kk_render_variants *variants;
+       } gfx;
+       mtl_compute_pipeline_state *cs;
+    };
+@@ -247,4 +255,8 @@ VkResult kk_compile_nir_shader(struct kk_device *dev, nir_shader *nir,
+ void kk_cmd_bind_compute_shader(struct kk_cmd_buffer *cmd,
+                                 struct kk_shader *shader);
+ 
++mtl_render_pipeline_state *
++kk_shader_render_pipeline(struct kk_device *dev, struct kk_shader *vs,
++                          const enum mtl_pixel_format *pass_formats);
++
+ #endif /* KK_SHADER_H */

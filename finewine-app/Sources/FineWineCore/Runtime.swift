@@ -7,10 +7,15 @@ public struct GraphicsBackendSpec: Codable, Equatable, Sendable {
     public var dllPath: String
     /// DLL name → load order in `WINEDLLOVERRIDES` form (`n,b`).
     public var overrides: [String: String]
+    /// For a Vulkan driver's entry (`vulkan-kosmickrisp`): whether the driver carries out
+    /// FineWine's MetalFX request, the one nvngx.dll records for DLSS in Direct3D 12 and Vulkan
+    /// programs (`"metalfx": true`). Missing means it does not. Other entries leave it out.
+    public var metalfx: Bool?
 
-    public init(dllPath: String, overrides: [String: String]) {
+    public init(dllPath: String, overrides: [String: String], metalfx: Bool? = nil) {
         self.dllPath = dllPath
         self.overrides = overrides
+        self.metalfx = metalfx
     }
 }
 
@@ -372,6 +377,44 @@ public struct WineRuntime: Equatable, Identifiable, Sendable {
         guard let spec = manifest.graphics[Self.kosmicKrispKey], RuntimeManifest.isInsidePath(spec.dllPath) else { return nil }
         let url = root.appendingPathComponent(spec.dllPath).appendingPathComponent(Self.kosmicKrispLibraryName)
         return fm.fileExists(atPath: url.path) ? url : nil
+    }
+
+    /// Whether the runtime's KosmicKrisp carries out the MetalFX request nvngx.dll records for
+    /// DLSS (`"metalfx": true` in its `vulkan-kosmickrisp` entry, which scripts/build-kosmickrisp.sh
+    /// writes for a driver built with that support). A driver without the entry, or with the
+    /// flag missing or false, would misread the request, so DLSS stays off for Direct3D 12 and
+    /// Vulkan programs on it.
+    public var kosmicKrispTakesMetalFXRequests: Bool {
+        manifest.graphics[Self.kosmicKrispKey]?.metalfx == true && kosmicKrispLibrary != nil
+    }
+
+    /// The text KosmicKrisp patch 0026 puts into the driver: its `MESA_LOG_FILE` then takes
+    /// `%n` (program name) and `%p` (process id) and appends, so each process has its own file.
+    public static let kosmicKrispLogMarker = "FineWine log files %n %p"
+
+    /// Whether the runtime's KosmicKrisp writes one log file per process (`kosmicKrispLogMarker`
+    /// is in the driver). An older driver would open a `MESA_LOG_FILE` named with `%n-%p` as it
+    /// is, for every process, and each one would empty what the one before wrote.
+    public var kosmicKrispLogsPerProcess: Bool {
+        guard let library = kosmicKrispLibrary else { return false }
+        return Self.fileContains(library, marker: Self.kosmicKrispLogMarker)
+    }
+
+    /// The answers of `fileContains`, by path, size and modification date, so that a launch
+    /// does not read the driver again.
+    private static let markerCache = LockedBox<[String: Bool]>([:])
+
+    /// Whether the file's bytes contain `marker` (ASCII).
+    static func fileContains(_ url: URL, marker: String) -> Bool {
+        let attributes = try? FileManager.default.attributesOfItem(atPath: url.path)
+        let size = (attributes?[.size] as? NSNumber)?.int64Value ?? -1
+        let date = (attributes?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
+        let key = "\(url.path)\u{0}\(size)\u{0}\(date)\u{0}\(marker)"
+        if let known = markerCache.get()[key] { return known }
+        let found = (try? Data(contentsOf: url, options: .alwaysMapped))
+            .map { $0.range(of: Data(marker.utf8)) != nil } ?? false
+        markerCache.update { $0[key] = found }
+        return found
     }
 
     /// The folder of Mesa's per-game settings that comes with the driver (`DRIRC_CONFIGDIR`),

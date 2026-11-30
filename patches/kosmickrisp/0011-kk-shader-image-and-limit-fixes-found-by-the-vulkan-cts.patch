@@ -1,0 +1,1873 @@
+kk: shader, image and limit fixes found by the Vulkan CTS
+
+A set of corrections from Mach9's runs of the Vulkan conformance tests. Those that can touch a
+Direct3D 12 game on vkd3d-proton: fragment outputs of another type than their attachment are
+reinterpreted instead of converted, outputs with fewer than four components are swizzled into
+place, colour outputs written per component are merged before blending is lowered, clip and
+cull distance loads are scalarised, each component of a user varying gets its own Metal member,
+the emulated fused multiply-add rounds once, and dead code is removed after leaving SSA so no
+untyped value reaches the MSL emitter. The sampler LOD bias, which the shader adds itself before
+Apple family 10 (M1 to M4), is a 32-bit float instead of a 16-bit one. Alpha to coverage and
+alpha to one are part of the fragment shader key, and when the shader leaves the alpha of
+colour attachment 0 alone the render pipeline does alpha to coverage with Metal's own coverage
+pattern. Images: the 2D array twin of a 3D image gets a level count it can have, 2D views of 3D
+images and depth/stencil views render into the image's own texture, copies between 3D and
+layered images go slice by slice through a buffer, and 16-bit depth clears round to nearest.
+Limits: 124 fragment input components and 6 bits of mipmap precision, what Apple GPUs have; a
+wait on an event that is never signalled returns VK_ERROR_DEVICE_LOST. MSL that fails to compile
+can be saved to the directory named by MESA_KK_FAILED_MSL_DIR.
+
+Ported from Mach9's Mesa fork (athei/mesa, branch macos-patched), commits by Alexander
+Theißen, which say they are based on patches from the Hadron project
+(https://github.com/Broyojo/hadron):
+- 11053cf4a83d1f7e75809fa50de52868adbdf5ca "kk: Fix shader, image and limit issues found by
+  the CTS"
+- acd5376e78543130b83e81eac8398b1766221684 "nir/lower_tex: Add an option to add the sampler LOD
+  bias as 32-bit" (its 0016, needed by the first for the 32-bit bias)
+MIT licence, as Mesa. The code is LLM-generated upstream of Mach9; carrying it was a user
+decision (2026-11-29).
+
+Changes made to fit the locked Mesa commit 681b4df and the patches carried here:
+- Three-component 32-bit uniform texel buffers (R32G32B32) are left out: they need a bigger
+  storage-image descriptor, which Mach9 has from its sparse commit (0009, not carried), and add
+  a descriptor load and a branch to every texel buffer fetch, which vkd3d-proton uses for every
+  typed and structured buffer view. Their sparse residency parts are left out with them.
+- The alpha-to-coverage setup goes into this Mesa's kk_compile_graphics_pipeline; Mach9 has
+  moved that code into a kk_new_render_pipeline function of its own (pipeline statistics,
+  0006, not carried).
+- The render view of a format-changed 2D slice of a 3D image is made with this Mesa's
+  mtl_new_texture_view_with(..., false), which is what Mach9's _no_swizzle variant does.
+- The sampled-image descriptor's float LOD bias takes part of the padding left by 0007.
+
+Checked on an Apple M3: the native tests of 0006 to 0010 pass unchanged with it
+(kkminmax 15472 checks, kkborder 13, kkderiv 384, kkatomic64 9, kkfill 3), a new one renders
+into each slice of a 4x4x4 3D image through 2D views, by a clear and by a draw, and reads all
+64 texels back right (build/kk-render-build/r2test/kkslice3d.c; it passes with the driver
+before this patch too, so it guards against regressions rather than shows the fix), and
+kkprobe creates a device with every extension.
+
+diff --git a/src/compiler/nir/nir.h b/src/compiler/nir/nir.h
+index fe081a7..2e77c27 100644
+--- a/src/compiler/nir/nir.h
++++ b/src/compiler/nir/nir.h
+@@ -6671,6 +6671,12 @@ typedef struct nir_lower_tex_options {
+     */
+    bool lower_sampler_lod_bias;
+ 
++   /**
++    * If true, the sampler LOD bias is queried and added as a 32-bit float
++    * instead of a 16-bit one.
++    */
++   bool sampler_lod_bias_32bit;
++
+    /* Turns nir_op_tex and other ops with an implicit derivative, in stages
+     * without implicit derivatives (like the vertex shader) to have an explicit
+     * LOD with a value of 0.
+diff --git a/src/compiler/nir/nir_lower_tex.c b/src/compiler/nir/nir_lower_tex.c
+index 8616928..a641a5c 100644
+--- a/src/compiler/nir/nir_lower_tex.c
++++ b/src/compiler/nir/nir_lower_tex.c
+@@ -1469,11 +1469,12 @@ nir_lower_lod_zero_width(nir_builder *b, nir_tex_instr *tex)
+ }
+ 
+ static void
+-lower_sampler_lod_bias(nir_builder *b, nir_tex_instr *tex)
++lower_sampler_lod_bias(nir_builder *b, nir_tex_instr *tex, bool bias_32bit)
+ {
+    b->cursor = nir_before_instr(&tex->instr);
+-   nir_def *bias = nir_build_texture_query(b, tex, nir_texop_lod_bias, 1,
+-                                           nir_type_float16, false, false);
++   nir_def *bias = nir_build_texture_query(
++      b, tex, nir_texop_lod_bias, 1,
++      bias_32bit ? nir_type_float32 : nir_type_float16, false, false);
+ 
+    if (tex->op == nir_texop_txd) {
+       /* For txd, the computed level-of-detail is log2(rho) where rho should
+@@ -1497,7 +1498,7 @@ lower_sampler_lod_bias(nir_builder *b, nir_tex_instr *tex)
+ 
+       nir_def *orig = nir_steal_tex_src(tex, src);
+       if (orig) {
+-         bias = nir_fadd(b, bias, nir_f2f16(b, orig));
++         bias = nir_fadd(b, bias, nir_f2fN(b, orig, bias->bit_size));
+       }
+ 
+       nir_tex_instr_add_src(tex, src, bias);
+@@ -1825,7 +1826,7 @@ nir_lower_tex_block(nir_block *block, nir_builder *b,
+       /* Although tg4 takes a sampler, it ignores the LOD bias. */
+       if (options->lower_sampler_lod_bias &&
+           nir_tex_instr_need_sampler(tex) && tex->op != nir_texop_tg4) {
+-         lower_sampler_lod_bias(b, tex);
++         lower_sampler_lod_bias(b, tex, options->sampler_lod_bias_32bit);
+          progress = true;
+       }
+ 
+diff --git a/src/kosmickrisp/bridge/mtl_compiler.h b/src/kosmickrisp/bridge/mtl_compiler.h
+index d097653..5d2f944 100644
+--- a/src/kosmickrisp/bridge/mtl_compiler.h
++++ b/src/kosmickrisp/bridge/mtl_compiler.h
+@@ -54,6 +54,16 @@ void mtl_render_pipeline_descriptor_set_color_attachment_format(
+ void mtl_render_pipeline_descriptor_set_raster_sample_count(
+    mtl_render_pipeline_descriptor *descriptor, uint32_t sample_count);
+ 
++void mtl_render_pipeline_descriptor_set_alpha_to_coverage(
++   mtl_render_pipeline_descriptor *descriptor, bool enabled);
++
++void mtl_render_pipeline_descriptor_set_alpha_to_one(
++   mtl_render_pipeline_descriptor *descriptor, bool enabled);
++
++void mtl_render_pipeline_descriptor_set_color_attachment_blend(
++   mtl_render_pipeline_descriptor *descriptor, uint8_t index,
++   const struct mtl_color_attachment_blend *blend);
++
+ void mtl_render_pipeline_descriptor_set_rasterization_enabled(
+    mtl_render_pipeline_descriptor *descriptor, bool enabled);
+ 
+diff --git a/src/kosmickrisp/bridge/mtl_compiler.m b/src/kosmickrisp/bridge/mtl_compiler.m
+index f0f6a61..768d5fa 100644
+--- a/src/kosmickrisp/bridge/mtl_compiler.m
++++ b/src/kosmickrisp/bridge/mtl_compiler.m
+@@ -13,6 +13,12 @@
+ #include <Metal/MTL4RenderPipeline.h>
+ #include <Metal/MTLDevice.h>
+ 
++#include <limits.h>
++#include <stdatomic.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <unistd.h>
++
+ /* Compiler */
+ mtl_compiler *
+ mtl_new_compiler(mtl_device *device)
+@@ -58,6 +64,19 @@
+ 
+       if (lib == nil) {
+          fprintf(stderr, "Failed to create MTLLibrary: %s\n", [error.localizedDescription UTF8String]);
++
++         const char *dir = getenv("MESA_KK_FAILED_MSL_DIR");
++         if (dir) {
++            static _Atomic uint32_t count;
++            char path[PATH_MAX];
++            snprintf(path, sizeof(path), "%s/%d-%u.metal", dir, getpid(), count++);
++            FILE *f = fopen(path, "w");
++            if (f) {
++               fputs(src, f);
++               fclose(f);
++               fprintf(stderr, "MSL written to %s\n", path);
++            }
++         }
+       }
+ 
+       return lib;
+@@ -163,6 +182,50 @@
+    }
+ }
+ 
++void
++mtl_render_pipeline_descriptor_set_alpha_to_coverage(mtl_render_pipeline_descriptor *descriptor,
++                                                     bool enabled)
++{
++   @autoreleasepool {
++      MTL4RenderPipelineDescriptor *desc = (MTL4RenderPipelineDescriptor *)descriptor;
++      desc.alphaToCoverageState = enabled ? MTL4AlphaToCoverageStateEnabled
++                                          : MTL4AlphaToCoverageStateDisabled;
++   }
++}
++
++void
++mtl_render_pipeline_descriptor_set_alpha_to_one(mtl_render_pipeline_descriptor *descriptor,
++                                                bool enabled)
++{
++   @autoreleasepool {
++      MTL4RenderPipelineDescriptor *desc = (MTL4RenderPipelineDescriptor *)descriptor;
++      desc.alphaToOneState = enabled ? MTL4AlphaToOneStateEnabled
++                                     : MTL4AlphaToOneStateDisabled;
++   }
++}
++
++void
++mtl_render_pipeline_descriptor_set_color_attachment_blend(mtl_render_pipeline_descriptor *descriptor,
++                                                          uint8_t index,
++                                                          const struct mtl_color_attachment_blend *blend)
++{
++   @autoreleasepool {
++      MTL4RenderPipelineDescriptor *desc = (MTL4RenderPipelineDescriptor *)descriptor;
++      MTL4RenderPipelineColorAttachmentDescriptor *att = desc.colorAttachments[index];
++      att.writeMask = (MTLColorWriteMask)blend->write_mask;
++      att.blendingState = blend->blend_enable ? MTL4BlendStateEnabled
++                                              : MTL4BlendStateDisabled;
++      if (blend->blend_enable) {
++         att.sourceRGBBlendFactor = (MTLBlendFactor)blend->src_rgb;
++         att.destinationRGBBlendFactor = (MTLBlendFactor)blend->dst_rgb;
++         att.rgbBlendOperation = (MTLBlendOperation)blend->rgb_op;
++         att.sourceAlphaBlendFactor = (MTLBlendFactor)blend->src_alpha;
++         att.destinationAlphaBlendFactor = (MTLBlendFactor)blend->dst_alpha;
++         att.alphaBlendOperation = (MTLBlendOperation)blend->alpha_op;
++      }
++   }
++}
++
+ void
+ mtl_render_pipeline_descriptor_set_rasterization_enabled(mtl_render_pipeline_descriptor *descriptor,
+                                                          bool enabled)
+diff --git a/src/kosmickrisp/bridge/mtl_encoder.h b/src/kosmickrisp/bridge/mtl_encoder.h
+index 3ddb66c..fff0bbb 100644
+--- a/src/kosmickrisp/bridge/mtl_encoder.h
++++ b/src/kosmickrisp/bridge/mtl_encoder.h
+@@ -104,6 +104,8 @@ void mtl_set_depth_stencil_state(mtl_render_encoder *encoder,
+ void mtl_set_stencil_references(mtl_render_encoder *encoder, uint32_t front,
+                                 uint32_t back);
+ 
++void mtl_set_blend_color(mtl_render_encoder *encoder, const float color[4]);
++
+ void mtl_set_front_face_winding(mtl_render_encoder *encoder,
+                                 enum mtl_winding winding);
+ 
+diff --git a/src/kosmickrisp/bridge/mtl_encoder.m b/src/kosmickrisp/bridge/mtl_encoder.m
+index 3a84057..7c856e2 100644
+--- a/src/kosmickrisp/bridge/mtl_encoder.m
++++ b/src/kosmickrisp/bridge/mtl_encoder.m
+@@ -364,6 +364,15 @@
+    }
+ }
+ 
++void
++mtl_set_blend_color(mtl_render_encoder *encoder, const float color[4])
++{
++   @autoreleasepool {
++      id<MTL4RenderCommandEncoder> enc = (id<MTL4RenderCommandEncoder>)encoder;
++      [enc setBlendColorRed:color[0] green:color[1] blue:color[2] alpha:color[3]];
++   }
++}
++
+ void
+ mtl_set_front_face_winding(mtl_render_encoder *encoder,
+                            enum mtl_winding winding)
+diff --git a/src/kosmickrisp/bridge/mtl_render_state.h b/src/kosmickrisp/bridge/mtl_render_state.h
+index 5f96f15..c902161 100644
+--- a/src/kosmickrisp/bridge/mtl_render_state.h
++++ b/src/kosmickrisp/bridge/mtl_render_state.h
+@@ -43,6 +43,9 @@ void mtl_render_pass_attachment_descriptor_set_level(
+ void mtl_render_pass_attachment_descriptor_set_slice(
+    mtl_render_pass_attachment_descriptor *descriptor, uint32_t slice);
+ 
++void mtl_render_pass_attachment_descriptor_set_depth_plane(
++   mtl_render_pass_attachment_descriptor *descriptor, uint32_t depth_plane);
++
+ void mtl_render_pass_attachment_descriptor_set_load_action(
+    mtl_render_pass_attachment_descriptor *descriptor,
+    enum mtl_load_action action);
+diff --git a/src/kosmickrisp/bridge/mtl_render_state.m b/src/kosmickrisp/bridge/mtl_render_state.m
+index 13c06c8..a1af91d 100644
+--- a/src/kosmickrisp/bridge/mtl_render_state.m
++++ b/src/kosmickrisp/bridge/mtl_render_state.m
+@@ -86,6 +86,16 @@
+    }
+ }
+ 
++void
++mtl_render_pass_attachment_descriptor_set_depth_plane(
++   mtl_render_pass_attachment_descriptor *descriptor, uint32_t depth_plane)
++{
++   @autoreleasepool {
++      MTLRenderPassAttachmentDescriptor *desc = (MTLRenderPassAttachmentDescriptor *)descriptor;
++      desc.depthPlane = depth_plane;
++   }
++}
++
+ void
+ mtl_render_pass_attachment_descriptor_set_load_action(
+    mtl_render_pass_attachment_descriptor *descriptor,
+diff --git a/src/kosmickrisp/bridge/mtl_types.h b/src/kosmickrisp/bridge/mtl_types.h
+index 5501e3d..b99e866 100644
+--- a/src/kosmickrisp/bridge/mtl_types.h
++++ b/src/kosmickrisp/bridge/mtl_types.h
+@@ -10,7 +10,9 @@
+ #ifndef KK_MTL_TYPES_H
+ #define KK_MTL_TYPES_H 1
+ 
++#include <stdbool.h>
+ #include <stddef.h> /* For size_t definition */
++#include <stdint.h>
+ 
+ /** HANDLES */
+ typedef void mtl_device;
+@@ -224,6 +226,54 @@ enum mtl_compare_function {
+    MTL_COMPARE_FUNCTION_ALWAYS = 7,
+ };
+ 
++enum mtl_blend_factor {
++   MTL_BLEND_FACTOR_ZERO = 0,
++   MTL_BLEND_FACTOR_ONE = 1,
++   MTL_BLEND_FACTOR_SOURCE_COLOR = 2,
++   MTL_BLEND_FACTOR_ONE_MINUS_SOURCE_COLOR = 3,
++   MTL_BLEND_FACTOR_SOURCE_ALPHA = 4,
++   MTL_BLEND_FACTOR_ONE_MINUS_SOURCE_ALPHA = 5,
++   MTL_BLEND_FACTOR_DESTINATION_COLOR = 6,
++   MTL_BLEND_FACTOR_ONE_MINUS_DESTINATION_COLOR = 7,
++   MTL_BLEND_FACTOR_DESTINATION_ALPHA = 8,
++   MTL_BLEND_FACTOR_ONE_MINUS_DESTINATION_ALPHA = 9,
++   MTL_BLEND_FACTOR_SOURCE_ALPHA_SATURATED = 10,
++   MTL_BLEND_FACTOR_BLEND_COLOR = 11,
++   MTL_BLEND_FACTOR_ONE_MINUS_BLEND_COLOR = 12,
++   MTL_BLEND_FACTOR_BLEND_ALPHA = 13,
++   MTL_BLEND_FACTOR_ONE_MINUS_BLEND_ALPHA = 14,
++};
++
++enum mtl_blend_operation {
++   MTL_BLEND_OPERATION_ADD = 0,
++   MTL_BLEND_OPERATION_SUBTRACT = 1,
++   MTL_BLEND_OPERATION_REVERSE_SUBTRACT = 2,
++   MTL_BLEND_OPERATION_MIN = 3,
++   MTL_BLEND_OPERATION_MAX = 4,
++};
++
++enum mtl_color_write_mask {
++   MTL_COLOR_WRITE_MASK_NONE = 0,
++   MTL_COLOR_WRITE_MASK_RED = 1 << 3,
++   MTL_COLOR_WRITE_MASK_GREEN = 1 << 2,
++   MTL_COLOR_WRITE_MASK_BLUE = 1 << 1,
++   MTL_COLOR_WRITE_MASK_ALPHA = 1 << 0,
++   MTL_COLOR_WRITE_MASK_ALL = 0xf,
++};
++
++/* Blending of one color attachment, as MTLRenderPipelineColorAttachment
++ * describes it */
++struct mtl_color_attachment_blend {
++   bool blend_enable;
++   uint8_t write_mask; /* enum mtl_color_write_mask */
++   uint8_t src_rgb;    /* enum mtl_blend_factor */
++   uint8_t dst_rgb;
++   uint8_t rgb_op; /* enum mtl_blend_operation */
++   uint8_t src_alpha;
++   uint8_t dst_alpha;
++   uint8_t alpha_op;
++};
++
+ enum mtl_winding {
+    MTL_WINDING_CLOCKWISE = 0,
+    MTL_WINDING_COUNTER_CLOCKWISE = 1,
+diff --git a/src/kosmickrisp/bridge/stubs/mtl_compiler.c b/src/kosmickrisp/bridge/stubs/mtl_compiler.c
+index 11af4e7..b6128c5 100644
+--- a/src/kosmickrisp/bridge/stubs/mtl_compiler.c
++++ b/src/kosmickrisp/bridge/stubs/mtl_compiler.c
+@@ -80,6 +80,25 @@ mtl_render_pipeline_descriptor_set_raster_sample_count(
+ {
+ }
+ 
++void
++mtl_render_pipeline_descriptor_set_alpha_to_coverage(
++   mtl_render_pipeline_descriptor *descriptor, bool enabled)
++{
++}
++
++void
++mtl_render_pipeline_descriptor_set_alpha_to_one(
++   mtl_render_pipeline_descriptor *descriptor, bool enabled)
++{
++}
++
++void
++mtl_render_pipeline_descriptor_set_color_attachment_blend(
++   mtl_render_pipeline_descriptor *descriptor, uint8_t index,
++   const struct mtl_color_attachment_blend *blend)
++{
++}
++
+ void
+ mtl_render_pipeline_descriptor_set_rasterization_enabled(
+    mtl_render_pipeline_descriptor *descriptor, bool enabled)
+diff --git a/src/kosmickrisp/bridge/stubs/mtl_encoder.c b/src/kosmickrisp/bridge/stubs/mtl_encoder.c
+index ed70800..8d34f31 100644
+--- a/src/kosmickrisp/bridge/stubs/mtl_encoder.c
++++ b/src/kosmickrisp/bridge/stubs/mtl_encoder.c
+@@ -183,6 +183,11 @@ mtl_set_stencil_references(mtl_render_encoder *encoder, uint32_t front,
+ {
+ }
+ 
++void
++mtl_set_blend_color(mtl_render_encoder *encoder, const float color[4])
++{
++}
++
+ void
+ mtl_set_front_face_winding(mtl_render_encoder *encoder,
+                            enum mtl_winding winding)
+diff --git a/src/kosmickrisp/compiler/msl_iomap.c b/src/kosmickrisp/compiler/msl_iomap.c
+index 669e655..4ce69bd 100644
+--- a/src/kosmickrisp/compiler/msl_iomap.c
++++ b/src/kosmickrisp/compiler/msl_iomap.c
+@@ -75,38 +75,38 @@ static const struct {
+     * which may extend to one varying extra (which is otherwise unused) */
+    [VARYING_SLOT_CULL_PRIMITIVE + 1] = {"cull_primitive_1", .user = true,
+                                         .scalarized = true},
+-   [VARYING_SLOT_VAR0] = {"vary_00", .user = true},
+-   [VARYING_SLOT_VAR1] = {"vary_01", .user = true},
+-   [VARYING_SLOT_VAR2] = {"vary_02", .user = true},
+-   [VARYING_SLOT_VAR3] = {"vary_03", .user = true},
+-   [VARYING_SLOT_VAR4] = {"vary_04", .user = true},
+-   [VARYING_SLOT_VAR5] = {"vary_05", .user = true},
+-   [VARYING_SLOT_VAR6] = {"vary_06", .user = true},
+-   [VARYING_SLOT_VAR7] = {"vary_07", .user = true},
+-   [VARYING_SLOT_VAR8] = {"vary_08", .user = true},
+-   [VARYING_SLOT_VAR9] = {"vary_09", .user = true},
+-   [VARYING_SLOT_VAR10] = {"vary_10", .user = true},
+-   [VARYING_SLOT_VAR11] = {"vary_11", .user = true},
+-   [VARYING_SLOT_VAR12] = {"vary_12", .user = true},
+-   [VARYING_SLOT_VAR13] = {"vary_13", .user = true},
+-   [VARYING_SLOT_VAR14] = {"vary_14", .user = true},
+-   [VARYING_SLOT_VAR15] = {"vary_15", .user = true},
+-   [VARYING_SLOT_VAR16] = {"vary_16", .user = true},
+-   [VARYING_SLOT_VAR17] = {"vary_17", .user = true},
+-   [VARYING_SLOT_VAR18] = {"vary_18", .user = true},
+-   [VARYING_SLOT_VAR19] = {"vary_19", .user = true},
+-   [VARYING_SLOT_VAR20] = {"vary_20", .user = true},
+-   [VARYING_SLOT_VAR21] = {"vary_21", .user = true},
+-   [VARYING_SLOT_VAR22] = {"vary_22", .user = true},
+-   [VARYING_SLOT_VAR23] = {"vary_23", .user = true},
+-   [VARYING_SLOT_VAR24] = {"vary_24", .user = true},
+-   [VARYING_SLOT_VAR25] = {"vary_25", .user = true},
+-   [VARYING_SLOT_VAR26] = {"vary_26", .user = true},
+-   [VARYING_SLOT_VAR27] = {"vary_27", .user = true},
+-   [VARYING_SLOT_VAR28] = {"vary_28", .user = true},
+-   [VARYING_SLOT_VAR29] = {"vary_29", .user = true},
+-   [VARYING_SLOT_VAR30] = {"vary_30", .user = true},
+-   [VARYING_SLOT_VAR31] = {"vary_31", .user = true},
++   [VARYING_SLOT_VAR0] = {"vary_00", .user = true, .scalarized = true},
++   [VARYING_SLOT_VAR1] = {"vary_01", .user = true, .scalarized = true},
++   [VARYING_SLOT_VAR2] = {"vary_02", .user = true, .scalarized = true},
++   [VARYING_SLOT_VAR3] = {"vary_03", .user = true, .scalarized = true},
++   [VARYING_SLOT_VAR4] = {"vary_04", .user = true, .scalarized = true},
++   [VARYING_SLOT_VAR5] = {"vary_05", .user = true, .scalarized = true},
++   [VARYING_SLOT_VAR6] = {"vary_06", .user = true, .scalarized = true},
++   [VARYING_SLOT_VAR7] = {"vary_07", .user = true, .scalarized = true},
++   [VARYING_SLOT_VAR8] = {"vary_08", .user = true, .scalarized = true},
++   [VARYING_SLOT_VAR9] = {"vary_09", .user = true, .scalarized = true},
++   [VARYING_SLOT_VAR10] = {"vary_10", .user = true, .scalarized = true},
++   [VARYING_SLOT_VAR11] = {"vary_11", .user = true, .scalarized = true},
++   [VARYING_SLOT_VAR12] = {"vary_12", .user = true, .scalarized = true},
++   [VARYING_SLOT_VAR13] = {"vary_13", .user = true, .scalarized = true},
++   [VARYING_SLOT_VAR14] = {"vary_14", .user = true, .scalarized = true},
++   [VARYING_SLOT_VAR15] = {"vary_15", .user = true, .scalarized = true},
++   [VARYING_SLOT_VAR16] = {"vary_16", .user = true, .scalarized = true},
++   [VARYING_SLOT_VAR17] = {"vary_17", .user = true, .scalarized = true},
++   [VARYING_SLOT_VAR18] = {"vary_18", .user = true, .scalarized = true},
++   [VARYING_SLOT_VAR19] = {"vary_19", .user = true, .scalarized = true},
++   [VARYING_SLOT_VAR20] = {"vary_20", .user = true, .scalarized = true},
++   [VARYING_SLOT_VAR21] = {"vary_21", .user = true, .scalarized = true},
++   [VARYING_SLOT_VAR22] = {"vary_22", .user = true, .scalarized = true},
++   [VARYING_SLOT_VAR23] = {"vary_23", .user = true, .scalarized = true},
++   [VARYING_SLOT_VAR24] = {"vary_24", .user = true, .scalarized = true},
++   [VARYING_SLOT_VAR25] = {"vary_25", .user = true, .scalarized = true},
++   [VARYING_SLOT_VAR26] = {"vary_26", .user = true, .scalarized = true},
++   [VARYING_SLOT_VAR27] = {"vary_27", .user = true, .scalarized = true},
++   [VARYING_SLOT_VAR28] = {"vary_28", .user = true, .scalarized = true},
++   [VARYING_SLOT_VAR29] = {"vary_29", .user = true, .scalarized = true},
++   [VARYING_SLOT_VAR30] = {"vary_30", .user = true, .scalarized = true},
++   [VARYING_SLOT_VAR31] = {"vary_31", .user = true, .scalarized = true},
+ };
+ 
+ static void
+@@ -175,18 +175,25 @@ vs_output_block(nir_shader *shader, struct nir_to_msl_ctx *ctx)
+    ctx->indentlevel++;
+    u_foreach_bit64(location, shader->info.outputs_written) {
+       struct io_slot_info info = ctx->outputs_info[location];
+-      bool scalarized = VARYING_SLOT_INFO[location].scalarized;
+-      const char *type = alu_type_to_string(info.type);
+-      const char *vector_suffix =
+-         scalarized ? "" : vector_suffixes[info.num_components];
+-      unsigned components = scalarized ? info.num_components : 1;
+-      for (int c = 0; c < components; c++) {
+-         P_IND(ctx, "%s%s ", type, vector_suffix);
+-         varying_slot_name(ctx, location, c);
+-         P(ctx, " ");
+-         varying_slot_semantic(ctx, location, c);
+-         P(ctx, ";\n");
++      if (VARYING_SLOT_INFO[location].scalarized) {
++         for (unsigned c = 0; c < info.num_components; c++) {
++            nir_alu_type type = info.component_mask & BITFIELD_BIT(c)
++                                   ? info.components[c].type
++                                   : nir_type_float32;
++            P_IND(ctx, "%s ", alu_type_to_string(type));
++            varying_slot_name(ctx, location, c);
++            P(ctx, " ");
++            varying_slot_semantic(ctx, location, c);
++            P(ctx, ";\n");
++         }
++         continue;
+       }
++      P_IND(ctx, "%s%s ", alu_type_to_string(info.type),
++            vector_suffixes[info.num_components]);
++      varying_slot_name(ctx, location, 0);
++      P(ctx, " ");
++      varying_slot_semantic(ctx, location, 0);
++      P(ctx, ";\n");
+    }
+ 
+    if (shader->info.clip_distance_array_size)
+@@ -196,70 +203,60 @@ vs_output_block(nir_shader *shader, struct nir_to_msl_ctx *ctx)
+    P(ctx, "};\n");
+ }
+ 
+-static void
+-fs_input_interpolant(struct nir_to_msl_ctx *ctx, uint64_t location)
++static const char *
++fs_input_interpolant_mode(const struct io_component_info *info)
+ {
+-   struct io_slot_info info = ctx->inputs_info[location];
+-   bool scalarized = VARYING_SLOT_INFO[location].scalarized;
+-   const char *type = alu_type_to_string(info.type);
+-   const char *vector_suffix =
+-      scalarized ? "" : vector_suffixes[info.num_components];
+-   unsigned components = scalarized ? info.num_components : 1;
+-   const char *interp = "";
+-   switch (info.interpolation) {
++   switch (info->interpolation) {
+    case INTERP_MODE_SMOOTH:
+-      interp = "interpolation::perspective";
+-      break;
++      return "interpolation::perspective";
+    case INTERP_MODE_NOPERSPECTIVE:
+-      interp = "interpolation::no_perspective";
+-      break;
++      return "interpolation::no_perspective";
+    default:
+       UNREACHABLE("Only perspective and no-perspective are allowed");
+    }
+-   for (int c = 0; c < components; c++) {
+-      P_IND(ctx, "interpolant<%s%s, %s> ", type, vector_suffix, interp);
+-      varying_slot_name(ctx, location, c);
+-      P(ctx, " ");
+-      varying_slot_semantic(ctx, location, c);
+-      P(ctx, ";\n");
+-   }
+ }
+ 
+-static void
+-fs_input_no_interpolant(struct nir_to_msl_ctx *ctx, uint64_t location)
++static const char *
++fs_input_qualifier(const struct io_component_info *info)
+ {
+-   struct io_slot_info info = ctx->inputs_info[location];
+-   bool scalarized = VARYING_SLOT_INFO[location].scalarized;
+-   const char *type = alu_type_to_string(info.type);
+-   const char *vector_suffix =
+-      scalarized ? "" : vector_suffixes[info.num_components];
+-   unsigned components = scalarized ? info.num_components : 1;
+-   const char *interp = "";
+-   switch (info.interpolation) {
++   switch (info->interpolation) {
+    case INTERP_MODE_NOPERSPECTIVE:
+-      if (info.centroid)
+-         interp = "[[centroid_no_perspective]]";
+-      else if (info.sample)
+-         interp = "[[sample_no_perspective]]";
++      if (info->centroid)
++         return "[[centroid_no_perspective]]";
++      else if (info->sample)
++         return "[[sample_no_perspective]]";
+       else
+-         interp = "[[center_no_perspective]]";
+-      break;
++         return "[[center_no_perspective]]";
+    case INTERP_MODE_FLAT:
+-      interp = "[[flat]]";
+-      break;
++      return "[[flat]]";
+    default:
+-      if (info.centroid)
+-         interp = "[[centroid_perspective]]";
+-      else if (info.sample)
+-         interp = "[[sample_perspective]]";
+-      break;
++      if (info->centroid)
++         return "[[centroid_perspective]]";
++      else if (info->sample)
++         return "[[sample_perspective]]";
++      return "";
+    }
+-   for (int c = 0; c < components; c++) {
++}
++
++static void
++fs_input_member(struct nir_to_msl_ctx *ctx, uint64_t location,
++                unsigned component, const struct io_component_info *info,
++                const char *vector_suffix)
++{
++   const char *type = alu_type_to_string(info->type);
++   if (info->uses_interpolant) {
++      P_IND(ctx, "interpolant<%s%s, %s> ", type, vector_suffix,
++            fs_input_interpolant_mode(info));
++      varying_slot_name(ctx, location, component);
++      P(ctx, " ");
++      varying_slot_semantic(ctx, location, component);
++      P(ctx, ";\n");
++   } else {
+       P_IND(ctx, "%s%s ", type, vector_suffix);
+-      varying_slot_name(ctx, location, c);
++      varying_slot_name(ctx, location, component);
+       P(ctx, " ");
+-      varying_slot_semantic(ctx, location, c);
+-      P(ctx, " %s;\n", interp);
++      varying_slot_semantic(ctx, location, component);
++      P(ctx, " %s;\n", fs_input_qualifier(info));
+    }
+ }
+ 
+@@ -270,11 +267,21 @@ fs_input_block(nir_shader *shader, struct nir_to_msl_ctx *ctx)
+    P(ctx, "struct FragmentIn {\n");
+    ctx->indentlevel++;
+    u_foreach_bit64(location, shader->info.inputs_read) {
+-      struct io_slot_info info = ctx->inputs_info[location];
+-      if (info.uses_interpolant)
+-         fs_input_interpolant(ctx, location);
+-      else
+-         fs_input_no_interpolant(ctx, location);
++      struct io_slot_info *info = &ctx->inputs_info[location];
++      if (VARYING_SLOT_INFO[location].scalarized) {
++         u_foreach_bit(c, info->component_mask)
++            fs_input_member(ctx, location, c, &info->components[c], "");
++      } else {
++         struct io_component_info slot = {
++            .type = info->type,
++            .interpolation = info->interpolation,
++            .centroid = info->centroid,
++            .sample = info->sample,
++            .uses_interpolant = info->uses_interpolant,
++         };
++         fs_input_member(ctx, location, 0, &slot,
++                         vector_suffixes[info->num_components]);
++      }
+    }
+ 
+    /* Enable reading from framebuffer */
+@@ -350,6 +357,22 @@ msl_nir_gather_io_info(nir_builder *b, nir_intrinsic_instr *intrin, void *data)
+       ctx->input[location].uses_interpolant |=
+          interp_intrin->intrinsic == nir_intrinsic_load_barycentric_at_sample ||
+          interp_intrin->intrinsic == nir_intrinsic_load_barycentric_at_offset;
++      for (unsigned c = 0; c < intrin->num_components; c++) {
++         struct io_component_info *comp =
++            &ctx->input[location].components[component + c];
++         comp->type = nir_intrinsic_dest_type(intrin);
++         comp->interpolation = nir_intrinsic_interp_mode(interp_intrin);
++         comp->centroid = interp_intrin->intrinsic ==
++                          nir_intrinsic_load_barycentric_centroid;
++         comp->sample =
++            interp_intrin->intrinsic == nir_intrinsic_load_barycentric_sample;
++         comp->uses_interpolant |=
++            interp_intrin->intrinsic ==
++               nir_intrinsic_load_barycentric_at_sample ||
++            interp_intrin->intrinsic == nir_intrinsic_load_barycentric_at_offset;
++      }
++      ctx->input[location].component_mask |=
++         BITFIELD_RANGE(component, intrin->num_components);
+       break;
+    }
+    case nir_intrinsic_load_input: {
+@@ -365,6 +388,15 @@ msl_nir_gather_io_info(nir_builder *b, nir_intrinsic_instr *intrin, void *data)
+               intrin->num_components + component);
+       assert(ctx->input[location].num_components <= 4u &&
+              "Cannot have more than a vec4");
++      for (unsigned c = 0; c < intrin->num_components; c++) {
++         ctx->input[location].components[component + c] =
++            (struct io_component_info){
++               .type = nir_intrinsic_dest_type(intrin),
++               .interpolation = INTERP_MODE_FLAT,
++            };
++      }
++      ctx->input[location].component_mask |=
++         BITFIELD_RANGE(component, intrin->num_components);
+       break;
+    }
+    case nir_intrinsic_load_output: {
+@@ -402,6 +434,13 @@ msl_nir_gather_io_info(nir_builder *b, nir_intrinsic_instr *intrin, void *data)
+       ctx->output[location].num_components =
+          MAX3(ctx->output[location].num_components, num_components,
+               intrin->num_components);
++      u_foreach_bit(c, write_mask) {
++         if (component + c >= 4u)
++            continue;
++         ctx->output[location].components[component + c].type =
++            nir_intrinsic_src_type(intrin);
++         ctx->output[location].component_mask |= BITFIELD_BIT(component + c);
++      }
+       assert(ctx->output[location].num_components <= 4u &&
+              "Cannot have more than a vec4");
+       break;
+@@ -528,6 +567,15 @@ msl_input_num_components(struct nir_to_msl_ctx *ctx, uint32_t location)
+       return ctx->inputs_info[location].num_components;
+ }
+ 
++bool
++msl_input_uses_interpolant(struct nir_to_msl_ctx *ctx, uint32_t location,
++                           uint32_t component)
++{
++   if (VARYING_SLOT_INFO[location].scalarized)
++      return ctx->inputs_info[location].components[component].uses_interpolant;
++   return ctx->inputs_info[location].uses_interpolant;
++}
++
+ uint32_t
+ msl_output_num_components(struct nir_to_msl_ctx *ctx, uint32_t location)
+ {
+diff --git a/src/kosmickrisp/compiler/msl_nir_lower_common.c b/src/kosmickrisp/compiler/msl_nir_lower_common.c
+index 757af5c..56a39c6 100644
+--- a/src/kosmickrisp/compiler/msl_nir_lower_common.c
++++ b/src/kosmickrisp/compiler/msl_nir_lower_common.c
+@@ -64,54 +64,22 @@ fs_force_output_type(nir_builder *b, nir_intrinsic_instr *intrin, void *data)
+    enum pipe_format format =
+       render_target_formats[io.location - FRAG_RESULT_DATA0];
+    nir_alu_type type = nir_intrinsic_src_type(intrin);
+-   if (util_format_is_float(format) || util_format_is_unorm(format)) {
+-      if (type & nir_type_uint) {
+-         b->cursor = nir_before_instr(&intrin->instr);
+-         nir_def *value =
+-            nir_u2fN(b, intrin->src[0].ssa, nir_src_bit_size(intrin->src[0]));
+-         nir_src_rewrite(&intrin->src[0], value);
+-         type ^= (nir_type_float | nir_type_uint);
+-         nir_intrinsic_set_src_type(intrin, type);
+-         return true;
+-      } else if (type & nir_type_int) {
+-         b->cursor = nir_before_instr(&intrin->instr);
+-         nir_def *value =
+-            nir_u2fN(b, intrin->src[0].ssa, nir_src_bit_size(intrin->src[0]));
+-         nir_src_rewrite(&intrin->src[0], value);
+-         type ^= (nir_type_float | nir_type_int);
+-         nir_intrinsic_set_src_type(intrin, type);
+-         return true;
+-      }
+-   } else if (util_format_is_pure_sint(format)) {
+-      if (type & nir_type_uint) {
+-         type ^= (nir_type_uint | nir_type_int);
+-         nir_intrinsic_set_src_type(intrin, type);
+-         return true;
+-      } else if (type & nir_type_float) {
+-         b->cursor = nir_before_instr(&intrin->instr);
+-         nir_def *value =
+-            nir_f2uN(b, intrin->src[0].ssa, nir_src_bit_size(intrin->src[0]));
+-         nir_src_rewrite(&intrin->src[0], value);
+-         type ^= (nir_type_float | nir_type_int);
+-         nir_intrinsic_set_src_type(intrin, type);
+-         return true;
+-      }
+-   } else if (util_format_is_pure_uint(format)) {
+-      if (type & nir_type_int) {
+-         type ^= (nir_type_int | nir_type_uint);
+-         nir_intrinsic_set_src_type(intrin, type);
+-         return true;
+-      } else if (type & nir_type_float) {
+-         b->cursor = nir_before_instr(&intrin->instr);
+-         nir_def *value =
+-            nir_f2uN(b, intrin->src[0].ssa, nir_src_bit_size(intrin->src[0]));
+-         nir_src_rewrite(&intrin->src[0], value);
+-         type ^= (nir_type_float | nir_type_uint);
+-         nir_intrinsic_set_src_type(intrin, type);
+-         return true;
+-      }
+-   }
+-   return false;
++   nir_alu_type base;
++   if (util_format_is_float(format) || util_format_is_unorm(format) ||
++       util_format_is_snorm(format))
++      base = nir_type_float;
++   else if (util_format_is_pure_sint(format))
++      base = nir_type_int;
++   else if (util_format_is_pure_uint(format))
++      base = nir_type_uint;
++   else
++      return false;
++
++   if (nir_alu_type_get_base_type(type) == base)
++      return false;
++
++   nir_intrinsic_set_src_type(intrin, base | nir_alu_type_get_type_size(type));
++   return true;
+ }
+ 
+ bool
+@@ -226,6 +194,7 @@ msl_lower_textures(nir_shader *nir, bool lower_lod_bias)
+    nir_lower_tex_options lower_tex_options = {
+       .lower_txp = ~0u,
+       .lower_sampler_lod_bias = lower_lod_bias,
++      .sampler_lod_bias_32bit = true,
+ 
+       /* We don't use 1D textures because they are really limited in Metal */
+       .lower_1d = true,
+@@ -727,22 +696,44 @@ msl_nir_lower_cull_distance_fs(nir_shader *s, unsigned nr_distances)
+ /* Scalarize stores to CLIP_DIST* varyings */
+ static bool
+ scalarize_clip_cull_distance_filter(const nir_intrinsic_instr *intrin,
+-                                    UNUSED const void *_data)
++                                    const void *data)
+ {
+-   if (intrin->intrinsic != nir_intrinsic_store_output)
++   if (!nir_intrinsic_has_io_semantics(intrin))
+       return false;
+    nir_io_semantics semantics = nir_intrinsic_io_semantics(intrin);
+-   return semantics.location == VARYING_SLOT_CLIP_DIST0 ||
+-          semantics.location == VARYING_SLOT_CLIP_DIST1 ||
+-          semantics.location == VARYING_SLOT_CULL_DIST0 ||
+-          semantics.location == VARYING_SLOT_CULL_DIST1;
++   if (semantics.location == VARYING_SLOT_CLIP_DIST0 ||
++       semantics.location == VARYING_SLOT_CLIP_DIST1 ||
++       semantics.location == VARYING_SLOT_CULL_DIST0 ||
++       semantics.location == VARYING_SLOT_CULL_DIST1)
++      return true;
++
++   if (semantics.location < VARYING_SLOT_VAR0 ||
++       semantics.location > VARYING_SLOT_VAR31)
++      return false;
++
++   const nir_shader *nir = data;
++   switch (intrin->intrinsic) {
++   case nir_intrinsic_store_output:
++      return (nir->info.stage == MESA_SHADER_VERTEX ||
++              nir->info.stage == MESA_SHADER_TESS_EVAL) &&
++             nir->info.next_stage != MESA_SHADER_TESS_CTRL &&
++             nir->info.next_stage != MESA_SHADER_GEOMETRY;
++   case nir_intrinsic_load_input:
++   case nir_intrinsic_load_interpolated_input:
++      return nir->info.stage == MESA_SHADER_FRAGMENT;
++   default:
++      return false;
++   }
+ }
+ 
+ void
+ msl_nir_lower_clip_cull_distance(nir_shader *nir, unsigned num_cull_distances)
+ {
+-   NIR_PASS(_, nir, nir_lower_io_to_scalar, nir_var_shader_out,
+-            scalarize_clip_cull_distance_filter, NULL);
++   nir_variable_mode modes = nir_var_shader_out;
++   if (nir->info.stage != MESA_SHADER_VERTEX)
++      modes |= nir_var_shader_in;
++   NIR_PASS(_, nir, nir_lower_io_to_scalar, modes,
++            scalarize_clip_cull_distance_filter, nir);
+    NIR_PASS(_, nir, nir_separate_merged_clip_cull_io);
+    if (nir->info.stage == MESA_SHADER_FRAGMENT)
+       NIR_PASS(_, nir, msl_nir_lower_cull_distance_fs, num_cull_distances);
+diff --git a/src/kosmickrisp/compiler/msl_private.h b/src/kosmickrisp/compiler/msl_private.h
+index 9143440..1db58e9 100644
+--- a/src/kosmickrisp/compiler/msl_private.h
++++ b/src/kosmickrisp/compiler/msl_private.h
+@@ -9,6 +9,14 @@
+ #include "util/string_buffer.h"
+ #include "nir.h"
+ 
++struct io_component_info {
++   nir_alu_type type;
++   uint32_t interpolation;
++   bool centroid;
++   bool sample;
++   bool uses_interpolant;
++};
++
+ struct io_slot_info {
+    nir_alu_type type;
+    uint32_t interpolation;
+@@ -16,6 +24,8 @@ struct io_slot_info {
+    bool centroid;
+    bool sample;
+    bool uses_interpolant;
++   unsigned component_mask;
++   struct io_component_info components[4];
+ };
+ 
+ struct nir_to_msl_ctx {
+@@ -77,6 +87,9 @@ void msl_output_name(struct nir_to_msl_ctx *ctx, unsigned location,
+ uint32_t msl_input_num_components(struct nir_to_msl_ctx *ctx,
+                                   uint32_t location);
+ 
++bool msl_input_uses_interpolant(struct nir_to_msl_ctx *ctx, uint32_t location,
++                                uint32_t component);
++
+ uint32_t msl_output_num_components(struct nir_to_msl_ctx *ctx,
+                                    uint32_t location);
+ 
+diff --git a/src/kosmickrisp/compiler/nir_to_msl.c b/src/kosmickrisp/compiler/nir_to_msl.c
+index 044a88a..084fb29 100644
+--- a/src/kosmickrisp/compiler/nir_to_msl.c
++++ b/src/kosmickrisp/compiler/nir_to_msl.c
+@@ -1255,8 +1255,10 @@ intrinsic_to_msl(struct nir_to_msl_ctx *ctx, nir_intrinsic_instr *instr)
+       uint32_t component = nir_intrinsic_component(instr);
+       uint32_t location = io.location + idx;
+ 
++      assert(msl_input_num_components(ctx, location) > 1 ||
++             instr->num_components == 1);
+       msl_input_name(ctx, location, component);
+-      if (ctx->inputs_info[location].uses_interpolant)
++      if (msl_input_uses_interpolant(ctx, location, component))
+          msl_interpolant_method(ctx, &instr->src[0u]);
+       if (instr->num_components < msl_input_num_components(ctx, location)) {
+          P(ctx, ".");
+@@ -1272,6 +1274,8 @@ intrinsic_to_msl(struct nir_to_msl_ctx *ctx, nir_intrinsic_instr *instr)
+       uint32_t component = nir_intrinsic_component(instr);
+       uint32_t location = io.location + idx;
+ 
++      assert(msl_input_num_components(ctx, location) > 1 ||
++             instr->num_components == 1);
+       msl_input_name(ctx, location, component);
+       if (instr->num_components < msl_input_num_components(ctx, location)) {
+          P(ctx, ".");
+@@ -1328,6 +1332,7 @@ intrinsic_to_msl(struct nir_to_msl_ctx *ctx, nir_intrinsic_instr *instr)
+       uint32_t dst_num_components = msl_output_num_components(ctx, location);
+       uint32_t num_components = instr->num_components;
+ 
++      assert(dst_num_components > 1 || util_bitcount(write_mask) == 1);
+       msl_output_name(ctx, location, component, false);
+       if (dst_num_components > 1u) {
+          P(ctx, ".");
+@@ -2378,6 +2383,7 @@ msl_optimize_nir(struct nir_shader *nir)
+    NIR_PASS(_, nir, nir_convert_from_ssa, true, false);
+    NIR_PASS(_, nir, nir_trivialize_registers);
+    NIR_PASS(_, nir, nir_opt_copy_prop);
++   NIR_PASS(_, nir, nir_opt_dce);
+ 
+    return progress;
+ }
+@@ -2546,6 +2552,9 @@ nir_to_msl(nir_shader *shader, struct nir_to_msl_options *options)
+    msl_gather_info(&ctx, options);
+ 
+    P(&ctx, "// Generated by Mesa compiler\n");
++   P(&ctx, "#pragma clang diagnostic ignored \"-Wuninitialized\"\n");
++   P(&ctx, "#pragma clang diagnostic ignored \"-Wsometimes-uninitialized\"\n");
++   P(&ctx, "#pragma clang diagnostic ignored \"-Wconditional-uninitialized\"\n");
+    if (shader->info.stage == MESA_SHADER_COMPUTE ||
+        shader->info.stage == MESA_SHADER_TESS_CTRL)
+       P(&ctx, "#include <metal_compute>\n");
+diff --git a/src/kosmickrisp/vulkan/kk_cmd_copy.c b/src/kosmickrisp/vulkan/kk_cmd_copy.c
+index 9f7ada9..f0754e2 100644
+--- a/src/kosmickrisp/vulkan/kk_cmd_copy.c
++++ b/src/kosmickrisp/vulkan/kk_cmd_copy.c
+@@ -195,13 +195,8 @@ copy_through_buffer(struct kk_cmd_buffer *cmd, struct kk_image *src,
+ 
+    struct kk_buffer_image_copy_info info;
+ 
+-   /* Metal requires this value to be 0 for 2D images, otherwise the number
+-    * of bytes between each 2D image of a 3D texture */
+-   info.mtl_data.buffer_2d_image_size_B =
+-      src_plane->layout.depth_px == 1u ? 0u : buffer_size_2d_B;
+    info.mtl_data.buffer_stride_B = buffer_stride_B;
+    info.mtl_data.buffer = buffer;
+-   info.buffer_slice_size_B = buffer_size_2d_B;
+ 
+    struct mtl_size src_size = vk_extent_3d_to_mtl_size(&region->extent);
+    struct mtl_size dst_size = vk_extent_3d_to_mtl_size(&region->extent);
+@@ -228,26 +223,41 @@ copy_through_buffer(struct kk_cmd_buffer *cmd, struct kk_image *src,
+    struct mtl_origin dst_origin =
+       vk_offset_3d_to_mtl_origin(&region->dstOffset);
+ 
+-   /* Texture->Buffer->Texture */
+-   /* TODO_KOSMICKRISP:
+-    *
+-    * 1. We don't handle 3D to 2D array nor vice-versa in this path. Unsure if
+-    * it's even needed, can compressed textures be 3D?
+-    *
+-    * 2. Split into texture to buffer then buffers to texture to reduce
+-    * dependencies.
+-    */
+-   for (uint32_t slice_idx = 0;
+-        slice_idx <
+-        vk_image_subresource_layer_count(&src->vk, &region->srcSubresource);
+-        ++slice_idx) {
++   uint32_t layer_count =
++      vk_image_subresource_layer_count(&src->vk, &region->srcSubresource);
++   const uint32_t dst_layer_count =
++      vk_image_subresource_layer_count(&dst->vk, &region->dstSubresource);
++   size_t src_slice = region->srcSubresource.baseArrayLayer;
++   size_t dst_slice = region->dstSubresource.baseArrayLayer;
++   size_t *src_increase = &src_slice;
++   size_t *dst_increase = &dst_slice;
++
++   if (layer_count < dst_layer_count) {
++      layer_count = dst_layer_count;
++      src_increase = &src_origin.z;
++      src_size.z = 1u;
++      dst_size.z = 1u;
++   } else if (dst_layer_count < layer_count) {
++      dst_increase = &dst_origin.z;
++      src_size.z = 1u;
++      dst_size.z = 1u;
++   }
++
++   const size_t src_2d_image_size_B =
++      src_plane->layout.depth_px == 1u ? 0u : buffer_size_2d_B;
++   const size_t dst_2d_image_size_B =
++      dst_plane->layout.depth_px == 1u ? 0u : buffer_size_2d_B;
++   info.buffer_slice_size_B = buffer_size_2d_B * src_size.z;
++
++   for (uint32_t l = 0; l < layer_count;
++        ++l, ++(*src_increase), ++(*dst_increase)) {
+       info.mtl_data.image = src_plane->mtl_handle;
+       info.mtl_data.image_size = src_size;
+       info.mtl_data.image_origin = src_origin;
+-      info.mtl_data.image_slice =
+-         region->srcSubresource.baseArrayLayer + slice_idx;
++      info.mtl_data.image_slice = src_slice;
+       info.mtl_data.image_level = region->srcSubresource.mipLevel;
+       info.mtl_data.buffer_offset_B = buffer_offset;
++      info.mtl_data.buffer_2d_image_size_B = src_2d_image_size_B;
+       info.mtl_data.options = src_options;
+       mtl_copy_from_texture_to_buffer(encoder, &info.mtl_data);
+ 
+@@ -257,9 +267,9 @@ copy_through_buffer(struct kk_cmd_buffer *cmd, struct kk_image *src,
+       info.mtl_data.image = dst_plane->mtl_handle;
+       info.mtl_data.image_size = dst_size;
+       info.mtl_data.image_origin = dst_origin;
+-      info.mtl_data.image_slice =
+-         region->dstSubresource.baseArrayLayer + slice_idx;
++      info.mtl_data.image_slice = dst_slice;
+       info.mtl_data.image_level = region->dstSubresource.mipLevel;
++      info.mtl_data.buffer_2d_image_size_B = dst_2d_image_size_B;
+       info.mtl_data.options = dst_options;
+       mtl_copy_from_buffer_to_texture(encoder, &info.mtl_data);
+ 
+@@ -388,9 +398,16 @@ kk_CmdCopyImage2(VkCommandBuffer commandBuffer,
+             util_format_get_stride(src_format, region->extent.width);
+          const uint32_t buffer_size_2d_B = util_format_get_2d_size(
+             src_format, buffer_stride_B, region->extent.height);
+-         const uint32_t layer_count =
+-            vk_image_subresource_layer_count(&src->vk, &region->srcSubresource);
+-         buffer_size += buffer_size_2d_B * layer_count;
++         const uint32_t layer_count = MAX2(
++            vk_image_subresource_layer_count(&src->vk, &region->srcSubresource),
++            vk_image_subresource_layer_count(&dst->vk,
++                                             &region->dstSubresource));
++         const uint32_t depth =
++            src_plane->layout.depth_px == 1u ||
++                  dst->planes[dst_index].layout.depth_px == 1u
++               ? 1u
++               : region->extent.depth;
++         buffer_size += (size_t)buffer_size_2d_B * layer_count * depth;
+       }
+    }
+ 
+diff --git a/src/kosmickrisp/vulkan/kk_cmd_draw.c b/src/kosmickrisp/vulkan/kk_cmd_draw.c
+index 09a9ead..a46ab4f 100644
+--- a/src/kosmickrisp/vulkan/kk_cmd_draw.c
++++ b/src/kosmickrisp/vulkan/kk_cmd_draw.c
+@@ -131,12 +131,18 @@ kk_fill_common_attachment_description(
+       descriptor, iview->planes[0].mtl_handle_render);
+    /* If a view is being used e.g. for format change, it already points to the
+     * required slice and level */
++   bool depth_plane = iview->planes[0].render_depth_plane;
+    if (!iview->planes[0].render_is_view) {
+       mtl_render_pass_attachment_descriptor_set_level(descriptor,
+                                                       iview->vk.base_mip_level);
+       mtl_render_pass_attachment_descriptor_set_slice(
+-         descriptor, iview->vk.base_array_layer);
++         descriptor, depth_plane ? 0u : iview->vk.base_array_layer);
++   } else {
++      mtl_render_pass_attachment_descriptor_set_level(descriptor, 0u);
++      mtl_render_pass_attachment_descriptor_set_slice(descriptor, 0u);
+    }
++   mtl_render_pass_attachment_descriptor_set_depth_plane(
++      descriptor, depth_plane ? iview->vk.base_array_layer : 0u);
+ 
+    /* STORE_OP_NONE behaves like DONT_CARE if there are writes
+     * (CLEAR or DONT_CARE are writes).
+@@ -404,10 +410,17 @@ kk_CmdBeginRendering(VkCommandBuffer commandBuffer,
+        * which will trigger a Metal validation error. Ensure we only use this
+        * value if the attachment is actually cleared. */
+       if (pRenderingInfo->pDepthAttachment->loadOp ==
+-          VK_ATTACHMENT_LOAD_OP_CLEAR)
++          VK_ATTACHMENT_LOAD_OP_CLEAR) {
++         double depth =
++            pRenderingInfo->pDepthAttachment->clearValue.depthStencil.depth;
++         if (vk_format_to_pipe_format(iview->vk.format) ==
++             PIPE_FORMAT_Z16_UNORM) {
++            depth = rint(CLAMP(depth, 0.0, 1.0) * 65535.0);
++            depth = MIN2((depth + 0.25) / 65535.0, 1.0);
++         }
+          mtl_render_pass_attachment_descriptor_set_clear_depth(
+-            attachment_descriptor,
+-            pRenderingInfo->pDepthAttachment->clearValue.depthStencil.depth);
++            attachment_descriptor, depth);
++      }
+ 
+       if (renderpass_resolve)
+          mtl_render_pass_attachment_descriptor_set_depth_resolve_filter(
+@@ -1612,6 +1625,10 @@ kk_flush_dynamic_state(struct kk_cmd_buffer *cmd)
+       memcpy(desc->root.draw.blend_constant, dyn->cb.blend_constants,
+              sizeof(dyn->cb.blend_constants));
+       desc->root_dirty = true;
++
++      /* For the attachment the render pipeline blends with alpha to
++       * coverage */
++      mtl_set_blend_color(enc, dyn->cb.blend_constants);
+    }
+ 
+    if (IS_DIRTY(VI) || IS_DIRTY(VI_BINDINGS_VALID) ||
+diff --git a/src/kosmickrisp/vulkan/kk_descriptor_set.c b/src/kosmickrisp/vulkan/kk_descriptor_set.c
+index a0e0584..a7355bb 100644
+--- a/src/kosmickrisp/vulkan/kk_descriptor_set.c
++++ b/src/kosmickrisp/vulkan/kk_descriptor_set.c
+@@ -107,7 +107,7 @@ get_sampled_image_view_desc(VkDescriptorType descriptor_type,
+          uint8_t sampler_plane = MIN2(plane, sampler->plane_count - 1u);
+          assert(sampler->planes[sampler_plane].hw->handle);
+          desc[plane].sampler_index = sampler->planes[sampler_plane].hw->index;
+-         desc[plane].sampler_lod_bias_fp16 = sampler->lod_bias_fp16;
++         desc[plane].sampler_lod_bias = sampler->lod_bias;
+          desc[plane].sampler_lod_min_fp16 = sampler->lod_min_fp16;
+          desc[plane].sampler_lod_max_fp16 = sampler->lod_max_fp16;
+          desc[plane].sampler_minmax_flags = sampler->minmax_flags;
+diff --git a/src/kosmickrisp/vulkan/kk_descriptor_types.h b/src/kosmickrisp/vulkan/kk_descriptor_types.h
+index a50dfae..6c6b96d 100644
+--- a/src/kosmickrisp/vulkan/kk_descriptor_types.h
++++ b/src/kosmickrisp/vulkan/kk_descriptor_types.h
+@@ -19,7 +19,7 @@ struct kk_sampled_image_descriptor {
+     */
+    int16_t clamp_0_sampler_index_or_negative;
+ 
+-   uint16_t sampler_lod_bias_fp16;
++   uint16_t pad_lod_bias;
+    uint16_t sampler_lod_min_fp16;
+    uint16_t sampler_lod_max_fp16;
+ 
+@@ -29,7 +29,8 @@ struct kk_sampled_image_descriptor {
+    uint16_t sampler_minmax_flags;
+    uint32_t border[4];
+    uint16_t image_flags;
+-   uint16_t pad16[3];
++   uint16_t pad16;
++   float sampler_lod_bias;
+    uint64_t pad_to_power_2[2];
+ };
+ 
+diff --git a/src/kosmickrisp/vulkan/kk_image.c b/src/kosmickrisp/vulkan/kk_image.c
+index 18f0555..8472037 100644
+--- a/src/kosmickrisp/vulkan/kk_image.c
++++ b/src/kosmickrisp/vulkan/kk_image.c
+@@ -932,6 +932,10 @@ kk_image_plane_bind(struct kk_device *dev, struct kk_image *image,
+       array_layout.type = MTL_TEXTURE_TYPE_2D_ARRAY;
+       array_layout.layers = array_layout.layers * array_layout.depth_px;
+       array_layout.depth_px = 1u;
++      array_layout.levels =
++         MIN2(array_layout.levels,
++              util_logbase2(MAX2(array_layout.width_px,
++                                 array_layout.height_px)) + 1u);
+       plane->mtl_handle_array = mtl_new_texture_with_descriptor(
+          mem->bo->mtl_handle, &array_layout, *offset_B);
+       if (plane->mtl_handle_array == NULL)
+diff --git a/src/kosmickrisp/vulkan/kk_image_view.c b/src/kosmickrisp/vulkan/kk_image_view.c
+index cc47ea7..a25c251 100644
+--- a/src/kosmickrisp/vulkan/kk_image_view.c
++++ b/src/kosmickrisp/vulkan/kk_image_view.c
+@@ -244,10 +244,28 @@ kk_image_view_init(struct kk_device *dev, struct kk_image_view *view,
+          /* Handle mutable formats */
+          if (view->vk.usage & (VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
+                                VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT)) {
+-            view->planes[view_plane].render_is_view = requires_format_change;
+-            if (requires_format_change) {
++            bool render_3d = image->vk.image_type == VK_IMAGE_TYPE_3D &&
++                             view->vk.view_type != VK_IMAGE_VIEW_TYPE_3D;
++            view->planes[view_plane].render_depth_plane = render_3d;
++
++            bool render_format_change =
++               requires_format_change &&
++               !util_format_is_depth_or_stencil(plane->layout.format.pipe);
++            view->planes[view_plane].render_is_view = render_format_change;
++            if (render_format_change && render_3d) {
++               struct kk_view_layout layout_3d = view_layout;
++               layout_3d.view_type = VK_IMAGE_VIEW_TYPE_3D;
++               layout_3d.base_array_layer = 0u;
++               layout_3d.array_len = 1u;
++               view->planes[view_plane].mtl_handle_render =
++                  mtl_new_texture_view_with(
++                     image->planes[image_plane].mtl_handle, &layout_3d, false);
++            } else if (render_format_change) {
+                view->planes[view_plane].mtl_handle_render =
+                   mtl_new_texture_view_with(mtl_handle, &view_layout, false);
++            } else if (render_3d) {
++               view->planes[view_plane].mtl_handle_render =
++                  mtl_retain(image->planes[image_plane].mtl_handle);
+             } else /* Subresource indices will be set in attachment descriptor */
+                view->planes[view_plane].mtl_handle_render =
+                   mtl_retain(mtl_handle);
+diff --git a/src/kosmickrisp/vulkan/kk_image_view.h b/src/kosmickrisp/vulkan/kk_image_view.h
+index 16ef404..55c595d 100644
+--- a/src/kosmickrisp/vulkan/kk_image_view.h
++++ b/src/kosmickrisp/vulkan/kk_image_view.h
+@@ -36,6 +36,7 @@ struct kk_image_view {
+        * render */
+       mtl_texture *mtl_handle_render;
+       bool render_is_view;
++      bool render_depth_plane;
+ 
+       /* Input attachment handle. Required since input attachments needs to be
+        * arrays, and sampled may not be */
+diff --git a/src/kosmickrisp/vulkan/kk_nir_lower_denorm.c b/src/kosmickrisp/vulkan/kk_nir_lower_denorm.c
+index d413ca7..e47acf4 100644
+--- a/src/kosmickrisp/vulkan/kk_nir_lower_denorm.c
++++ b/src/kosmickrisp/vulkan/kk_nir_lower_denorm.c
+@@ -141,25 +141,20 @@ round_pack(nir_builder *b, nir_def *sign, nir_def *sig, nir_def *lsb_exp)
+ }
+ 
+ static nir_def *
+-soft_add(nir_builder *b, nir_def *x, nir_def *y)
++soft_sum(nir_builder *b, nir_def *a_sign, nir_def *a_sig, nir_def *a_lsb,
++         nir_def *c_sign, nir_def *c_sig, nir_def *c_lsb)
+ {
+-   struct soft_float a = unpack(b, x);
+-   struct soft_float c = unpack(b, y);
++   nir_def *a_zero = nir_ieq_imm(b, a_sig, 0);
++   nir_def *c_zero = nir_ieq_imm(b, c_sig, 0);
++   nir_def *a_big =
++      nir_iand(b, nir_inot(b, a_zero),
++               nir_ior(b, c_zero, nir_ige(b, a_lsb, c_lsb)));
+ 
+-   nir_def *x_zero = nir_ieq_imm(b, a.sig, 0);
+-   nir_def *y_zero = nir_ieq_imm(b, c.sig, 0);
+-   nir_def *x_big =
+-      nir_iand(b, nir_inot(b, x_zero),
+-               nir_ior(b, y_zero, nir_ige(b, a.exp, c.exp)));
+-
+-   nir_def *big_exp = nir_bcsel(b, x_big, a.exp, c.exp);
+-   nir_def *small_exp = nir_bcsel(b, x_big, c.exp, a.exp);
+-   nir_def *big_sig = nir_bcsel(b, x_big, a.sig, c.sig);
+-   nir_def *small_sig = nir_bcsel(b, x_big, c.sig, a.sig);
+-   nir_def *big_sign = nir_bcsel(b, x_big, a.sign, c.sign);
+-
+-   nir_def *big = nir_ishl_imm(b, nir_u2u64(b, big_sig), 32);
+-   nir_def *small = nir_ishl_imm(b, nir_u2u64(b, small_sig), 32);
++   nir_def *big_exp = nir_bcsel(b, a_big, a_lsb, c_lsb);
++   nir_def *small_exp = nir_bcsel(b, a_big, c_lsb, a_lsb);
++   nir_def *big = nir_bcsel(b, a_big, a_sig, c_sig);
++   nir_def *small = nir_bcsel(b, a_big, c_sig, a_sig);
++   nir_def *big_sign = nir_bcsel(b, a_big, a_sign, c_sign);
+ 
+    nir_def *distance = nir_isub(b, big_exp, small_exp);
+    nir_def *far = nir_ige_imm(b, distance, 64);
+@@ -172,7 +167,7 @@ soft_add(nir_builder *b, nir_def *x, nir_def *y)
+    shifted = nir_bcsel(b, far, nir_b2i64(b, nir_ine_imm(b, small, 0)),
+                        shifted);
+ 
+-   nir_def *same_sign = nir_ieq(b, a.sign, c.sign);
++   nir_def *same_sign = nir_ieq(b, a_sign, c_sign);
+    nir_def *small_wins = nir_ult(b, big, shifted);
+    nir_def *diff = nir_bcsel(b, small_wins, nir_isub(b, shifted, big),
+                              nir_isub(b, big, shifted));
+@@ -182,9 +177,36 @@ soft_add(nir_builder *b, nir_def *x, nir_def *y)
+    nir_def *diff_sign = nir_bcsel(b, small_wins, small_sign, big_sign);
+    diff_sign = nir_bcsel(b, nir_ieq_imm(b, diff, 0), nir_imm_int(b, 0),
+                          diff_sign);
+-   nir_def *sign = nir_bcsel(b, same_sign, a.sign, diff_sign);
++   nir_def *sign = nir_bcsel(b, same_sign, a_sign, diff_sign);
++
++   return round_pack(b, sign, sig, big_exp);
++}
++
++static nir_def *
++soft_add(nir_builder *b, nir_def *x, nir_def *y)
++{
++   struct soft_float a = unpack(b, x);
++   struct soft_float c = unpack(b, y);
++
++   return soft_sum(b, a.sign, nir_ishl_imm(b, nir_u2u64(b, a.sig), 32),
++                   nir_iadd_imm(b, a.exp, -23 - 32), c.sign,
++                   nir_ishl_imm(b, nir_u2u64(b, c.sig), 32),
++                   nir_iadd_imm(b, c.exp, -23 - 32));
++}
++
++static nir_def *
++soft_fma(nir_builder *b, nir_def *x, nir_def *y, nir_def *z)
++{
++   struct soft_float a = unpack(b, x);
++   struct soft_float c = unpack(b, y);
++   struct soft_float e = unpack(b, z);
++
++   nir_def *prod = nir_imul(b, nir_u2u64(b, a.sig), nir_u2u64(b, c.sig));
+ 
+-   return round_pack(b, sign, sig, nir_iadd_imm(b, big_exp, -23 - 32));
++   return soft_sum(b, nir_ixor(b, a.sign, c.sign), nir_ishl_imm(b, prod, 14),
++                   nir_iadd_imm(b, nir_iadd(b, a.exp, c.exp), -46 - 14),
++                   e.sign, nir_ishl_imm(b, nir_u2u64(b, e.sig), 37),
++                   nir_iadd_imm(b, e.exp, -23 - 37));
+ }
+ 
+ static nir_def *
+@@ -278,7 +300,7 @@ emu_fma(nir_builder *b, nir_def *x, nir_def *y, nir_def *z)
+    nir_def *exact =
+       nir_iand(b, nir_inot(b, denorm), nir_inot(b, is_zero(b, native)));
+    return nir_bcsel(b, nir_ior(b, special, exact), native,
+-                    emu_add(b, emu_mul(b, x, y), z));
++                    soft_fma(b, x, y, z));
+ }
+ 
+ static nir_def *
+diff --git a/src/kosmickrisp/vulkan/kk_nir_lower_descriptors.c b/src/kosmickrisp/vulkan/kk_nir_lower_descriptors.c
+index d9f7e5b..f953fb1 100644
+--- a/src/kosmickrisp/vulkan/kk_nir_lower_descriptors.c
++++ b/src/kosmickrisp/vulkan/kk_nir_lower_descriptors.c
+@@ -566,10 +566,10 @@ lower_tex(nir_builder *b, nir_tex_instr *tex,
+     */
+    if (tex->op == nir_texop_lod_bias) {
+       unsigned offs =
+-         offsetof(struct kk_sampled_image_descriptor, sampler_lod_bias_fp16);
++         offsetof(struct kk_sampled_image_descriptor, sampler_lod_bias);
+ 
+       nir_def *bias = load_resource_deref_desc(
+-         b, 1, 16, nir_src_as_deref(nir_src_for_ssa(sampler)),
++         b, 1, 32, nir_src_as_deref(nir_src_for_ssa(sampler)),
+          plane_offset_B + offs, ctx);
+ 
+       nir_def_replace(&tex->def, bias);
+diff --git a/src/kosmickrisp/vulkan/kk_physical_device.c b/src/kosmickrisp/vulkan/kk_physical_device.c
+index a0831dc..00d50d8 100644
+--- a/src/kosmickrisp/vulkan/kk_physical_device.c
++++ b/src/kosmickrisp/vulkan/kk_physical_device.c
+@@ -628,7 +628,7 @@ kk_get_device_properties(
+       .maxGeometryOutputComponents = 128,
+       .maxGeometryOutputVertices = 1024,
+       .maxGeometryTotalOutputComponents = 1024,
+-      .maxFragmentInputComponents = 128,
++      .maxFragmentInputComponents = 124,
+       .maxFragmentOutputAttachments = KK_MAX_RTS,
+       .maxFragmentDualSrcAttachments = 1,
+       .maxFragmentCombinedOutputResources = KK_MAX_DESCRIPTORS,
+@@ -640,7 +640,7 @@ kk_get_device_properties(
+                                   pdev->info.max_workgroup_count[2]},
+       .subPixelPrecisionBits = 8,
+       .subTexelPrecisionBits = 8,
+-      .mipmapPrecisionBits = 8,
++      .mipmapPrecisionBits = 6,
+       .maxDrawIndexedIndexValue = UINT32_MAX,
+       .maxDrawIndirectCount = UINT16_MAX,
+       .maxSamplerLodBias = 15,
+diff --git a/src/kosmickrisp/vulkan/kk_sampler.c b/src/kosmickrisp/vulkan/kk_sampler.c
+index fc92bd7..285698f 100644
+--- a/src/kosmickrisp/vulkan/kk_sampler.c
++++ b/src/kosmickrisp/vulkan/kk_sampler.c
+@@ -250,9 +250,8 @@ kk_CreateSampler(VkDevice device, const VkSamplerCreateInfo *pCreateInfo,
+ 
+    /* When LOD bias is natively supported, pass 0 for any pre-compiled shaders
+     * that still lower it */
+-   sampler->lod_bias_fp16 = pdev->info.gpu_apple_family < 10
+-                               ? _mesa_float_to_half(pCreateInfo->mipLodBias)
+-                               : 0;
++   sampler->lod_bias =
++      pdev->info.gpu_apple_family < 10 ? pCreateInfo->mipLodBias : 0.0f;
+ 
+    /* The compare op is needed by the custom border colour lowering of
+     * depth comparisons, so it is passed whether min/max is emulated or not */
+diff --git a/src/kosmickrisp/vulkan/kk_sampler.h b/src/kosmickrisp/vulkan/kk_sampler.h
+index e6a436b..c082303 100644
+--- a/src/kosmickrisp/vulkan/kk_sampler.h
++++ b/src/kosmickrisp/vulkan/kk_sampler.h
+@@ -25,7 +25,7 @@ struct kk_sampler {
+    bool has_border;
+ 
+    uint8_t plane_count;
+-   uint16_t lod_bias_fp16;
++   float lod_bias;
+    uint16_t lod_min_fp16;
+    uint16_t lod_max_fp16;
+    uint16_t minmax_flags;
+diff --git a/src/kosmickrisp/vulkan/kk_shader.c b/src/kosmickrisp/vulkan/kk_shader.c
+index a9ad58b..fcc6a84 100644
+--- a/src/kosmickrisp/vulkan/kk_shader.c
++++ b/src/kosmickrisp/vulkan/kk_shader.c
+@@ -168,6 +168,8 @@ struct kk_fs_key {
+    uint32_t rasterization_samples;
+    uint16_t static_sample_mask;
+    bool sample_shading_enable;
++   bool alpha_to_coverage_enable;
++   bool alpha_to_one_enable;
+    bool has_depth;
+    bool has_stencil;
+    bool dynamic_input_attachment_map;
+@@ -197,6 +199,9 @@ kk_populate_fs_key(struct kk_fs_key *key,
+       key->rasterization_samples = state->ms->rasterization_samples;
+       key->static_sample_mask = state->ms->sample_mask;
+       key->sample_shading_enable = state->ms->sample_shading_enable;
++      /* Lowered into the shader or set on the render pipeline */
++      key->alpha_to_coverage_enable = state->ms->alpha_to_coverage_enable;
++      key->alpha_to_one_enable = state->ms->alpha_to_one_enable;
+    }
+ 
+    /* Depth writes are removed unless there's an actual attachment */
+@@ -354,10 +359,22 @@ kk_nir_swizzle_fragment_output(nir_builder *b, nir_intrinsic_instr *intrin,
+             channel_swizzle[channel_unswizzle[i]] = i;
+ 
+          b->cursor = nir_before_instr(&intrin->instr);
+-         nir_def *to_replace = intrin->src[0].ssa;
+-         nir_def *swizzled = nir_swizzle(b, to_replace, channel_swizzle,
+-                                         to_replace->num_components);
++         nir_def *value = intrin->src[0].ssa;
++         unsigned first = nir_intrinsic_component(intrin);
++         unsigned mask = nir_intrinsic_write_mask(intrin);
++         nir_def *undef = nir_undef(b, 1, value->bit_size);
++         nir_def *channels[4] = {undef, undef, undef, undef};
++         for (unsigned i = 0; i < value->num_components; i++) {
++            if ((mask & BITFIELD_BIT(i)) && first + i < 4)
++               channels[first + i] = nir_channel(b, value, i);
++         }
++
++         nir_def *swizzled = nir_swizzle(b, nir_vec(b, channels, 4),
++                                         channel_swizzle, 4);
+          nir_src_rewrite(&intrin->src[0], swizzled);
++         intrin->num_components = 4;
++         nir_intrinsic_set_component(intrin, 0);
++         nir_intrinsic_set_write_mask(intrin, 0xf);
+       } else {
+          b->cursor = nir_after_instr(&intrin->instr);
+          nir_def *to_replace = &intrin->def;
+@@ -467,9 +484,331 @@ kk_get_logical_color_att_index(const struct vk_graphics_pipeline_state *state,
+    return (state->cal) ? state->cal->color_map[i] : i;
+ }
+ 
++static bool
++kk_vk_blend_factor_to_mtl(VkBlendFactor factor, uint8_t *out)
++{
++   switch (factor) {
++   case VK_BLEND_FACTOR_ZERO:
++      *out = MTL_BLEND_FACTOR_ZERO;
++      return true;
++   case VK_BLEND_FACTOR_ONE:
++      *out = MTL_BLEND_FACTOR_ONE;
++      return true;
++   case VK_BLEND_FACTOR_SRC_COLOR:
++      *out = MTL_BLEND_FACTOR_SOURCE_COLOR;
++      return true;
++   case VK_BLEND_FACTOR_ONE_MINUS_SRC_COLOR:
++      *out = MTL_BLEND_FACTOR_ONE_MINUS_SOURCE_COLOR;
++      return true;
++   case VK_BLEND_FACTOR_DST_COLOR:
++      *out = MTL_BLEND_FACTOR_DESTINATION_COLOR;
++      return true;
++   case VK_BLEND_FACTOR_ONE_MINUS_DST_COLOR:
++      *out = MTL_BLEND_FACTOR_ONE_MINUS_DESTINATION_COLOR;
++      return true;
++   case VK_BLEND_FACTOR_SRC_ALPHA:
++      *out = MTL_BLEND_FACTOR_SOURCE_ALPHA;
++      return true;
++   case VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA:
++      *out = MTL_BLEND_FACTOR_ONE_MINUS_SOURCE_ALPHA;
++      return true;
++   case VK_BLEND_FACTOR_DST_ALPHA:
++      *out = MTL_BLEND_FACTOR_DESTINATION_ALPHA;
++      return true;
++   case VK_BLEND_FACTOR_ONE_MINUS_DST_ALPHA:
++      *out = MTL_BLEND_FACTOR_ONE_MINUS_DESTINATION_ALPHA;
++      return true;
++   case VK_BLEND_FACTOR_CONSTANT_COLOR:
++      *out = MTL_BLEND_FACTOR_BLEND_COLOR;
++      return true;
++   case VK_BLEND_FACTOR_ONE_MINUS_CONSTANT_COLOR:
++      *out = MTL_BLEND_FACTOR_ONE_MINUS_BLEND_COLOR;
++      return true;
++   case VK_BLEND_FACTOR_CONSTANT_ALPHA:
++      *out = MTL_BLEND_FACTOR_BLEND_ALPHA;
++      return true;
++   case VK_BLEND_FACTOR_ONE_MINUS_CONSTANT_ALPHA:
++      *out = MTL_BLEND_FACTOR_ONE_MINUS_BLEND_ALPHA;
++      return true;
++   case VK_BLEND_FACTOR_SRC_ALPHA_SATURATE:
++      *out = MTL_BLEND_FACTOR_SOURCE_ALPHA_SATURATED;
++      return true;
++   default:
++      /* Dual source factors: the shader has no second color output */
++      return false;
++   }
++}
++
++static bool
++kk_vk_blend_op_to_mtl(VkBlendOp op, uint8_t *out)
++{
++   switch (op) {
++   case VK_BLEND_OP_ADD:
++      *out = MTL_BLEND_OPERATION_ADD;
++      return true;
++   case VK_BLEND_OP_SUBTRACT:
++      *out = MTL_BLEND_OPERATION_SUBTRACT;
++      return true;
++   case VK_BLEND_OP_REVERSE_SUBTRACT:
++      *out = MTL_BLEND_OPERATION_REVERSE_SUBTRACT;
++      return true;
++   case VK_BLEND_OP_MIN:
++      *out = MTL_BLEND_OPERATION_MIN;
++      return true;
++   case VK_BLEND_OP_MAX:
++      *out = MTL_BLEND_OPERATION_MAX;
++      return true;
++   default:
++      /* Advanced blend operations */
++      return false;
++   }
++}
++
++/* Whether Metal's alpha to one gives Vulkan's result: Vulkan replaces the
++ * alpha of every color attachment, but Metal's alpha to one only reaches
++ * color attachment 0 (on an M5 Max, an unblended second attachment kept the
++ * shader's alpha), so no other attachment may have alpha.
++ */
++static bool
++kk_other_attachments_take_alpha_to_one(
++   const struct vk_graphics_pipeline_state *state, uint8_t att0)
++{
++   for (uint8_t i = 0u; i < state->rp->color_attachment_count; ++i) {
++      if (i == att0 ||
++          kk_get_logical_color_att_index(state, i) == MESA_VK_ATTACHMENT_UNUSED)
++         continue;
++
++      VkFormat vk_format = state->rp->color_attachment_formats[i];
++      if (vk_format != VK_FORMAT_UNDEFINED &&
++          util_format_has_alpha(vk_format_to_pipe_format(vk_format)))
++         return false;
++   }
++
++   return true;
++}
++
++/* Whether the render pipeline does alpha to coverage, rather than the
++ * fragment shader. Alpha to coverage is never dynamic state here. Metal's
++ * own gives the coverage pattern of the GPU, the same as Apple's OpenGL,
++ * which is what applications tuned on macOS expect, but it reads the alpha
++ * of color attachment 0 as the fragment function returns it. The shader
++ * blends, masks and swizzles every other attachment, so for this one it
++ * returns the unblended color and the render pipeline does the rest:
++ * Metal's blending and write mask for the attachment and Metal's alpha to
++ * one, which comes after the coverage. That needs a native format with alpha
++ * that Metal can blend (not integer, at most 16 bits per channel when
++ * blending), no logic op, no advanced blending, and no dual source blending,
++ * since the shader has no second color output for Metal to blend with.
++ * Metal's alpha to one also needs no other attachment with alpha (see
++ * kk_other_attachments_take_alpha_to_one). Anything else lowers alpha to
++ * coverage, and alpha to one, in the shader. Fills blend with the
++ * attachment's blending when it returns true.
++ */
++static bool
++kk_pipeline_alpha_to_coverage(const struct vk_graphics_pipeline_state *state,
++                              struct mtl_color_attachment_blend *blend)
++{
++   if (!state->ms || !state->ms->alpha_to_coverage_enable ||
++       state->ms->rasterization_samples < 2)
++      return false;
++
++   if (state->cb && state->cb->logic_op_enable)
++      return false;
++
++   for (uint8_t i = 0u; i < state->rp->color_attachment_count; ++i) {
++      if (kk_get_logical_color_att_index(state, i) != 0)
++         continue;
++
++      VkFormat vk_format = state->rp->color_attachment_formats[i];
++      if (vk_format == VK_FORMAT_UNDEFINED)
++         return false;
++
++      enum pipe_format format = vk_format_to_pipe_format(vk_format);
++      if (util_format_is_pure_integer(format) ||
++          util_format_get_nr_components(format) < 4 ||
++          !kk_get_va_format(format)->is_native)
++         return false;
++
++      struct mtl_color_attachment_blend out = {
++         .write_mask = MTL_COLOR_WRITE_MASK_ALL,
++      };
++      if (state->cb) {
++         const struct vk_color_blend_attachment_state *att =
++            &state->cb->attachments[i];
++
++         out.write_mask =
++            ((att->write_mask & VK_COLOR_COMPONENT_R_BIT)
++                ? MTL_COLOR_WRITE_MASK_RED
++                : 0) |
++            ((att->write_mask & VK_COLOR_COMPONENT_G_BIT)
++                ? MTL_COLOR_WRITE_MASK_GREEN
++                : 0) |
++            ((att->write_mask & VK_COLOR_COMPONENT_B_BIT)
++                ? MTL_COLOR_WRITE_MASK_BLUE
++                : 0) |
++            ((att->write_mask & VK_COLOR_COMPONENT_A_BIT)
++                ? MTL_COLOR_WRITE_MASK_ALPHA
++                : 0);
++
++         if (att->blend_enable) {
++            if (util_format_get_component_bits(
++                   format, UTIL_FORMAT_COLORSPACE_RGB, 0) > 16)
++               return false;
++
++            out.blend_enable = true;
++            if (!kk_vk_blend_factor_to_mtl(att->src_color_blend_factor,
++                                           &out.src_rgb) ||
++                !kk_vk_blend_factor_to_mtl(att->dst_color_blend_factor,
++                                           &out.dst_rgb) ||
++                !kk_vk_blend_factor_to_mtl(att->src_alpha_blend_factor,
++                                           &out.src_alpha) ||
++                !kk_vk_blend_factor_to_mtl(att->dst_alpha_blend_factor,
++                                           &out.dst_alpha) ||
++                !kk_vk_blend_op_to_mtl(att->color_blend_op, &out.rgb_op) ||
++                !kk_vk_blend_op_to_mtl(att->alpha_blend_op, &out.alpha_op))
++               return false;
++         }
++      }
++
++      if (state->ms->alpha_to_one_enable &&
++          !kk_other_attachments_take_alpha_to_one(state, i))
++         return false;
++
++      if (blend)
++         *blend = out;
++      return true;
++   }
++
++   return false;
++}
++
++struct kk_split_color {
++   nir_variable *var[FRAG_RESULT_MAX][2];
++   nir_intrinsic_instr *store[FRAG_RESULT_MAX][2];
++   uint8_t mask[FRAG_RESULT_MAX][2];
++   bool split[FRAG_RESULT_MAX][2];
++};
++
++static bool
++kk_is_split_color_store(nir_intrinsic_instr *intr)
++{
++   if (intr->intrinsic != nir_intrinsic_store_output)
++      return false;
++   nir_io_semantics sem = nir_intrinsic_io_semantics(intr);
++   return sem.location >= FRAG_RESULT_DATA0 &&
++          (nir_intrinsic_component(intr) != 0 ||
++           intr->src[0].ssa->num_components < 4);
++}
++
++static bool
++kk_gather_split_color(nir_builder *b, nir_intrinsic_instr *intr, void *data)
++{
++   struct kk_split_color *split = data;
++   if (intr->intrinsic != nir_intrinsic_store_output)
++      return false;
++
++   nir_io_semantics sem = nir_intrinsic_io_semantics(intr);
++   if (sem.location < FRAG_RESULT_DATA0)
++      return false;
++   if (kk_is_split_color_store(intr))
++      split->split[sem.location][sem.dual_source_blend_index] = true;
++
++   unsigned index = sem.dual_source_blend_index;
++   unsigned mask = nir_intrinsic_write_mask(intr)
++                   << nir_intrinsic_component(intr);
++   split->mask[sem.location][index] |= mask;
++   if (!split->store[sem.location][index])
++      split->store[sem.location][index] = intr;
++   return false;
++}
++
++static bool
++kk_merge_split_color(nir_builder *b, nir_intrinsic_instr *intr, void *data)
++{
++   struct kk_split_color *split = data;
++   if (intr->intrinsic != nir_intrinsic_store_output)
++      return false;
++
++   nir_io_semantics sem = nir_intrinsic_io_semantics(intr);
++   if (sem.location < FRAG_RESULT_DATA0)
++      return false;
++   nir_variable *var = split->var[sem.location][sem.dual_source_blend_index];
++   if (!var)
++      return false;
++
++   b->cursor = nir_before_instr(&intr->instr);
++   unsigned first = nir_intrinsic_component(intr);
++   nir_def *value = intr->src[0].ssa;
++   nir_def *channels[4];
++   for (unsigned c = 0; c < 4; c++) {
++      channels[c] = c >= first && c - first < value->num_components
++                       ? nir_channel(b, value, c - first)
++                       : nir_undef(b, 1, value->bit_size);
++   }
++   nir_store_var(b, var, nir_vec(b, channels, 4),
++                 nir_intrinsic_write_mask(intr) << first);
++   nir_instr_remove(&intr->instr);
++   return true;
++}
++
++static bool
++kk_nir_merge_split_color_outputs(nir_shader *nir)
++{
++   struct kk_split_color split = {0};
++   nir_shader_intrinsics_pass(nir, kk_gather_split_color, nir_metadata_all,
++                              &split);
++
++   nir_function_impl *impl = nir_shader_get_entrypoint(nir);
++   nir_builder b = nir_builder_at(nir_before_impl(impl));
++   bool any = false;
++   for (unsigned loc = FRAG_RESULT_DATA0; loc < FRAG_RESULT_MAX; loc++) {
++      for (unsigned i = 0; i < 2; i++) {
++         nir_intrinsic_instr *store = split.store[loc][i];
++         if (!store || !split.split[loc][i])
++            continue;
++         unsigned bit_size = store->src[0].ssa->bit_size;
++         split.var[loc][i] = nir_local_variable_create(
++            impl, glsl_vector_type(bit_size == 16 ? GLSL_TYPE_UINT16
++                                                  : GLSL_TYPE_UINT, 4),
++            "split_color");
++         nir_store_var(&b, split.var[loc][i], nir_undef(&b, 4, bit_size), 0xf);
++         any = true;
++      }
++   }
++   if (!any)
++      return false;
++
++   nir_shader_intrinsics_pass(nir, kk_merge_split_color, nir_metadata_none,
++                              &split);
++
++   b.cursor = nir_after_impl(impl);
++   for (unsigned loc = FRAG_RESULT_DATA0; loc < FRAG_RESULT_MAX; loc++) {
++      for (unsigned i = 0; i < 2; i++) {
++         nir_intrinsic_instr *store = split.store[loc][i];
++         if (!store || !split.split[loc][i])
++            continue;
++         unsigned count = util_last_bit(split.mask[loc][i]);
++         nir_io_semantics sem = nir_intrinsic_io_semantics(store);
++         nir_store_output(&b,
++                          nir_trim_vector(&b, nir_load_var(&b, split.var[loc][i]),
++                                          count),
++                          nir_imm_int(&b, 0), .base = nir_intrinsic_base(store),
++                          .range = 1, .write_mask = split.mask[loc][i],
++                          .component = 0,
++                          .src_type = nir_intrinsic_src_type(store),
++                          .io_semantics = sem);
++      }
++   }
++
++   nir_progress(true, impl, nir_metadata_none);
++   NIR_PASS(_, nir, nir_lower_vars_to_ssa);
++   return true;
++}
++
+ static void
+ kk_lower_fs_blend(nir_shader *nir,
+-                  const struct vk_graphics_pipeline_state *state)
++                  const struct vk_graphics_pipeline_state *state,
++                  bool metal_blends_rt0)
+ {
+    nir_lower_blend_options opts = {
+       .scalar_blend_const = false,
+@@ -488,6 +827,11 @@ kk_lower_fs_blend(nir_shader *nir,
+          continue;
+       }
+ 
++      /* The render pipeline blends and masks it, the shader returns the
++       * color unchanged for alpha to coverage */
++      if (logical_index == 0 && metal_blends_rt0)
++         continue;
++
+       nir_lower_blend_rt *rt = &opts.rt[logical_index];
+ 
+       const struct vk_color_blend_attachment_state *att =
+@@ -525,6 +869,7 @@ kk_lower_fs_blend(nir_shader *nir,
+    }
+    /* Fold constant offset srcs for IO. */
+    NIR_PASS(_, nir, nir_opt_constant_folding);
++   NIR_PASS(_, nir, kk_nir_merge_split_color_outputs);
+    NIR_PASS(_, nir, nir_lower_blend, &opts);
+ }
+ 
+@@ -550,11 +895,13 @@ kk_lower_fs(struct kk_device *dev, nir_shader *nir,
+    nir->info.fs.uses_sample_shading |=
+       state->ms && state->ms->sample_shading_enable;
+ 
++   bool metal_atoc = kk_pipeline_alpha_to_coverage(state, NULL);
++
+    /* Must be lowered before blending */
+    if (state->ms) {
+       NIR_PASS(_, nir, msl_nir_lower_multisample_alpha,
+-               state->ms->alpha_to_coverage_enable,
+-               state->ms->alpha_to_one_enable);
++               state->ms->alpha_to_coverage_enable && !metal_atoc,
++               state->ms->alpha_to_one_enable && !metal_atoc);
+    }
+ 
+    /* msl_nir_lower_sample_shading needs to go before blending since
+@@ -565,7 +912,7 @@ kk_lower_fs(struct kk_device *dev, nir_shader *nir,
+       NIR_PASS(_, nir, msl_nir_lower_sample_shading);
+ 
+    if (state->cb)
+-      kk_lower_fs_blend(nir, state);
++      kk_lower_fs_blend(nir, state, metal_atoc);
+ 
+    enum pipe_format rts[MAX_DRAW_BUFFERS] = {PIPE_FORMAT_NONE};
+    const struct vk_render_pass_state *rp = state->rp;
+@@ -1593,6 +1940,10 @@ gather_graphics_pipeline_create_info(
+       const struct vk_multisample_state *ms = state->ms;
+       info->vs.sample_count = ms->rasterization_samples;
+    }
++   info->vs.alpha_to_coverage =
++      kk_pipeline_alpha_to_coverage(state, &info->vs.rt0_blend);
++   info->vs.alpha_to_one =
++      info->vs.alpha_to_coverage && state->ms->alpha_to_one_enable;
+ 
+    /* We need to store all other stage sources in the vertex too otherwise we
+     * won't be able to create the whole pipeline correctly. */
+@@ -1765,6 +2116,15 @@ kk_compile_graphics_pipeline(struct kk_device *device, struct kk_shader *vs)
+          pipeline_descriptor, vs->info.vs.sample_count);
+    }
+ 
++   if (vs->info.vs.alpha_to_coverage) {
++      mtl_render_pipeline_descriptor_set_alpha_to_coverage(pipeline_descriptor,
++                                                           true);
++      mtl_render_pipeline_descriptor_set_alpha_to_one(
++         pipeline_descriptor, vs->info.vs.alpha_to_one);
++      mtl_render_pipeline_descriptor_set_color_attachment_blend(
++         pipeline_descriptor, 0, &vs->info.vs.rt0_blend);
++   }
++
+    pipe->gfx.render =
+       mtl_new_render_pipeline(device->mtl_compiler_handle, pipeline_descriptor);
+    if (pipe->gfx.render == NULL)
+diff --git a/src/kosmickrisp/vulkan/kk_shader.h b/src/kosmickrisp/vulkan/kk_shader.h
+index 52110b2..6d8ab91 100644
+--- a/src/kosmickrisp/vulkan/kk_shader.h
++++ b/src/kosmickrisp/vulkan/kk_shader.h
+@@ -12,6 +12,7 @@
+ #include "kk_private.h"
+ 
+ #include "kosmickrisp/bridge/mtl_format.h"
++#include "kosmickrisp/bridge/mtl_types.h"
+ 
+ #include "poly/nir/poly_nir.h"
+ 
+@@ -88,6 +89,11 @@ struct kk_shader_info {
+          } stencil_front, stencil_back;
+          uint8_t color_attachment_count;
+          bool has_ms;
++         /* Metal does alpha to coverage, alpha to one and the blending of
++          * color attachment 0, see kk_pipeline_alpha_to_coverage() */
++         bool alpha_to_coverage;
++         bool alpha_to_one;
++         struct mtl_color_attachment_blend rt0_blend;
+          bool has_ds;
+          bool has_depth_write;
+          bool has_stencil_test;
+diff --git a/src/kosmickrisp/vulkan/kk_sync.c b/src/kosmickrisp/vulkan/kk_sync.c
+index f44200c..a764c95 100644
+--- a/src/kosmickrisp/vulkan/kk_sync.c
++++ b/src/kosmickrisp/vulkan/kk_sync.c
+@@ -76,10 +76,22 @@ kk_timeline_wait(struct vk_device *device, struct vk_sync *sync,
+       timeout_ms =
+          (rel_timeout_ns / 1000000) + (rel_timeout_ns % 1000000 ? 1 : 0);
+    }
+-   int completed = mtl_shared_event_wait_until_signaled_value(
+-      timeline->mtl_handle, wait_value, timeout_ms);
++   const uint64_t slice_ms = 100u;
++   for (;;) {
++      const uint64_t wait_ms = MIN2(timeout_ms, slice_ms);
++      if (mtl_shared_event_wait_until_signaled_value(timeline->mtl_handle,
++                                                     wait_value, wait_ms))
++         return VK_SUCCESS;
+ 
+-   return completed != 0 ? VK_SUCCESS : VK_TIMEOUT;
++      if (vk_device_is_lost(device))
++         return VK_ERROR_DEVICE_LOST;
++
++      if (timeout_ms != OS_TIMEOUT_INFINITE) {
++         if (timeout_ms <= slice_ms)
++            return VK_TIMEOUT;
++         timeout_ms -= wait_ms;
++      }
++   }
+ }
+ 
+ const struct vk_sync_type kk_sync_type = {

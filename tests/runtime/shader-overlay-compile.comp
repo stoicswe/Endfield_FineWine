@@ -1,0 +1,13 @@
+#version 450
+// The compute shader of tests/runtime/shader-overlay-compile.c: one shader, made into many
+// pipelines that differ only in SEED, so that the Vulkan driver compiles each of them.
+layout(local_size_x = 64) in;
+layout(constant_id = 0) const uint SEED = 1;
+shared uint scratch[64];
+void main()
+{
+    uint v = gl_LocalInvocationIndex * SEED;
+    scratch[gl_LocalInvocationIndex] = v ^ (v >> 7);
+    barrier();
+    if (scratch[(gl_LocalInvocationIndex + 1) % 64] == SEED) scratch[0] = SEED;
+}

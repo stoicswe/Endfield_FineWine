@@ -1,0 +1,124 @@
+kk: wireframe polygons (fillModeNonSolid), through Metal's triangle fill mode
+
+Direct3D 12's D3D12_FILL_MODE_WIREFRAME becomes VK_POLYGON_MODE_LINE in vkd3d-proton
+(libs/vkd3d/state.c), whatever the driver reports. Unpatched KosmicKrisp reports no
+fillModeNonSolid and draws every polygon filled, so a wireframe pass (debug views, some
+editors, and engines that draw outlines or volumes this way) covers whole triangles.
+
+Now fillModeNonSolid is reported, and VK_POLYGON_MODE_LINE sets Metal's triangle fill mode to
+lines on the render encoder (mtl_set_triangle_fill_mode, new in the bridge), from the polygon
+mode of the pipeline or of the dynamic state. Metal has no point fill mode: VK_POLYGON_MODE_POINT
+is drawn as lines with a warning once, and polygonModePointSize stays false. Direct3D 12 has no
+point fill mode, so vkd3d-proton never asks for it; this is not conformant for Vulkan programs
+that do.
+
+Ported in part from Mach9's Mesa fork (athei/mesa, branch macos-patched), commit
+e9f4bc19ed843067e3e88f92d65314a3ee478a00 "kk: Add fillModeNonSolid and polygonModePointSize"
+by Alexander Theißen. MIT licence, as Mesa. The code is LLM-generated upstream of Mach9;
+carrying it was a user decision (2026-11-29). Only the line part is taken (the bridge function
+and setting it at draw time). Mach9's point mode is an internal geometry shader built on its
+stippled-lines commit (0026), its internal-GS rename of the transform feedback passthrough and
+its pipeline statistics: none of those are carried, and D3D12 does not need points.
+
+Checked on an Apple M3 with a native test (build/kk-render-build/r2test/kkfill.c): one
+triangle into a 64x64 target covers 1128 pixels filled and 144 in line mode with its interior
+empty, and a filled pipeline after a line one fills again (the encoder's state is reset).
+Dynamic polygon mode is not reported by this driver, so that case is not run. kkprobe creates a
+device with every extension and reports fillModeNonSolid YES.
+
+diff --git a/src/kosmickrisp/bridge/mtl_encoder.h b/src/kosmickrisp/bridge/mtl_encoder.h
+index 9d215bc..3ddb66c 100644
+--- a/src/kosmickrisp/bridge/mtl_encoder.h
++++ b/src/kosmickrisp/bridge/mtl_encoder.h
+@@ -9,6 +9,8 @@
+ 
+ #include "mtl_types.h"
+ 
++#include <stdbool.h>
++
+ #include <stdint.h>
+ 
+ /* Common encoder utils */
+@@ -107,6 +109,9 @@ void mtl_set_front_face_winding(mtl_render_encoder *encoder,
+ 
+ void mtl_set_cull_mode(mtl_render_encoder *encoder, enum mtl_cull_mode mode);
+ 
++/* Rasterizes the edges of triangles as lines, or fills them */
++void mtl_set_triangle_fill_mode(mtl_render_encoder *encoder, bool lines);
++
+ void mtl_set_visibility_result_mode(mtl_render_encoder *encoder,
+                                     enum mtl_visibility_result_mode mode,
+                                     size_t offset);
+diff --git a/src/kosmickrisp/bridge/mtl_encoder.m b/src/kosmickrisp/bridge/mtl_encoder.m
+index 82a5108..3a84057 100644
+--- a/src/kosmickrisp/bridge/mtl_encoder.m
++++ b/src/kosmickrisp/bridge/mtl_encoder.m
+@@ -383,6 +383,16 @@
+    }
+ }
+ 
++void
++mtl_set_triangle_fill_mode(mtl_render_encoder *encoder, bool lines)
++{
++   @autoreleasepool {
++      id<MTL4RenderCommandEncoder> enc = (id<MTL4RenderCommandEncoder>)encoder;
++      [enc setTriangleFillMode:lines ? MTLTriangleFillModeLines
++                                     : MTLTriangleFillModeFill];
++   }
++}
++
+ void
+ mtl_set_visibility_result_mode(mtl_render_encoder *encoder,
+                                enum mtl_visibility_result_mode mode,
+diff --git a/src/kosmickrisp/bridge/stubs/mtl_encoder.c b/src/kosmickrisp/bridge/stubs/mtl_encoder.c
+index 474f28a..ed70800 100644
+--- a/src/kosmickrisp/bridge/stubs/mtl_encoder.c
++++ b/src/kosmickrisp/bridge/stubs/mtl_encoder.c
+@@ -194,6 +194,11 @@ mtl_set_cull_mode(mtl_render_encoder *encoder, enum mtl_cull_mode mode)
+ {
+ }
+ 
++void
++mtl_set_triangle_fill_mode(mtl_render_encoder *encoder, bool lines)
++{
++}
++
+ void
+ mtl_set_visibility_result_mode(mtl_render_encoder *encoder,
+                                enum mtl_visibility_result_mode mode,
+diff --git a/src/kosmickrisp/vulkan/kk_cmd_draw.c b/src/kosmickrisp/vulkan/kk_cmd_draw.c
+index 945172f..09a9ead 100644
+--- a/src/kosmickrisp/vulkan/kk_cmd_draw.c
++++ b/src/kosmickrisp/vulkan/kk_cmd_draw.c
+@@ -1496,6 +1496,17 @@ kk_flush_dynamic_state(struct kk_cmd_buffer *cmd)
+       }
+    }
+ 
++   /* VK_POLYGON_MODE_LINE is Metal's triangle fill mode. Metal has no point
++    * fill mode: VK_POLYGON_MODE_POINT is drawn as lines, with a warning
++    * (D3D12 and vkd3d-proton only use LINE, for D3D12_FILL_MODE_WIREFRAME) */
++   if (IS_DIRTY(RS_POLYGON_MODE)) {
++      if (dyn->rs.polygon_mode == VK_POLYGON_MODE_POINT)
++         mesa_logw_once("VK_POLYGON_MODE_POINT is drawn as "
++                        "VK_POLYGON_MODE_LINE");
++      mtl_set_triangle_fill_mode(enc,
++                                 dyn->rs.polygon_mode != VK_POLYGON_MODE_FILL);
++   }
++
+    /* We enable raster discard by setting scissor to size (0, 0) */
+    if (!(dyn->rs.rasterizer_discard_enable || gfx->is_cull_front_and_back) &&
+        (IS_DIRTY(VP_VIEWPORT_COUNT) || IS_DIRTY(VP_VIEWPORTS) ||
+diff --git a/src/kosmickrisp/vulkan/kk_physical_device.c b/src/kosmickrisp/vulkan/kk_physical_device.c
+index 4324867..a0831dc 100644
+--- a/src/kosmickrisp/vulkan/kk_physical_device.c
++++ b/src/kosmickrisp/vulkan/kk_physical_device.c
+@@ -234,6 +234,9 @@ kk_get_device_features(
+       .depthBounds = kk_gpu_supports_depth_bounds(info) ||
+                      instance->drirc.misc.fake_depth_bounds,
+       .depthClamp = true,
++      /* Lines through Metal's triangle fill mode. Points are drawn as lines
++       * (kk_cmd_draw.c), so polygonModePointSize stays false */
++      .fillModeNonSolid = true,
+       .drawIndirectFirstInstance = true,
+       .dualSrcBlend = true,
+       .fragmentStoresAndAtomics = true,

@@ -1,0 +1,245 @@
+unix: shader and pipeline compiles reach the FineWine overlay
+
+While a game compiles Metal shaders the Mac driver shows a small "Compiling shaders… N" capsule
+over its window (Wine runtime patch 0098). The runtime's win32u.so exports a block of counters,
+finewine_shader_activity (ABI version 1, finewine_shader_activity.h); each graphics layer counts
+its own Metal compiles into it.
+
+- a new module, shader_activity, mirrors the block (#[repr(C)], 48 bytes, checked at compile
+  time), finds it once with dlsym(RTLD_DEFAULT) and caches it, and while it is missing (another
+  Wine, an older FineWine runtime, the unit tests) retries only on every 256th call and does
+  nothing else. CompileGuard::begin adds one to `started` and, if the overlay was asleep, calls
+  its wake function, which only signals a run-loop source; dropping the guard adds one to
+  `finished`. A compile costs two atomic adds and one atomic load: no lock, no allocation.
+- counted: each library compiled from MSL (metal::compile_shader_library, around
+  newLibraryWithSource) and each render pipeline made (metal::create_render_pipeline, around
+  newRenderPipelineState). Both are the leaves every game shader and pipeline goes through, the
+  live encoder (encoder.rs compile_stage_library, encoder/compile.rs) and the cache prewarm
+  (shader_prewarm.rs) alike; nothing of mtld3d's own calls them (present, blit, clear and upload
+  quads and depth transfer build their pipelines with code of their own), so those stay out.
+- the prewarm also reports what it is about to rebuild as `queued`: the number of cached
+  libraries, and later of pipelines, before each batch starts, one less as each item starts, and
+  whatever a stop left unstarted taken off when the batch returns.
+
+Order at device creation, read in the PE side's create_device_impl (direct3d9.rs) at v0.15.5:
+CreateCommandQueue, then AttachMetalLayer (the Metal view, when there is an HWND), then
+CreateBackbuffer, then CreateEncoder, which starts the prewarm. So the view already exists when
+the first prewarm compile counts; the overlay does not depend on it either way.
+
+Only mtld3d.so changes; the release's PE side is used as it is. mtld3d's own `make check` gates
+were not run with this patch.
+
+diff --git a/unix/unix/src/lib.rs b/unix/unix/src/lib.rs
+index 1e59114..4f18f6e 100644
+--- a/unix/unix/src/lib.rs
++++ b/unix/unix/src/lib.rs
+@@ -12,6 +12,7 @@ mod hud_state;
+ mod log_file;
+ mod main_thread_checker;
+ mod metal;
++mod shader_activity;
+ mod shader_prewarm;
+ mod shader_programs;
+ mod stack_page;
+diff --git a/unix/unix/src/metal/pipeline.rs b/unix/unix/src/metal/pipeline.rs
+index dc717d8..40f4747 100644
+--- a/unix/unix/src/metal/pipeline.rs
++++ b/unix/unix/src/metal/pipeline.rs
+@@ -179,7 +179,10 @@ pub fn create_render_pipeline(
+ 
+     drop(preparation);
+     let build = mtld3d_shared::perf::NanosSetTimer::start(&raw mut timings.build_ns);
++    // FineWine: counts toward the overlay shown while shaders compile.
++    let activity = crate::shader_activity::CompileGuard::begin();
+     let result = device.newRenderPipelineStateWithDescriptor_error(&desc);
++    drop(activity);
+     drop(build);
+     let pipeline = match result {
+         Ok(pso) => pso,
+diff --git a/unix/unix/src/metal/shader.rs b/unix/unix/src/metal/shader.rs
+index d8b5496..d1aeaef 100644
+--- a/unix/unix/src/metal/shader.rs
++++ b/unix/unix/src/metal/shader.rs
+@@ -54,7 +54,10 @@ pub fn compile_shader_library(
+     options.setMathMode(MTLMathMode::Fast);
+     drop(preparation);
+     let compile = mtld3d_shared::perf::NanosSetTimer::start(&raw mut timings.library_ns);
++    // FineWine: counts toward the overlay shown while shaders compile.
++    let activity = crate::shader_activity::CompileGuard::begin();
+     let compiled = device.newLibraryWithSource_options_error(&source, Some(&options));
++    drop(activity);
+     drop(compile);
+     let library = match compiled {
+         Ok(lib) => lib,
+diff --git a/unix/unix/src/shader_activity.rs b/unix/unix/src/shader_activity.rs
+new file mode 100644
+index 0000000..9cd5181
+--- /dev/null
++++ b/unix/unix/src/shader_activity.rs
+@@ -0,0 +1,119 @@
++//! `FineWine`: Metal compiles reach the overlay the Mac driver shows while shaders compile.
++//!
++//! A `FineWine` Wine runtime (runtime patch 0098) exports a small block of
++//! counters from `win32u.so` as `finewine_shader_activity`; the Mac driver
++//! reads it and shows "Compiling shaders… N" over the game's window while
++//! `started` and `finished` differ, or have changed in the last moments.
++//! This module is a Rust mirror of `finewine_shader_activity.h` (ABI version 1),
++//! which every graphics layer in the runtime copies.
++//!
++//! Each library compiled from MSL and each render pipeline made counts once, in
++//! `metal::compile_shader_library` and `metal::create_render_pipeline`; mtld3d's
++//! own helper pipelines (present, blit, clears, uploads, depth transfer) have
++//! code of their own and stay out. The prewarm thread also reports how many
++//! cached libraries and pipelines it is about to rebuild, as `queued`.
++//!
++//! A compile costs two atomic adds and one atomic load. The block is looked up
++//! once with `dlsym`; while it is missing (another Wine, an older runtime, the
++//! unit tests) the lookup is retried once every 256 calls and nothing else
++//! happens.
++
++use core::{
++    ffi::{CStr, c_void},
++    ptr,
++    sync::atomic::{AtomicI64, AtomicPtr, AtomicU32, AtomicU64, Ordering},
++};
++
++const SYMBOL: &CStr = c"finewine_shader_activity";
++const VERSION: u32 = 1;
++
++/// `struct finewine_shader_activity`, field for field.
++#[repr(C)]
++pub struct ShaderActivity {
++    version: u32,
++    size: u32,
++    started: AtomicU64,
++    finished: AtomicU64,
++    queued: AtomicI64,
++    sleeping: AtomicU32,
++    _reserved: u32,
++    /// `void (*wake)(void)`: signals a run-loop source, never blocks or allocates.
++    wake: AtomicPtr<c_void>,
++}
++
++const _: () = assert!(core::mem::size_of::<ShaderActivity>() == 48);
++
++static CACHED: AtomicPtr<ShaderActivity> = AtomicPtr::new(ptr::null_mut());
++static MISSES: AtomicU32 = AtomicU32::new(0);
++
++fn activity() -> Option<&'static ShaderActivity> {
++    let cached = CACHED.load(Ordering::Acquire);
++    if !cached.is_null() {
++        // SAFETY: only a block that passed the checks below is cached; it is
++        // static data of win32u.so, which stays loaded for the process's life.
++        return Some(unsafe { &*cached });
++    }
++    // Only after a lookup has failed are calls skipped, so threads that start together all
++    // look the block up and none of their compiles is lost.
++    if MISSES.load(Ordering::Relaxed) != 0 && MISSES.fetch_add(1, Ordering::Relaxed) & 255 != 0 {
++        return None;
++    }
++    // SAFETY: dlsym with RTLD_DEFAULT and a NUL-terminated name only looks the
++    // symbol up.
++    let found = unsafe { libc::dlsym(libc::RTLD_DEFAULT, SYMBOL.as_ptr()) }.cast::<ShaderActivity>();
++    if found.is_null() {
++        MISSES.store(1, Ordering::Relaxed);
++        return None;
++    }
++    // SAFETY: the symbol is win32u.so's exported block, naturally aligned and
++    // mapped for the process's life; version and size are written once, at load.
++    let block = unsafe { &*found };
++    if block.version != VERSION || (block.size as usize) < core::mem::size_of::<ShaderActivity>() {
++        MISSES.store(1, Ordering::Relaxed);
++        return None;
++    }
++    CACHED.store(found, Ordering::Release);
++    Some(block)
++}
++
++/// Counts one Metal compile from creation to drop, on every path out.
++pub struct CompileGuard(Option<&'static ShaderActivity>);
++
++impl CompileGuard {
++    /// Marks a compile as begun, and wakes the overlay if it was idle.
++    #[must_use]
++    pub fn begin() -> Self {
++        let Some(block) = activity() else {
++            return Self(None);
++        };
++        block.started.fetch_add(1, Ordering::SeqCst);
++        if block.sleeping.load(Ordering::SeqCst) != 0 && block.sleeping.swap(0, Ordering::SeqCst) != 0 {
++            let wake = block.wake.load(Ordering::Acquire);
++            if !wake.is_null() {
++                // SAFETY: the Mac driver stores a `void (*)(void)` here; it only
++                // signals a CFRunLoopSource, which is safe from any thread.
++                let wake: extern "C" fn() = unsafe { core::mem::transmute::<*mut c_void, extern "C" fn()>(wake) };
++                wake();
++            }
++        }
++        Self(Some(block))
++    }
++}
++
++impl Drop for CompileGuard {
++    fn drop(&mut self) {
++        if let Some(block) = self.0 {
++            block.finished.fetch_add(1, Ordering::Release);
++        }
++    }
++}
++
++/// Adds `delta` to the work known to be waiting (the prewarm's list).
++pub fn queue_add(delta: i64) {
++    if delta == 0 {
++        return;
++    }
++    if let Some(block) = activity() {
++        block.queued.fetch_add(delta, Ordering::Relaxed);
++    }
++}
+diff --git a/unix/unix/src/shader_prewarm.rs b/unix/unix/src/shader_prewarm.rs
+index a1e93af..645c9b2 100644
+--- a/unix/unix/src/shader_prewarm.rs
++++ b/unix/unix/src/shader_prewarm.rs
+@@ -39,8 +39,14 @@ use crate::{
+     LOG_TARGET,
+     encoder::{StageLibHandles, WarmCache, compile_stage_library},
+     metal::handle::IntoRetained,
++    shader_activity,
+ };
+ 
++/// A list length as the overlay's signed count.
++fn len_i64(len: usize) -> i64 {
++    i64::try_from(len).unwrap_or(i64::MAX)
++}
++
+ /// Start prewarm for one device and return its startup barrier.
+ ///
+ /// Every device owns its libraries and pipelines. The worker's result reaches
+@@ -143,9 +149,14 @@ fn run(
+ 
+     // Regeneration and persistence keep disk order. Native calls share only the
+     // device and immutable source; all admitted calls finish before PSO work.
++    // FineWine: the overlay shown while shaders compile counts what is still
++    // waiting; whatever a stop left unstarted is taken off again.
++    shader_activity::queue_add(len_i64(ready_shaders.len()));
+     let compiled = startup_work::map(&ready_shaders, stop, |entry| {
++        shader_activity::queue_add(-1);
+         compile_library(device_handle, entry)
+     });
++    shader_activity::queue_add(len_i64(compiled.len()) - len_i64(ready_shaders.len()));
+     for (index, result) in compiled {
+         let entry = ready_shaders[index];
+         let LibraryCompilation {
+@@ -212,9 +223,12 @@ fn run(
+             }
+         }
+     }
++    shader_activity::queue_add(len_i64(ready_pipelines.len()));
+     let compiled = startup_work::map(&ready_pipelines, stop, |(recipe, snapshot)| {
++        shader_activity::queue_add(-1);
+         compile_pipeline(device_handle, recipe, snapshot)
+     });
++    shader_activity::queue_add(len_i64(compiled.len()) - len_i64(ready_pipelines.len()));
+     for (index, result) in compiled {
+         let (recipe, snapshot) = &ready_pipelines[index];
+         let PipelineCompilation {

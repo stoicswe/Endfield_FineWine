@@ -1,0 +1,617 @@
+wsi/metal, kk: upscale a swapchain smaller than its window with MetalFX
+
+FineWine's own change, the KosmicKrisp counterpart of patches/moltenvk/0006, on top of the
+patch that makes such a swapchain stretched without being called suboptimal. A program that
+draws smaller than its window (a lower resolution chosen in a game, a prefix with a render
+size, or Wine's Retina mode off) had its picture stretched to the window by the window server,
+which blurs it. Such a swapchain now gets drawables of the layer's size in display pixels and
+MetalFX's spatial scaler (MTL4FXSpatialScaler) puts the picture into them in place of the
+present blit; with upscaling switched off the drawables have the picture's size and the window
+server stretches it as before.
+
+- The same switch as MoltenVK's: FINEWINE_METALFX_AUTO=0 starts with it off; the state of the
+  notification "finewine.metalfx.<process id>" overrides that (1 on, 2 off, 0 not said), which
+  is what the Mac driver's View menu and the FineWine app set; FINEWINE_METALFX_SWAPCHAIN=0 turns
+  the whole thing off. The switch and the layer's size are looked at every 30 presents.
+- Only a swapchain with one layer, between 5% and 4x smaller than its layer in both directions
+  when it is created, on a device MetalFX supports, is handled; any other is untouched. Such a
+  layer's drawables are not "framebuffer only", as MetalFX writes them from a pass of its own.
+- The size of the layer in display pixels takes the largest scale of the displays when the
+  layer's own scale is below 2 (Wine's Retina mode off), as MoltenVK's patch does; NSScreen is
+  looked up by name so the window code does not link AppKit.
+- KosmicKrisp records the present blit again at every acquire, after the drawable is known.
+  The drawable's real size is compared with the swapchain's; when larger, the new
+  wsi_device::metal.cmd_upscale_image hook (kk_wsi.c) runs the spatial scaler, ordered the way
+  the previous patch orders MetalFX work. A format or size MetalFX refuses gets one picture in
+  the drawable's corner, and the drawables have the picture's size from the next acquire on.
+- vkd3d-proton creates its Vulkan swapchain at the surface's size and scales in its own blit,
+  but the surface's size is the layer's in points while Wine's Retina mode is off, so its
+  swapchains are upscaled in that case too.
+
+Checked on an Apple M3, macOS 27.3, in Wine (trial runtime, FINEWINE_VULKAN_DRIVER=kosmickrisp,
+x64 programs under FEX), Retina mode off:
+- tests/runtime/vulkan-upscale.c: "MetalFX upscales the swapchain's 480 x 300 picture to
+  960 x 600", 243 frames in 2 s; with FINEWINE_METALFX_AUTO=0 no upscaling, 222 frames;
+  started off and switched on with notifyutil while running: "switched on", then upscaled,
+  about 120 frames a second throughout; full screen at render size 75%: 1134 x 736 to
+  3024 x 1962.
+- A copy of the test that draws four coloured quarters: a picture of the window (960 x 600
+  display pixels) shows the four quarters filling it, split at its exact middle; 0 suboptimal
+  acquires and presents.
+- tests/runtime/d3d12-clear.c on vkd3d-proton with "rate": 248 x 222 upscaled to 496 x 444,
+  229 and 236 frames in 2 s at sync interval 1, "d3d12-clear: ok".
+Not checked: HDR formats, a window resized while upscaled, two swapchains of different sizes
+presenting in turn (one scaler per device, made again whenever the sizes change), a game.
+
+Rebased onto patches/kosmickrisp 0013-0016 when it was added as 0020. Since 0015 acquire takes
+drawables that nextDrawable fetched on a queue of the swapchain's own, so the drawable size is
+now set before a fetch starts, and the size of the drawable an acquire gets (which can be one
+fetched before the switch or the window changed) still decides between the blit and the
+upscale. The layer is the swapchain's own reference (0014), and the hook list no longer has
+get_mtl4_command_queue, which 0016 removed: the drawable is made resident through the blit
+command buffer, before the scaler writes it.
+
+Review fixes (2026-11-30):
+- One spatial scaler per swapchain, kept in wsi_metal_swapchain::upscale.state for the driver
+  and freed through the new destroy_upscale_state hook, instead of one per device that was
+  made again, and freed under work possibly still on the GPU, whenever swapchains of
+  different sizes presented in turn. The device's lock is gone: a swapchain's acquires are
+  externally synchronized. The blit command buffer keeps the scaler, its output texture and
+  residency set, the fence and the swizzled view for opaque layers (autoreleased before) until
+  it is freed (see the previous patch).
+- The drawable size is no longer set from the acquiring thread, where a fetch that timed out
+  for an earlier acquire could still be in nextDrawable on the fetch queue. Acquire works out
+  the size and hands it to the fetch, which sets the layer's drawableSize on the fetch queue
+  just before nextDrawable; while a fetch is still running the new size waits for the next.
+  wsi_metal_layer_set_drawable_size() is gone.
+Checked with the whole series, ARM64 and x64: tests/runtime/vulkan-upscale.c "MetalFX upscales
+the swapchain's 480 x 300 picture to 960 x 600", 234 and 231 frames in 2 s; with
+FINEWINE_METALFX_AUTO=0 not upscaled, 208 frames; at render size 75% screen 1134x736 of
+1512x982, 233 frames, upscaled to 1280 x 800. Two swapchains of different sizes in turn are
+still not checked.
+
+Generated-by: LLM
+
+diff --git a/src/kosmickrisp/vulkan/kk_wsi.c b/src/kosmickrisp/vulkan/kk_wsi.c
+index fe5f9e7..2fe6ac1 100644
+--- a/src/kosmickrisp/vulkan/kk_wsi.c
++++ b/src/kosmickrisp/vulkan/kk_wsi.c
+@@ -7,6 +7,7 @@
+ 
+ #include "kk_wsi.h"
+ #include "kk_cmd_buffer.h"
++#include "kk_cmd_metalfx.h"
+ #include "kk_device.h"
+ #include "kk_dispatch_trampolines.h"
+ #include "kk_entrypoints.h"
+@@ -16,6 +17,8 @@
+ 
+ #include "kosmickrisp/bridge/mtl_bridge.h"
+ 
++#include "util/log.h"
++
+ static PFN_vkVoidFunction
+ kk_instance_get_proc_addr_unchecked(const struct vk_instance *instance,
+                                     const char *name)
+@@ -82,6 +85,81 @@ kk_wsi_cmd_blit_image(VkCommandBuffer vk_cmd, const VkBlitImageInfo2 *blit_info,
+    kk_CmdBlitImage2(vk_cmd, blit_info);
+ }
+ 
++/* FineWine: MetalFX's spatial scaler in place of the present blit, when the
++ * window code made the drawable larger than the swapchain image (see
++ * wsi_metal_upscale_prepare() in wsi_common_metal.c). The blit command buffers
++ * are recorded again at every acquire, so this runs once per present. Each
++ * swapchain has a scaler of its own (*state), so two swapchains of different
++ * sizes do not make one scaler again at every present; the swapchain's
++ * acquires are externally synchronized, so it needs no lock. The command
++ * buffer keeps what it recorded with, so a scaler made again, or freed with
++ * its swapchain, is not freed under work still on the GPU. */
++struct kk_wsi_upscale {
++   mtl_fence *fence;
++   struct mtl_metalfx_spatial *scaler;
++};
++
++static void
++kk_wsi_destroy_upscale_state(VkDevice device, void *state)
++{
++   VK_FROM_HANDLE(kk_device, dev, device);
++   struct kk_wsi_upscale *up = state;
++   if (!up)
++      return;
++   mtl_metalfx_spatial_destroy(up->scaler);
++   if (up->fence)
++      mtl_release(up->fence);
++   vk_free(&dev->vk.alloc, up);
++}
++
++static bool
++kk_wsi_cmd_upscale_image(VkCommandBuffer vk_cmd, VkImage vk_src, VkImage vk_dst,
++                         uint32_t dst_width, uint32_t dst_height,
++                         bool opaque_alpha, void **state)
++{
++   VK_FROM_HANDLE(kk_cmd_buffer, cmd, vk_cmd);
++   VK_FROM_HANDLE(kk_image, src, vk_src);
++   VK_FROM_HANDLE(kk_image, dst, vk_dst);
++   struct kk_device *dev = kk_cmd_buffer_device(cmd);
++   (void)dst_width;
++   (void)dst_height;
++
++   struct kk_wsi_upscale *up = *state;
++   if (!up) {
++      up = vk_zalloc(&dev->vk.alloc, sizeof(*up), 8,
++                     VK_SYSTEM_ALLOCATION_SCOPE_OBJECT);
++      if (!up)
++         return false;
++      up->fence = mtl_new_fence(dev->mtl_handle);
++      up->scaler = mtl_metalfx_spatial_create();
++      *state = up;
++   }
++   if (!up->fence || !up->scaler)
++      return false;
++
++   kk_cmd_metalfx_fence_before(cmd, up->fence);
++   char message[256];
++   struct mtl_metalfx_keep keep = {0};
++   bool done = mtl_metalfx_spatial_encode(
++      up->scaler, dev->mtl_handle, dev->mtl_compiler_handle,
++      cmd->metal.cmd_buf, up->fence, src->planes[0].mtl_handle,
++      dst->planes[0].mtl_handle, opaque_alpha, &keep, message,
++      sizeof(message));
++   kk_cmd_keep_metal_objects(cmd, &keep);
++   if (message[0])
++      mesa_logi("FineWine: %s.", message);
++   if (done)
++      kk_cmd_metalfx_fence_after(cmd);
++   return done;
++}
++
++static bool
++kk_wsi_can_upscale(VkPhysicalDevice physical_device)
++{
++   VK_FROM_HANDLE(kk_physical_device, pdev, physical_device);
++   return mtl_metalfx_spatial_supported(pdev->mtl_dev_handle);
++}
++
+ /* Called while the blit command buffer that writes the drawable records.
+  * The drawable's textures are in the residency set of its layer, which the
+  * command buffer uses, rather than the queue: a queue takes at most 32
+@@ -123,6 +201,9 @@ kk_init_wsi(struct kk_physical_device *pdev)
+    wsi->metal.bind_drawable_to_vkimage = kk_bind_drawable_to_vkimage;
+    wsi->metal.encode_drawable_present = kk_encode_drawable_present;
+    wsi->metal.cmd_blit_image = kk_wsi_cmd_blit_image;
++   wsi->metal.cmd_upscale_image = kk_wsi_cmd_upscale_image;
++   wsi->metal.destroy_upscale_state = kk_wsi_destroy_upscale_state;
++   wsi->metal.can_upscale = kk_wsi_can_upscale;
+    wsi->get_blit_queue = kk_get_blit_queue;
+ 
+    pdev->vk.wsi_device = wsi;
+diff --git a/src/vulkan/wsi/wsi_common.h b/src/vulkan/wsi/wsi_common.h
+index 446feb9..f069d53 100644
+--- a/src/vulkan/wsi/wsi_common.h
++++ b/src/vulkan/wsi/wsi_common.h
+@@ -164,6 +164,19 @@ struct wsi_device {
+       void (*cmd_blit_image)(VkCommandBuffer cmd,
+                              const VkBlitImageInfo2 *blit_info,
+                              bool opaque_alpha);
++      /* FineWine: brings all of src (a swapchain image) to all of dst (the
++       * drawable's image, dst_width x dst_height, larger) with MetalFX's
++       * spatial scaler. False when it cannot; nothing was recorded then.
++       * Optional; without it a swapchain is never upscaled. */
++      bool (*cmd_upscale_image)(VkCommandBuffer cmd, VkImage src, VkImage dst,
++                                uint32_t dst_width, uint32_t dst_height,
++                                bool opaque_alpha, void **state);
++      /* FineWine: frees what cmd_upscale_image() kept in *state for one
++       * swapchain (its scaler); called when the swapchain is destroyed.
++       * Command buffers still on the GPU keep what they use. */
++      void (*destroy_upscale_state)(VkDevice device, void *state);
++      /* FineWine: whether the device can run that scaler at all. */
++      bool (*can_upscale)(VkPhysicalDevice pdevice);
+    } metal;
+ 
+ 
+diff --git a/src/vulkan/wsi/wsi_common_metal.c b/src/vulkan/wsi/wsi_common_metal.c
+index b3fd16e..1976652 100644
+--- a/src/vulkan/wsi/wsi_common_metal.c
++++ b/src/vulkan/wsi/wsi_common_metal.c
+@@ -10,6 +10,8 @@
+ 
+ #include "util/cnd_monotonic.h"
+ #include "util/os_time.h"
++#include "util/log.h"
++#include "c11/threads.h"
+ #include "util/timespec.h"
+ #include "util/u_vector.h"
+ 
+@@ -20,6 +22,10 @@
+ #include "vulkan/vulkan_core.h"
+ 
+ #include <assert.h>
++#include <notify.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <unistd.h>
+ 
+ struct wsi_metal {
+    struct wsi_interface base;
+@@ -342,6 +348,9 @@ wsi_metal_surface_get_present_rectangles(VkIcdSurfaceBase *surface,
+ struct wsi_metal_image {
+    struct wsi_image base;
+    CAMetalDrawable *drawable;
++   /* FineWine: the size of the drawable, larger than the image while it is
++    * upscaled */
++   VkExtent2D drawable_extent;
+ };
+ 
+ /* The presents of a layer whose presented handler has not run yet. While a
+@@ -488,6 +497,18 @@ struct wsi_metal_swapchain {
+     * then. */
+    VkExtent2D optimal_layer_extent;
+ 
++   /* FineWine: MetalFX upscaling of a swapchain smaller than its layer, see
++    * wsi_metal_upscale_prepare(). */
++   struct {
++      bool eligible;        /* checked at creation */
++      bool wanted;          /* the switch, looked at every 30 presents */
++      bool failed;          /* MetalFX refused; stretched from then on */
++      uint32_t presents;
++      VkExtent2D target;    /* the layer in display pixels, last looked at */
++      VkExtent2D drawable;  /* the size the next fetch gives the layer */
++      void *state;          /* the driver's, for this swapchain's scaler */
++   } upscale;
++
+    struct wsi_metal_image images[0];
+ };
+ VK_DEFINE_NONDISP_HANDLE_CASTS(wsi_metal_swapchain, base.base, VkSwapchainKHR,
+@@ -617,6 +638,97 @@ wsi_metal_swapchain_get_wsi_image(struct wsi_swapchain *wsi_chain,
+    return &chain->images[image_index].base;
+ }
+ 
++/* FineWine: a program that draws smaller than its window (a lower resolution
++ * chosen in a game, a prefix with a render size, Wine's Retina mode off) had
++ * its picture stretched to the window by the window server, which blurs it.
++ * Such a swapchain now gets drawables of the layer's size in display pixels
++ * and MetalFX's spatial scaler puts the picture into them, the driver's
++ * cmd_upscale_image() in place of the blit. With upscaling switched off the
++ * drawables have the picture's size and the window server stretches it as
++ * before. This is what FineWine's MoltenVK does (patches/moltenvk/0006), with
++ * the same switch: FINEWINE_METALFX_AUTO=0 starts with it off, the state of
++ * the notification "finewine.metalfx.<process id>" overrides that (1 on,
++ * 2 off, 0 not said), looked at every 30 presents along with the layer's
++ * size, and FINEWINE_METALFX_SWAPCHAIN=0 turns the whole thing off. Only a
++ * swapchain between 5% and 4x smaller than its layer in both directions is
++ * handled.
++ */
++static int wsi_metal_upscale_token = NOTIFY_TOKEN_INVALID;
++static bool wsi_metal_upscale_by_default = true;
++
++static void
++wsi_metal_upscale_init_switch(void)
++{
++   const char *e = getenv("FINEWINE_METALFX_AUTO");
++   wsi_metal_upscale_by_default = !(e && e[0] == '0');
++   char name[64];
++   snprintf(name, sizeof(name), "finewine.metalfx.%d", (int)getpid());
++   if (notify_register_check(name, &wsi_metal_upscale_token) !=
++       NOTIFY_STATUS_OK)
++      wsi_metal_upscale_token = NOTIFY_TOKEN_INVALID;
++}
++
++static bool
++wsi_metal_upscaling_wanted(void)
++{
++   static once_flag once = ONCE_FLAG_INIT;
++   call_once(&once, wsi_metal_upscale_init_switch);
++
++   uint64_t state = 0;
++   if (wsi_metal_upscale_token != NOTIFY_TOKEN_INVALID &&
++       notify_get_state(wsi_metal_upscale_token, &state) == NOTIFY_STATUS_OK &&
++       state)
++      return state == 1;
++   return wsi_metal_upscale_by_default;
++}
++
++static bool
++wsi_metal_upscale_is_smaller(VkExtent2D extent, VkExtent2D target)
++{
++   if (!extent.width || !extent.height)
++      return false;
++   double fx = (double)target.width / extent.width;
++   double fy = (double)target.height / extent.height;
++   return fx >= 1.05 && fy >= 1.05 && fx <= 4.0 && fy <= 4.0;
++}
++
++static VkExtent2D
++wsi_metal_upscale_target(struct wsi_metal_swapchain *chain)
++{
++   uint32_t width = 0u, height = 0u;
++   wsi_metal_layer_display_size(chain->layer, &width, &height);
++   return (VkExtent2D){ width, height };
++}
++
++/* Works out the size the next drawable should have: the layer's own size in
++ * display pixels while upscaling is wanted and possible, the picture's size
++ * otherwise. The layer gets it on the fetch queue, just before nextDrawable
++ * (wsi_metal_layer_fetch_drawable()): a fetch that timed out for an earlier
++ * acquire may still be blocked in nextDrawable there, and drawableSize is
++ * not changed under it. */
++static void
++wsi_metal_upscale_prepare(struct wsi_metal_swapchain *chain)
++{
++   if (!chain->upscale.eligible)
++      return;
++
++   if (chain->upscale.presents++ % 30u == 0u) {
++      bool wanted = wsi_metal_upscaling_wanted();
++      if (wanted != chain->upscale.wanted)
++         mesa_logi("FineWine: MetalFX upscaling of the swapchain switched %s.",
++                   wanted ? "on" : "off");
++      chain->upscale.wanted = wanted;
++      chain->upscale.target = wsi_metal_upscale_target(chain);
++   }
++
++   VkExtent2D want = chain->extent;
++   if (chain->upscale.wanted && !chain->upscale.failed &&
++       wsi_metal_upscale_is_smaller(chain->extent, chain->upscale.target))
++      want = chain->upscale.target;
++
++   chain->upscale.drawable = want;
++}
++
+ static VkResult
+ wsi_cmd_blit_image_to_image(const struct wsi_swapchain *chain,
+                             const struct wsi_image_info *info,
+@@ -748,12 +860,34 @@ wsi_cmd_blit_image_to_image(const struct wsi_swapchain *chain,
+          .filter = VK_FILTER_NEAREST,
+       };
+ 
++      /* FineWine: a drawable larger than the picture is filled by MetalFX. If
++       * MetalFX cannot, this one picture goes to its corner and the next
++       * drawables have the picture's size again. */
++      bool upscaled = false;
++      if (metal_image->drawable_extent.width != info->create.extent.width ||
++          metal_image->drawable_extent.height != info->create.extent.height) {
++         upscaled = wsi->metal.cmd_upscale_image &&
++            wsi->metal.cmd_upscale_image(image->blit.cmd_buffers[i],
++                                         image->image, image->blit.image,
++                                         metal_image->drawable_extent.width,
++                                         metal_image->drawable_extent.height,
++                                         metal_chain->opaque_composition,
++                                         &((struct wsi_metal_swapchain *)
++                                              metal_chain)->upscale.state);
++         if (!upscaled) {
++            ((struct wsi_metal_swapchain *)metal_chain)->upscale.failed = true;
++            mesa_logi("FineWine: MetalFX cannot upscale this swapchain; the "
++                      "window server stretches it.");
++         }
++      }
++
+       /* The reason we perform a blit instead of a copy is because we dropped
+        * the alpha when setting up the Metal layer so we need to work around
+        * that. This is due to a Metal bug.
+        */
+-      wsi->metal.cmd_blit_image(image->blit.cmd_buffers[i], &blit_info,
+-                                metal_chain->opaque_composition);
++      if (!upscaled)
++         wsi->metal.cmd_blit_image(image->blit.cmd_buffers[i], &blit_info,
++                                   metal_chain->opaque_composition);
+ 
+       img_mem_barriers[0].srcAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+       img_mem_barriers[0].dstAccessMask = 0;
+@@ -902,11 +1036,18 @@ wsi_metal_swapchain_acquire_next_image(struct wsi_swapchain *wsi_chain,
+    const VkFence gpu_fence = chain->last_presented_index < chain->base.image_count ?
+       chain->base.fences[chain->last_presented_index] : VK_NULL_HANDLE;
+ 
++   /* FineWine: the drawable size for the fetch below */
++   wsi_metal_upscale_prepare(chain);
++
+    mtx_lock(&present_info->mutex);
+    if (!present_info->fetch_done && !present_info->fetch_running) {
+       present_info->fetch_running = true;
+       wsi_metal_retain_present_info(present_info);
++      /* FineWine: the drawable size, see wsi_metal_upscale_prepare() */
++      const VkExtent2D size = chain->upscale.eligible ? chain->upscale.drawable
++                                                      : (VkExtent2D){ 0, 0 };
+       wsi_metal_layer_fetch_drawable(present_info->fetch_queue, chain->layer,
++                                     size.width, size.height,
+                                      wsi_metal_fetch_complete, present_info);
+    }
+    bool window_queried = false;
+@@ -956,6 +1097,12 @@ wsi_metal_swapchain_acquire_next_image(struct wsi_swapchain *wsi_chain,
+    struct wsi_metal_image *image = &chain->images[i];
+    *image_index = i;
+    image->drawable = drawable;
++   /* FineWine: a drawable fetched before the switch or the window changed
++    * can have the other size; its own size decides blit or upscale. */
++   image->drawable_extent = chain->extent;
++   if (drawable && chain->upscale.eligible)
++      wsi_metal_drawable_size(drawable, &image->drawable_extent.width,
++                              &image->drawable_extent.height);
+    if (!wsi_chain->wsi->sw) {
+       if (drawable)
+          chain->base.wsi->metal.bind_drawable_to_vkimage(image->base.blit.image,
+@@ -1381,6 +1528,11 @@ wsi_metal_swapchain_destroy(struct wsi_swapchain *wsi_chain,
+ 
+    wsi_metal_layer_release(chain->layer);
+ 
++   /* FineWine: the swapchain's scaler, after its blit command buffers */
++   if (chain->upscale.state && chain->base.wsi->metal.destroy_upscale_state)
++      chain->base.wsi->metal.destroy_upscale_state(chain->base.device,
++                                                   chain->upscale.state);
++
+    wsi_swapchain_finish(&chain->base);
+ 
+    vk_free(pAllocator, chain);
+@@ -1412,7 +1564,25 @@ wsi_metal_surface_create_swapchain(VkIcdSurfaceBase *icd_surface,
+     * set the framebuffer only usage.
+     */
+    const bool layer_opaque = opaque_composition && wsi_device->sw;
+-   const bool framebuffer_only = !wsi_device->sw;
++
++   /* FineWine: see wsi_metal_upscale_prepare(). MetalFX writes the drawable
++    * from a pass of its own, so such a layer's drawables are not only render
++    * targets. */
++   const char *upscale_off = getenv("FINEWINE_METALFX_SWAPCHAIN");
++   bool upscale_eligible = false;
++   VkExtent2D upscale_target = { 0, 0 };
++   if (!wsi_device->sw && wsi_device->metal.cmd_upscale_image &&
++       wsi_device->metal.can_upscale &&
++       !(upscale_off && upscale_off[0] == '0') &&
++       pCreateInfo->imageArrayLayers == 1 &&
++       wsi_device->metal.can_upscale(wsi_device->pdevice)) {
++      wsi_metal_layer_display_size(metal_surface->pLayer,
++                                   &upscale_target.width,
++                                   &upscale_target.height);
++      upscale_eligible =
++         wsi_metal_upscale_is_smaller(pCreateInfo->imageExtent, upscale_target);
++   }
++   const bool framebuffer_only = !wsi_device->sw && !upscale_eligible;
+ 
+    const VkSwapchainPresentScalingCreateInfoKHR *scaling_info =
+       vk_find_struct_const(pCreateInfo->pNext,
+@@ -1473,6 +1643,17 @@ wsi_metal_surface_create_swapchain(VkIcdSurfaceBase *icd_surface,
+    chain->last_presented_index = UINT32_MAX;
+    chain->opaque_composition = opaque_composition;
+    chain->stretch = stretch;
++   chain->upscale.eligible = upscale_eligible;
++   chain->upscale.wanted = upscale_eligible && wsi_metal_upscaling_wanted();
++   chain->upscale.presents = 1u; /* the switch was just looked at */
++   chain->upscale.target = upscale_target;
++   chain->upscale.drawable = chain->extent; /* wsi_metal_layer_configure() */
++   if (upscale_eligible)
++      mesa_logi("FineWine: the swapchain's %u x %u picture is smaller than "
++                "its %u x %u window; MetalFX upscaling is %s.",
++                chain->extent.width, chain->extent.height,
++                upscale_target.width, upscale_target.height,
++                chain->upscale.wanted ? "on" : "off");
+ 
+    /* An application that creates a swapchain at another size than the layer
+     * has (the size the surface capabilities gave as currentExtent) did so on
+diff --git a/src/vulkan/wsi/wsi_common_metal_layer.h b/src/vulkan/wsi/wsi_common_metal_layer.h
+index 36fec47..95c95bb 100644
+--- a/src/vulkan/wsi/wsi_common_metal_layer.h
++++ b/src/vulkan/wsi/wsi_common_metal_layer.h
+@@ -51,6 +51,11 @@ wsi_metal_layer_configure(const CAMetalLayer *metal_layer,
+ void
+ wsi_metal_layer_set_stretch(const CAMetalLayer *metal_layer);
+ 
++/* FineWine: the size of the layer in pixels of the display it is on. */
++void
++wsi_metal_layer_display_size(const CAMetalLayer *metal_layer,
++   uint32_t *width, uint32_t *height);
++
+ void
+ wsi_metal_layer_set_hdr_metadata(const CAMetalLayer *metal_layer,
+                                  const VkHdrMetadataEXT *metadata);
+@@ -61,6 +66,11 @@ wsi_metal_layer_acquire_drawable(const CAMetalLayer *metal_layer);
+ void
+ wsi_metal_release_drawable(CAMetalDrawable *drawable_ptr);
+ 
++/* FineWine: the size of a drawable's texture. */
++void
++wsi_metal_drawable_size(CAMetalDrawable *drawable_ptr,
++   uint32_t *width, uint32_t *height);
++
+ /* A serial dispatch queue for wsi_metal_layer_fetch_drawable, one per
+  * swapchain, so that fetches blocked in nextDrawable, for up to one second
+  * each, do not take the workers of a global queue. NULL on failure. */
+@@ -71,9 +81,12 @@ void
+ wsi_metal_release_fetch_queue(void *queue);
+ 
+ /* Calls nextDrawable on the serial queue and then done(data, drawable)
+- * there with a retained drawable, or NULL when nextDrawable timed out. */
++ * there with a retained drawable, or NULL when nextDrawable timed out.
++ * FineWine: a width and height other than 0 become the layer's drawableSize
++ * there first, so no fetch is blocked in nextDrawable while it changes. */
+ void
+ wsi_metal_layer_fetch_drawable(void *queue, const CAMetalLayer *metal_layer,
++                               uint32_t width, uint32_t height,
+                                void (*done)(void *, CAMetalDrawable *),
+                                void *data);
+ 
+diff --git a/src/vulkan/wsi/wsi_common_metal_layer.m b/src/vulkan/wsi/wsi_common_metal_layer.m
+index d7e5ec9..02bff96 100644
+--- a/src/vulkan/wsi/wsi_common_metal_layer.m
++++ b/src/vulkan/wsi/wsi_common_metal_layer.m
+@@ -11,6 +11,7 @@
+ #import <AppKit/AppKit.h>
+ #import <QuartzCore/CAMetalLayer.h>
+ #import <Metal/Metal.h>
++#import <objc/message.h>
+ #include <objc/runtime.h>
+ 
+ #include "util/macros.h"
+@@ -279,6 +280,36 @@
+    }
+ }
+ 
++void
++wsi_metal_layer_display_size(const CAMetalLayer *metal_layer,
++   uint32_t *width, uint32_t *height)
++{
++   @autoreleasepool {
++      /* Wine's Mac driver gives its layers a scale of 1 while its Retina mode
++       * is off, on a display that has two pixels to the point; the largest
++       * scale of the displays is taken then, as FineWine's MoltenVK does.
++       * NSScreen is AppKit's, which the process that made the window has
++       * loaded; it is looked up by name so the window code does not link
++       * AppKit. */
++      CGFloat scale = metal_layer.contentsScale;
++      if (scale < 2) {
++         Class screen_class = NSClassFromString(@"NSScreen");
++         NSArray *screens = screen_class
++            ? ((NSArray *(*)(id, SEL))objc_msgSend)(screen_class,
++                                                     @selector(screens))
++            : nil;
++         CGFloat (*get_scale)(id, SEL) = (CGFloat (*)(id, SEL))objc_msgSend;
++         for (id screen in screens)
++            scale = MAX(scale, get_scale(screen, @selector(backingScaleFactor)));
++      }
++      CGSize size = metal_layer.bounds.size;
++      if (width)
++         *width = (uint32_t)round(size.width * scale);
++      if (height)
++         *height = (uint32_t)round(size.height * scale);
++   }
++}
++
+ /* Note: HDR data is in big endian */
+ struct cie1931xy {
+    uint16_t x;
+@@ -373,6 +404,17 @@
+    }
+ }
+ 
++void
++wsi_metal_drawable_size(CAMetalDrawable *drawable_ptr,
++   uint32_t *width, uint32_t *height)
++{
++   @autoreleasepool {
++      id<MTLTexture> texture = ((id<CAMetalDrawable>)drawable_ptr).texture;
++      *width = (uint32_t)texture.width;
++      *height = (uint32_t)texture.height;
++   }
++}
++
+ void
+ wsi_metal_release_drawable(CAMetalDrawable *drawable_ptr)
+ {
+@@ -396,11 +438,19 @@
+ 
+ void
+ wsi_metal_layer_fetch_drawable(void *queue, const CAMetalLayer *metal_layer,
++                               uint32_t width, uint32_t height,
+                                void (*done)(void *, CAMetalDrawable *),
+                                void *data)
+ {
+    CAMetalLayer *layer = [(CAMetalLayer *)metal_layer retain];
+    dispatch_async((dispatch_queue_t)queue, ^{
++      if (width && height) {
++         @autoreleasepool {
++            CGSize want = { .width = width, .height = height };
++            if (!CGSizeEqualToSize(layer.drawableSize, want))
++               layer.drawableSize = want;
++         }
++      }
+       done(data, wsi_metal_layer_acquire_drawable(layer));
+       [layer release];
+    });

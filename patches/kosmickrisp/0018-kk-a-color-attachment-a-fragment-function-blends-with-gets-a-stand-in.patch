@@ -1,0 +1,423 @@
+kk: a color attachment a fragment function blends with gets a stand-in where the pass has none
+
+Follows patch 0017. Metal refuses a render pipeline whose fragment function reads a color
+attachment that has no pixel format ("Shaders reads from a color attachment whose pixel format
+is MTLPixelFormatInvalid"), and KosmicKrisp blends in the fragment function, reading the
+attachment. So a Direct3D 12 PSO that blends into a slot the application left with a null RTV
+(vkd3d-proton passes a VK_NULL_HANDLE view there) got no render pipeline for that pass, and
+0017 fell back to the pipeline's own, whose attachment layout moves the pass's other
+attachments. FineWine's native test case (three attachments, no view at slot 1, the pipeline
+blending at slot 1) had attachment 2 wrong (0 0.49 0 0.49 instead of 0.6 0.4 0.2 0.8).
+
+Now the shader info records which color attachments the fragment function reads
+(outputs_read after the blend lowering, color_read_mask). When a pipeline that reads an
+attachment the pass leaves out is bound, kk_flush_render_pass() asks for a stand-in there: a
+memoryless R8Unorm 2D array render target (multisampled when the pass is) that the device
+keeps (kk_device_scratch_render_target(), a few sizes at most, released with the device, since
+command buffers in flight may use them) is attached at that Metal index with load and store
+actions of don't care, and the Metal render pass restarts the way it does when the color
+attachment map changes (store ops applied, every attachment loaded again). Draws then see that
+attachment as R8Unorm, so 0017 builds the pipeline variant with it; writes to it are dropped
+with the pass. A pass that has no image at all (no sample count to take) gets no stand-in, as
+before.
+
+FineWine's own work. Checked on an Apple M3 (macOS 27.3): the case above and a pass with two
+draws (the first blending into attachment 0, the second blending at the missing slot 1, so the
+pass restarts in between) both come out right, the first draw's blend kept; the whole native
+test passes 90 of 90, with Metal API validation reporting no errors. The Direct3D 12 test's
+"blend, null" case (a two-target blending PSO, a null RTV in slot 1) passes for ARM64 and x64.
+Not checked: multisampled and multiview passes with a stand-in, and the cost of the restart in
+a game.
+
+diff --git a/src/kosmickrisp/bridge/mtl_texture.h b/src/kosmickrisp/bridge/mtl_texture.h
+index 2b1dce3..16db679 100644
+--- a/src/kosmickrisp/bridge/mtl_texture.h
++++ b/src/kosmickrisp/bridge/mtl_texture.h
+@@ -31,4 +31,10 @@ void mtl_texture_get_bytes(mtl_texture *texture, void *host_ptr,
+ void mtl_texture_replace_region(mtl_texture *texture, const void *host_ptr,
+                                 struct mtl_texture_memory_copy *data);
+ 
++/* A memoryless R8Unorm render target, 2D array (multisampled when
++ * sample_count > 1), for a render pass attachment nothing keeps */
++mtl_texture *mtl_new_scratch_render_target(mtl_device *device, uint32_t width,
++                                           uint32_t height, uint32_t layers,
++                                           uint32_t sample_count);
++
+ #endif /* MTL_TEXTURE_H */
+diff --git a/src/kosmickrisp/bridge/mtl_texture.m b/src/kosmickrisp/bridge/mtl_texture.m
+index d19adf0..ac04084 100644
+--- a/src/kosmickrisp/bridge/mtl_texture.m
++++ b/src/kosmickrisp/bridge/mtl_texture.m
+@@ -131,3 +131,26 @@
+                   bytesPerImage:data->buffer_2d_image_size_B];
+    }
+ }
++
++mtl_texture *
++mtl_new_scratch_render_target(mtl_device *device, uint32_t width,
++                              uint32_t height, uint32_t layers,
++                              uint32_t sample_count)
++{
++   @autoreleasepool {
++      id<MTLDevice> dev = (id<MTLDevice>)device;
++      MTLTextureDescriptor *desc = [MTLTextureDescriptor new];
++      desc.textureType = sample_count > 1 ? MTLTextureType2DMultisampleArray
++                                          : MTLTextureType2DArray;
++      desc.pixelFormat = MTLPixelFormatR8Unorm;
++      desc.width = width;
++      desc.height = height;
++      desc.arrayLength = layers;
++      desc.sampleCount = sample_count;
++      desc.storageMode = MTLStorageModeMemoryless;
++      desc.usage = MTLTextureUsageRenderTarget;
++      id<MTLTexture> tex = [dev newTextureWithDescriptor:desc];
++      [desc release];
++      return tex;
++   }
++}
+diff --git a/src/kosmickrisp/bridge/stubs/mtl_texture.c b/src/kosmickrisp/bridge/stubs/mtl_texture.c
+index 9156802..564b74f 100644
+--- a/src/kosmickrisp/bridge/stubs/mtl_texture.c
++++ b/src/kosmickrisp/bridge/stubs/mtl_texture.c
+@@ -38,3 +38,11 @@ mtl_texture_replace_region(mtl_texture *texture, const void *host_ptr,
+                            struct mtl_texture_memory_copy *data)
+ {
+ }
++
++mtl_texture *
++mtl_new_scratch_render_target(mtl_device *device, uint32_t width,
++                              uint32_t height, uint32_t layers,
++                              uint32_t sample_count)
++{
++   return NULL;
++}
+diff --git a/src/kosmickrisp/vulkan/kk_cmd_buffer.h b/src/kosmickrisp/vulkan/kk_cmd_buffer.h
+index 57990b1..88cbc37 100644
+--- a/src/kosmickrisp/vulkan/kk_cmd_buffer.h
++++ b/src/kosmickrisp/vulkan/kk_cmd_buffer.h
+@@ -128,6 +128,12 @@ struct kk_rendering_state {
+    uint32_t color_att_count;
+    struct kk_attachment color_att[KK_MAX_RTS];
+    uint8_t color_map[KK_MAX_RTS];
++   /* Metal color attachment indexes with an image view, and with a scratch
++    * render target in place of one (scratch_wanted, see
++    * kk_set_color_attachments()) */
++   uint8_t present_mask;
++   uint8_t scratch_mask;
++   uint8_t scratch_wanted;
+    struct kk_attachment depth_att;
+    struct kk_attachment stencil_att;
+    struct kk_attachment fsr_att;
+diff --git a/src/kosmickrisp/vulkan/kk_cmd_draw.c b/src/kosmickrisp/vulkan/kk_cmd_draw.c
+index 138b854..d17a2f5 100644
+--- a/src/kosmickrisp/vulkan/kk_cmd_draw.c
++++ b/src/kosmickrisp/vulkan/kk_cmd_draw.c
+@@ -208,13 +208,40 @@ vk_clear_color_value_to_mtl_clear_color(union VkClearColorValue color,
+    return swizzled_color;
+ }
+ 
++/* The size, layers and sample count a scratch render target needs to stand
++ * in for a color attachment of the pass; false for a pass with no image to
++ * take the sample count from. */
++static bool
++kk_render_scratch_shape(const struct kk_rendering_state *render,
++                        uint32_t *width, uint32_t *height, uint32_t *layers,
++                        uint32_t *samples)
++{
++   const struct kk_image_view *iview = NULL;
++   for (uint32_t i = 0; i < render->color_att_count && !iview; i++)
++      iview = render->color_att[i].iview;
++   if (!iview)
++      iview = render->depth_att.iview ?: render->stencil_att.iview;
++   if (!iview)
++      return false;
++
++   *samples = iview->vk.image->samples;
++   *width = render->area.offset.x + render->area.extent.width;
++   *height = render->area.offset.y + render->area.extent.height;
++   *layers = render->view_mask ? util_last_bit(render->view_mask)
++                               : MAX2(render->layer_count, 1u);
++   return true;
++}
++
+ static void
+-kk_set_color_attachments(mtl_render_pass_descriptor *pass_descriptor,
++kk_set_color_attachments(struct kk_device *dev,
++                         mtl_render_pass_descriptor *pass_descriptor,
+                          struct kk_rendering_state *render,
+                          const struct vk_dynamic_graphics_state *dyn,
+                          bool force_attachment_load,
+                          bool rendering_to_whole_framebuffer)
+ {
++   render->present_mask = 0u;
++   render->scratch_mask = 0u;
+    for (uint32_t i = 0; i < ARRAY_SIZE(render->color_att); i++) {
+       mtl_render_pass_attachment_descriptor *attachment_descriptor =
+          mtl_render_pass_descriptor_get_color_attachment(pass_descriptor, i);
+@@ -252,6 +279,39 @@ kk_set_color_attachments(mtl_render_pass_descriptor *pass_descriptor,
+                                                  iview->planes[0].format);
+       mtl_render_pass_attachment_descriptor_set_clear_color(
+          attachment_descriptor, clear_color);
++      render->present_mask |= BITFIELD_BIT(logical_index);
++   }
++
++   /* A fragment function can only read (blend with) a color attachment the
++    * render pass has, so where one reads an attachment the pass leaves out
++    * (kk_flush_render_pass() asks for it) a memoryless render target takes
++    * its place: writes to it are dropped, reads return what the draw wrote
++    * there. See kk_shader_render_pipeline().
++    */
++   uint8_t wanted = render->scratch_wanted & ~render->present_mask;
++   uint32_t width, height, layers, samples;
++   if (wanted &&
++       kk_render_scratch_shape(render, &width, &height, &layers, &samples)) {
++      mtl_texture *scratch =
++         kk_device_scratch_render_target(dev, width, height, layers, samples);
++      if (scratch) {
++         u_foreach_bit(i, wanted) {
++            mtl_render_pass_attachment_descriptor *attachment_descriptor =
++               mtl_render_pass_descriptor_get_color_attachment(pass_descriptor,
++                                                               i);
++            mtl_render_pass_attachment_descriptor_set_texture(
++               attachment_descriptor, scratch);
++            mtl_render_pass_attachment_descriptor_set_level(
++               attachment_descriptor, 0u);
++            mtl_render_pass_attachment_descriptor_set_slice(
++               attachment_descriptor, 0u);
++            mtl_render_pass_attachment_descriptor_set_load_action(
++               attachment_descriptor, MTL_LOAD_ACTION_DONT_CARE);
++            mtl_render_pass_attachment_descriptor_set_store_action(
++               attachment_descriptor, MTL_STORE_ACTION_DONT_CARE);
++            render->scratch_mask |= BITFIELD_BIT(i);
++         }
++      }
+    }
+ }
+ 
+@@ -388,8 +448,8 @@ kk_CmdBeginRendering(VkCommandBuffer commandBuffer,
+    render->force_attachment_store =
+       !is_whole_framebuffer || (render->flags & VK_RENDERING_SUSPENDING_BIT);
+ 
+-   kk_set_color_attachments(pass_descriptor, render, dyn, force_attachment_load,
+-                            is_whole_framebuffer);
++   kk_set_color_attachments(dev, pass_descriptor, render, dyn,
++                            force_attachment_load, is_whole_framebuffer);
+ 
+    if (render->depth_att.iview) {
+       const struct kk_image_view *iview = render->depth_att.iview;
+@@ -1027,12 +1087,40 @@ kk_flush_render_pass(struct kk_cmd_buffer *cmd)
+          kk_apply_attachment_store_ops(cmd, true);
+ 
+          kk_set_color_attachments(
+-            cmd->state.gfx.render_pass_descriptor, render, dyn, true,
++            kk_cmd_buffer_device(cmd), cmd->state.gfx.render_pass_descriptor,
++            render, dyn, true,
+             cmd->state.gfx.render.rendering_to_whole_framebuffer);
+          needs_restart = true;
+          color_attachment_map_changed = true;
+       }
+    }
++
++   /* A fragment function that reads (blends with) a color attachment the
++    * pass leaves out gets a scratch render target there, which needs a new
++    * Metal render pass when one has started. */
++   struct kk_shader *vs = cmd->state.shaders[MESA_SHADER_VERTEX];
++   if (IS_SHADER_DIRTY(VERTEX) && vs && cmd->state.gfx.render_pass_descriptor) {
++      uint8_t missing = vs->info.vs.color_read_mask & ~render->present_mask &
++                        ~render->scratch_mask;
++      uint32_t width, height, layers, samples;
++      if (missing &&
++          kk_render_scratch_shape(render, &width, &height, &layers, &samples)) {
++         bool active = cmd->metal.render != NULL;
++         if (active && !color_attachment_map_changed)
++            kk_apply_attachment_store_ops(cmd, true);
++
++         render->scratch_wanted |= missing;
++         kk_set_color_attachments(
++            kk_cmd_buffer_device(cmd), cmd->state.gfx.render_pass_descriptor,
++            render, dyn,
++            active || color_attachment_map_changed ||
++               !render->rendering_to_whole_framebuffer ||
++               (render->flags & VK_RENDERING_RESUMING_BIT),
++            render->rendering_to_whole_framebuffer);
++         needs_restart = true;
++         color_attachment_map_changed = true;
++      }
++   }
+    /* If render pass state changes and the pass is currently active, end the
+     * current encoder and prepare to restart it */
+    bool active_render = cmd->metal.render != NULL;
+@@ -1091,6 +1179,8 @@ kk_flush_pipeline(struct kk_cmd_buffer *cmd)
+          pass_formats[logical_index] =
+             vk_format_to_mtl_pixel_format(render->color_att[i].vk_format);
+       }
++      u_foreach_bit(i, render->scratch_mask)
++         pass_formats[i] = MTL_PIXEL_FORMAT_R8_UNORM;
+ 
+       mtl_render_set_pipeline_state(
+          enc, kk_shader_render_pipeline(device, vs, pass_formats));
+diff --git a/src/kosmickrisp/vulkan/kk_device.c b/src/kosmickrisp/vulkan/kk_device.c
+index a2ba675..1a260d1 100644
+--- a/src/kosmickrisp/vulkan/kk_device.c
++++ b/src/kosmickrisp/vulkan/kk_device.c
+@@ -19,6 +19,7 @@
+ 
+ #include "kosmickrisp/bridge/mtl_bridge.h"
+ #include "kosmickrisp/bridge/mtl_device.h"
++#include "kosmickrisp/bridge/mtl_texture.h"
+ #include "kosmickrisp/bridge/ns_process_info.h"
+ #include "kosmickrisp/compiler/nir_to_msl.h"
+ 
+@@ -352,6 +353,8 @@ kk_CreateDevice(VkPhysicalDevice physicalDevice,
+       goto fail_sampler_heap;
+    memset(dev->atomic64.bo->cpu, 0, KK_ATOMIC64_ARENA_SIZE);
+    simple_mtx_init(&dev->atomic64.lock, mtx_plain);
++   simple_mtx_init(&dev->scratch_rts.lock, mtx_plain);
++   util_dynarray_init(&dev->scratch_rts.entries, NULL);
+ 
+    result = kk_device_init_lib(dev);
+    if (result != VK_SUCCESS)
+@@ -367,6 +370,8 @@ kk_CreateDevice(VkPhysicalDevice physicalDevice,
+    return VK_SUCCESS;
+ 
+ fail_atomic64:
++   util_dynarray_fini(&dev->scratch_rts.entries);
++   simple_mtx_destroy(&dev->scratch_rts.lock);
+    simple_mtx_destroy(&dev->atomic64.lock);
+    kk_destroy_bo(dev, dev->atomic64.bo);
+ fail_sampler_heap:
+@@ -392,6 +397,51 @@ fail_alloc:
+    return result;
+ }
+ 
++struct kk_scratch_rt {
++   uint32_t width, height, layers, sample_count;
++   mtl_texture *texture;
++};
++
++/* A memoryless render target at least width x height x layers with the
++ * given sample count, for a color attachment slot a render pass leaves out
++ * (see kk_set_color_attachments()). Kept until the device is destroyed, since
++ * command buffers in flight may use them; a larger request makes a new one
++ * that covers the old sizes too, so there are only ever a few.
++ */
++mtl_texture *
++kk_device_scratch_render_target(struct kk_device *dev, uint32_t width,
++                                uint32_t height, uint32_t layers,
++                                uint32_t sample_count)
++{
++   mtl_texture *texture = NULL;
++
++   simple_mtx_lock(&dev->scratch_rts.lock);
++   util_dynarray_foreach(&dev->scratch_rts.entries, struct kk_scratch_rt, e) {
++      if (e->sample_count != sample_count)
++         continue;
++      if (e->width >= width && e->height >= height && e->layers >= layers) {
++         texture = e->texture;
++         break;
++      }
++      width = MAX2(width, e->width);
++      height = MAX2(height, e->height);
++      layers = MAX2(layers, e->layers);
++   }
++
++   if (texture == NULL) {
++      texture = mtl_new_scratch_render_target(dev->mtl_handle, width, height,
++                                              layers, sample_count);
++      if (texture) {
++         struct kk_scratch_rt e = {width, height, layers, sample_count,
++                                   texture};
++         util_dynarray_append(&dev->scratch_rts.entries, e);
++      }
++   }
++   simple_mtx_unlock(&dev->scratch_rts.lock);
++
++   return texture;
++}
++
+ VKAPI_ATTR void VKAPI_CALL
+ kk_DestroyDevice(VkDevice _device, const VkAllocationCallbacks *pAllocator)
+ {
+@@ -422,6 +472,11 @@ kk_DestroyDevice(VkDevice _device, const VkAllocationCallbacks *pAllocator)
+    simple_mtx_destroy(&dev->atomic64.lock);
+    kk_destroy_bo(dev, dev->atomic64.bo);
+ 
++   util_dynarray_foreach(&dev->scratch_rts.entries, struct kk_scratch_rt, e)
++      mtl_release(e->texture);
++   util_dynarray_fini(&dev->scratch_rts.entries);
++   simple_mtx_destroy(&dev->scratch_rts.lock);
++
+    if (dev->has_queue) {
+       kk_queue_finish(dev, &dev->queue);
+       dev->has_queue = false;
+diff --git a/src/kosmickrisp/vulkan/kk_device.h b/src/kosmickrisp/vulkan/kk_device.h
+index b94ea5c..f425b06 100644
+--- a/src/kosmickrisp/vulkan/kk_device.h
++++ b/src/kosmickrisp/vulkan/kk_device.h
+@@ -115,8 +115,20 @@ struct kk_device {
+        * was bound and said so (kk_descriptor_set.c) */
+       uint32_t warned_no_atomic_usage;
+    } atomic64;
++
++   /* Memoryless render targets for color attachments a render pass leaves
++    * out, see kk_device_scratch_render_target() */
++   struct {
++      simple_mtx_t lock;
++      struct util_dynarray entries;
++   } scratch_rts;
+ };
+ 
++mtl_texture *kk_device_scratch_render_target(struct kk_device *dev,
++                                             uint32_t width, uint32_t height,
++                                             uint32_t layers,
++                                             uint32_t sample_count);
++
+ void kk_device_lock_atomic64(struct kk_device *dev, uint32_t classes);
+ 
+ VK_DEFINE_HANDLE_CASTS(kk_device, vk.base, VkDevice, VK_OBJECT_TYPE_DEVICE)
+diff --git a/src/kosmickrisp/vulkan/kk_shader.c b/src/kosmickrisp/vulkan/kk_shader.c
+index 5377766..20bec92 100644
+--- a/src/kosmickrisp/vulkan/kk_shader.c
++++ b/src/kosmickrisp/vulkan/kk_shader.c
+@@ -1399,6 +1399,9 @@ gather_shader_info(struct kk_shader *shader, nir_shader *nir,
+       if (nir->info.fs.depth_layout == FRAG_DEPTH_LAYOUT_NONE)
+          nir->info.fs.depth_layout = FRAG_DEPTH_LAYOUT_ANY;
+       shader->info.fs.uses_flat_varyings = fs_uses_flat_varying(nir);
++      shader->info.fs.color_read_mask =
++         (nir->info.outputs_read >> FRAG_RESULT_DATA0) &
++         BITFIELD_MASK(MAX_DRAW_BUFFERS);
+    } else if (nir->info.stage == MESA_SHADER_COMPUTE) {
+       shader->info.cs.local_size.x = nir->info.workgroup_size[0];
+       shader->info.cs.local_size.y = nir->info.workgroup_size[1];
+@@ -1993,6 +1996,9 @@ gather_graphics_pipeline_create_info(
+ 
+       info->vs.additional_stages_bits |= BITFIELD_BIT(stage);
+ 
++      if (stage == MESA_SHADER_FRAGMENT)
++         info->vs.color_read_mask = s->info.fs.color_read_mask;
++
+       if (s->info.stage == MESA_SHADER_TESS_CTRL)
+          info->vs.tess_local_thread_size = s->info.tess.tcs_output_patch_size;
+ 
+diff --git a/src/kosmickrisp/vulkan/kk_shader.h b/src/kosmickrisp/vulkan/kk_shader.h
+index 47f9cd1..019766c 100644
+--- a/src/kosmickrisp/vulkan/kk_shader.h
++++ b/src/kosmickrisp/vulkan/kk_shader.h
+@@ -100,6 +100,8 @@ struct kk_shader_info {
+ 
+          struct poly_gs_info gs;
+          bool xfb_passthrough;
++         /* Color attachments (Metal indexes) the fragment function reads */
++         uint8_t color_read_mask;
+       } vs;
+ 
+       struct {
+@@ -115,6 +117,8 @@ struct kk_shader_info {
+ 
+       struct {
+          bool uses_flat_varyings;
++         /* Color attachments (Metal indexes) it reads, for blending */
++         uint8_t color_read_mask;
+       } fs;
+ 
+       struct {

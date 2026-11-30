@@ -16,6 +16,10 @@ public struct PrefixService {
     /// them when it is told where that folder is: the app does (`withSystemShaderCaches()`).
     public var shaderCaches = ShaderCaches(systemCacheDirectory: nil)
 
+    /// The Mac's macOS (26 for macOS 26), for what a new prefix starts with
+    /// (`newPrefixSettings`). Replaced in tests.
+    public var macOSMajorVersion = ProcessInfo.processInfo.operatingSystemVersion.majorVersion
+
     /// The same service, clearing the caches in macOS' cache folder too.
     public func withSystemShaderCaches() -> PrefixService {
         var copy = self
@@ -85,8 +89,17 @@ public struct PrefixService {
         guard problems.isEmpty else {
             throw FineWineError("The runtime “\(runtime.name)” can't be used: " + problems.joined(separator: " "))
         }
-        let prefix = try prefixes.create(name: name, runtimeID: runtime.id, profile: profile, place: place)
+        var prefix = try prefixes.create(name: name, runtimeID: runtime.id, profile: profile, place: place)
         do {
+            // Stored before Wine first runs, so that it sets the prefix up with the driver
+            // the prefix will use.
+            let settings = Self.newPrefixSettings(prefix.metadata.settings, runtime: runtime,
+                                                  pinnedGame: GameFixes.moltenVKOnlyGame(in: prefix, profile: profile),
+                                                  macOSMajorVersion: macOSMajorVersion)
+            if settings != prefix.metadata.settings {
+                prefix.metadata.settings = settings
+                try prefixes.save(prefix)
+            }
             progress?(tr("setup.creating_windows_env"))
             try runChecked(try planner(for: prefix).plan(for: .initialize), what: "Setting up the prefix")
             keepDesktopInPrefix(prefix)
@@ -96,6 +109,23 @@ public struct PrefixService {
             try? prefixes.delete(prefix)
             throw error
         }
+    }
+
+    /// What a new prefix starts with: on macOS 26+ with a runtime that has KosmicKrisp,
+    /// KosmicKrisp and (when the runtime has it) vkd3d-proton, stored explicitly. Only for a
+    /// prefix made here (`createPrefix`): imported bottles, copies and moved prefixes keep the
+    /// values they have, and a prefix without the values (made before) reads as MoltenVK and
+    /// Wine's vkd3d. A game kept on MoltenVK (`pinnedGame`) and a profile that chose otherwise
+    /// keep what they have.
+    static func newPrefixSettings(_ settings: PrefixSettings, runtime: WineRuntime, pinnedGame: String?,
+                                  macOSMajorVersion: Int) -> PrefixSettings {
+        guard pinnedGame == nil,
+              settings.vulkanDriver == .moltenvk, settings.direct3D12Backend == .vkd3d,
+              runtime.offers(.kosmickrisp, macOSMajorVersion: macOSMajorVersion) else { return settings }
+        var settings = settings
+        settings.vulkanDriver = .kosmickrisp
+        if runtime.offers(.vkd3dProton) { settings.direct3D12Backend = .vkd3dProton }
+        return settings
     }
 
     /// Writes the prefix's settings into its registry and records them as applied.
@@ -389,6 +419,87 @@ public struct PrefixService {
             .appendingPathComponent(log.deletingPathExtension().lastPathComponent + " memory", isDirectory: true)
     }
 
+    /// Where the layers' own logs of a launch go when the prefix has Debug logging on: a folder
+    /// named after its log file, `<timestamp> <name> debug`.
+    public func debugLogFolder(forLog log: URL) -> URL {
+        log.deletingLastPathComponent()
+            .appendingPathComponent(log.deletingPathExtension().lastPathComponent + " debug", isDirectory: true)
+    }
+
+    /// The launch's Debug logging folder when the prefix has Debug logging on, nil otherwise.
+    /// It is only named here; `makeDebugLogFolder` makes it right before the start, so a start
+    /// that fails while it is planned leaves no folder behind.
+    func plannedDebugLogFolder(forLog log: URL, in prefix: Prefix) -> URL? {
+        prefix.metadata.settings.debugLogging ? debugLogFolder(forLog: log) : nil
+    }
+
+    /// How many launches' Debug logging folders a prefix keeps; older ones are removed when a
+    /// new one is made, so a box left on does not fill the disk.
+    static let debugLogFoldersKept = 10
+
+    /// Makes the launch's Debug logging folder with its folder for KosmicKrisp's failed shaders,
+    /// and removes the prefix's oldest ones beyond `debugLogFoldersKept`.
+    static func makeDebugLogFolder(_ folder: URL?) {
+        guard let folder else { return }
+        let shaders = folder.appendingPathComponent(LaunchPlanner.kosmicKrispFailedShaderFolder, isDirectory: true)
+        try? FileManager.default.createDirectory(at: shaders, withIntermediateDirectories: true)
+        let parent = folder.deletingLastPathComponent()
+        let names = ((try? FileManager.default.contentsOfDirectory(atPath: parent.path)) ?? [])
+            .filter { $0.hasSuffix(" debug") && LogCollector.stamp(inName: $0) != nil }
+            .sorted(by: >)   // the names start with the time, so this is newest first
+        for name in names.dropFirst(debugLogFoldersKept) where name != folder.lastPathComponent {
+            try? FileManager.default.removeItem(at: parent.appendingPathComponent(name, isDirectory: true))
+        }
+    }
+
+    /// The line a launch log with Debug logging ends with when its program has exited. The time
+    /// it was written (the file's modification date) tells the log collector when the session
+    /// ended, also for a game that stopped writing long before.
+    static let debugLoggingExitLine = "FineWine: the program exited with status"
+
+    /// What runs when a launch with Debug logging ends: the exit line in its log, and its
+    /// folder removed again when nothing was written into it (a tool that loaded no graphics
+    /// layer). Then `onExit`. Without a folder, `onExit` as it is.
+    static func debugLoggingOnExit(log: URL, folder: URL?,
+                                   _ onExit: @escaping @Sendable (Int32) -> Void) -> @Sendable (Int32) -> Void {
+        guard let folder else { return onExit }
+        return { status in
+            if let handle = try? FileHandle(forWritingTo: log) {
+                _ = try? handle.seekToEnd()
+                try? handle.write(contentsOf: Data("\n\(debugLoggingExitLine) \(status)\n".utf8))
+                try? handle.close()
+            }
+            removeIfEmpty(folder)
+            onExit(status)
+        }
+    }
+
+    /// Removes a launch's Debug logging folder when it holds no file at all.
+    static func removeIfEmpty(_ folder: URL) {
+        guard let walker = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: [.isDirectoryKey]) else { return }
+        for case let url as URL in walker
+        where (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) != true { return }
+        try? FileManager.default.removeItem(at: folder)
+    }
+
+    /// Starts a launch with its Debug logging folder (made first, removed again when the start
+    /// fails) and the exit line.
+    func start(_ plan: LaunchPlan, log: URL, debugFolder: URL?,
+               onExit: @escaping @Sendable (Int32) -> Void) throws -> Int32 {
+        Self.makeDebugLogFolder(debugFolder)
+        do {
+            return try runner.start(plan, logFile: log, onExit: Self.debugLoggingOnExit(log: log, folder: debugFolder, onExit))
+        } catch {
+            if let debugFolder { Self.removeIfEmpty(debugFolder) }
+            throw error
+        }
+    }
+
+    /// The launch log's line that says where the layers' logs are.
+    static func debugLoggingNote(folder: URL) -> String {
+        "FineWine: debug logging is on; layer logs: \(folder.path)"
+    }
+
     /// Puts the runtime's stand-in for Steam where Steam is in a prefix, unless that very file
     /// is there already. A real Steam installed in the prefix is left alone and used instead.
     func installSteamStandIn(from runtime: WineRuntime, in prefix: Prefix) throws {
@@ -421,14 +532,16 @@ public struct PrefixService {
               FileManager.default.fileExists(atPath: exe.path) else {
             throw FineWineError("“\(program.windowsPath)” doesn't exist in “\(prefix.name)”. It may have been moved or uninstalled.")
         }
-        let planner = try planner(for: prefix)
+        let log = logFile(for: prefix, name: program.name)
+        var planner = try planner(for: prefix)
+        let debugFolder = plannedDebugLogFolder(forLog: log, in: prefix)
+        planner.debugLogFolder = debugFolder
         // The folder the runtime writes its "this program rendered" marker into.
         try? FileManager.default.createDirectory(at: planner.gameMarker(for: program).deletingLastPathComponent(),
                                                  withIntermediateDirectories: true)
         keepDesktopInPrefix(prefix)
         refreshEmulator(in: prefix, from: planner.runtime)
         if planner.steamAppID(for: program) != nil { try installSteamStandIn(from: planner.runtime, in: prefix) }
-        let log = logFile(for: prefix, name: program.name)
         var traceFolder: URL?
         if memoryTrace {
             let folder = memoryTraceFolder(forLog: log)
@@ -441,6 +554,7 @@ public struct PrefixService {
         if planner.usesGLDirect(program) { GLDirect.prepareCache(inPrefix: prefix.directory, runtime: planner.runtime) }
         var plan = try planner.plan(for: program, memoryTraceFolder: traceFolder)
         plan.notes = glDirect.notes + plan.notes
+        if let debugFolder { plan.notes.append(Self.debugLoggingNote(folder: debugFolder)) }
         prepareToStart(plan, planner: planner, in: prefix)
         if planner.startsWineAhead {
             if planner.sharesWarmServer(plan) {
@@ -454,7 +568,7 @@ public struct PrefixService {
                 endWineStartedAhead(in: prefix)
             }
         }
-        let pid = try runner.start(plan, logFile: log, onExit: onExit)
+        let pid = try start(plan, log: log, debugFolder: debugFolder, onExit: onExit)
         startDialogAnswerer(for: program, planner: planner, in: prefix)
         return pid
     }
@@ -544,10 +658,14 @@ public struct PrefixService {
     @discardableResult
     public func launch(tool: WineTool, in prefix: Prefix,
                        onExit: @escaping @Sendable (Int32) -> Void = { _ in }) throws -> Int32 {
-        let planner = try planner(for: prefix)
-        let plan = try planner.plan(for: tool)
+        let log = logFile(for: prefix, name: tool.rawValue)
+        var planner = try planner(for: prefix)
+        let debugFolder = plannedDebugLogFolder(forLog: log, in: prefix)
+        planner.debugLogFolder = debugFolder
+        var plan = try planner.plan(for: tool)
+        if let debugFolder { plan.notes.append(Self.debugLoggingNote(folder: debugFolder)) }
         prepareToStart(plan, planner: planner, in: prefix)
-        return try runner.start(plan, logFile: logFile(for: prefix, name: tool.rawValue), onExit: onExit)
+        return try start(plan, log: log, debugFolder: debugFolder, onExit: onExit)
     }
 
     /// Runs an installer or any other executable from the Mac filesystem in the prefix.
@@ -555,11 +673,15 @@ public struct PrefixService {
     public func launch(executable: URL, in prefix: Prefix,
                        onExit: @escaping @Sendable (Int32) -> Void = { _ in }) throws -> Int32 {
         keepDesktopInPrefix(prefix)
-        let planner = try planner(for: prefix)
+        let log = logFile(for: prefix, name: executable.lastPathComponent)
+        var planner = try planner(for: prefix)
+        let debugFolder = plannedDebugLogFolder(forLog: log, in: prefix)
+        planner.debugLogFolder = debugFolder
         refreshEmulator(in: prefix, from: planner.runtime)
-        let plan = try planner.plan(forExecutableAt: executable)
+        var plan = try planner.plan(forExecutableAt: executable)
+        if let debugFolder { plan.notes.append(Self.debugLoggingNote(folder: debugFolder)) }
         prepareToStart(plan, planner: planner, in: prefix)
-        return try runner.start(plan, logFile: logFile(for: prefix, name: executable.lastPathComponent), onExit: onExit)
+        return try start(plan, log: log, debugFolder: debugFolder, onExit: onExit)
     }
 
     // MARK: The x64 emulator

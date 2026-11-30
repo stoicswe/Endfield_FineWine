@@ -255,6 +255,7 @@
 "config.kosmickrisp_runtime_lacks" = "“%@” doesn't include KosmicKrisp, so programs use MoltenVK until a runtime that has it is chosen.";
 "config.kosmickrisp_pinned_game" = "%@ stays on MoltenVK, and every program in a prefix uses the same driver, so this prefix uses MoltenVK.";
 "config.kosmickrisp_limits" = "Not working with KosmicKrisp yet, for Vulkan and Direct3D 12 programs: DLSS through MetalFX, MetalFX upscaling, FineWine's ray tracing and “Report an NVIDIA GPU”. Direct3D 10 and 11 programs on DXMT are not affected.";
+"config.kosmickrisp_limits_with_dlss" = "Not working with KosmicKrisp yet, for Vulkan and Direct3D 12 programs: MetalFX upscaling, FineWine's ray tracing and “Report an NVIDIA GPU”. DLSS through MetalFX works with this runtime's KosmicKrisp. Direct3D 10 and 11 programs on DXMT are not affected.";
 "config.d3d12_label" = "Direct3D 12";
 "config.vkd3d_proton_needs_kosmickrisp" = "vkd3d-proton only works with KosmicKrisp as the Vulkan driver, so Direct3D 12 programs use Wine's vkd3d until KosmicKrisp is in use.";
 "config.vkd3d_proton_runtime_lacks" = "“%@” doesn't include vkd3d-proton, so Direct3D 12 programs use Wine's vkd3d until a runtime that has it is chosen.";
@@ -317,6 +318,8 @@
 "config.debug_footnote" = "Wine debug channels (WINEDEBUG). “-all” is silent and fastest; “err+all” logs errors. Output goes to the prefix's logs.";
 "config.streamline_log_title" = "Log the DLSS layer (NVIDIA Streamline)";
 "config.streamline_log_desc" = "Games reach DLSS and frame generation through NVIDIA's Streamline, which can write down every check it makes and which one fails. With this on, a game that uses it writes “%@” at the top of this prefix's C: drive. For finding out why a game does not offer DLSS; leave off otherwise.";
+"config.debug_logging_title" = "Debug logging";
+"config.debug_logging_desc" = "For finding out why a game fails. Wine, the graphics layers, the Vulkan driver and the emulator write down errors and what they were doing, into a folder of logs for each start beside its launch log. Collect Logs adds them, with macOS' GPU messages for the last session. Games may load or run a little slower, so turn it off when you are done. Your own Wine debug channels above are kept.";
 "config.msync_note" = "MSync needs a runtime built with it; FineWine's own runtime is. Every program in a prefix must use the same setting, so stop running programs before changing it.";
 "config.graphics_note" = "“%@” doesn't include %@, so programs will use WineD3D until a runtime that has it is chosen.";
 "config.changes_running" = "Changes apply to programs started after this. Running ones keep their old settings.";
@@ -431,11 +434,11 @@
 "d3d9backend.mtld3d_desc" = "Draws Direct3D 9 games with Metal directly, often much faster than the other two: Siliconium measured 150 to 160 fps in the classic Call of Duty games. New: if a game draws wrongly, choose another.";
 "vulkandriver.moltenvk" = "MoltenVK";
 "vulkandriver.kosmickrisp" = "KosmicKrisp";
-"vulkandriver.moltenvk_desc" = "MoltenVK: Vulkan on Metal, as FineWine has always had it. The default.";
-"vulkandriver.kosmickrisp_desc" = "KosmicKrisp: Mesa's newer Vulkan driver for Metal, with Vulkan features MoltenVK lacks; vkd3d-proton needs it. New: if a game draws wrongly or does not start, choose MoltenVK.";
+"vulkandriver.moltenvk_desc" = "MoltenVK: Vulkan on Metal, as FineWine has always had it. The default on macOS 15, and for prefixes made before KosmicKrisp became the default.";
+"vulkandriver.kosmickrisp_desc" = "KosmicKrisp: Mesa's newer Vulkan driver for Metal, with Vulkan features MoltenVK lacks; vkd3d-proton needs it. New: if a game draws wrongly or does not start, choose MoltenVK. New prefixes use it on macOS 26 and later.";
 "d3d12backend.vkd3d" = "vkd3d (built in)";
 "d3d12backend.vkd3d_proton" = "vkd3d-proton";
-"d3d12backend.vkd3d_desc" = "Wine's own Direct3D 12. The default.";
+"d3d12backend.vkd3d_desc" = "Wine's own Direct3D 12. The default with MoltenVK.";
 "d3d12backend.vkd3d_proton_desc" = "Proton's Direct3D 12, for newer games that Wine's vkd3d cannot start (a game may say the GPU lacks Shader Model 6.5 or resource binding tier 3). For 64-bit programs; 32-bit ones keep Wine's vkd3d. New: if a game draws wrongly or does not start, choose the other.";
 "backend.scope_note" = "This chooses how Direct3D 9, 10 and 11 are drawn. Direct3D 12 and Vulkan are always available, through the Vulkan driver chosen below.";
 
@@ -746,7 +749,7 @@
 /* Collecting logs for a bug report */
 "context.collect_logs" = "Collect Logs…";
 "tools.collect_logs_label" = "Collect logs for a bug report";
-"tools.collect_logs_detail" = "Puts FineWine's logs, the programs' own logs and crash reports into one zip file to attach to an issue. Your account name is removed from paths. A game's own logs can name your game account, so look through the file before posting it.";
+"tools.collect_logs_detail" = "Puts FineWine's logs, the programs' own logs and crash reports into one zip file to attach to an issue. With Debug logging on, the layer logs and macOS' GPU messages are added too. Your account name is removed from paths. A game's own logs can name your game account, so look through the file before posting it.";
 "tools.collect_logs_btn" = "Collect Logs…";
 "splash.collecting_logs" = "Collecting logs…";
 "dialog.err_collect_logs" = "The logs couldn't be collected";

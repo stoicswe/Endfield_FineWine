@@ -1,0 +1,576 @@
+nvngx, nvapi: DLSS for Direct3D 12 on vkd3d-proton, only on a driver that takes the request
+
+nvngx.dll's Direct3D 12 entry points (patch 0002) hand DLSS to MetalFX through two private
+data GUIDs that only FineWine's build of Wine's vkd3d knows. With vkd3d-proton on KosmicKrisp
+(runtime patches 0095-0097) GetPrivateData of the image GUID fails, so every evaluation ended
+in an invalid-parameter error. And a request that does reach a driver is a vkCmdPushConstants
+with no pipeline layout and a marker as its stage flags: a driver that does not look for it,
+such as an unpatched KosmicKrisp, takes it for an ordinary push constant update.
+
+- Direct3D 12 on vkd3d-proton: when the command list's device answers vkd3d-proton's
+  ID3D12DXVKInteropDevice1, each texture's VkImage comes from GetVulkanResourceInfo and the
+  request goes into the command list's own VkCommandBuffer between
+  BeginVkCommandBufferInterop and EndVkCommandBufferInterop (which ends vkd3d-proton's render
+  pass and makes it set its state again). It is the same 112-byte request and null-layout
+  push the Vulkan path sends (patches/moltenvk/0004), with a full memory barrier before and
+  after so the MetalFX work is ordered like any Vulkan command. Wine's vkd3d keeps the GUID
+  path.
+- A driver check: the request is sent only to a driver whose
+  VkPhysicalDeviceDriverProperties says it takes it, that is driverID MoltenVK (FineWine
+  ships only its own MoltenVK, which does) or driverInfo containing "FineWine MetalFX". The
+  process's driver is asked once through an instance of nvngx's own (FineWine picks the driver
+  per process), and vkd3d-proton's physical device is asked when it is the one recording.
+  Elsewhere the Direct3D 12 and Vulkan capability parameters report super resolution and
+  frame generation unavailable, CreateFeature and EvaluateFeature return "feature not
+  supported", and one warning names the driver. Direct3D 11 is not affected.
+- NVAPI: Direct3D 12 games asked for NvAPI_D3D12_* functions nvapi64.dll did not have
+  (Control Resonant: SetCreatePipelineStateOptions). Added, with the answers dxvk-nvapi gives
+  for vkd3d-proton without NVIDIA's extensions: no shader extension opcodes, no slot space,
+  no meta commands, every ray tracing capability "none", SetCreatePipelineStateOptions
+  succeeds with no flags and declines any (each switches on a primitive this GPU lacks),
+  GetGraphicsCapabilities reports the streaming multiprocessor version of the Ada GPU
+  NvAPI_GPU_GetArchInfo reports, CheckDriverMatchingIdentifierEx asks the device, and the
+  two Reflex queue calls do nothing, as the Direct3D 11 ones do. They are found by their names
+  in nvapi_interface.h.
+
+Tested with tests/runtime/dlss-d3d12.c and tests/moltenvk/metalfx.c (VIA_NGX), ARM64 and x64:
+unchanged on Wine's vkd3d and MoltenVK; on vkd3d-proton and KosmicKrisp without the marker
+DLSS is reported unavailable and nothing is sent. With a test build that accepts every
+driver, both pass on vkd3d-proton (with and without DXMT's dxgi) and on Wine's vkd3d with the
+KosmicKrisp that carries the MetalFX command.
+
+diff --git a/src/nvapi/nvapi.cpp b/src/nvapi/nvapi.cpp
+index 069360d..6697f35 100644
+--- a/src/nvapi/nvapi.cpp
++++ b/src/nvapi/nvapi.cpp
+@@ -8,6 +8,9 @@
+ #include "wsi_monitor.hpp"
+ #include "util_d3dkmt.h"
+ #include <string>
++#include <cstring>
++// FineWine: Direct3D 12 games call NvAPI_D3D12_* too; nvapi.h declares them when d3d12.h came first.
++#include <d3d12.h>
+ #define __NVAPI_EMPTY_SAL
+ #include "nvapi.h"
+ #include "nvapi_interface.h"
+@@ -811,6 +814,166 @@ NvAPI_GPU_GetLogicalGpuInfo(NvLogicalGpuHandle hLogicalGpu, NV_LOGICAL_GPU_DATA
+   return NVAPI_OK;
+ }
+ 
++// FineWine: what Direct3D 12 games ask NVAPI, answered for a GPU with no NVIDIA extensions. Direct3D
++// 12 is Wine's vkd3d or vkd3d-proton here, neither of which takes NVIDIA's shader extensions,
++// opacity micromaps or sphere primitives; options that would only switch those on are declined,
++// and options that change nothing succeed. The answers follow dxvk-nvapi's for vkd3d-proton
++// without NVIDIA's extensions.
++
++NVAPI_INTERFACE
++NvAPI_D3D12_SetCreatePipelineStateOptions(ID3D12Device5 *pDevice, const NVAPI_D3D12_SET_CREATE_PIPELINE_STATE_OPTIONS_PARAMS *pState) {
++  if (!pDevice || !pState)
++    return NVAPI_INVALID_ARGUMENT;
++  if (pState->version != NVAPI_D3D12_SET_CREATE_PIPELINE_STATE_OPTIONS_PARAMS_VER1)
++    return NVAPI_INCOMPATIBLE_STRUCT_VERSION;
++  // Every flag switches on a ray tracing primitive this GPU does not have.
++  return pState->flags ? NVAPI_NOT_SUPPORTED : NVAPI_OK;
++}
++
++NVAPI_INTERFACE
++NvAPI_D3D12_IsNvShaderExtnOpCodeSupported(ID3D12Device *pDevice, NvU32 opCode, bool *pSupported) {
++  if (!pDevice || !pSupported)
++    return NVAPI_INVALID_ARGUMENT;
++  *pSupported = false;
++  return NVAPI_OK;
++}
++
++NVAPI_INTERFACE
++NvAPI_D3D12_SetNvShaderExtnSlotSpace(IUnknown *pDev, NvU32 uavSlot, NvU32 uavSpace) {
++  if (!pDev)
++    return NVAPI_INVALID_ARGUMENT;
++  return NVAPI_NO_IMPLEMENTATION;
++}
++
++NVAPI_INTERFACE
++NvAPI_D3D12_SetNvShaderExtnSlotSpaceLocalThread(IUnknown *pDev, NvU32 uavSlot, NvU32 uavSpace) {
++  if (!pDev)
++    return NVAPI_INVALID_ARGUMENT;
++  return NVAPI_NO_IMPLEMENTATION;
++}
++
++NVAPI_INTERFACE
++NvAPI_D3D12_EnumerateMetaCommands(ID3D12Device *pDevice, NvU32 *pNumMetaCommands, NVAPI_META_COMMAND_DESC *pDescs) {
++  if (!pDevice || !pNumMetaCommands)
++    return NVAPI_INVALID_ARGUMENT;
++  *pNumMetaCommands = 0;
++  return NVAPI_OK;
++}
++
++NVAPI_INTERFACE
++NvAPI_D3D12_GetGraphicsCapabilities(IUnknown *pDevice, NvU32 structVersion, NV_D3D12_GRAPHICS_CAPS *pGraphicsCaps) {
++  if (!pDevice || !pGraphicsCaps)
++    return NVAPI_INVALID_ARGUMENT;
++  if (structVersion != NV_D3D12_GRAPHICS_CAPS_VER1)
++    return NVAPI_INCOMPATIBLE_STRUCT_VERSION;
++  memset(pGraphicsCaps, 0, sizeof(*pGraphicsCaps));
++  // The streaming multiprocessor version of the GPU NvAPI_GPU_GetArchInfo reports (Ada, AD102).
++  pGraphicsCaps->majorSMVersion = 8;
++  pGraphicsCaps->minorSMVersion = 9;
++  pGraphicsCaps->bFastUAVClearSupported = 1;
++  pGraphicsCaps->bExclusiveScissorRectsSupported = 0;
++  pGraphicsCaps->bVariablePixelRateShadingSupported = 0;
++  return NVAPI_OK;
++}
++
++NVAPI_INTERFACE
++NvAPI_D3D12_GetRaytracingCaps(ID3D12Device *pDevice, NVAPI_D3D12_RAYTRACING_CAPS_TYPE type, void *pData, size_t dataSize) {
++  if (!pDevice || !pData)
++    return NVAPI_INVALID_POINTER;
++  size_t size;
++  switch (type) {
++  case NVAPI_D3D12_RAYTRACING_CAPS_TYPE_THREAD_REORDERING:
++    size = sizeof(NVAPI_D3D12_RAYTRACING_THREAD_REORDERING_CAPS);
++    break;
++  case NVAPI_D3D12_RAYTRACING_CAPS_TYPE_OPACITY_MICROMAP:
++    size = sizeof(NVAPI_D3D12_RAYTRACING_OPACITY_MICROMAP_CAPS);
++    break;
++  case NVAPI_D3D12_RAYTRACING_CAPS_TYPE_DISPLACEMENT_MICROMAP:
++    size = sizeof(NVAPI_D3D12_RAYTRACING_DISPLACEMENT_MICROMAP_CAPS);
++    break;
++  case NVAPI_D3D12_RAYTRACING_CAPS_TYPE_CLUSTER_OPERATIONS:
++    size = sizeof(NVAPI_D3D12_RAYTRACING_CLUSTER_OPERATIONS_CAPS);
++    break;
++  case NVAPI_D3D12_RAYTRACING_CAPS_TYPE_PARTITIONED_TLAS:
++    size = sizeof(NVAPI_D3D12_RAYTRACING_PARTITIONED_TLAS_CAPS);
++    break;
++  case NVAPI_D3D12_RAYTRACING_CAPS_TYPE_SPHERES:
++    size = sizeof(NVAPI_D3D12_RAYTRACING_SPHERES_CAPS);
++    break;
++  case NVAPI_D3D12_RAYTRACING_CAPS_TYPE_LINEAR_SWEPT_SPHERES:
++    size = sizeof(NVAPI_D3D12_RAYTRACING_LINEAR_SWEPT_SPHERES_CAPS);
++    break;
++  default:
++    return NVAPI_INVALID_ARGUMENT;
++  }
++  if (dataSize != size)
++    return NVAPI_INVALID_ARGUMENT;
++  // Every one of them is "none" (each enum's _CAP_NONE is 0).
++  memset(pData, 0, size);
++  return NVAPI_OK;
++}
++
++NVAPI_INTERFACE
++NvAPI_D3D12_IsFatbinPTXSupported(ID3D12Device *pDevice, bool *isSupported) {
++  if (!pDevice || !isSupported)
++    return NVAPI_INVALID_ARGUMENT;
++  *isSupported = false;
++  return NVAPI_ERROR;
++}
++
++NVAPI_INTERFACE
++NvAPI_D3D12_CheckDriverMatchingIdentifierEx(ID3D12Device5 *pDevice, NVAPI_CHECK_DRIVER_MATCHING_IDENTIFIER_EX_PARAMS *pParams) {
++  if (!pDevice || !pParams)
++    return NVAPI_INVALID_ARGUMENT;
++  if (pParams->version != NVAPI_CHECK_DRIVER_MATCHING_IDENTIFIER_EX_PARAMS_VER1)
++    return NVAPI_INCOMPATIBLE_STRUCT_VERSION;
++  if (pParams->serializedDataType != NVAPI_D3D12_SERIALIZED_DATA_RAYTRACING_ACCELERATION_STRUCTURE_EX) {
++    pParams->checkStatus = D3D12_DRIVER_MATCHING_IDENTIFIER_UNSUPPORTED_TYPE;
++    return NVAPI_OK;
++  }
++  if (!pParams->pIdentifierToCheck)
++    return NVAPI_INVALID_ARGUMENT;
++  pParams->checkStatus = pDevice->CheckDriverMatchingIdentifier(
++      D3D12_SERIALIZED_DATA_RAYTRACING_ACCELERATION_STRUCTURE, pParams->pIdentifierToCheck
++  );
++  return NVAPI_OK;
++}
++
++// Reflex on a Direct3D 12 queue: nothing to do, as for the Direct3D 11 calls above.
++NVAPI_INTERFACE
++NvAPI_D3D12_NotifyOutOfBandCommandQueue(ID3D12CommandQueue *pCommandQueue, NV_OUT_OF_BAND_CQ_TYPE cqType) {
++  if (!pCommandQueue)
++    return NVAPI_INVALID_POINTER;
++  return NVAPI_OK;
++}
++
++NVAPI_INTERFACE
++NvAPI_D3D12_SetAsyncFrameMarker(ID3D12CommandQueue *pCommandQueue, NV_ASYNC_FRAME_MARKER_PARAMS *pParams) {
++  if (!pCommandQueue || !pParams)
++    return NVAPI_INVALID_POINTER;
++  if (pParams->version != NV_ASYNC_FRAME_MARKER_PARAMS_VER1)
++    return NVAPI_INCOMPATIBLE_STRUCT_VERSION;
++  return NVAPI_OK;
++}
++
++// Looked up by the names in nvapi_interface.h, so no id is written out twice.
++static const struct {
++  const char *name;
++  void *function;
++} finewine_d3d12_functions[] = {
++    {"NvAPI_D3D12_SetCreatePipelineStateOptions", (void *)&NvAPI_D3D12_SetCreatePipelineStateOptions},
++    {"NvAPI_D3D12_IsNvShaderExtnOpCodeSupported", (void *)&NvAPI_D3D12_IsNvShaderExtnOpCodeSupported},
++    {"NvAPI_D3D12_SetNvShaderExtnSlotSpace", (void *)&NvAPI_D3D12_SetNvShaderExtnSlotSpace},
++    {"NvAPI_D3D12_SetNvShaderExtnSlotSpaceLocalThread", (void *)&NvAPI_D3D12_SetNvShaderExtnSlotSpaceLocalThread},
++    {"NvAPI_D3D12_EnumerateMetaCommands", (void *)&NvAPI_D3D12_EnumerateMetaCommands},
++    {"NvAPI_D3D12_GetGraphicsCapabilities", (void *)&NvAPI_D3D12_GetGraphicsCapabilities},
++    {"NvAPI_D3D12_GetRaytracingCaps", (void *)&NvAPI_D3D12_GetRaytracingCaps},
++    {"NvAPI_D3D12_IsFatbinPTXSupported", (void *)&NvAPI_D3D12_IsFatbinPTXSupported},
++    {"NvAPI_D3D12_CheckDriverMatchingIdentifierEx", (void *)&NvAPI_D3D12_CheckDriverMatchingIdentifierEx},
++    {"NvAPI_D3D12_NotifyOutOfBandCommandQueue", (void *)&NvAPI_D3D12_NotifyOutOfBandCommandQueue},
++    {"NvAPI_D3D12_SetAsyncFrameMarker", (void *)&NvAPI_D3D12_SetAsyncFrameMarker},
++};
++
+ extern "C" __cdecl void *nvapi_QueryInterface(NvU32 id) {
+   switch (id) {
+   case 0x0150e828:
+@@ -923,6 +1086,9 @@ extern "C" __cdecl void *nvapi_QueryInterface(NvU32 id) {
+ 
+   for (auto &iface : nvapi_interface_table) {
+     if (iface.id == id) {
++      for (auto &fw : finewine_d3d12_functions)
++        if (!strcmp(fw.name, iface.func))
++          return fw.function;
+       ERR("nvapi: function ", iface.func, " not implemented");
+       return nullptr;
+     }
+diff --git a/src/nvngx/nvngx_moltenvk.cpp b/src/nvngx/nvngx_moltenvk.cpp
+index f7b05d9..054a66a 100644
+--- a/src/nvngx/nvngx_moltenvk.cpp
++++ b/src/nvngx/nvngx_moltenvk.cpp
+@@ -9,8 +9,16 @@
+  * resolution) or frame interpolation (DLSS frame generation).
+  *
+  *  - Vulkan: the request goes out through vkCmdPushConstants() with a null layout.
+- *  - Direct3D 12: Wine's vkd3d, as patched for FineWine, hands out a texture's VkImage and
+- *    records the request, both through private data (see vkd3d_private.h there).
++ *  - Direct3D 12 on vkd3d-proton: its interop interface (ID3D12DXVKInteropDevice1) hands out
++ *    each texture's VkImage and the command list's VkCommandBuffer, and the request goes into
++ *    that command buffer the same way as a Vulkan program's.
++ *  - Direct3D 12 on Wine's vkd3d, as patched for FineWine: vkd3d hands out a texture's VkImage
++ *    and records the request, both through private data (see vkd3d_private.h there).
++ *
++ * The request is only sent to a Vulkan driver known to understand it (DriverUnderstands below):
++ * any other driver would take it for an ordinary push constant update with no pipeline layout.
++ * When the process's driver does not, the Direct3D 12 and Vulkan entry points report DLSS as
++ * unavailable.
+  */
+ #include "nvngx.hpp"
+ #include "log/log.hpp"
+@@ -59,19 +67,184 @@ typedef void(WINAPI *PFN_vkCmdPushConstants)(
+     void *command_buffer, uint64_t layout, uint32_t stage_flags, uint32_t offset, uint32_t size, const void *values
+ );
+ 
++static FARPROC VulkanEntry(const char *name);
++
+ static PFN_vkCmdPushConstants
+ GetPushConstants() {
+-  static PFN_vkCmdPushConstants fn = nullptr;
+-  if (!fn) {
+-    if (HMODULE vulkan = LoadLibraryA("vulkan-1.dll"))
+-      fn = (PFN_vkCmdPushConstants)GetProcAddress(vulkan, "vkCmdPushConstants");
++  return (PFN_vkCmdPushConstants)VulkanEntry("vkCmdPushConstants");
++}
++
++// The little of Vulkan this file calls, through Wine's vulkan-1.dll (DXMT has no Vulkan headers).
++typedef void *FWVkHandle;
++enum : uint32_t {
++  FW_VK_STRUCTURE_TYPE_APPLICATION_INFO = 0,
++  FW_VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO = 1,
++  FW_VK_STRUCTURE_TYPE_MEMORY_BARRIER = 46,
++  FW_VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2 = 1000059001,
++  FW_VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES = 1000196000,
++  FW_VK_DRIVER_ID_MOLTENVK = 14,
++  FW_VK_DRIVER_ID_MESA_KOSMICKRISP = 28,
++  FW_VK_PIPELINE_STAGE_ALL_COMMANDS = 0x00010000,
++  FW_VK_ACCESS_MEMORY_READ = 0x00008000,
++  FW_VK_ACCESS_MEMORY_WRITE = 0x00010000,
++};
++struct FWVkApplicationInfo {
++  uint32_t sType; const void *pNext; const char *pApplicationName; uint32_t applicationVersion;
++  const char *pEngineName; uint32_t engineVersion; uint32_t apiVersion;
++};
++struct FWVkInstanceCreateInfo {
++  uint32_t sType; const void *pNext; uint32_t flags; const FWVkApplicationInfo *pApplicationInfo;
++  uint32_t enabledLayerCount; const char *const *ppEnabledLayerNames;
++  uint32_t enabledExtensionCount; const char *const *ppEnabledExtensionNames;
++};
++struct FWVkPhysicalDeviceDriverProperties {
++  uint32_t sType; void *pNext; uint32_t driverID; char driverName[256]; char driverInfo[256];
++  uint8_t conformanceVersion[4];
++};
++struct FWVkPhysicalDeviceProperties2 {
++  uint32_t sType; void *pNext;
++  // VkPhysicalDeviceProperties is 824 bytes on 64-bit; nothing in it is read here.
++  alignas(8) unsigned char properties[1024];
++};
++struct FWVkMemoryBarrier {
++  uint32_t sType; const void *pNext; uint32_t srcAccessMask; uint32_t dstAccessMask;
++};
++typedef int32_t(WINAPI *PFN_fwCreateInstance)(const FWVkInstanceCreateInfo *, const void *, FWVkHandle *);
++typedef void(WINAPI *PFN_fwDestroyInstance)(FWVkHandle, const void *);
++typedef int32_t(WINAPI *PFN_fwEnumeratePhysicalDevices)(FWVkHandle, uint32_t *, FWVkHandle *);
++typedef void(WINAPI *PFN_fwGetPhysicalDeviceProperties2)(FWVkHandle, FWVkPhysicalDeviceProperties2 *);
++typedef void(WINAPI *PFN_fwCmdPipelineBarrier)(
++    FWVkHandle, uint32_t, uint32_t, uint32_t, uint32_t, const FWVkMemoryBarrier *, uint32_t, const void *, uint32_t,
++    const void *
++);
++
++static FARPROC
++VulkanEntry(const char *name) {
++  static HMODULE vulkan = LoadLibraryA("vulkan-1.dll");
++  return vulkan ? GetProcAddress(vulkan, name) : nullptr;
++}
++
++// Whether a driver takes FineWine's MetalFX request. FineWine's MoltenVK does (patches/moltenvk/0004),
++// and it is the only MoltenVK the runtime ships. Any other driver, KosmicKrisp included, has to say
++// so: its VkPhysicalDeviceDriverProperties::driverInfo contains "FineWine MetalFX".
++static const char FW_METALFX_DRIVER_MARKER[] = "FineWine MetalFX";
++
++static bool
++DriverUnderstands(FWVkHandle physical_device, const char *where) {
++  auto get_properties = (PFN_fwGetPhysicalDeviceProperties2)VulkanEntry("vkGetPhysicalDeviceProperties2");
++  if (!physical_device || !get_properties) {
++    WARN("NGX: no Vulkan driver to ask (", where, "); DLSS through MetalFX is unavailable");
++    return false;
++  }
++  FWVkPhysicalDeviceDriverProperties driver = {};
++  driver.sType = FW_VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES;
++  FWVkPhysicalDeviceProperties2 properties = {};
++  properties.sType = FW_VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
++  properties.pNext = &driver;
++  get_properties(physical_device, &properties);
++  driver.driverName[sizeof(driver.driverName) - 1] = 0;
++  driver.driverInfo[sizeof(driver.driverInfo) - 1] = 0;
++  bool yes = strstr(driver.driverInfo, FW_METALFX_DRIVER_MARKER) || driver.driverID == FW_VK_DRIVER_ID_MOLTENVK;
++  if (yes)
++    Logger::info(str::format(
++        "NGX: Vulkan driver ", driver.driverName, " (", driver.driverInfo, ", ", where,
++        ") takes FineWine's MetalFX request"
++    ));
++  else
++    WARN(
++        "NGX: Vulkan driver ", driver.driverName[0] ? driver.driverName : "(unnamed)", " (id ", driver.driverID, ", ",
++        driver.driverInfo, ", ", where, ") does not take FineWine's MetalFX request; DLSS is reported unavailable"
++    );
++  return yes;
++}
++
++// The driver this process uses, asked once through an instance of its own. FineWine picks the
++// driver per process (FINEWINE_VULKAN_DRIVER), so it is the program's driver as well.
++static bool
++ProcessDriverUnderstands() {
++  static const bool verdict = [] {
++    auto create = (PFN_fwCreateInstance)VulkanEntry("vkCreateInstance");
++    auto destroy = (PFN_fwDestroyInstance)VulkanEntry("vkDestroyInstance");
++    auto enumerate = (PFN_fwEnumeratePhysicalDevices)VulkanEntry("vkEnumeratePhysicalDevices");
++    if (!create || !destroy || !enumerate) {
++      WARN("NGX: vulkan-1.dll is missing; DLSS for Direct3D 12 and Vulkan is unavailable");
++      return false;
++    }
++    FWVkApplicationInfo app = {FW_VK_STRUCTURE_TYPE_APPLICATION_INFO, nullptr, "nvngx", 1, "FineWine", 1, (1u << 22) | (1u << 12)};
++    FWVkInstanceCreateInfo info = {FW_VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO, nullptr, 0, &app, 0, nullptr, 0, nullptr};
++    FWVkHandle instance = nullptr;
++    if (create(&info, nullptr, &instance) != 0 || !instance) {
++      WARN("NGX: no Vulkan instance could be made; DLSS for Direct3D 12 and Vulkan is unavailable");
++      return false;
++    }
++    FWVkHandle physical_device = nullptr;
++    uint32_t count = 1;
++    int32_t r = enumerate(instance, &count, &physical_device);
++    bool yes = (r == 0 || r == 5 /* VK_INCOMPLETE */) && count && DriverUnderstands(physical_device, "this process");
++    destroy(instance, nullptr);
++    return yes;
++  }();
++  return verdict;
++}
++
++// vkd3d-proton's interop interface (vkd3d_device_vkd3d_ext.idl), in its method order.
++struct DECLSPEC_NOVTABLE FWDXVKInteropDevice : IUnknown {
++  virtual HRESULT STDMETHODCALLTYPE GetDXGIAdapter(REFIID iid, void **object) = 0;
++  virtual HRESULT STDMETHODCALLTYPE GetInstanceExtensions(UINT *count, const char **extensions) = 0;
++  virtual HRESULT STDMETHODCALLTYPE GetDeviceExtensions(UINT *count, const char **extensions) = 0;
++  virtual HRESULT STDMETHODCALLTYPE GetDeviceFeatures(const void **features) = 0;
++  virtual HRESULT STDMETHODCALLTYPE GetVulkanHandles(FWVkHandle *instance, FWVkHandle *physical_device, FWVkHandle *device) = 0;
++  virtual HRESULT STDMETHODCALLTYPE GetVulkanQueueInfo(ID3D12CommandQueue *queue, FWVkHandle *vk_queue, UINT32 *family) = 0;
++  virtual void STDMETHODCALLTYPE GetVulkanImageLayout(ID3D12Resource *resource, D3D12_RESOURCE_STATES state, uint32_t *layout) = 0;
++  virtual HRESULT STDMETHODCALLTYPE GetVulkanResourceInfo(ID3D12Resource *resource, UINT64 *vk_handle, UINT64 *buffer_offset) = 0;
++  virtual HRESULT STDMETHODCALLTYPE LockCommandQueue(ID3D12CommandQueue *queue) = 0;
++  virtual HRESULT STDMETHODCALLTYPE UnlockCommandQueue(ID3D12CommandQueue *queue) = 0;
++};
++struct DECLSPEC_NOVTABLE FWDXVKInteropDevice1 : FWDXVKInteropDevice {
++  virtual HRESULT STDMETHODCALLTYPE GetVulkanResourceInfo1(ID3D12Resource *resource, UINT64 *vk_handle, UINT64 *buffer_offset, uint32_t *format) = 0;
++  virtual HRESULT STDMETHODCALLTYPE CreateInteropCommandQueue(const D3D12_COMMAND_QUEUE_DESC *desc, UINT32 family, ID3D12CommandQueue **queue) = 0;
++  virtual HRESULT STDMETHODCALLTYPE CreateInteropCommandAllocator(D3D12_COMMAND_LIST_TYPE type, UINT32 family, ID3D12CommandAllocator **allocator) = 0;
++  virtual HRESULT STDMETHODCALLTYPE BeginVkCommandBufferInterop(ID3D12CommandList *list, FWVkHandle *command_buffer) = 0;
++  virtual HRESULT STDMETHODCALLTYPE EndVkCommandBufferInterop(ID3D12CommandList *list) = 0;
++};
++static const GUID IID_FWDXVKInteropDevice1 = {0x902d8115, 0x59eb, 0x4406, {0x95, 0x18, 0xfe, 0x00, 0xf9, 0x91, 0xee, 0x65}};
++
++// The interop interface of a command list's device, when that device is vkd3d-proton's.
++static FWDXVKInteropDevice1 *
++InteropOf(ID3D12GraphicsCommandList *list) {
++  ID3D12Device *device = nullptr;
++  if (!list || FAILED(list->GetDevice(__uuidof(ID3D12Device), (void **)&device)) || !device)
++    return nullptr;
++  FWDXVKInteropDevice1 *interop = nullptr;
++  if (FAILED(device->QueryInterface(IID_FWDXVKInteropDevice1, (void **)&interop)))
++    interop = nullptr;
++  device->Release();
++  return interop;
++}
++
++// Whether a vkd3d-proton device's driver takes the request, asked once per physical device.
++static bool
++InteropDriverUnderstands(FWDXVKInteropDevice1 *interop) {
++  static SRWLOCK lock = SRWLOCK_INIT;
++  static FWVkHandle known = nullptr;
++  static bool verdict = false;
++  FWVkHandle instance = nullptr, physical_device = nullptr, device = nullptr;
++  if (FAILED(interop->GetVulkanHandles(&instance, &physical_device, &device)) || !physical_device)
++    return false;
++  AcquireSRWLockExclusive(&lock);
++  if (known != physical_device) {
++    verdict = DriverUnderstands(physical_device, "vkd3d-proton");
++    known = physical_device;
+   }
+-  return fn;
++  bool yes = verdict;
++  ReleaseSRWLockExclusive(&lock);
++  return yes;
+ }
+ 
+ // Where a request is recorded, and how the program's resources become VkImages.
+ struct Target {
+   ID3D12GraphicsCommandList *d3d12 = nullptr;
++  FWDXVKInteropDevice1 *proton = nullptr; // with d3d12, when the device is vkd3d-proton's
+   void *vulkan = nullptr;
+ 
+   uint64_t
+@@ -80,6 +253,12 @@ struct Target {
+       ID3D12Resource *resource = nullptr;
+       if (NVNGX_FAILED(params->Get(name, &resource)) || !resource)
+         return 0;
++      if (proton) {
++        UINT64 handle = 0, offset = 0;
++        if (FAILED(proton->GetVulkanResourceInfo(resource, &handle, &offset)))
++          return 0;
++        return handle;
++      }
+       uint64_t vk_image = 0;
+       UINT size = sizeof(vk_image);
+       if (FAILED(resource->GetPrivateData(FINEWINE_GUID_VK_IMAGE, &size, &vk_image)))
+@@ -94,6 +273,8 @@ struct Target {
+ 
+   bool
+   record(const FWMetalFXRequest &request) const {
++    if (d3d12 && proton)
++      return recordInterop(request);
+     if (d3d12)
+       return SUCCEEDED(d3d12->SetPrivateData(FINEWINE_GUID_METALFX_REQUEST, sizeof(request), &request));
+     PFN_vkCmdPushConstants push = GetPushConstants();
+@@ -102,6 +283,29 @@ struct Target {
+     push(vulkan, 0, FW_METALFX_MAGIC, 0, sizeof(request), &request);
+     return true;
+   }
++
++  // vkd3d-proton: into the command list's own Vulkan command buffer. Beginning the interop ends
++  // vkd3d-proton's render pass and makes it set its state again afterwards. The two barriers
++  // order the MetalFX work after what the program recorded before it and before what follows,
++  // as a Vulkan command would be.
++  bool
++  recordInterop(const FWMetalFXRequest &request) const {
++    PFN_vkCmdPushConstants push = GetPushConstants();
++    auto barrier = (PFN_fwCmdPipelineBarrier)VulkanEntry("vkCmdPipelineBarrier");
++    FWVkHandle command_buffer = nullptr;
++    if (!push || !barrier ||
++        FAILED(proton->BeginVkCommandBufferInterop((ID3D12CommandList *)d3d12, &command_buffer)) || !command_buffer)
++      return false;
++    FWVkMemoryBarrier all = {
++        FW_VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr, FW_VK_ACCESS_MEMORY_WRITE,
++        FW_VK_ACCESS_MEMORY_READ | FW_VK_ACCESS_MEMORY_WRITE
++    };
++    barrier(command_buffer, FW_VK_PIPELINE_STAGE_ALL_COMMANDS, FW_VK_PIPELINE_STAGE_ALL_COMMANDS, 0, 1, &all, 0, nullptr, 0, nullptr);
++    push(command_buffer, 0, FW_METALFX_MAGIC, 0, sizeof(request), &request);
++    barrier(command_buffer, FW_VK_PIPELINE_STAGE_ALL_COMMANDS, FW_VK_PIPELINE_STAGE_ALL_COMMANDS, 0, 1, &all, 0, nullptr, 0, nullptr);
++    proton->EndVkCommandBufferInterop((ID3D12CommandList *)d3d12);
++    return true;
++  }
+ };
+ 
+ static NVNGX_RESULT
+@@ -111,6 +315,8 @@ CreateFeature(unsigned int feature, NVNGXParameter *params, unsigned int **out_h
+     ERR("NGX CreateFeature: feature ", feature, " not handled");
+     return NVNGX_RESULT_FEATURE_NOT_SUPPORTED;
+   }
++  if (!ProcessDriverUnderstands())
++    return NVNGX_RESULT_FEATURE_NOT_SUPPORTED;
+   auto f = new MoltenVKFeature();
+   f->feature = (NVNGX_FEATURE)feature;
+   f->id = next_feature_id++;
+@@ -133,6 +339,9 @@ EvaluateFeature(const Target &target, const unsigned int *handle, NVNGXParameter
+   auto f = static_cast<MoltenVKFeature *>(static_cast<CommonFeature *>((void *)handle));
+   if (!f || !parameters)
+     return NVNGX_RESULT_INVALID_PARAMETER;
++  // The driver that would receive the request: vkd3d-proton's own, or else the process's.
++  if (target.proton ? !InteropDriverUnderstands(target.proton) : !ProcessDriverUnderstands())
++    return NVNGX_RESULT_FEATURE_NOT_SUPPORTED;
+ 
+   FWMetalFXRequest rq = {};
+   rq.size = sizeof(rq);
+@@ -207,7 +416,7 @@ EvaluateFeature(const Target &target, const unsigned int *handle, NVNGXParameter
+     rq.flags |= FW_METALFX_RESET_HISTORY;
+ 
+   if (!target.record(rq)) {
+-    ERR("NGX EvaluateFeature: the request could not be recorded; this needs FineWine's vkd3d and MoltenVK");
++    ERR("NGX EvaluateFeature: the request could not be recorded; this needs FineWine's vkd3d or vkd3d-proton, on FineWine's MoltenVK or a KosmicKrisp that takes the request");
+     return NVNGX_RESULT_FAIL;
+   }
+   return NVNGX_RESULT_OK;
+@@ -222,6 +431,16 @@ GetCapabilityParameters(NVNGXParameter **out_params) {
+   if (r != NVNGX_RESULT_OK)
+     return r;
+   NVNGXParameter *p = *out_params;
++  if (!ProcessDriverUnderstands()) {
++    // The driver would misread the request: neither feature is offered.
++    p->Set("SuperSampling.Available", 0u);
++    p->Set(NVSDK_NGX_EParameter_SuperSampling_Available, 0u);
++    p->Set("SuperSampling.FeatureInitResult", (unsigned int)NVNGX_RESULT_FEATURE_NOT_SUPPORTED);
++    p->Set("FrameGeneration.Available", 0u);
++    p->Set("FrameGeneration.FeatureInitResult", (unsigned int)NVNGX_RESULT_FEATURE_NOT_SUPPORTED);
++    p->Set("FrameGeneration.NeedsUpdatedDriver", 0);
++    return NVNGX_RESULT_OK;
++  }
+   p->Set("FrameGeneration.Available", 1u);
+   p->Set("FrameGeneration.FeatureInitResult", 1u);
+   p->Set("FrameGeneration.MinDriverVersionMajor", 0);
+@@ -235,8 +454,9 @@ static NVNGX_RESULT
+ GetFeatureRequirements(const NVNGX_FeatureDiscoveryInfo *discovery_info, NVNGX_FeatureRequirement *requirement) {
+   if (!requirement || !discovery_info)
+     return NVNGX_RESULT_INVALID_PARAMETER;
+-  if (discovery_info->FeatureID == NVNGX_FEATURE_SUPERSAMPLING ||
+-      (unsigned int)discovery_info->FeatureID == NVNGX_FEATURE_FRAME_GENERATION) {
++  if ((discovery_info->FeatureID == NVNGX_FEATURE_SUPERSAMPLING ||
++       (unsigned int)discovery_info->FeatureID == NVNGX_FEATURE_FRAME_GENERATION) &&
++      ProcessDriverUnderstands()) {
+     requirement->FeatureSupported = NVNGX_FEATURE_SUPPORT_RESULT_SUPPORTED;
+     requirement->MinHWArchitecture = 0;
+     strcpy_s(requirement->MinOSVersion, "10.0.16299.0");
+@@ -309,7 +529,11 @@ NVSDK_NGX_D3D12_EvaluateFeature(
+ ) {
+   Target target;
+   target.d3d12 = command_list;
+-  return EvaluateFeature(target, handle, params);
++  target.proton = InteropOf(command_list);
++  NVNGX_RESULT r = EvaluateFeature(target, handle, params);
++  if (target.proton)
++    target.proton->Release();
++  return r;
+ }
+ 
+ NVNGX_API NVNGX_RESULT
+@@ -356,7 +580,7 @@ NVSDK_NGX_VULKAN_EvaluateFeature_C(
+   return NVSDK_NGX_VULKAN_EvaluateFeature(command_buffer, handle, params, callback);
+ }
+ 
+-// MoltenVK needs no extension for this, so no program has to enable any.
++// MoltenVK and KosmicKrisp need no extension for this, so no program has to enable any.
+ NVNGX_API NVNGX_RESULT
+ NVSDK_NGX_VULKAN_RequiredExtensions(
+     unsigned int *instance_count, const char ***instance_extensions, unsigned int *device_count,

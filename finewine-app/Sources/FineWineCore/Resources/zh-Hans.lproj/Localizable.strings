@@ -255,6 +255,7 @@
 "config.kosmickrisp_runtime_lacks" = "“%@” 不包含 KosmicKrisp，在切换到包含它的运行时之前，程序将使用 MoltenVK。";
 "config.kosmickrisp_pinned_game" = "%@ 保持使用 MoltenVK，而同一容器中的所有程序使用相同的驱动，因此此容器使用 MoltenVK。";
 "config.kosmickrisp_limits" = "使用 KosmicKrisp 时，以下功能暂不适用于 Vulkan 和 Direct3D 12 程序：通过 MetalFX 桥接 DLSS、MetalFX 放大、FineWine 的光线追踪，以及“伪装报告为 NVIDIA GPU”。通过 DXMT 运行的 Direct3D 10/11 程序不受影响。";
+"config.kosmickrisp_limits_with_dlss" = "使用 KosmicKrisp 时，以下功能暂不适用于 Vulkan 和 Direct3D 12 程序：MetalFX 放大、FineWine 的光线追踪，以及“伪装报告为 NVIDIA GPU”。通过 MetalFX 桥接 DLSS 可在此运行时的 KosmicKrisp 上使用。通过 DXMT 运行的 Direct3D 10/11 程序不受影响。";
 "config.d3d12_label" = "Direct3D 12";
 "config.vkd3d_proton_needs_kosmickrisp" = "vkd3d-proton 只能在 Vulkan 驱动为 KosmicKrisp 时工作，因此在使用 KosmicKrisp 之前，Direct3D 12 程序将使用 Wine 自带的 vkd3d。";
 "config.vkd3d_proton_runtime_lacks" = "“%@” 不包含 vkd3d-proton，在切换到包含它的运行时之前，Direct3D 12 程序将使用 Wine 自带的 vkd3d。";
@@ -317,6 +318,8 @@
 "config.debug_footnote" = "Wine 调试输出通道 (WINEDEBUG)。“-all”完全静默且速度最快；“err+all”记录错误信息。";
 "config.streamline_log_title" = "记录 DLSS 层（NVIDIA Streamline）日志";
 "config.streamline_log_desc" = "游戏通过 NVIDIA 的 Streamline 使用 DLSS 和帧生成。Streamline 可以记录它所做的每一项检查以及哪一项失败。开启后，使用它的游戏会在此前缀 C: 盘的根目录写入“%@”。用于查明游戏为何不提供 DLSS；平时请保持关闭。";
+"config.debug_logging_title" = "调试日志";
+"config.debug_logging_desc" = "用于查明游戏为何失败。Wine、图形层、Vulkan 驱动和模拟器会把错误以及当时在做的事情，写入每次启动各自的日志文件夹（位于启动日志旁边）。“收集日志用于问题反馈”会加入这些日志，以及上次会话中 macOS 的 GPU 消息。游戏的加载或运行可能会稍慢一些，查完后请关闭。你在上方填写的 Wine 调试通道会保留。";
 "config.msync_note" = "MSync 需要支持此特性的运行时编译版（FineWine 官方运行时已内置）。修改此项前请先关闭运行中的程序。";
 "config.graphics_note" = "“%@” 不包含 %@，在切换到包含它的运行时之前，程序将自动回退使用 WineD3D。";
 "config.changes_running" = "改动将在随后启动的程序中生效。当前运行中的程序保持原有设置。";
@@ -431,11 +434,11 @@
 "d3d9backend.mtld3d_desc" = "直接用 Metal 绘制 Direct3D 9 游戏，通常比另外两种快得多：Siliconium 在经典《使命召唤》中测得 150 至 160 fps。这是新方式，如果游戏画面异常，请改选其他方式。";
 "vulkandriver.moltenvk" = "MoltenVK";
 "vulkandriver.kosmickrisp" = "KosmicKrisp";
-"vulkandriver.moltenvk_desc" = "MoltenVK：基于 Metal 的 Vulkan，FineWine 一直使用的方式。默认选项。";
-"vulkandriver.kosmickrisp_desc" = "KosmicKrisp：Mesa 较新的 Metal 版 Vulkan 驱动，具备 MoltenVK 没有的 Vulkan 功能；vkd3d-proton 需要它。这是新方式，如果游戏画面异常或无法启动，请改选 MoltenVK。";
+"vulkandriver.moltenvk_desc" = "MoltenVK：基于 Metal 的 Vulkan，FineWine 一直使用的方式。macOS 15 上的默认选项，也是 KosmicKrisp 成为默认之前创建的前缀的默认选项。";
+"vulkandriver.kosmickrisp_desc" = "KosmicKrisp：Mesa 较新的 Metal 版 Vulkan 驱动，具备 MoltenVK 没有的 Vulkan 功能；vkd3d-proton 需要它。这是新方式，如果游戏画面异常或无法启动，请改选 MoltenVK。在 macOS 26 及更高版本上，新前缀会使用它。";
 "d3d12backend.vkd3d" = "vkd3d (内置)";
 "d3d12backend.vkd3d_proton" = "vkd3d-proton";
-"d3d12backend.vkd3d_desc" = "Wine 自带的 Direct3D 12。默认选项。";
+"d3d12backend.vkd3d_desc" = "Wine 自带的 Direct3D 12。使用 MoltenVK 时的默认选项。";
 "d3d12backend.vkd3d_proton_desc" = "Proton 的 Direct3D 12，适用于 Wine 自带的 vkd3d 无法启动的较新游戏（游戏可能提示 GPU 不支持 Shader Model 6.5 或 resource binding tier 3）。仅用于 64 位程序；32 位程序仍使用 Wine 自带的 vkd3d。这是新方式，如果游戏画面异常或无法启动，请改选另一种。";
 "backend.scope_note" = "选择 Direct3D 9、10 和 11 的渲染后端。Direct3D 12 与 Vulkan 始终可用，经由下方所选的 Vulkan 驱动。";
 
@@ -704,7 +707,7 @@
 /* Collecting logs for a bug report */
 "context.collect_logs" = "收集日志…";
 "tools.collect_logs_label" = "收集日志用于问题反馈";
-"tools.collect_logs_detail" = "将 FineWine 日志、程序自身的日志和崩溃报告打包为一个 zip 文件，便于附加到 Issue。路径中的账户名会被移除。游戏自身的日志可能包含你的游戏账号信息，发布前请先检查文件内容。";
+"tools.collect_logs_detail" = "将 FineWine 日志、程序自身的日志和崩溃报告打包为一个 zip 文件，便于附加到 Issue。开启调试日志时，还会加入各图形层的日志和 macOS 的 GPU 消息。路径中的账户名会被移除。游戏自身的日志可能包含你的游戏账号信息，发布前请先检查文件内容。";
 "tools.collect_logs_btn" = "收集日志…";
 "splash.collecting_logs" = "正在收集日志…";
 "dialog.err_collect_logs" = "无法收集日志";
