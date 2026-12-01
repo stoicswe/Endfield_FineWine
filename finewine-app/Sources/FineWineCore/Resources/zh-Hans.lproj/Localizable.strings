@@ -305,11 +305,15 @@
 "config.mac_file_dialogs_title" = "Mac 打开与存储面板";
 "config.mac_file_dialogs_desc" = "程序请求选择文件或文件夹时，显示 Mac 自带的面板而不是 Windows 对话框：可使用访达边栏、外置磁盘、iCloud 和搜索。程序添加了自定控件的对话框仍使用 Windows 对话框。";
 "config.mac_message_boxes_title" = "用 Mac 提示框显示消息";
-"config.mac_message_boxes_desc" = "程序的消息框以 Mac 提示框显示，使用 Mac 的按钮以及 Return 和 Esc 键。带有帮助按钮或程序自带图标的消息框仍保持 Windows 样式。";
+"config.mac_message_boxes_desc" = "程序的消息和提问（包括任务对话框）以 Mac 提示框显示，使用 Mac 的按钮、“不再询问”复选框以及 Return 和 Esc 键。";
 "config.mac_menus_title" = "Mac 菜单";
 "config.mac_menus_desc" = "程序的右键菜单和托盘图标菜单以 Mac 菜单显示。程序自行绘制的菜单仍保持 Windows 样式。";
 "config.mac_menu_bar_title" = "在 Mac 菜单栏中显示菜单";
 "config.mac_menu_bar_desc" = "窗口位于最前面时，其菜单栏显示在 Mac 的菜单栏中，而不是窗口内。";
+"config.mac_pickers_title" = "Mac 颜色与字体面板";
+"config.mac_pickers_desc" = "程序请求选择颜色或字体时，显示 Mac 自带的面板。程序自定义过的对话框仍保持 Windows 样式。";
+"config.mac_shell_title" = "Dock 进度与通知";
+"config.mac_shell_desc" = "程序在任务栏上的进度和徽章显示在其 Dock 图标上，通知区域的消息以 Mac 通知显示。";
 "config.keyboard_card" = "键盘与鼠标";
 "config.left_opt_alt" = "左 Option 键映射为 Alt";
 "config.right_opt_alt" = "右 Option 键映射为 Alt";

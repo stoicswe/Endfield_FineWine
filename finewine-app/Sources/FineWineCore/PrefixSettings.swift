@@ -496,6 +496,12 @@ public struct PrefixSettings: Codable, Equatable, Sendable {
     /// inside the window (runtime patch 0107). Windows are then shorter by the bar's height.
     /// Needs `macMenus`. On by default.
     public var macMenuBar: Bool = true
+    /// Show a program's taskbar progress and overlay icon on its Dock icon, and its notification
+    /// area balloon messages as macOS notifications (runtime patch 0108). On by default.
+    public var macDockAndNotifications: Bool = true
+    /// Show the Mac's colour and font panels when a program asks for a colour or a font
+    /// (runtime patch 0109). A dialog a program has customised stays Wine's. On by default.
+    public var macColorFontPanels: Bool = true
     /// Honkai: Star Rail's first connection is refused and its first signature-catalogue
     /// lookup answered with success, without which it does not start (runtime patch 0057).
     public var starRailWorkarounds: Bool = true
@@ -643,6 +649,8 @@ public struct PrefixSettings: Codable, Equatable, Sendable {
         macMessageBoxes = try c.decodeIfPresent(Bool.self, forKey: .macMessageBoxes) ?? d.macMessageBoxes
         macMenus = try c.decodeIfPresent(Bool.self, forKey: .macMenus) ?? d.macMenus
         macMenuBar = try c.decodeIfPresent(Bool.self, forKey: .macMenuBar) ?? d.macMenuBar
+        macDockAndNotifications = try c.decodeIfPresent(Bool.self, forKey: .macDockAndNotifications) ?? d.macDockAndNotifications
+        macColorFontPanels = try c.decodeIfPresent(Bool.self, forKey: .macColorFontPanels) ?? d.macColorFontPanels
         starRailWorkarounds = try c.decodeIfPresent(Bool.self, forKey: .starRailWorkarounds) ?? d.starRailWorkarounds
         gameFixes = try c.decodeIfPresent(Bool.self, forKey: .gameFixes) ?? d.gameFixes
         startWineAhead = try c.decodeIfPresent(Bool.self, forKey: .startWineAhead) ?? d.startWineAhead
@@ -829,6 +837,8 @@ public struct PrefixSettings: Codable, Equatable, Sendable {
             if !macMenus { out.append(("FINEWINE_MAC_MENUS", "0")) }
             else if !macMenuBar { out.append(("FINEWINE_MAC_MENU_BAR", "0")) }
         }
+        if has(.macShell), !macDockAndNotifications { out.append(("FINEWINE_MAC_SHELL", "0")) }
+        if has(.macPickers), !macColorFontPanels { out.append(("FINEWINE_NATIVE_PICKERS", "0")) }
         if has(.starRailWorkarounds), !starRailWorkarounds { out.append(("FINEWINE_STARRAIL_WORKAROUNDS", "0")) }
         if has(.compatSwitches), hideWineExports { out.append(("FINEWINE_HIDE_WINE_EXPORTS", "1")) }
         if has(.emulator), hideHypervisor { out.append(("FEX_HIDEHYPERVISORBIT", "1")) }

@@ -529,6 +529,21 @@ final class PrefixSettingsTests: XCTestCase {
         XCTAssertTrue(old.macMenus && old.macMenuBar, "a prefix saved before the settings existed")
     }
 
+    func testDockNotificationsAndPickersSwitches() throws {
+        var settings = PrefixSettings()
+        XCTAssertTrue(settings.macDockAndNotifications)
+        XCTAssertTrue(settings.macColorFontPanels)
+        XCTAssertFalse(settings.environmentVariables().contains { ["FINEWINE_MAC_SHELL", "FINEWINE_NATIVE_PICKERS"].contains($0.0) })
+        settings.macDockAndNotifications = false
+        settings.macColorFontPanels = false
+        let env = settings.environmentVariables()
+        XCTAssertTrue(env.contains { $0.0 == "FINEWINE_MAC_SHELL" && $0.1 == "0" })
+        XCTAssertTrue(env.contains { $0.0 == "FINEWINE_NATIVE_PICKERS" && $0.1 == "0" })
+        XCTAssertFalse(settings.environmentVariables(supporting: [.msync]).contains { $0.0 == "FINEWINE_MAC_SHELL" })
+        let old = try JSONDecoder().decode(PrefixSettings.self, from: Data("{}".utf8))
+        XCTAssertTrue(old.macDockAndNotifications && old.macColorFontPanels, "a prefix saved before the settings existed")
+    }
+
     func testMacControlsFollowMatchMacOS() {
         var settings = PrefixSettings()
         XCTAssertFalse(settings.environmentVariables().contains { $0.0 == "FINEWINE_MAC_CONTROLS" })

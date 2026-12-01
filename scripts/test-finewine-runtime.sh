@@ -54,6 +54,10 @@
 #      (tests/runtime/mac-look.c)
 #   6g. answers pop-up menus through Mac menus and keeps menu bars out of windows
 #      (tests/runtime/native-menus.c)
+#   6h. shows taskbar progress on the Dock icon (and, with FINEWINE_TEST_NOTIFICATIONS=1, a balloon
+#      as a notification), and answers task dialogs, SHMessageBoxCheck, message boxes with Help and
+#      the colour and font dialogs through the Mac's alerts and panels (tests/runtime/mac-shell.c,
+#      mac-dialogs.c)
 #   7. boots a second prefix with MSync on
 # Wine writes .update-timestamp as soon as a prefix is set up; the registry files only appear
 # when its server exits, so they are not a usable marker. Some checks show a small window for a few
@@ -1744,6 +1748,44 @@ else
       *) fail "the switch for menu bars in the Mac's menu bar ('$one')" ;; esac
   else
     fail "could not build tests/runtime/native-menus.c"; tail -n 3 "$WORK/nm-build.log"
+  fi
+fi
+
+# Taskbar progress and balloons (runtime patch 0108), task dialogs, SHMessageBoxCheck, message
+# boxes with Help or their own icon, and the colour and font panels (runtime patch 0109).
+# Answers come from outside (FINEWINE_ALERT_ANSWER "button,radio,check box",
+# FINEWINE_PICKER_ANSWER), so no alert or panel appears. The balloon check makes macOS ask once
+# whether notifications may be shown, so it only runs with FINEWINE_TEST_NOTIFICATIONS=1.
+if [ ! -x "$FDM/x86_64-w64-mingw32-clang" ]; then
+  echo "  - Dock, notification and dialog checks skipped: no llvm-mingw in build/ (scripts/build-fex.sh toolchain)"
+else
+  md_ok=1
+  for pair in "x86_64:x64" "aarch64:arm64" "i686:32"; do
+    "$FDM/${pair%%:*}-w64-mingw32-clang" -O1 -municode -o "$WORK/ms-${pair##*:}.exe" "$REPO/tests/runtime/mac-shell.c" \
+      -lole32 -luuid -lshell32 -luser32 >>"$WORK/md-build.log" 2>&1 || md_ok=0
+    "$FDM/${pair%%:*}-w64-mingw32-clang" -O1 -municode -o "$WORK/md-${pair##*:}.exe" "$REPO/tests/runtime/mac-dialogs.c" \
+      -lcomctl32 -lcomdlg32 -lshlwapi -ladvapi32 -lgdi32 -luser32 >>"$WORK/md-build.log" 2>&1 || md_ok=0
+  done
+  if [ "$md_ok" = 1 ]; then
+    mdrun(){ "$RT/bin/wine" "$WORK/$1.exe" "${@:2}" </dev/null 2>/dev/null | tr -d '\r' | tail -n 1; }
+    for arch in x64 arm64 32; do
+      [ -f "$RT/lib/wine/i386-windows/ntdll.dll" ] || [ "$arch" != 32 ] || continue
+      bad=""
+      [ "$(mdrun ms-$arch progress)" = "mac-shell progress: ok" ] || bad="$bad dock-progress"
+      if [ "${FINEWINE_TEST_NOTIFICATIONS:-0}" = 1 ]; then
+        [ "$(mdrun ms-$arch balloon)" = "mac-shell balloon: ok" ] || bad="$bad balloon"
+      fi
+      [ "$(FINEWINE_ALERT_ANSWER=1,1,1 mdrun md-$arch taskdialog)" = "mac-dialogs taskdialog: ok" ] || bad="$bad taskdialog"
+      [ "$(FINEWINE_ALERT_ANSWER=1,0,1 mdrun md-$arch msgboxcheck)" = "mac-dialogs msgboxcheck: ok" ] || bad="$bad msgboxcheck"
+      [ "$(FINEWINE_ALERT_ANSWER=0 mdrun md-$arch msgboxhelp)" = "mac-dialogs msgboxhelp: ok" ] || bad="$bad msgbox-help-icon"
+      [ "$(FINEWINE_PICKER_ANSWER='#336699' mdrun md-$arch color 336699)" = "mac-dialogs color: ok" ] || bad="$bad color"
+      [ "$(FINEWINE_PICKER_ANSWER=cancel mdrun md-$arch cancel)" = "mac-dialogs cancel: ok" ] || bad="$bad color-cancel"
+      [ "$(FINEWINE_PICKER_ANSWER='Helvetica Neue,14' mdrun md-$arch font 'Helvetica Neue' 14)" = "mac-dialogs font: ok" ] || bad="$bad font"
+      if [ -z "$bad" ]; then pass "Dock progress, task dialogs, SHMessageBoxCheck and colour and font panels, $arch"
+      else fail "Dock progress and Mac dialogs, $arch, wrong in:$bad"; fi
+    done
+  else
+    fail "could not build tests/runtime/mac-shell.c or mac-dialogs.c"; tail -n 3 "$WORK/md-build.log"
   fi
 fi
 

@@ -304,11 +304,15 @@
 "config.mac_file_dialogs_title" = "لوحات الفتح والحفظ في Mac";
 "config.mac_file_dialogs_desc" = "عندما يطلب برنامج ملفًا أو مجلدًا، تُعرض لوحة Mac نفسها بدلًا من لوحة Windows: مع الشريط الجانبي لـ Finder والأقراص الخارجية و iCloud والبحث. مربع الحوار الذي أضاف إليه البرنامج عناصر تحكم خاصة به يبقى مربع حوار Windows.";
 "config.mac_message_boxes_title" = "تنبيهات Mac للرسائل";
-"config.mac_message_boxes_desc" = "تُعرض مربعات رسائل البرنامج كتنبيهات Mac، بأزرار Mac ومفتاحي Return وEscape. يبقى مربع الرسالة الذي يحتوي على زر تعليمات أو أيقونة خاصة بالبرنامج كما هو في Windows.";
+"config.mac_message_boxes_desc" = "تُعرض رسائل البرنامج وأسئلته، بما فيها مربعات حوار المهام، كتنبيهات Mac، بأزرار Mac ومربع الاختيار «لا تسأل مرة أخرى» ومفتاحي Return وEscape.";
 "config.mac_menus_title" = "قوائم Mac";
 "config.mac_menus_desc" = "تُعرض قوائم النقر بزر الماوس الأيمن وقوائم أيقونات شريط النظام في البرنامج كقوائم Mac. تبقى القائمة التي يرسمها البرنامج بنفسه كما هي في Windows.";
 "config.mac_menu_bar_title" = "القوائم في شريط قوائم Mac";
 "config.mac_menu_bar_desc" = "يُعرض شريط قوائم النافذة في شريط قوائم Mac عندما تكون النافذة في المقدمة، بدلاً من عرضه داخل النافذة.";
+"config.mac_pickers_title" = "لوحات الألوان والخطوط في Mac";
+"config.mac_pickers_desc" = "عندما يطلب برنامج لونًا أو خطًا، تُعرض لوحة Mac. يبقى مربع الحوار الذي خصّصه البرنامج كما هو في Windows.";
+"config.mac_shell_title" = "التقدم في Dock والإشعارات";
+"config.mac_shell_desc" = "يُعرض تقدم البرنامج وشارته في شريط المهام على أيقونته في Dock، وتُعرض رسائل منطقة الإشعارات كإشعارات Mac.";
 "config.keyboard_card" = "لوحة المفاتيح والفأرة";
 "config.left_opt_alt" = "مفتاح Option الأيسر يعمل كـ Alt";
 "config.right_opt_alt" = "مفتاح Option الأيمن يعمل كـ Alt";

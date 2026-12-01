@@ -379,6 +379,18 @@ struct ConfigurationTab: View {
                     Text(l10n.tr("config.mac_menu_bar_desc"))
                 }
                 .disabled(lacks(.macMenus) || !draft.macMenus)
+                Divider()
+                Toggle(isOn: $draft.macColorFontPanels) {
+                    Text(l10n.tr("config.mac_pickers_title"))
+                    Text(l10n.tr("config.mac_pickers_desc"))
+                }
+                .disabled(lacks(.macPickers))
+                Divider()
+                Toggle(isOn: $draft.macDockAndNotifications) {
+                    Text(l10n.tr("config.mac_shell_title"))
+                    Text(l10n.tr("config.mac_shell_desc"))
+                }
+                .disabled(lacks(.macShell))
             }
 
             Card(title: l10n.tr("config.keyboard_card"), symbol: "keyboard") {

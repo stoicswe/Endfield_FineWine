@@ -54,6 +54,11 @@ public enum RuntimeCapability: String, CaseIterable, Codable, Sendable {
     case macMessageBoxes
     /// Pop-up menus as Mac menus and window menu bars in the Mac's menu bar (runtime patch 0107).
     case macMenus
+    /// Taskbar progress and overlay icons on the Dock icon, balloon messages as notifications
+    /// (runtime patch 0108).
+    case macShell
+    /// The Mac's colour and font panels for ChooseColor and ChooseFont (runtime patch 0109).
+    case macPickers
     /// The two start-up workarounds for Honkai: Star Rail (runtime patch 0057).
     case starRailWorkarounds
     /// Proton's compatibility switches (heap behaviour, processor limit, hidden Wine exports…;

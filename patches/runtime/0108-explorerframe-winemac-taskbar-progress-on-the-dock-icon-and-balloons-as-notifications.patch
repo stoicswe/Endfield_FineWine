@@ -1,0 +1,884 @@
+diff --git a/dlls/explorerframe/Makefile.in b/dlls/explorerframe/Makefile.in
+index 139fda5..112d4ab 100644
+--- a/dlls/explorerframe/Makefile.in
++++ b/dlls/explorerframe/Makefile.in
+@@ -1,5 +1,5 @@
+ MODULE    = explorerframe.dll
+-IMPORTS   = uuid ole32 comctl32 shell32 user32
++IMPORTS   = uuid ole32 comctl32 shell32 user32 gdi32
+ 
+ VER_PRODUCTVERSION  = 6,1,7601,16666
+ VER_OLESELFREGISTER = 1
+diff --git a/dlls/explorerframe/taskbarlist.c b/dlls/explorerframe/taskbarlist.c
+index c5715e6..19d506a 100644
+--- a/dlls/explorerframe/taskbarlist.c
++++ b/dlls/explorerframe/taskbarlist.c
+@@ -24,6 +24,145 @@
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(explorerframe);
+ 
++/*
++ * FineWine: taskbar progress and overlay icons on the program's Dock icon (runtime patch 0108,
++ * dlls/winemac.drv/cocoa_shell.m). A Mac program has one Dock icon for all its windows, so the
++ * window whose progress changed last is the one shown; when it has none any more, the next one
++ * that has is. FINEWINE_MAC_SHELL=0 turns this off; with another driver nothing is shown.
++ */
++
++#include "winternl.h"
++#include "../winemac.drv/maclook_client.h"
++
++#define MAX_DOCK_WINDOWS 16
++
++struct dock_progress
++{
++    HWND hwnd;
++    TBPFLAG state;
++    UINT value;                 /* out of 10000 */
++    ULONGLONG stamp;
++};
++
++static struct dock_progress dock_windows[MAX_DOCK_WINDOWS];
++static ULONGLONG dock_stamp;
++static HWND dock_overlay_hwnd;
++static SRWLOCK dock_lock = SRWLOCK_INIT;
++
++static unixlib_handle_t dock_driver(void)
++{
++    if (maclook_env_off( L"FINEWINE_MAC_SHELL" )) return 0;
++    return maclook_driver( TRUE );
++}
++
++/* Shows the progress of the window that changed last and still has some. */
++static void update_dock_progress( HWND hwnd, BOOL set_state, TBPFLAG state, BOOL set_value, UINT value )
++{
++    struct macdrv_dock_progress_params params = { MACDRV_DOCK_NOPROGRESS, 0 };
++    struct dock_progress *entry = NULL, *best = NULL;
++    unixlib_handle_t handle;
++    unsigned int i;
++
++    if (!(handle = dock_driver())) return;
++
++    AcquireSRWLockExclusive( &dock_lock );
++    for (i = 0; i < MAX_DOCK_WINDOWS; i++)
++    {
++        if (dock_windows[i].hwnd == hwnd) entry = &dock_windows[i];
++        else if (dock_windows[i].hwnd && !IsWindow( dock_windows[i].hwnd )) dock_windows[i].hwnd = 0;
++    }
++    if (!entry)
++    {
++        for (i = 0; i < MAX_DOCK_WINDOWS && !entry; i++) if (!dock_windows[i].hwnd) entry = &dock_windows[i];
++        if (!entry)   /* the oldest makes room */
++            for (entry = &dock_windows[0], i = 1; i < MAX_DOCK_WINDOWS; i++)
++                if (dock_windows[i].stamp < entry->stamp) entry = &dock_windows[i];
++        memset( entry, 0, sizeof(*entry) );
++        entry->hwnd = hwnd;
++    }
++    if (set_state) entry->state = state;
++    if (set_value)
++    {
++        entry->value = value;
++        /* a value resumes normal progress, as on Windows */
++        if (entry->state == TBPF_NOPROGRESS || entry->state == TBPF_INDETERMINATE) entry->state = TBPF_NORMAL;
++    }
++    entry->stamp = ++dock_stamp;
++
++    for (i = 0; i < MAX_DOCK_WINDOWS; i++)
++        if (dock_windows[i].hwnd && dock_windows[i].state != TBPF_NOPROGRESS &&
++            (!best || dock_windows[i].stamp > best->stamp))
++            best = &dock_windows[i];
++    if (best)
++    {
++        params.state = best->state;
++        params.value = best->value;
++    }
++    ReleaseSRWLockExclusive( &dock_lock );
++
++    TRACE( "dock progress state %#x value %u\n", params.state, params.value );
++    __wine_unix_call( handle, MACDRV_UNIX_DOCK_PROGRESS, &params );
++}
++
++/* An icon's pixels, premultiplied, rows from the top; NULL if it has none that can be read. */
++static UINT *icon_pixels( HICON icon, UINT *width, UINT *height )
++{
++    ICONINFO info;
++    BITMAP bm;
++    BITMAPINFO bmi = { { sizeof(bmi.bmiHeader) } };
++    UINT *bits = NULL, *mask = NULL, count, i;
++    BOOL has_alpha = FALSE;
++    HDC hdc;
++
++    if (!GetIconInfo( icon, &info )) return NULL;
++    if (!info.hbmColor || !GetObjectW( info.hbmColor, sizeof(bm), &bm ) ||
++        bm.bmWidth <= 0 || bm.bmHeight <= 0 || bm.bmWidth > MACDRV_DOCK_OVERLAY_MAX || bm.bmHeight > MACDRV_DOCK_OVERLAY_MAX)
++        goto done;
++
++    count = bm.bmWidth * bm.bmHeight;
++    bmi.bmiHeader.biWidth = bm.bmWidth;
++    bmi.bmiHeader.biHeight = -bm.bmHeight;
++    bmi.bmiHeader.biPlanes = 1;
++    bmi.bmiHeader.biBitCount = 32;
++    bmi.bmiHeader.biCompression = BI_RGB;
++    hdc = CreateCompatibleDC( 0 );
++    if ((bits = malloc( count * 4 )) && GetDIBits( hdc, info.hbmColor, 0, bm.bmHeight, bits, &bmi, DIB_RGB_COLORS ))
++    {
++        for (i = 0; i < count && !has_alpha; i++) has_alpha = (bits[i] >> 24) != 0;
++        if (has_alpha)
++        {
++            /* straight alpha in an icon; the Dock wants it premultiplied */
++            for (i = 0; i < count; i++)
++            {
++                UINT a = bits[i] >> 24;
++                bits[i] = (a << 24) | ((((bits[i] >> 16) & 0xff) * a / 255) << 16) |
++                          ((((bits[i] >> 8) & 0xff) * a / 255) << 8) | ((bits[i] & 0xff) * a / 255);
++            }
++        }
++        else if (info.hbmMask && (mask = malloc( count * 4 )) &&
++                 GetDIBits( hdc, info.hbmMask, 0, bm.bmHeight, mask, &bmi, DIB_RGB_COLORS ))
++        {
++            /* an icon without alpha: opaque where its mask is black */
++            for (i = 0; i < count; i++) bits[i] = (mask[i] & 0xffffff) ? 0 : (bits[i] | 0xff000000);
++        }
++        else for (i = 0; i < count; i++) bits[i] |= 0xff000000;
++        *width = bm.bmWidth;
++        *height = bm.bmHeight;
++    }
++    else
++    {
++        free( bits );
++        bits = NULL;
++    }
++    free( mask );
++    DeleteDC( hdc );
++
++done:
++    if (info.hbmColor) DeleteObject( info.hbmColor );
++    if (info.hbmMask) DeleteObject( info.hbmMask );
++    return bits;
++}
++
+ #define WM_WINE_DELETE_TAB      (WM_USER + 1)
+ #define WM_WINE_ADD_TAB         (WM_USER + 2)
+ 
+@@ -144,10 +283,13 @@ static HRESULT STDMETHODCALLTYPE taskbar_list_SetProgressValue(ITaskbarList4 *if
+                                                                ULONGLONG ullCompleted,
+                                                                ULONGLONG ullTotal)
+ {
+-    static BOOL fixme_once;
+-    if(!fixme_once++) FIXME("iface %p, hwnd %p, ullCompleted %s, ullTotal %s stub!\n", iface, hwnd,
+-                            wine_dbgstr_longlong(ullCompleted), wine_dbgstr_longlong(ullTotal));
++    UINT value = 0;
++
++    TRACE("iface %p, hwnd %p, ullCompleted %s, ullTotal %s\n", iface, hwnd,
++          wine_dbgstr_longlong(ullCompleted), wine_dbgstr_longlong(ullTotal));
+ 
++    if (ullTotal) value = ullCompleted >= ullTotal ? 10000 : (UINT)(ullCompleted * 10000.0 / ullTotal);
++    update_dock_progress( hwnd, FALSE, 0, TRUE, value );
+     return S_OK;
+ }
+ 
+@@ -155,9 +297,9 @@ static HRESULT STDMETHODCALLTYPE taskbar_list_SetProgressState(ITaskbarList4 *if
+                                                                HWND hwnd,
+                                                                TBPFLAG tbpFlags)
+ {
+-    static BOOL fixme_once;
+-    if(!fixme_once++) FIXME("iface %p, hwnd %p, flags %x stub!\n", iface, hwnd, tbpFlags);
++    TRACE("iface %p, hwnd %p, flags %x\n", iface, hwnd, tbpFlags);
+ 
++    update_dock_progress( hwnd, TRUE, tbpFlags, FALSE, 0 );
+     return S_OK;
+ }
+ 
+@@ -228,9 +370,29 @@ static HRESULT STDMETHODCALLTYPE taskbar_list_SetOverlayIcon(ITaskbarList4 *ifac
+                                                              HICON hIcon,
+                                                              LPCWSTR pszDescription)
+ {
+-    FIXME("iface %p, hwnd %p, hIcon %p, pszDescription %s stub!\n", iface, hwnd, hIcon,
+-          debugstr_w(pszDescription));
++    struct macdrv_dock_overlay_params params = { 0 };
++    unixlib_handle_t handle;
++    UINT *bits = NULL;
+ 
++    TRACE("iface %p, hwnd %p, hIcon %p, pszDescription %s\n", iface, hwnd, hIcon, debugstr_w(pszDescription));
++
++    if (!(handle = dock_driver())) return S_OK;
++
++    /* the overlay of the window that set one last; taking it away only counts for that window */
++    AcquireSRWLockExclusive( &dock_lock );
++    if (!hIcon && dock_overlay_hwnd && dock_overlay_hwnd != hwnd && IsWindow( dock_overlay_hwnd ))
++    {
++        ReleaseSRWLockExclusive( &dock_lock );
++        return S_OK;
++    }
++    dock_overlay_hwnd = hIcon ? hwnd : 0;
++    ReleaseSRWLockExclusive( &dock_lock );
++
++    if (hIcon) bits = icon_pixels( hIcon, &params.width, &params.height );
++    params.bits = (ULONG_PTR)bits;
++    if (hIcon && !bits) WARN("overlay icon %p has no pixels that can be read\n", hIcon);
++    __wine_unix_call( handle, MACDRV_UNIX_DOCK_OVERLAY, &params );
++    free( bits );
+     return S_OK;
+ }
+ 
+diff --git a/dlls/winemac.drv/Makefile.in b/dlls/winemac.drv/Makefile.in
+index 09d1055..6bbc5ff 100644
+--- a/dlls/winemac.drv/Makefile.in
++++ b/dlls/winemac.drv/Makefile.in
+@@ -13,6 +13,7 @@ UNIX_LIBS    = \
+ 	-framework QuartzCore \
+ 	-framework Security \
+ 	-framework UniformTypeIdentifiers \
++	-framework UserNotifications \
+ 
+ VER_FILEDESCRIPTION_STR = "Wine Mac driver"
+ 
+@@ -28,6 +29,7 @@ SOURCES = \
+ 	cocoa_nativemenu.m \
+ 	cocoa_main.m \
+ 	cocoa_opengl.m \
++	cocoa_shell.m \
+ 	cocoa_shaderoverlay.m \
+ 	cocoa_status_item.m \
+ 	cocoa_window.m \
+diff --git a/dlls/winemac.drv/cocoa_shell.m b/dlls/winemac.drv/cocoa_shell.m
+new file mode 100644
+index 0000000..23adc66
+--- /dev/null
++++ b/dlls/winemac.drv/cocoa_shell.m
+@@ -0,0 +1,357 @@
++/*
++ * FineWine: what a Windows program shows on the taskbar and in the notification area, shown
++ * where a Mac shows it.
++ *
++ * The Dock. ITaskbarList3's progress (SetProgressValue, SetProgressState) is drawn on the
++ * program's Dock icon as a bar along its bottom: in the accent colour, red for an error,
++ * yellow when paused, and a moving segment when there is no telling how far it has got. Its
++ * overlay icon (SetOverlayIcon) is drawn in the corner, where a Mac app's badge goes.
++ * explorerframe asks for both through the driver's Unix calls (macdrv_main.c).
++ *
++ * Notification Center. A balloon message of a notification area icon (NIF_INFO) is shown as a
++ * notification (systray.c). Clicking it tells the icon's owner, as clicking a balloon does.
++ * macOS asks the user once whether FineWine programs may show notifications.
++ *
++ * FINEWINE_MAC_SHELL=0 turns both off.
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++#import "config.h"
++#import "macdrv.h"
++
++#import <Cocoa/Cocoa.h>
++#import <UserNotifications/UserNotifications.h>
++
++#import "cocoa_app.h"
++#import "cocoa_event.h"
++#import "maclook.h"
++
++#pragma GCC diagnostic ignored "-Wdeclaration-after-statement"
++
++static BOOL shell_enabled(void)
++{
++    static int enabled = -1;
++    if (enabled < 0)
++    {
++        const char* value = getenv("FINEWINE_MAC_SHELL");
++        enabled = !(value && !strcmp(value, "0"));
++    }
++    return enabled;
++}
++
++
++/*
++ * ---------- the Dock ----------
++ */
++
++@interface WineDockTileView : NSView
++{
++    unsigned int state;         /* MACDRV_DOCK_* */
++    double value;               /* 0 to 1 */
++    NSImage* overlay;
++    NSTimer* timer;             /* moves the indeterminate segment */
++    double phase;
++}
++
++    - (void) setState:(unsigned int)newState value:(double)newValue;
++    - (void) setOverlay:(NSImage*)image;
++    - (BOOL) isEmpty;
++
++@end
++
++@implementation WineDockTileView
++
++    - (void) dealloc
++    {
++        [timer invalidate];
++        [timer release];
++        [overlay release];
++        [super dealloc];
++    }
++
++    - (BOOL) isEmpty
++    {
++        return state == MACDRV_DOCK_NOPROGRESS && !overlay;
++    }
++
++    - (void) tick:(NSTimer*)t
++    {
++        phase += 0.06;
++        if (phase > 1.3) phase = -0.3;
++        [[NSApp dockTile] display];
++    }
++
++    - (void) setState:(unsigned int)newState value:(double)newValue
++    {
++        state = newState;
++        value = newValue;
++        if (state == MACDRV_DOCK_INDETERMINATE && !timer)
++        {
++            timer = [[NSTimer scheduledTimerWithTimeInterval:0.1 target:self selector:@selector(tick:)
++                                                    userInfo:nil repeats:YES] retain];
++            [[NSRunLoop currentRunLoop] addTimer:timer forMode:NSRunLoopCommonModes];
++        }
++        else if (state != MACDRV_DOCK_INDETERMINATE && timer)
++        {
++            [timer invalidate];
++            [timer release];
++            timer = nil;
++        }
++    }
++
++    - (void) setOverlay:(NSImage*)image
++    {
++        [overlay release];
++        overlay = [image retain];
++    }
++
++    - (void) drawRect:(NSRect)dirty
++    {
++        NSRect bounds = self.bounds;
++        CGFloat w = NSWidth(bounds), h = NSHeight(bounds);
++
++        [[NSApp applicationIconImage] drawInRect:bounds fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1];
++
++        if (state != MACDRV_DOCK_NOPROGRESS)
++        {
++            /* a capsule across the bottom of the icon, inside its rounded square */
++            NSRect track = NSMakeRect(w * 0.14, h * 0.10, w * 0.72, MAX(h * 0.085, 6));
++            CGFloat radius = NSHeight(track) / 2;
++            NSRect fill = NSInsetRect(track, 1.5, 1.5);
++            NSColor* color;
++
++            [[NSColor colorWithWhite:0 alpha:0.55] setFill];
++            [[NSBezierPath bezierPathWithRoundedRect:track xRadius:radius yRadius:radius] fill];
++
++            if (state & MACDRV_DOCK_ERROR) color = [NSColor systemRedColor];
++            else if (state & MACDRV_DOCK_PAUSED) color = [NSColor systemYellowColor];
++            else color = [NSColor controlAccentColor];
++
++            if (state == MACDRV_DOCK_INDETERMINATE)
++            {
++                CGFloat segment = NSWidth(fill) * 0.3;
++                CGFloat x = NSMinX(fill) + (NSWidth(fill) - segment) * MIN(MAX(phase, 0), 1);
++                fill = NSMakeRect(x, NSMinY(fill), segment, NSHeight(fill));
++            }
++            else
++                fill.size.width = MAX(NSWidth(fill) * value, NSHeight(fill));
++
++            [color setFill];
++            [[NSBezierPath bezierPathWithRoundedRect:fill xRadius:NSHeight(fill) / 2 yRadius:NSHeight(fill) / 2] fill];
++        }
++
++        if (overlay)
++        {
++            /* the badge's corner, at the top right */
++            CGFloat side = w * 0.42;
++            NSRect r = NSMakeRect(w - side - w * 0.02, h - side - h * 0.02, side, side);
++            NSShadow* shadow = [[[NSShadow alloc] init] autorelease];
++
++            [NSGraphicsContext saveGraphicsState];
++            shadow.shadowColor = [NSColor colorWithWhite:0 alpha:0.4];
++            shadow.shadowBlurRadius = 3;
++            shadow.shadowOffset = NSMakeSize(0, -1);
++            [shadow set];
++            [overlay drawInRect:r fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1];
++            [NSGraphicsContext restoreGraphicsState];
++        }
++    }
++
++@end
++
++static WineDockTileView* dock_view(BOOL create)
++{
++    NSDockTile* tile = [NSApp dockTile];
++    WineDockTileView* view = (WineDockTileView*)tile.contentView;
++
++    if ([view isKindOfClass:[WineDockTileView class]]) return view;
++    if (!create) return nil;
++    view = [[[WineDockTileView alloc] initWithFrame:NSMakeRect(0, 0, tile.size.width, tile.size.height)] autorelease];
++    tile.contentView = view;
++    return view;
++}
++
++static void update_dock(WineDockTileView* view)
++{
++    NSDockTile* tile = [NSApp dockTile];
++
++    /* nothing left to show: the Dock draws the icon itself again */
++    if ([view isEmpty]) tile.contentView = nil;
++    [tile display];
++}
++
++void macdrv_set_dock_progress(unsigned int state, unsigned int value)
++{
++    if (!shell_enabled()) return;
++    OnMainThreadAsync(^{
++        WineDockTileView* view = dock_view(state != MACDRV_DOCK_NOPROGRESS);
++        if (!view) return;
++        [view setState:state value:value / 10000.0];
++        update_dock(view);
++    });
++}
++
++void macdrv_set_dock_overlay(const void* bits, unsigned int width, unsigned int height)
++{
++    NSImage* image = nil;
++
++    if (!shell_enabled()) return;
++    if (bits)
++    {
++        CFDataRef data = CFDataCreate(NULL, bits, width * height * 4);
++        CGDataProviderRef provider = data ? CGDataProviderCreateWithCFData(data) : NULL;
++        CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
++        CGImageRef cgimage = provider ? CGImageCreate(width, height, 8, 32, width * 4, space,
++                                                      kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little,
++                                                      provider, NULL, false, kCGRenderingIntentDefault) : NULL;
++        if (cgimage) image = [[NSImage alloc] initWithCGImage:cgimage size:NSMakeSize(width, height)];
++        CGImageRelease(cgimage);
++        CGColorSpaceRelease(space);
++        CGDataProviderRelease(provider);
++        if (data) CFRelease(data);
++    }
++
++    OnMainThreadAsync(^{
++        WineDockTileView* view = dock_view(image != nil);
++        if (view)
++        {
++            [view setOverlay:image];
++            update_dock(view);
++        }
++        [image release];
++    });
++}
++
++
++/*
++ * ---------- Notification Center ----------
++ */
++
++@interface WineNotificationDelegate : NSObject <UNUserNotificationCenterDelegate>
++@end
++
++static NSMapTable<NSString*, WineStatusItem*>* notification_items;  /* weak: an item may go away */
++static unsigned long long next_notification = 1;
++static BOOL notifications_authorized;
++
++@implementation WineNotificationDelegate
++
++    /* shown even while the program is the frontmost app, as a balloon is */
++    - (void) userNotificationCenter:(UNUserNotificationCenter*)center
++            willPresentNotification:(UNNotification*)notification
++              withCompletionHandler:(void (^)(UNNotificationPresentationOptions))completionHandler
++    {
++        completionHandler(UNNotificationPresentationOptionBanner | UNNotificationPresentationOptionList |
++                          UNNotificationPresentationOptionSound);
++    }
++
++    - (void) userNotificationCenter:(UNUserNotificationCenter*)center
++     didReceiveNotificationResponse:(UNNotificationResponse*)response
++              withCompletionHandler:(void (^)(void))completionHandler
++    {
++        NSString* identifier = response.notification.request.identifier;
++        WineStatusItem* item = [notification_items objectForKey:identifier];
++
++        if (item && [response.actionIdentifier isEqualToString:UNNotificationDefaultActionIdentifier])
++        {
++            macdrv_event* event = macdrv_create_event(STATUS_ITEM_BALLOON_CLICK, nil);
++            event->status_item_balloon_click.item = item;
++            /* WineStatusItem is declared in cocoa_status_item.m; its queue is a property */
++            [(WineEventQueue*)[(id)item queue] postEvent:event];
++            macdrv_release_event(event);
++        }
++        completionHandler();
++    }
++
++@end
++
++/* The notification center, or nil when this process cannot post notifications (no bundle). */
++static UNUserNotificationCenter* notification_center(void)
++{
++    static WineNotificationDelegate* delegate;
++    UNUserNotificationCenter* center = nil;
++
++    if (![[NSBundle mainBundle] bundleIdentifier]) return nil;
++    @try
++    {
++        center = [UNUserNotificationCenter currentNotificationCenter];
++    }
++    @catch (NSException* e)
++    {
++        return nil;
++    }
++    if (!delegate)
++    {
++        delegate = [[WineNotificationDelegate alloc] init];
++        center.delegate = delegate;
++        notification_items = [[NSMapTable strongToWeakObjectsMapTable] retain];
++    }
++    return center;
++}
++
++static void post_notification(UNUserNotificationCenter* center, UNNotificationRequest* request)
++{
++    [center addNotificationRequest:request withCompletionHandler:^(NSError* error) {
++        if (error) NSLog(@"FineWine: notification not shown: %@", error);
++    }];
++}
++
++/***********************************************************************
++ *              macdrv_show_notification
++ *
++ * Shows a tray icon's balloon message as a notification. Returns whether it was handed to
++ * Notification Center (it may still not be shown, if the user turned notifications off).
++ */
++int macdrv_show_notification(WineStatusItem* item, CFStringRef title, CFStringRef subtitle,
++                             CFStringRef body, int kind, int sound)
++{
++    __block int ret = 0;
++
++    if (!shell_enabled()) return 0;
++    OnMainThread(^{
++        UNUserNotificationCenter* center = notification_center();
++        UNMutableNotificationContent* content;
++        UNNotificationRequest* request;
++        NSString* identifier;
++
++        if (!center) return;
++        content = [[[UNMutableNotificationContent alloc] init] autorelease];
++        content.title = [(NSString*)title length] ? (NSString*)title : ((NSString*)subtitle ?: @"");
++        if ([(NSString*)title length] && [(NSString*)subtitle length]) content.subtitle = (NSString*)subtitle;
++        content.body = (NSString*)body ?: @"";
++        if (sound) content.sound = [UNNotificationSound defaultSound];
++
++        identifier = [NSString stringWithFormat:@"wine-balloon-%llu", next_notification++];
++        [notification_items setObject:item forKey:identifier];
++        request = [UNNotificationRequest requestWithIdentifier:identifier content:content trigger:nil];
++
++        if (notifications_authorized)
++            post_notification(center, request);
++        else
++        {
++            /* the first time: macOS asks the user, then the notification is posted */
++            [request retain];
++            [center requestAuthorizationWithOptions:UNAuthorizationOptionAlert | UNAuthorizationOptionSound
++                                  completionHandler:^(BOOL granted, NSError* error) {
++                notifications_authorized = granted;
++                if (granted) post_notification(center, request);
++                [request release];
++            }];
++        }
++        ret = 1;
++    });
++    return ret;
++}
+diff --git a/dlls/winemac.drv/event.c b/dlls/winemac.drv/event.c
+index c769705..441a37a 100644
+--- a/dlls/winemac.drv/event.c
++++ b/dlls/winemac.drv/event.c
+@@ -54,6 +54,7 @@ static const char *dbgstr_event(int type)
+         "QUERY_EVENT_NO_PREEMPT_WAIT",
+         "REASSERT_WINDOW_POSITION",
+         "RELEASE_CAPTURE",
++        "STATUS_ITEM_BALLOON_CLICK",
+         "STATUS_ITEM_MOUSE_BUTTON",
+         "STATUS_ITEM_MOUSE_MOVE",
+         "WINDOW_BROUGHT_FORWARD",
+@@ -117,6 +118,7 @@ static macdrv_event_mask get_event_mask(DWORD mask)
+         event_mask |= event_mask_for_type(LOST_PASTEBOARD_OWNERSHIP);
+         event_mask |= event_mask_for_type(MENU_CLOSED);
+         event_mask |= event_mask_for_type(MENU_COMMAND);
++        event_mask |= event_mask_for_type(STATUS_ITEM_BALLOON_CLICK);
+         event_mask |= event_mask_for_type(STATUS_ITEM_MOUSE_BUTTON);
+         event_mask |= event_mask_for_type(STATUS_ITEM_MOUSE_MOVE);
+         event_mask |= event_mask_for_type(WINDOW_DID_UNMINIMIZE);
+@@ -378,6 +380,9 @@ void macdrv_handle_event(const macdrv_event *event)
+     case MENU_COMMAND:
+         macdrv_menu_command(hwnd, event);
+         break;
++    case STATUS_ITEM_BALLOON_CLICK:
++        macdrv_status_item_balloon_click(event);
++        break;
+     case STATUS_ITEM_MOUSE_BUTTON:
+         macdrv_status_item_mouse_button(event);
+         break;
+diff --git a/dlls/winemac.drv/macdrv.h b/dlls/winemac.drv/macdrv.h
+index 2d599a7..8df6b55 100644
+--- a/dlls/winemac.drv/macdrv.h
++++ b/dlls/winemac.drv/macdrv.h
+@@ -323,6 +323,7 @@ extern CGImageRef create_cgimage_from_icon_bitmaps(HDC hdc, HANDLE icon, HBITMAP
+ extern CFArrayRef create_app_icon_images(const struct app_icon_params *source);
+ 
+ extern void macdrv_status_item_mouse_button(const macdrv_event *event);
++extern void macdrv_status_item_balloon_click(const macdrv_event *event);
+ extern void macdrv_status_item_mouse_move(const macdrv_event *event);
+ 
+ extern void check_retina_status(void);
+diff --git a/dlls/winemac.drv/macdrv_cocoa.h b/dlls/winemac.drv/macdrv_cocoa.h
+index 083c08f..68ce578 100644
+--- a/dlls/winemac.drv/macdrv_cocoa.h
++++ b/dlls/winemac.drv/macdrv_cocoa.h
+@@ -281,6 +281,7 @@ static inline CGPoint cgpoint_win_from_mac(CGPoint point)
+     QUERY_EVENT_NO_PREEMPT_WAIT,
+     REASSERT_WINDOW_POSITION,
+     RELEASE_CAPTURE,
++    STATUS_ITEM_BALLOON_CLICK,
+     STATUS_ITEM_MOUSE_BUTTON,
+     STATUS_ITEM_MOUSE_MOVE,
+     WINDOW_BROUGHT_FORWARD,
+@@ -323,6 +324,9 @@ static inline CGPoint cgpoint_win_from_mac(CGPoint point)
+             unsigned long long  id;
+             unsigned int        type;
+         }                                           menu_command;
++        struct {
++            WineStatusItem     *item;
++        }                                           status_item_balloon_click;
+         struct {
+             bool activating;
+         }                                           displays_changed;
+@@ -562,6 +566,12 @@ extern unsigned long long macdrv_native_menu_begin(const struct macdrv_menu *men
+ extern int macdrv_native_menu_poll(unsigned long long handle, const void **chosen, const void **highlighted);
+ extern void macdrv_native_menu_end(unsigned long long handle);
+ 
++/* the Dock and Notification Center (FineWine), see cocoa_shell.m */
++extern void macdrv_set_dock_progress(unsigned int state, unsigned int value);
++extern void macdrv_set_dock_overlay(const void *bits, unsigned int width, unsigned int height);
++extern int macdrv_show_notification(WineStatusItem *item, CFStringRef title, CFStringRef subtitle,
++                                    CFStringRef body, int kind, int sound);
++
+ /* the Mac's look for Wine's own windows (FineWine), see cocoa_maclook.m */
+ struct macdrv_alert_request;
+ extern unsigned long long macdrv_alert_begin(const struct macdrv_alert_request *request);
+diff --git a/dlls/winemac.drv/macdrv_main.c b/dlls/winemac.drv/macdrv_main.c
+index a238467..22f8b58 100644
+--- a/dlls/winemac.drv/macdrv_main.c
++++ b/dlls/winemac.drv/macdrv_main.c
+@@ -913,6 +913,32 @@ static NTSTATUS macdrv_unix_draw_control(void *arg)
+ }
+ 
+ 
++/* FineWine: a program's taskbar progress and overlay icon on its Dock icon (cocoa_shell.m) */
++
++C_ASSERT( unix_dock_progress == MACDRV_UNIX_DOCK_PROGRESS );
++C_ASSERT( unix_dock_overlay == MACDRV_UNIX_DOCK_OVERLAY );
++
++static NTSTATUS macdrv_unix_dock_progress(void *arg)
++{
++    struct macdrv_dock_progress_params *params = arg;
++
++    macdrv_set_dock_progress(params->state, params->value > 10000 ? 10000 : params->value);
++    return STATUS_SUCCESS;
++}
++
++static NTSTATUS macdrv_unix_dock_overlay(void *arg)
++{
++    struct macdrv_dock_overlay_params *params = arg;
++    const void *bits = param_ptr(params->bits);
++
++    if (bits && (!params->width || !params->height ||
++                 params->width > MACDRV_DOCK_OVERLAY_MAX || params->height > MACDRV_DOCK_OVERLAY_MAX))
++        return STATUS_INVALID_PARAMETER;
++    macdrv_set_dock_overlay(bits, params->width, params->height);
++    return STATUS_SUCCESS;
++}
++
++
+ const unixlib_entry_t __wine_unix_call_funcs[] =
+ {
+     macdrv_init,
+@@ -924,6 +950,8 @@ const unixlib_entry_t __wine_unix_call_funcs[] =
+     macdrv_unix_alert_poll,
+     macdrv_unix_alert_end,
+     macdrv_unix_draw_control,
++    macdrv_unix_dock_progress,
++    macdrv_unix_dock_overlay,
+ };
+ 
+ C_ASSERT( ARRAYSIZE(__wine_unix_call_funcs) == unix_funcs_count );
+@@ -957,6 +985,8 @@ const unixlib_entry_t __wine_unix_call_wow64_funcs[] =
+     macdrv_unix_alert_poll,
+     macdrv_unix_alert_end,
+     macdrv_unix_draw_control,
++    macdrv_unix_dock_progress,
++    macdrv_unix_dock_overlay,
+ };
+ 
+ C_ASSERT( ARRAYSIZE(__wine_unix_call_wow64_funcs) == unix_funcs_count );
+diff --git a/dlls/winemac.drv/maclook.h b/dlls/winemac.drv/maclook.h
+index d7096d4..23191e6 100644
+--- a/dlls/winemac.drv/maclook.h
++++ b/dlls/winemac.drv/maclook.h
+@@ -35,6 +35,8 @@
+ #define MACDRV_UNIX_ALERT_POLL     6
+ #define MACDRV_UNIX_ALERT_END      7
+ #define MACDRV_UNIX_DRAW_CONTROL   8
++#define MACDRV_UNIX_DOCK_PROGRESS  9   /* runtime patch 0108 */
++#define MACDRV_UNIX_DOCK_OVERLAY  10
+ 
+ /* ---------- alerts ---------- */
+ 
+@@ -137,4 +139,29 @@
+     unsigned int pad;
+ };
+ 
++/* ---------- the Dock (ITaskbarList3) ---------- */
++
++/* macdrv_dock_progress_params.state: the values of TBPFLAG */
++#define MACDRV_DOCK_NOPROGRESS     0x0
++#define MACDRV_DOCK_INDETERMINATE  0x1
++#define MACDRV_DOCK_NORMAL         0x2
++#define MACDRV_DOCK_ERROR          0x4
++#define MACDRV_DOCK_PAUSED         0x8
++
++struct macdrv_dock_progress_params
++{
++    unsigned int state;         /* MACDRV_DOCK_* */
++    unsigned int value;         /* done, out of 10000 */
++};
++
++struct macdrv_dock_overlay_params
++{
++    unsigned long long bits;    /* width * height 32-bit pixels, rows from the top, blue first,
++                                 * premultiplied; 0 for no overlay */
++    unsigned int width;
++    unsigned int height;
++};
++
++#define MACDRV_DOCK_OVERLAY_MAX 256
++
+ #endif /* __WINE_MACDRV_MACLOOK_H */
+diff --git a/dlls/winemac.drv/systray.c b/dlls/winemac.drv/systray.c
+index 0d5355a..06ca869 100644
+--- a/dlls/winemac.drv/systray.c
++++ b/dlls/winemac.drv/systray.c
+@@ -49,6 +49,48 @@ static struct list icon_list = LIST_INIT(icon_list);
+ 
+ 
+ static BOOL delete_icon(struct tray_icon *icon);
++static BOOL notify_owner(struct tray_icon *icon, UINT msg, int x, int y);
++
++static size_t bounded_len(const WCHAR *str, size_t max)
++{
++    size_t len = 0;
++    while (len < max && str[len]) len++;
++    return len;
++}
++
++static BOOL notifications_enabled(void)
++{
++    static int enabled = -1;
++    if (enabled < 0)
++    {
++        const char *value = getenv("FINEWINE_MAC_SHELL");
++        enabled = !(value && !strcmp(value, "0"));
++    }
++    return enabled;
++}
++
++/* FineWine: a balloon message (NIF_INFO) as a notification in Notification Center. The
++ * balloon's title is the notification's title, the icon's tooltip (most often the program's
++ * name) its subtitle. The icon's owner is told the balloon was shown, and when the notification
++ * is clicked, as it is for a balloon on Windows. */
++static void show_balloon(struct tray_icon *icon, const NOTIFYICONDATAW *nid)
++{
++    CFStringRef title, subtitle, body;
++    int kind = nid->dwInfoFlags & NIIF_ICONMASK;
++    int sound = !(nid->dwInfoFlags & NIIF_NOSOUND);
++
++    if (!notifications_enabled() || !icon->status_item) return;
++
++    TRACE("balloon for %p id 0x%x: %s / %s\n", icon->owner, icon->id, debugstr_w(nid->szInfoTitle), debugstr_w(nid->szInfo));
++    title = CFStringCreateWithCharacters(NULL, (const UniChar *)nid->szInfoTitle, bounded_len(nid->szInfoTitle, ARRAY_SIZE(nid->szInfoTitle)));
++    body = CFStringCreateWithCharacters(NULL, (const UniChar *)nid->szInfo, bounded_len(nid->szInfo, ARRAY_SIZE(nid->szInfo)));
++    subtitle = CFStringCreateWithCharacters(NULL, (const UniChar *)icon->tiptext, bounded_len(icon->tiptext, ARRAY_SIZE(icon->tiptext)));
++    if (macdrv_show_notification(icon->status_item, title, subtitle, body, kind, sound) && icon->version >= NOTIFYICON_VERSION)
++        notify_owner(icon, NIN_BALLOONSHOW, 0, 0);
++    if (title) CFRelease(title);
++    if (body) CFRelease(body);
++    if (subtitle) CFRelease(subtitle);
++}
+ 
+ 
+ 
+@@ -156,6 +198,10 @@ static BOOL modify_icon(struct tray_icon *icon, NOTIFYICONDATAW *nid)
+         CGImageRelease(cgimage);
+     }
+ 
++    /* FineWine: a balloon message is shown as a notification (cocoa_shell.m) */
++    if ((nid->uFlags & NIF_INFO) && nid->szInfo[0])
++        show_balloon(icon, nid);
++
+     if (update_tooltip)
+     {
+         CFStringRef s;
+@@ -291,6 +337,26 @@ static BOOL notify_owner(struct tray_icon *icon, UINT msg, int x, int y)
+     return TRUE;
+ }
+ 
++/***********************************************************************
++ *              macdrv_status_item_balloon_click
++ *
++ * Handle STATUS_ITEM_BALLOON_CLICK events: a balloon's notification was clicked.
++ */
++void macdrv_status_item_balloon_click(const macdrv_event *event)
++{
++    struct tray_icon *icon;
++
++    LIST_FOR_EACH_ENTRY(icon, &icon_list, struct tray_icon, entry)
++    {
++        if (icon->status_item == event->status_item_balloon_click.item)
++        {
++            send_message(icon->owner, WM_MACDRV_ACTIVATE_ON_FOLLOWING_FOCUS, 0, 0);
++            notify_owner(icon, NIN_BALLOONUSERCLICK, 0, 0);
++            return;
++        }
++    }
++}
++
+ /***********************************************************************
+  *              macdrv_status_item_mouse_button
+  *
+diff --git a/dlls/winemac.drv/unixlib.h b/dlls/winemac.drv/unixlib.h
+index 0f8761e..a0e1358 100644
+--- a/dlls/winemac.drv/unixlib.h
++++ b/dlls/winemac.drv/unixlib.h
+@@ -30,6 +30,8 @@
+     unix_alert_poll,
+     unix_alert_end,
+     unix_draw_control,
++    unix_dock_progress,     /* FineWine 0108 */
++    unix_dock_overlay,
+     unix_funcs_count
+ };
+ 
