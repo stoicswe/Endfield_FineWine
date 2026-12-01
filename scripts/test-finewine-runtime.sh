@@ -27,6 +27,8 @@
 #   5b. renders with Direct3D 11 through DXMT, from ARM64 and from x64 (tests/runtime/d3d11-clear.c),
 #      if DXMT is installed
 #   6. repairs TEB accesses made through x18 (tests/runtime/arm64-x18.c)
+#      and lets a fault on a thread Wine did not create crash the process instead of hanging it
+#      (tests/runtime/native-thread-fault.c)
 #   6a. draws Chinese, Japanese and Korean text, and uses each language's code page when asked
 #      (tests/runtime/cjk.c)
 #   6b. gives the Dock a program's largest icon, drawn as a Mac app icon (tests/runtime/app-icon.c)
@@ -38,9 +40,10 @@
 #      whether its minimum and maximum filtering samplers reduce and ExecuteIndirect changes state
 #      per command; with a KosmicKrisp that takes FineWine's MetalFX request, the window's MetalFX
 #      upscale and DLSS for Vulkan, Wine's vkd3d and vkd3d-proton, and Streamline's DLSS checks
-#      with and without the prefix trusting FineWine's nvngx.dll (tests/runtime/vulkan-layered-api.c,
-#      d3d12-caps.c, d3d12-dxil-draw.c, d3d12-minmax.c, d3d12-execute-indirect.c,
-#      streamline-gates.c and the tests of 5)
+#      with and without the prefix trusting FineWine's nvngx.dll, and swap chains, OpenGL contexts and
+#      windows made and destroyed over and over (tests/runtime/vulkan-layered-api.c, d3d12-caps.c,
+#      d3d12-dxil-draw.c, d3d12-minmax.c, d3d12-execute-indirect.c, streamline-gates.c,
+#      swapchain-churn.c and the tests of 5)
 #   6e. shows an overlay while shaders compile: the counter's protocol; what MoltenVK and
 #      KosmicKrisp count (tests/moltenvk/shader-activity.c); the overlay over ARM64, x64 and 32-bit
 #      windows with injected compiles, its macOS 15 material, none for a console program, on screen
@@ -101,6 +104,29 @@ if [ -d "$SRC/include" ] && "$RT/bin/winegcc" -b aarch64-windows -I"$SRC/include
     *) fail "x18 repair:"; echo "$out" | grep -v ': ok$' | tail -n 5 ;; esac
 else
   fail "could not build tests/runtime/arm64-x18.c"; tail -n 3 "$WORK/x18-build.log"
+fi
+
+# A fault on a thread Wine did not create (the Cocoa main thread; the threads macOS starts for
+# GCD, Metal and Core Audio) crashes the process with a crash report instead of leaving it
+# spinning at full CPU (runtime patch 0101). A library put into a console program writes to
+# address 16 after 3 s on a thread of its own, then on the main thread. No GPU work.
+if /usr/bin/clang -O1 -dynamiclib -o "$WORK/native-thread-fault.dylib" "$REPO/tests/runtime/native-thread-fault.c" \
+     >"$WORK/ntf-build.log" 2>&1; then
+  bad=""
+  for on in thread main; do
+    # DYLD_INSERT_LIBRARIES is set inside perl: macOS drops DYLD_ variables on the way into the
+    # system's perl. 139: ended by SIGSEGV; 142: still running at the time limit.
+    NATIVEFAULT="ping" NATIVEFAULT_ON="$on" perl -e '$ENV{DYLD_INSERT_LIBRARIES}=shift; alarm 20; exec @ARGV' \
+      "$WORK/native-thread-fault.dylib" "$RT/bin/wine" ping -n 30 127.0.0.1 </dev/null >"$WORK/ntf-$on.log" 2>&1
+    st=$?
+    pkill -9 -f "ping -n 30 127.0.0.1" 2>/dev/null
+    if [ "$st" != 139 ]; then bad="$bad $on(exit status $st)"
+    elif ! grep -aq 'not a Windows thread' "$WORK/ntf-$on.log"; then bad="$bad $on(crashed before Wine's handler saw it)"; fi
+  done
+  if [ -z "$bad" ]; then pass "a fault on a thread Wine did not create crashes the process, not hangs it (native thread, main thread)"
+  else fail "a fault on a thread Wine did not create:$bad"; fi
+else
+  fail "could not build tests/runtime/native-thread-fault.c"; tail -n 3 "$WORK/ntf-build.log"
 fi
 
 # x64 programs, translated by FEX. Needs FEX in the runtime (scripts/build-fex.sh) and the
@@ -2014,6 +2040,36 @@ else
         done
         if [ -n "$kk_slg" ] && [ -z "$bad" ]; then pass "Streamline's DLSS checks pass on vkd3d-proton with DXMT's DXGI (NVIDIA ids, LUIDs, GPU scheduling, NVAPI, NGX), and its NGX loader takes nvngx.dll only when the prefix opts in: $kk_archs"
         elif [ -n "$kk_slg" ]; then fail "Streamline's DLSS checks on vkd3d-proton failed for:$bad"; fi
+      fi
+
+      # The window, swap chain and OpenGL churn of a game turning frame generation on (Control):
+      # a swap chain made again with the tearing flag, wined3d's OpenGL probe on windows of its
+      # own, parent windows destroyed (tests/runtime/swapchain-churn.c). Before runtime patch 0100
+      # an OpenGL context freed on a Wine thread was released again on the Cocoa main thread and
+      # the process hung; NSZombieEnabled makes such a release stop the program. That release
+      # needs the main thread a little ahead, so it does not come every round: 25 rounds with
+      # Direct3D 12 caught it in about half the runs of the old runtime, 150 rounds of the OpenGL
+      # steps alone (quicker) in every run. Wine's usual error output is left on (with all output
+      # off it was caught less often). ARM64 only; the windows are shown without taking the
+      # focus; 128x128 clears.
+      if build_arm64 "$WORK/swapchain-churn-arm64.exe" "$REPO/tests/runtime/swapchain-churn.c" $D3D12_LIBS -lopengl32 -lgdi32; then
+        bad=""
+        for args in "rounds=25 show" "rounds=150 show nod3d"; do
+          # shellcheck disable=SC2086
+          env WINEDLLPATH="$RT/lib/vkd3d-proton" WINEDEBUG=fixme-all NSZombieEnabled=YES FINEWINE_FULLSCREEN=space \
+            perl -e "alarm $kk_limit; exec @ARGV" "$RT/bin/wine" "$WORK/swapchain-churn-arm64.exe" $args \
+            </dev/null >"$WORK/churn.log" 2>&1
+          st=$?
+          [ $st = 142 ] && pkill -f swapchain-churn-arm64.exe 2>/dev/null
+          if ! grep -aq '^swapchain-churn: ok' "$WORK/churn.log" || grep -aq 'deallocated instance' "$WORK/churn.log"; then
+            bad="$bad '$args'(exit status $st)"
+            grep -a 'swapchain-churn\|deallocated instance\|not a Windows thread' "$WORK/churn.log" | tail -n 2 | cut -c1-200
+          fi
+        done
+        if [ -z "$bad" ]; then pass "swap chains, OpenGL contexts and windows made and destroyed over and over, with no object released once too often (vkd3d-proton on KosmicKrisp): ARM64"
+        else fail "swap chain, OpenGL and window churn:$bad"; fi
+      else
+        fail "could not build tests/runtime/swapchain-churn.c"; tail -n 3 "$WORK/gfx-build.log"
       fi
     fi
   else

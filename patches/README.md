@@ -172,6 +172,33 @@ This directory does not contain Wine itself — only diffs to be applied to a Wi
 Applied by `scripts/build-finewine-runtime.sh` on top of `patches/ARM` (minus the two x86-only
 kernel32 patches, which cannot be built as ARM64EC), against upstream Wine 11.21.
 
+- `0101-ntdll-a-fault-on-a-thread-wine-did-not-create-crashes-the-process-instead-of-hanging-it.patch`:
+  Wine's fault handlers need the faulting thread's TEB, which threads Wine did not create lack
+  (the Cocoa main thread has thread data without one; GCD, Metal and Core Audio threads have no
+  thread data). There `setup_raise_exception` faulted again inside the handler, with the signal
+  blocked, and macOS re-ran the load forever: the process hung at full CPU with no crash report
+  (Control Resonant with DLSS frame generation turned on). Now such a thread still gets the
+  handling that needs no TEB (shared data page reads, write watches and write/execute page
+  flips through `virtual_handle_fault`, the `CurrentEL` emulation); anything else logs one
+  "not a Windows thread" line, puts the signal back to its default action and lets the
+  instruction run again, so the process crashes with a normal crash report (a sent signal, such
+  as `abort()`, is raised again). Test: `tests/runtime/native-thread-fault.c`, a library
+  injected with `DYLD_INSERT_LIBRARIES` that faults on a pthread of its own and on the main
+  thread (wired into `scripts/test-finewine-runtime.sh`, 20 s limit).
+- `0100-winemac-an-opengl-context-freed-on-a-wine-thread-is-not-released-again-on-the-main-thread.patch`:
+  upstream's `WineOpenGLContext` ran `[super clearDrawable]` on the main thread in an
+  `OnMainThread` block that captured `self`. When `wglDeleteContext` dropped the last reference
+  on a Wine thread, `-[NSOpenGLContext dealloc]` called `-clearDrawable`, the block retained the
+  context mid-dealloc (a no-op), and its release on the main thread, after the Wine thread had
+  gone on, reached freed memory. wined3d's OpenGL probe, run when a game makes a new DXGI
+  factory (Control turning DLSS frame generation on), took that path. The blocks in
+  `-clearDrawable`, `-setView:` and `-resetSurfaceIfBackingSizeChanged` now hold the context as a
+  plain pointer and call the superclass through `objc_msgSendSuper` (`OnMainThread` waits for
+  the body, so it is alive while that runs); `-dealloc` no longer releases the view a second
+  time. Test: `tests/runtime/swapchain-churn.c` under `NSZombieEnabled=YES` (wired into
+  `scripts/test-finewine-runtime.sh`: 25 Direct3D 12 rounds on vkd3d-proton/KosmicKrisp and
+  150 OpenGL-only rounds); the old runtime stopped in every 150-round run, the patched one in
+  none of 13 runs.
 - `0099-wintrust-finewine-s-signed-nvngx-dll-counts-only-when-the-prefix-opts-in.patch`:
   NVIDIA's Streamline (Control Resonant and other Streamline games) loads an NGX core library
   from `C:\windows\system32` only if `CryptQueryObject` finds an embedded signature in it and
