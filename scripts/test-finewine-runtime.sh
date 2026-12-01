@@ -2054,6 +2054,8 @@ else
         case "$out" in *"vkd3d-proton - build:"*) ;; *) bad="$bad $(basename "$exe" .exe)(not vkd3d-proton)" ;; esac
         [ "$1" -gt 6 ] || { [ "$1" = 6 ] && [ "$2" -ge 5 ]; } || bad="$bad $(basename "$exe" .exe)(shader model $1.$2)"
         [ "${tier:-0}" -ge 3 ] || bad="$bad $(basename "$exe" .exe)(resource binding tier ${tier:-not said})"
+        # Unreal Engine 5 offers Direct3D 12 only at 12_0 and above (patches/vkd3d-proton/0011).
+        case "$level" in 12_*) ;; *) bad="$bad $(basename "$exe" .exe)(feature level ${level:-not said})" ;; esac
         said="feature level $level, shader model $1.$2, resource binding tier $tier"
       done
       if [ -n "$kk_caps" ] && [ -z "$bad" ]; then pass "vkd3d-proton on KosmicKrisp offers what newer games ask for ($said): $kk_archs"

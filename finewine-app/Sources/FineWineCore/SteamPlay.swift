@@ -619,7 +619,7 @@ extension PrefixService {
         let glDirect = try GLDirect.sync(program, in: prefix, runtime: planner.runtime)
         if planner.usesGLDirect(program) { GLDirect.prepareCache(inPrefix: prefix.directory, runtime: planner.runtime) }
         var plan = try steamLaunchPlan(for: run, program: program, in: prefix, debugLogFolder: debugLogFolder)
-        plan.notes = glDirect.notes + plan.notes
+        plan.notes = glDirect.notes + plan.notes + applyUnrealEngineSettings(for: program, planner: planner, in: prefix)
         if let debugLogFolder { plan.notes.append(Self.debugLoggingNote(folder: debugLogFolder)) }
         prepareToStart(plan, planner: planner, in: prefix)
         return plan

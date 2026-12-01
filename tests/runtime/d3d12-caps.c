@@ -40,6 +40,7 @@ int main(void)
     D3D12_FEATURE_DATA_D3D12_OPTIONS6 o6;
     D3D12_FEATURE_DATA_D3D12_OPTIONS7 o7;
     D3D12_FEATURE_DATA_D3D12_OPTIONS12 o12;
+    D3D12_FEATURE_DATA_D3D12_OPTIONS9 o9;
     ID3D12Device *device = NULL; IDXGIFactory4 *factory = NULL; IDXGIAdapter1 *adapter = NULL;
     unsigned int model, highest = 0;
     HRESULT hr;
@@ -81,6 +82,7 @@ int main(void)
     printf("tiled resources tier: %d\n", o.TiledResourcesTier);
     printf("conservative rasterization tier: %d\n", o.ConservativeRasterizationTier);
     printf("resource heap tier: %d\n", o.ResourceHeapTier);
+    printf("typed UAV load additional formats: %s\n", o.TypedUAVLoadAdditionalFormats ? "yes" : "no");
 
     memset(&o5, 0, sizeof(o5));
     if (SUCCEEDED(ID3D12Device_CheckFeatureSupport(device, D3D12_FEATURE_D3D12_OPTIONS5, &o5, sizeof(o5))))
@@ -113,6 +115,16 @@ int main(void)
     if (SUCCEEDED(ID3D12Device_CheckFeatureSupport(device, D3D12_FEATURE_D3D12_OPTIONS4, &o4, sizeof(o4))))
         printf("native 16-bit shader ops: %s\n", o4.Native16BitShaderOpsSupported ? "yes" : "no");
     else printf("native 16-bit shader ops: not answered\n");
+
+    /* Unreal Engine 5 asks for these (with feature level 12_0, SM 6.6, binding tier 3 and wave
+     * ops) before it offers its SM6 renderer. */
+    memset(&o9, 0, sizeof(o9));
+    if (SUCCEEDED(ID3D12Device_CheckFeatureSupport(device, D3D12_FEATURE_D3D12_OPTIONS9, &o9, sizeof(o9))))
+    {
+        printf("64-bit atomics on typed resources: %s\n", o9.AtomicInt64OnTypedResourceSupported ? "yes" : "no");
+        printf("64-bit atomics on group shared: %s\n", o9.AtomicInt64OnGroupSharedSupported ? "yes" : "no");
+    }
+    else printf("64-bit atomics on typed resources: not answered\n");
 
     memset(&o12, 0, sizeof(o12));
     if (SUCCEEDED(ID3D12Device_CheckFeatureSupport(device, D3D12_FEATURE_D3D12_OPTIONS12, &o12, sizeof(o12))))

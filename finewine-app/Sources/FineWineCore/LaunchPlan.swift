@@ -539,6 +539,13 @@ public struct LaunchPlanner {
         return GameFixes.fixes(forSteamAppID: id)
     }
 
+    /// The Unreal Engine settings the game gets by itself (`GameFixes.unrealEngine`), if the
+    /// prefix allows game fixes. Unlike the switches, these need nothing from the runtime.
+    public func unrealEngineSettings(for program: Program) -> UnrealEngineSettings? {
+        guard prefix.metadata.settings.gameFixes, let id = realSteamAppID(for: program) else { return nil }
+        return GameFixes.fixes(forSteamAppID: id).unrealEngine
+    }
+
     /// Starts the runtime's dialog answerer beside a game whose start-up questions it answers
     /// (`GameFixes.startupDialogExecutables`): nil for every other program, and when the runtime
     /// has no answerer. It watches the game's programs and ends by itself once they have gone.

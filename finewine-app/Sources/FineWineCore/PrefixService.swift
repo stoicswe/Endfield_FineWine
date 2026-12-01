@@ -553,7 +553,7 @@ public struct PrefixService {
         let glDirect = try GLDirect.sync(program, in: prefix, runtime: planner.runtime)
         if planner.usesGLDirect(program) { GLDirect.prepareCache(inPrefix: prefix.directory, runtime: planner.runtime) }
         var plan = try planner.plan(for: program, memoryTraceFolder: traceFolder)
-        plan.notes = glDirect.notes + plan.notes
+        plan.notes = glDirect.notes + plan.notes + applyUnrealEngineSettings(for: program, planner: planner, in: prefix)
         if let debugFolder { plan.notes.append(Self.debugLoggingNote(folder: debugFolder)) }
         prepareToStart(plan, planner: planner, in: prefix)
         if planner.startsWineAhead {
@@ -653,6 +653,15 @@ public struct PrefixService {
     /// here: programs, Steam's starts, files run from the Mac, Wine's tools.
     func prepareToStart(_ plan: LaunchPlan, planner: LaunchPlanner, in prefix: Prefix) {
         if planner.usesVkd3dProtonCache(plan) { ShaderCaches.prepareVkd3dProtonDirectory(inPrefix: prefix.directory) }
+    }
+
+    /// Writes the Unreal Engine settings a game gets by itself (`GameFixes.unrealEngine`) into
+    /// its user Engine.ini, before it starts. Returns a line for the game's log, or none.
+    func applyUnrealEngineSettings(for program: Program, planner: LaunchPlanner, in prefix: Prefix) -> [String] {
+        guard let settings = planner.unrealEngineSettings(for: program) else { return [] }
+        UnrealEngineConfig.apply(settings, inPrefix: prefix.directory)
+        let list = settings.systemSettings.map { "\($0.name)=\($0.value)" }.joined(separator: ", ")
+        return ["FineWine: game fix: Unreal Engine setting \(list) in the game's Engine.ini"]
     }
 
     @discardableResult
