@@ -129,6 +129,28 @@ public final class LanguageManager: ObservableObject, @unchecked Sendable {
         return nil
     }
 
+    /// The code of the language FineWine itself is shown in (the setting, or the Mac's).
+    public var currentLanguageCode: String {
+        lock.lock(); defer { lock.unlock() }
+        return selectedLanguage == .system ? Self.detectSystemLanguageCode() : selectedLanguage.rawValue
+    }
+
+    /// Whether FineWine has strings for a language (an `<code>.lproj` in its resources). Any
+    /// language added as a folder of strings counts, not only those in `AppLanguage`.
+    public static func hasStrings(for code: String) -> Bool { bundle(for: code) != nil }
+
+    /// Translates `key` into the language `code`, whatever FineWine itself is shown in: for text
+    /// that is shown elsewhere (Steam's pages). A key that language lacks comes in English.
+    public func tr(_ key: String, language code: String, args: [CVarArg] = []) -> String {
+        let bundle = Self.bundle(for: code)
+        var str = bundle?.localizedString(forKey: key, value: nil, table: nil) ?? key
+        if str == key {
+            str = (Self.bundle(for: "en") ?? Bundle.main).localizedString(forKey: key, value: key, table: nil)
+        }
+        if args.isEmpty { return str }
+        return String(format: str, locale: Locale(identifier: code), arguments: args)
+    }
+
     /// Translates the given key with optional format arguments.
     public func tr(_ key: String, args: [CVarArg]) -> String {
         lock.lock()

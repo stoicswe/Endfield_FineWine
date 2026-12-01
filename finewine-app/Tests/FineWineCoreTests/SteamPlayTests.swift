@@ -511,7 +511,8 @@ extension SteamPlayTests {
     func testNotProtonGetsAPluginFileItAccepts() throws {
         let sandbox = Sandbox()
         let client = self.client(sandbox)
-        let page = NotProtonSettingsPage(client: client)
+        let page = NotProtonSettingsPage(client: client, fallbackLanguage: "en")
+        XCTAssertEqual(page.language, "en")
         XCTAssertEqual(page.state, NotProtonSettingsPage.State.noNotProton)
         XCTAssertThrowsError(try page.install())
 
@@ -562,7 +563,7 @@ extension SteamPlayTests {
         // refresh rewrites a stale file, and removes it when NotProton went back to an old version
         try Data((NotProtonSettingsPage.marker + "\nstale").utf8).write(to: page.file)
         page.refresh()
-        XCTAssertEqual(try String(contentsOf: page.file, encoding: .utf8), NotProtonSettingsPage.contents())
+        XCTAssertEqual(try String(contentsOf: page.file, encoding: .utf8), NotProtonSettingsPage.contents(language: "en"))
         sandbox.write("1.2.8", to: support.appendingPathComponent("dylib.version"))
         page.refresh()
         XCTAssertFalse(page.isInstalled)
@@ -571,5 +572,53 @@ extension SteamPlayTests {
         sandbox.write("[NOTPROTON_ENV_SOMEONE]\nlabel = x\n", to: page.file)
         try page.remove()
         XCTAssertTrue(page.isInstalled)
+    }
+
+    func testTheSteamPageIsWrittenInSteamsLanguageFromTheStringsFiles() throws {
+        let sandbox = Sandbox()
+        let client = self.client(sandbox)
+        let registry = client.root.appendingPathComponent("registry.vdf")
+        func steamLanguage(_ name: String) {
+            sandbox.write("\"Registry\"\n{\n\t\"HKCU\"\n\t{\n\t\t\"Software\"\n\t\t{\n\t\t\t\"Valve\"\n\t\t\t{\n\t\t\t\t\"Steam\"\n\t\t\t\t{\n\t\t\t\t\t\"language\"\t\t\"\(name)\"\n\t\t\t\t}\n\t\t\t}\n\t\t}\n\t}\n}\n", to: registry)
+        }
+        // no Steam language yet: FineWine's own
+        XCTAssertEqual(client.textLanguage(fallback: "ko"), "ko")
+        steamLanguage("japanese")
+        XCTAssertEqual(client.uiLanguage, "japanese")
+        XCTAssertEqual(NotProtonSettingsPage(client: client, fallbackLanguage: "en").language, "ja")
+        // a Steam language FineWine has no strings for falls back; a new .lproj would be found
+        steamLanguage("brazilian")
+        XCTAssertEqual(client.textLanguage(fallback: "en", hasStrings: { $0 == "zh-Hans" }), "en")
+        XCTAssertEqual(client.textLanguage(fallback: "en", hasStrings: { $0 == "pt" }), "pt")
+        XCTAssertEqual(client.textLanguage(fallback: "en", hasStrings: { ["pt", "pt-BR"].contains($0) }), "pt-BR")
+
+        // The text comes from the strings files of that language, not FineWine's own language.
+        let japanese = NotProtonSettingsPage.contents(language: "ja")
+        let english = NotProtonSettingsPage.contents(language: "en")
+        let jaHUD = LanguageManager.shared.tr("config.metal_hud_title", language: "ja")
+        XCTAssertNotEqual(jaHUD, "config.metal_hud_title")
+        XCTAssertTrue(japanese.contains("label       = " + jaHUD))
+        XCTAssertTrue(english.contains("label       = " + LanguageManager.shared.tr("config.metal_hud_title", language: "en")))
+        XCTAssertNotEqual(japanese, english)
+        XCTAssertTrue(japanese.contains(LanguageManager.shared.tr("steamsettings.whole_prefix_note", language: "ja")))
+        XCTAssertTrue(japanese.contains(PrefixSettings.reportedGPUName), "the GPU name is filled in")
+        XCTAssertFalse(japanese.contains("%@"))
+    }
+
+    /// Every language FineWine has strings for has every text the Steam page uses, so that a
+    /// gamer reads all of it in their language (a missing one would show in English).
+    func testEveryLanguageHasTheSteamPagesTexts() throws {
+        let resources = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../Sources/FineWineCore/Resources").standardizedFileURL
+        let folders = try FileManager.default.contentsOfDirectory(atPath: resources.path).filter { $0.hasSuffix(".lproj") }
+        XCTAssertGreaterThanOrEqual(folders.count, 6)
+        let keys = SteamGameSettings.stringKeys
+        XCTAssertGreaterThan(keys.count, 20)
+        for folder in folders {
+            let data = try Data(contentsOf: resources.appendingPathComponent(folder).appendingPathComponent("Localizable.strings"))
+            let table = try XCTUnwrap(PropertyListSerialization.propertyList(from: data, format: nil) as? [String: String], folder)
+            let missing = keys.filter { (table[$0] ?? "").isEmpty }.sorted()
+            XCTAssertEqual(missing, [], "\(folder) lacks texts shown on Steam's page")
+        }
     }
 }

@@ -61,6 +61,35 @@ public struct SteamClient: Equatable, Sendable {
         return nil
     }
 
+    /// The language Steam's own window is shown in, as Steam names it ("english", "schinese"),
+    /// from its `registry.vdf`; nil when Steam has not written one.
+    public var uiLanguage: String? {
+        guard let text = try? String(contentsOf: root.appendingPathComponent("registry.vdf"), encoding: .utf8),
+              let value = Self.value(of: "language", inACF: text), !value.isEmpty else { return nil }
+        return value.lowercased()
+    }
+
+    /// Steam's language names (its API codes) and the language codes they are, most exact first:
+    /// every language Steam offers, so that a language FineWine gets strings for later is used
+    /// without changing this.
+    public static let languageCodes: [String: [String]] = [
+        "arabic": ["ar"], "bulgarian": ["bg"], "schinese": ["zh-Hans"], "tchinese": ["zh-Hant"],
+        "czech": ["cs"], "danish": ["da"], "dutch": ["nl"], "english": ["en"], "finnish": ["fi"],
+        "french": ["fr"], "german": ["de"], "greek": ["el"], "hungarian": ["hu"], "indonesian": ["id"],
+        "italian": ["it"], "japanese": ["ja"], "koreana": ["ko"], "korean": ["ko"], "norwegian": ["nb", "no"],
+        "polish": ["pl"], "portuguese": ["pt-PT", "pt"], "brazilian": ["pt-BR", "pt"], "romanian": ["ro"],
+        "russian": ["ru"], "spanish": ["es"], "latam": ["es-419", "es"], "swedish": ["sv"], "thai": ["th"],
+        "turkish": ["tr"], "ukrainian": ["uk"], "vietnamese": ["vi"],
+    ]
+
+    /// The language FineWine's text in Steam is written in: Steam's own when FineWine has strings
+    /// for it, else `fallback` (FineWine's language). `hasStrings` is replaced in tests.
+    public func textLanguage(fallback: String,
+                             hasStrings: (String) -> Bool = LanguageManager.hasStrings(for:)) -> String {
+        guard let steam = uiLanguage, let codes = Self.languageCodes[steam] else { return fallback }
+        return codes.first(where: hasStrings) ?? fallback
+    }
+
     /// A game set to run with a compatibility tool whose Steam launch options start with
     /// `NAME=value`. Steam on a Mac does not pass launch options through a shell, so it would
     /// try to run `NAME=value` as the program: "Failed to start process: OS Error 260". (NotProton
@@ -647,6 +676,8 @@ extension PrefixService {
     public func runForSteam(_ run: SteamRun, client: SteamClient = .standard(),
                             log: (@Sendable (String) -> Void)? = nil) throws -> Int32 {
         log?("app \(run.appID): \(run.executable.path)")
+        // FineWine's rows on the game's Steam page, in Steam's language as it is now.
+        NotProtonSettingsPage(client: client).refresh()
         let (stored, program) = try prepareSteamPrefix(for: run, client: client) { log?($0) }
         // Settings chosen in Steam apply to this launch only: the prefix keeps its own.
         let prefix = steamLaunchPrefix(stored, values: run.settingValues, log: log)

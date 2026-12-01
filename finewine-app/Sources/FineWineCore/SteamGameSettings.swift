@@ -17,19 +17,45 @@ import Foundation
 // (Properties > Compatibility, under NotProton's "Developer" heading) by writing one plugin file
 // of its own into NotProton's plugin folder (`NotProtonSettingsPage`).
 
-/// A choice whose label FineWine already shows in its own settings.
+/// A choice whose label FineWine already shows in its own settings: the strings key of its
+/// `displayName`.
 protocol SteamSettingChoice: RawRepresentable, CaseIterable, Sendable where RawValue == String {
-    var displayName: String { get }
+    var displayNameKey: String { get }
 }
-extension GraphicsBackend: SteamSettingChoice {}
-extension VulkanDriver: SteamSettingChoice {}
-extension Direct3D12Backend: SteamSettingChoice {}
-extension SyncMode: SteamSettingChoice {}
-extension FullScreenMode: SteamSettingChoice {}
+extension GraphicsBackend: SteamSettingChoice { var displayNameKey: String { "backend.\(rawValue)" } }
+extension VulkanDriver: SteamSettingChoice { var displayNameKey: String { "vulkandriver.\(rawValue)" } }
+extension Direct3D12Backend: SteamSettingChoice {
+    var displayNameKey: String { self == .vkd3dProton ? "d3d12backend.vkd3d_proton" : "d3d12backend.\(rawValue)" }
+}
+extension SyncMode: SteamSettingChoice { var displayNameKey: String { "sync.\(rawValue)" } }
+extension FullScreenMode: SteamSettingChoice { var displayNameKey: String { "fullscreen.\(rawValue)" } }
+
+/// A text from FineWine's strings files, in the language given (a code such as "ja").
+public struct SteamText: Sendable {
+    public let key: String
+    public let arguments: [String]
+    /// Further sentences, by key, put after the first.
+    public var followedBy: [String] = []
+    init(_ key: String, _ arguments: String...) { self.key = key; self.arguments = arguments }
+    /// Not from the strings files: the same in every language ("75%").
+    init(literal: String) { key = ""; arguments = [literal] }
+
+    /// Languages whose sentences follow one another without a space.
+    static let unspacedLanguages = ["ja", "zh", "th"]
+
+    public func callAsFunction(_ language: String) -> String {
+        if key.isEmpty { return arguments.first ?? "" }
+        let strings = LanguageManager.shared
+        let sentences = [strings.tr(key, language: language, args: arguments)]
+            + followedBy.map { strings.tr($0, language: language) }
+        let unspaced = Self.unspacedLanguages.contains { language == $0 || language.hasPrefix($0 + "-") }
+        return sentences.joined(separator: unspaced ? "" : " ")
+    }
+}
 
 /// One setting that can be changed from Steam.
 public struct SteamGameSetting: Sendable {
-    public typealias Text = @Sendable () -> String
+    public typealias Text = SteamText
     /// The variable's name, as typed in Steam's launch options.
     public let name: String
     /// The row's label and description, as FineWine's own settings word them.
@@ -64,10 +90,10 @@ public enum SteamGameSettings {
     /// What every name begins with.
     public static let namePrefix = "FINEWINE_"
 
-    static let onOff: [(value: String, label: SteamGameSetting.Text)] = [("1", { tr("app.on") }), ("0", { tr("app.off") })]
+    static let onOff: [(value: String, label: SteamGameSetting.Text)] = [("1", SteamText("app.on")), ("0", SteamText("app.off"))]
     static let onOffAliases = ["on": "1", "true": "1", "yes": "1", "off": "0", "false": "0", "no": "0"]
 
-    static func toggle(_ name: String, _ label: @escaping SteamGameSetting.Text, _ description: SteamGameSetting.Text?,
+    static func toggle(_ name: String, _ label: SteamGameSetting.Text, _ description: SteamGameSetting.Text?,
                        onPage: Bool = true, _ path: WritableKeyPath<PrefixSettings, Bool> & Sendable) -> SteamGameSetting {
         SteamGameSetting(name: name, label: label, description: description,
                          choices: onOff, aliases: onOffAliases, wholePrefix: false, onSteamPage: onPage,
@@ -76,11 +102,11 @@ public enum SteamGameSettings {
     }
 
     static func list<Value: SteamSettingChoice>(
-        _ name: String, _ label: @escaping SteamGameSetting.Text, _ description: SteamGameSetting.Text?,
+        _ name: String, _ label: SteamGameSetting.Text, _ description: SteamGameSetting.Text?,
         wholePrefix: Bool = false, aliases: [String: String] = [:],
         _ path: WritableKeyPath<PrefixSettings, Value> & Sendable) -> SteamGameSetting {
         SteamGameSetting(name: name, label: label, description: description,
-                         choices: Value.allCases.map { value in (value: value.rawValue, label: { value.displayName }) },
+                         choices: Value.allCases.map { value in (value: value.rawValue, label: SteamText(value.displayNameKey)) },
                          aliases: aliases, wholePrefix: wholePrefix, onSteamPage: true,
                          apply: { settings, value in if let v = Value(rawValue: value) { settings[keyPath: path] = v } },
                          holds: { settings, value in settings[keyPath: path].rawValue == value })
@@ -88,7 +114,9 @@ public enum SteamGameSettings {
 
     /// A description with the note that the setting waits for the prefix to be idle.
     static func wholePrefixNote(_ key: String) -> SteamGameSetting.Text {
-        { tr(key) + " " + tr("steamsettings.whole_prefix_note") }
+        var text = SteamText(key)
+        text.followedBy = ["steamsettings.whole_prefix_note"]
+        return text
     }
 
     /// The render sizes offered on Steam's page; any whole percentage in
@@ -97,18 +125,18 @@ public enum SteamGameSettings {
 
     /// Every setting that can be changed from Steam, in the order NotProton's page shows them.
     public static let all: [SteamGameSetting] = [
-        list("FINEWINE_GRAPHICS", { tr("config.graphics_card") }, { tr("backend.scope_note") }, \.graphicsBackend),
-        list("FINEWINE_VULKAN", { tr("config.vulkan_driver_label") }, wholePrefixNote("vulkandriver.kosmickrisp_desc"),
+        list("FINEWINE_GRAPHICS", SteamText("config.graphics_card"), SteamText("backend.scope_note"), \.graphicsBackend),
+        list("FINEWINE_VULKAN", SteamText("config.vulkan_driver_label"), wholePrefixNote("vulkandriver.kosmickrisp_desc"),
              wholePrefix: true, aliases: ["mvk": "moltenvk", "kk": "kosmickrisp"], \.vulkanDriver),
-        list("FINEWINE_D3D12", { tr("config.d3d12_label") }, { tr("config.vkd3d_proton_needs_kosmickrisp") },
+        list("FINEWINE_D3D12", SteamText("config.d3d12_label"), SteamText("config.vkd3d_proton_needs_kosmickrisp"),
              aliases: ["proton": "vkd3d-proton", "vkd3d_proton": "vkd3d-proton"], \.direct3D12Backend),
-        list("FINEWINE_SYNC", { tr("config.sync_label") }, wholePrefixNote("config.sync_detail"), wholePrefix: true,
+        list("FINEWINE_SYNC", SteamText("config.sync_label"), wholePrefixNote("config.sync_detail"), wholePrefix: true,
              aliases: ["1": "msync", "on": "msync", "0": "standard", "off": "standard"], \.syncMode),
-        toggle("FINEWINE_HUD", { tr("config.metal_hud_title") }, { tr("config.metal_hud_desc") }, \.metalHUD),
-        toggle("FINEWINE_METALFX", { tr("config.metalfx_upscale_title") }, { tr("config.metalfx_upscale_desc") }, \.metalFXUpscaling),
+        toggle("FINEWINE_HUD", SteamText("config.metal_hud_title"), SteamText("config.metal_hud_desc"), \.metalHUD),
+        toggle("FINEWINE_METALFX", SteamText("config.metalfx_upscale_title"), SteamText("config.metalfx_upscale_desc"), \.metalFXUpscaling),
         SteamGameSetting(
-            name: "FINEWINE_RENDER_SCALE", label: { tr("config.render_size_title") }, description: { tr("config.render_size_desc") },
-            choices: [("0", { tr("app.off") })] + renderScales.map { scale in (value: scale, label: { scale + "%" }) },
+            name: "FINEWINE_RENDER_SCALE", label: SteamText("config.render_size_title"), description: SteamText("config.render_size_desc"),
+            choices: [("0", SteamText("app.off"))] + renderScales.map { scale in (value: scale, label: SteamText(literal: scale + "%")) },
             aliases: ["off": "0", "no": "0", "100": "0"], wholePrefix: false, onSteamPage: true,
             apply: { settings, value in
                 guard let scale = Int(value), scale > 0 else { settings.renderSizeEnabled = false; return }
@@ -121,15 +149,31 @@ public enum SteamGameSettings {
                 guard let scale = Int(value), scale > 0 else { return settings.effectiveRenderScale == nil }
                 return settings.effectiveRenderScale == scale
             }),
-        toggle("FINEWINE_DLSS", { tr("config.dlss_metalfx_title") }, { tr("config.dlss_metalfx_general_desc") }, \.dlssThroughMetalFX),
-        toggle("FINEWINE_NVIDIA", { tr("config.report_nvidia_title") }, { tr("config.report_nvidia_desc", PrefixSettings.reportedGPUName) },
+        toggle("FINEWINE_DLSS", SteamText("config.dlss_metalfx_title"), SteamText("config.dlss_metalfx_general_desc"), \.dlssThroughMetalFX),
+        toggle("FINEWINE_NVIDIA", SteamText("config.report_nvidia_title"), SteamText("config.report_nvidia_desc", PrefixSettings.reportedGPUName),
                \.reportNvidiaGPU),
-        list("FINEWINE_FULLSCREEN", { tr("config.fullscreen_label") }, nil, \.fullScreenMode),
-        toggle("FINEWINE_GAME_MODE", { tr("config.game_mode_title") }, { tr("config.game_mode_desc") }, onPage: false, \.gameMode),
-        toggle("FINEWINE_RAW_MOUSE", { tr("config.raw_mouse_title") }, { tr("config.raw_mouse_desc") }, onPage: false, \.rawMouse),
+        list("FINEWINE_FULLSCREEN", SteamText("config.fullscreen_label"), nil, \.fullScreenMode),
+        toggle("FINEWINE_GAME_MODE", SteamText("config.game_mode_title"), SteamText("config.game_mode_desc"), onPage: false, \.gameMode),
+        toggle("FINEWINE_RAW_MOUSE", SteamText("config.raw_mouse_title"), SteamText("config.raw_mouse_desc"), onPage: false, \.rawMouse),
     ]
 
     public static func setting(named name: String) -> SteamGameSetting? { all.first { $0.name == name } }
+
+    /// Every strings key the rows on Steam's page use, for checking that each language has them.
+    public static var stringKeys: Set<String> {
+        var keys = Set<String>()
+        func add(_ text: SteamText?) {
+            guard let text, !text.key.isEmpty else { return }
+            keys.insert(text.key)
+            keys.formUnion(text.followedBy)
+        }
+        for setting in all where setting.onSteamPage {
+            add(setting.label)
+            add(setting.description)
+            setting.choices.forEach { add($0.label) }
+        }
+        return keys
+    }
 
     /// A whole percentage in the render size range is a render size even when not offered.
     static func normalized(_ setting: SteamGameSetting, _ raw: String) -> String? {
@@ -220,9 +264,13 @@ public struct NotProtonSettingsPage: Sendable {
 
     /// NotProton's support folder.
     public let support: URL
+    /// The language the rows are written in: Steam's own when FineWine has strings for it, else
+    /// FineWine's (NotProton takes one label per row, so the file has one language).
+    public let language: String
 
-    public init(client: SteamClient) {
+    public init(client: SteamClient, fallbackLanguage: String = LanguageManager.shared.currentLanguageCode) {
         support = client.applicationSupport.appendingPathComponent("notproton", isDirectory: true)
+        language = client.textLanguage(fallback: fallbackLanguage)
     }
 
     public var file: URL { support.appendingPathComponent("plugins", isDirectory: true).appendingPathComponent(Self.fileName) }
@@ -257,24 +305,25 @@ public struct NotProtonSettingsPage: Sendable {
         return true
     }
 
-    /// The plugin file. Labels are in FineWine's language at the time it is written.
-    public static func contents(tool: String = SteamTool.name) -> String {
+    /// The plugin file, with every label and description from FineWine's strings files in
+    /// `language`; a text that language lacks is in English.
+    public static func contents(language: String, tool: String = SteamTool.name) -> String {
         var text = """
-        \(marker), for its Steam tool "\(tool)". Turn it off in FineWine's settings (Steam) rather
-        # than editing it: FineWine writes it again. Each row sets one FineWine setting for this
+        \(marker), for its Steam tool "\(tool)", in language "\(language)". It is removed with
+        # the tool, from FineWine's settings (Steam); do not edit it: FineWine writes it again. Each row sets one FineWine setting for this
         # game, on top of the game's prefix; "Default" keeps the prefix's own setting.
 
         """
         for setting in SteamGameSettings.all where setting.onSteamPage {
             let id = "NOTPROTON_ENV_" + setting.name
             text += "\n[\(id)]\n"
-            text += "label       = \(oneLine(setting.label()))\n"
-            if let description = setting.description { text += "description = \(oneLine(description()))\n" }
+            text += "label       = \(oneLine(setting.label(language)))\n"
+            if let description = setting.description { text += "description = \(oneLine(description(language)))\n" }
             text += "section     = dev\n"
             text += "tools       = \(tool)\n"
             text += "type        = choice\n"
             for choice in setting.choices {
-                text += "choice      = \(choice.value) = \(oneLine(choice.label()))\n"
+                text += "choice      = \(choice.value) = \(oneLine(choice.label(language)))\n"
             }
         }
         return text
@@ -295,7 +344,7 @@ public struct NotProtonSettingsPage: Sendable {
 
     private func write() throws {
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try Data(Self.contents().utf8).write(to: file, options: .atomic)
+        try Data(Self.contents(language: language).utf8).write(to: file, options: .atomic)
     }
 
     /// Writes the file when NotProton is one that suits it; does nothing otherwise. Part of
@@ -321,7 +370,7 @@ public struct NotProtonSettingsPage: Sendable {
     public func refresh() {
         switch state {
         case .on, .off:
-            if (try? String(contentsOf: file, encoding: .utf8)) != Self.contents() { try? write() }
+            if (try? String(contentsOf: file, encoding: .utf8)) != Self.contents(language: language) { try? write() }
         case .notProtonTooOld:
             try? remove()
         case .noNotProton:
