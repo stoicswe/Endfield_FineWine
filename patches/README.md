@@ -172,6 +172,19 @@ This directory does not contain Wine itself — only diffs to be applied to a Wi
 Applied by `scripts/build-finewine-runtime.sh` on top of `patches/ARM` (minus the two x86-only
 kernel32 patches, which cannot be built as ARM64EC), against upstream Wine 11.21.
 
+- `0099-wintrust-finewine-s-signed-nvngx-dll-counts-only-when-the-prefix-opts-in.patch`:
+  NVIDIA's Streamline (Control Resonant and other Streamline games) loads an NGX core library
+  from `C:\windows\system32` only if `CryptQueryObject` finds an embedded signature in it and
+  `WinVerifyTrust` accepts it. `scripts/build-dxmt.sh` signs FineWine's `nvngx.dll` (DXMT's
+  DLSS-to-MetalFX shim) with a throwaway key; since Wine does not check who signed a file, that
+  alone would make the shim load in every prefix. This patch makes `CryptSIPGetSignedDataMsg`
+  for PE files treat a Wine built-in's signature as absent unless `FINEWINE_TRUST_FINEWINE_NVNGX=1`
+  (the app setting "Let Streamline load FineWine's DLSS"; off by default) and the file actually
+  opened, judged by its handle, is `C:\windows\system32\nvngx.dll`. A built-in is judged by the
+  loader's own rule ("Wine builtin DLL" at offset 0x40). Files that are not Wine built-ins are
+  never touched, and nothing is forced to success: a shown signature is checked as usual, so a
+  changed file fails its digest. Test: `tests/runtime/wintrust-finewine-nvngx.c` (wired into
+  `scripts/test-finewine-runtime.sh`); Streamline then reports DLSS and DLSS-G supported.
 - `0098-win32u-winemac-an-overlay-while-shaders-compile.patch`: while a program compiles Metal
   shaders and pipelines, the Mac driver shows a small capsule, "Compiling shaders… N" (and
   "(M waiting)" when a layer knows of more), with a thin progress bar under the text, in the
@@ -846,6 +859,14 @@ FEX's Windows ARM64EC build is installed in the runtime as `xtajit64.dll`, and i
   new `WMTSetShaderCompileThread` (unix call 146, exported by both `winemetal.dll` builds);
   DXMT's own clear, copy and presenter pipelines and DXMT shader-cache hits do not count.
   Direct3D 12 is not touched.
+- `0017-nvngx-streamline-s-dlss-g-sees-frame-interpolation-available.patch`: Streamline's
+  `sl.dlss_g` (by its disassembly) reads both `FrameGeneration.Available` and
+  `FrameInterpolation.Available` from the NGX capability parameters. The shim's `GetCapabilityParameters` (Direct3D 12 / Vulkan path, `nvngx_moltenvk.cpp`)
+  now sets `FrameInterpolation.Available` (and its `FeatureInitResult` / `NeedsUpdatedDriver`)
+  alongside `FrameGeneration` — supported when the driver takes the MetalFX request, not
+  supported otherwise. The MetalFX frame interpolator does the work for either name. (Tested with
+  Control Resonant's Streamline 2.12: DLSS-G was reported supported without this too, so it only
+  keeps the two names in step.)
 - `build-arm64ec-finewine.txt` is the meson cross file `scripts/build-dxmt.sh` builds DXMT with.
   It is DXMT's own ARM64EC cross file plus one linker flag (see the comment in the file).
 
@@ -1180,6 +1201,42 @@ Each patch says how it was checked; all four are FineWine's own.
   command buffers). `vkTrimCommandPool` releases pooled allocators too. `FW_KK_ALLOCATOR_LOG=1`
   logs every allocator that comes back. Native test `build/kk-alloc/alloctest/kkalloc`: four
   pools held 271 MB after small frames before, 15 MB after. Not checked in the game.
+- `0033-kk-preprocessed-generated-draws-run-inside-the-render-pass.patch`: FineWine's own change
+  for Control Resonant's ExecuteIndirect cost after 0031. Measured in the game (3024x1898, M3):
+  222 render passes with generated draws took 48.9 ms a frame and the 222 compute passes between
+  them 34.4 ms, because each call did its compute work in the render pass's place and so ended
+  and restarted it (on Apple GPUs every split stores and reloads every attachment).
+  vkd3d-proton already calls `vkCmdPreprocessGeneratedCommandsEXT` for nearly every
+  ExecuteIndirect (batched before the render pass, or in an earlier command buffer); it was
+  empty in KosmicKrisp. Now preprocessing does the work for draws: it uploads the state command
+  buffer's root table and per-draw data, takes commands from a render indirect command buffer
+  (ICB) that command buffer keeps until it is reset (16,384 commands shared by calls; a bigger
+  call gets its own), and records one kernel that encodes them; execution with
+  `isPreprocessed` runs that ICB inside the render pass with no compute work. One kernel per
+  call (`kk_dgc_icb_process_fill_draw` / `_dispatch`) replaces `libkk_dgc_process`, the heap
+  reset, `libkk_dgc_unroll` and the fill kernel, also when nothing was preprocessed; root tables
+  per sequence copy only the parts in use. Indexed draws read the application's index buffer
+  (token or bound) where the direct draws would (lists, strips with restart, no last-vertex flat
+  shading, no 8-bit indices), with each index count clamped on the GPU to what the index buffer
+  holds past firstIndex; the rest keeps the unroll. Left to execution: dispatches, conditional
+  rendering, what needs the unroll, multiview, calls above `FW_KK_DGC_PRE_MAX` (65,536),
+  preprocessing ICBs past 3/4 of `FW_KK_DGC_ICB_BUDGET_MB`, and re-recorded submissions (the
+  queue's replay never preprocesses). Preprocessing into another command buffer: the state words
+  live in the preprocess buffer, the template in the preprocessing command buffer, and the ICB is
+  shared, so either command buffer may be reset first. A preprocess left to execution marks its
+  preprocess buffer, so an older call preprocessed into it is not run instead. Root tables copy
+  push constants up to what `vkCmdPushConstants` set too.
+  Switches `FW_KK_DGC_FUSED=0`, `FW_KK_DGC_PRE=0`; `FW_KK_DGC_ICB_LOG=1` logs preprocessing and
+  preprocessed executes. With hang diagnostics on, the new paths stay on (timestamps measure
+  them) and only calls on the old path get "FineWine dgc:" copies; `FW_KK_DGC_DIAG=1` sends all
+  there. `kkdgc` (29 new cases: batched and hoisted, re-submitted, conditional rendering after
+  preprocessing, three calls sharing an ICB, a refused preprocess of a reused buffer, the state
+  command buffer reset first, a replay while the state command buffer records, push constants
+  past the commands layout's range) passes in every switch setting and under
+  `MTL_DEBUG_LAYER=1`. Benchmark per call with two noise-filled 3024x1898 targets: 0.42 ms ->
+  0.05 ms (100 small calls, batched), 0.41-0.51 -> 0.07-0.11 ms (with a few 13,000-sequence
+  calls). Driver `build/kk-release/libvulkan_kosmickrisp-perf2.dylib` (0001-0033). Not checked
+  in the game.
 
 ## `vkd3d-proton/` — vkd3d-proton, Direct3D 12 on KosmicKrisp
 

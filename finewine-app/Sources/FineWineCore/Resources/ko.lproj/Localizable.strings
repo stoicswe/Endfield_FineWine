@@ -247,6 +247,8 @@
 "config.dlss_metalfx_general_desc" = "DLSS를 지원하는 Direct3D 12 및 Vulkan 게임이 MetalFX를 사용합니다. Direct3D 11 게임은 Direct3D 계층으로 DXMT가 필요합니다. FSR은 자체 실행됩니다.";
 "config.report_nvidia_title" = "NVIDIA GPU로 보고";
 "config.report_nvidia_desc" = "Windows 프로그램에 GPU를 %@(이름 및 PCI ID)로 속여 보고합니다. 대다수 게임은 NVIDIA 그래픽 카드를 감지해야만 DLSS 설정을 활성화합니다.";
+"config.trust_finewine_nvngx_title" = "Streamline이 FineWine의 DLSS를 로드하도록 허용(서명 예외)";
+"config.trust_finewine_nvngx_desc" = "일부 게임(Control Resonant 등)은 NVIDIA의 Streamline을 통해 DLSS에 접근하며, 서명된 nvngx.dll만 로드합니다. 이 옵션을 켜면 이 프리픽스의 Windows 서명 검사가 FineWine 자체 nvngx.dll을 수락합니다 — 그 파일 하나만, 그리고 FineWine 자체 파일일 때만입니다. 다른 모든 파일은 여전히 정상적으로 검사됩니다. Streamline 게임이 필요로 하지 않는 한 꺼두십시오.";
 "config.d3d9_label" = "Direct3D 9 이하";
 "config.d3d9_note" = "“%@” 런타임에는 %@이(가) 포함되어 있지 않으므로, 지원 런타임을 선택할 때까지 Direct3D 9 게임에는 WineD3D가 사용됩니다.";
 "config.vulkan_driver_label" = "Vulkan 드라이버";
@@ -255,7 +257,7 @@
 "config.kosmickrisp_runtime_lacks" = "“%@” 런타임에는 KosmicKrisp가 포함되어 있지 않으므로, 지원 런타임을 선택할 때까지 MoltenVK가 사용됩니다.";
 "config.kosmickrisp_pinned_game" = "%@은(는) MoltenVK로 유지됩니다. 프리픽스의 모든 프로그램이 같은 드라이버를 쓰므로, 이 프리픽스에서는 MoltenVK가 사용됩니다.";
 "config.kosmickrisp_limits" = "KosmicKrisp에서는 Vulkan 및 Direct3D 12 프로그램에서 다음 기능이 아직 작동하지 않습니다: MetalFX를 통한 DLSS, MetalFX 업스케일링, FineWine의 레이 트레이싱, “NVIDIA GPU로 보고”. DXMT로 실행되는 Direct3D 10/11 프로그램은 영향을 받지 않습니다.";
-"config.kosmickrisp_limits_with_dlss" = "KosmicKrisp에서는 Vulkan 및 Direct3D 12 프로그램에서 다음 기능이 아직 작동하지 않습니다: MetalFX 업스케일링, FineWine의 레이 트레이싱, “NVIDIA GPU로 보고”. MetalFX를 통한 DLSS는 이 런타임의 KosmicKrisp에서 작동합니다. DXMT로 실행되는 Direct3D 10/11 프로그램은 영향을 받지 않습니다.";
+"config.kosmickrisp_limits_with_dlss" = "KosmicKrisp에서는 Vulkan 및 Direct3D 12 프로그램에서 다음 기능이 아직 작동하지 않습니다: MetalFX 업스케일링, FineWine의 레이 트레이싱. MetalFX를 통한 DLSS와 “NVIDIA GPU로 보고”는 이 런타임의 KosmicKrisp에서 작동합니다. DXMT로 실행되는 Direct3D 10/11 프로그램은 영향을 받지 않습니다.";
 "config.d3d12_label" = "Direct3D 12";
 "config.vkd3d_proton_needs_kosmickrisp" = "vkd3d-proton은 Vulkan 드라이버가 KosmicKrisp일 때만 작동하므로, KosmicKrisp가 사용될 때까지 Direct3D 12 프로그램에는 Wine의 vkd3d가 사용됩니다.";
 "config.vkd3d_proton_runtime_lacks" = "“%@” 런타임에는 vkd3d-proton이 포함되어 있지 않으므로, 지원 런타임을 선택할 때까지 Direct3D 12 프로그램에는 Wine의 vkd3d가 사용됩니다.";

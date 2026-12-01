@@ -1,0 +1,1845 @@
+kk: preprocessed generated draws run inside the render pass
+
+FineWine's own change, for Control Resonant's ExecuteIndirect cost after 0031. Measured in the
+game with per-encoder timestamps (3024x1898, M3, 30 slow frames of 110-120 ms GPU time): 222
+render passes with generated draws took 48.9 ms a frame, 222 compute passes in between
+(libkk_dgc_process, libkk_dgc_unroll, write_u32) 34.4 ms, and the gaps between encoders 18.4 ms.
+Every vkCmdExecuteGeneratedCommandsEXT did its compute work in the render pass's place, so the
+render pass ended and began again for every call; on Apple GPUs that stores and reloads every
+attachment. vkd3d-proton already calls vkCmdPreprocessGeneratedCommandsEXT for nearly every
+ExecuteIndirect on KosmicKrisp (KosmicKrisp is not on its list of tilers): batched (the render
+pass ends once, all calls of a run are preprocessed, one barrier, then all are executed with
+isPreprocessed) or hoisted into an earlier command buffer. KosmicKrisp's preprocess was empty.
+
+What changes:
+- vkCmdPreprocessGeneratedCommandsEXT does the work for draws: with the state of the state
+  command buffer, it uploads that command buffer's root table as the next draw would bind it
+  (without recording anything or taking the dirty state; push descriptors are flushed) and the
+  per-draw data, takes commands from a render indirect command buffer (ICB) the state command
+  buffer keeps until it is reset (calls share one of 16,384 commands; a larger call gets its
+  own), and records one kernel into the preprocessing command buffer that encodes the
+  commands. vkCmdExecuteGeneratedCommandsEXT with isPreprocessed and a matching call (same
+  preprocess buffer, stream, count buffer, layout and maximum) flushes the render state and
+  runs the ICB in the render pass: no compute work, no split. A barrier at the end of the
+  preprocessing compute encoder makes the commands visible to later encoders, also of later
+  command buffers.
+- Preprocessing into another command buffer than the state command buffer: either may be
+  reset first (the spec only needs the state command buffer to be recording at the call).
+  The state words go to the preprocess buffer (its size requirement grows by 32 bytes), the
+  root table template to the preprocessing command buffer's memory when only its kernel reads
+  it (per-sequence root tables), and the ICB is shared: it goes back to the device when the
+  last of the two is reset. A preprocess left to execution marks its preprocess buffer, so an
+  older call preprocessed into the same buffer is not run in its place.
+- One kernel per call (kk_dgc_icb_process_fill_draw / _dispatch, MSL in kk_dgc_icb.c) in place
+  of libkk_dgc_process, the heap reset, libkk_dgc_unroll and the fill kernel: each thread reads
+  the count and predicate, thread 0 writes the ICB range {first command, count}, threads past
+  the count return, the others build their root table and encode their command. Four
+  dispatches and three barriers per call become one. Root tables per sequence copy only the
+  parts in use (the draw section, push constants, descriptor sets and dynamic buffers up to
+  what the pipeline layout has and never below the last one set, the tail; all of it without
+  a pipeline layout; push constants also up to the end of what vkCmdPushConstants set, as the
+  bound pipeline's layout may have more than the commands layout's), in 16-byte units: root
+  uploads are now 16-byte aligned and sized.
+- Indexed draws read the application's index buffer (index buffer token, or the bound one)
+  when the direct draws would too: lists without list restart, strips only with restart at the
+  default index (Metal always restarts strips), no last-vertex flat shading, no 8-bit indices
+  (layouts in Vulkan mode with indexTypeUint8 on, or a bound 8-bit buffer). The kernel clamps
+  each index count so firstIndex + count never passes what the token's size (or the bound
+  range) holds, and resets the command for a null or misaligned address or an index type
+  Metal cannot read. ICB draws have no index buffer length, so nothing else bounds them. The
+  rest keeps libkk_dgc_unroll.
+- Not preprocessed, or not eligible: the call takes the same one-kernel path at execution when
+  it can (dispatches always: they end no render pass), else the kernels before. Left to
+  execution: dispatches, conditional rendering (at preprocess or at execute), what needs the
+  unroll kernel, tessellation, geometry shaders and the rest 0031 keeps one by one, multiview
+  at execution, calls above FW_KK_DGC_PRE_MAX (65,536) sequences, and calls that would take
+  preprocessing ICBs past 3/4 of FW_KK_DGC_ICB_BUDGET_MB. A command buffer the queue
+  re-records for another submission never preprocesses (its state command buffer is not
+  recording, or records again, maybe on another thread, with unrelated state); execution does
+  it all.
+- Switches: FW_KK_DGC_FUSED=0 (the kernels before, as 0031), FW_KK_DGC_PRE=0 (nothing ahead),
+  FW_KK_DGC_PRE_MAX. FW_KK_DGC_ICB_LOG=1 also logs each preprocess (ahead or why not), each
+  preprocessed execute, and which kernels a call took. FW_KK_DGC_ICB=0 is unchanged.
+- Hang diagnostics: the one-kernel paths stay on with them, so encoder timestamps measure what
+  runs; the copies of each call's sequences ("FineWine dgc:" lines) are made only for calls
+  that take libkk_dgc_process. FW_KK_DGC_DIAG=1 (with diagnostics on) and FW_KK_DGC_CLAMP send
+  every call there, as before.
+
+How it was checked (Apple M3, macOS 27.3, drivers loaded directly, each new GPU program first
+under MTL_DEBUG_LAYER=1 with no error, no GPU work above about 0.3 s): build/kk-final/dgctest
+kkdgc has 29 new cases (batched and hoisted preprocessing; draws, DXGI and Vulkan index buffer
+tokens, the bound index buffer; count 0, the maximum and no count buffer; three calls sharing
+an ICB; occlusion; conditional rendering begun after preprocessing; 8-bit indices and restart
+strips left to execution or taken natively; both command buffers submitted twice; a
+preprocess buffer used twice with the second preprocess left to execution; the state command
+buffer reset before the preprocessing one runs; the preprocessing one submitted again while
+the state one records again; push constants past the commands layout's range); all 70
+checks pass with FW_KK_DGC_ICB=1 and 0, FW_KK_DGC_FUSED=0, FW_KK_DGC_PRE=0, FW_KK_DGC_PRE_MAX=100,
+FW_KK_DGC_ICB_BUDGET_MB=4, FINEWINE_KK_LOG=1, and under MTL_DEBUG_LAYER=1; with KKDGC_NO_U8=1
+(index type uint8 off) Vulkan-mode tokens and restart strips take the application's indices
+and pass too. kkprobe, kkheap, kkheap heap, kkalloc and kkdgc_dgcdiag pass; kkdgc_dgcdiag with
+FW_KK_HANG_MS=0.001 FW_KK_DGC_DIAG=1 gives the same 22 "FineWine dgc:" lines as before.
+Benchmark (kkdgc bench, per call, submit and wait; 3024x1898 RGBA8 + RGBA16F targets filled
+with noise, loaded and stored; DXGI index buffer tokens):
+  100 calls, 1,000 sequences, 30 used:        0.42 ms before, 0.05 ms batched, 0.06 hoisted
+  120 calls, every 40th 13,000 with 10,000 used, the rest as above:
+                                              0.41-0.51 ms before, 0.07 / 0.11 ms
+  push constants + vertex buffers, 100 calls: 0.45 ms before, 0.08 / 0.05 ms
+  not preprocessed, small target, 40,000 sequences, 300 used: 0.71 -> 0.26 ms (push constants
+  + vertex buffers), 0.88 -> 0.19 ms (DXGI tokens), 0.78 -> 0.22 ms (bound index buffer)
+Not checked in the game: whether Control's calls take the preprocessed path (FW_KK_DGC_ICB_LOG
+says), and what the frame time does. A native Metal model of Control's frames predicted about
+61 -> 15 ms GPU time. Vertex fetch through vertex pulling issues the load before its bounds
+select (kk_nir_lower_vbo.c), so an out-of-range vertex index still reads past the buffer; that
+is not changed here (the same before this patch: the unroll copied index values as they were).
+
+Generated-by: LLM
+---
+diff --git a/src/kosmickrisp/vulkan/kk_cmd_buffer.c b/src/kosmickrisp/vulkan/kk_cmd_buffer.c
+index 0e7ebc1..19744d2 100644
+--- a/src/kosmickrisp/vulkan/kk_cmd_buffer.c
++++ b/src/kosmickrisp/vulkan/kk_cmd_buffer.c
+@@ -620,6 +620,17 @@ cs_end(struct kk_cmd_buffer *cmd)
+    }
+ 
+    if (cmd->metal.compute) {
++      /* FineWine (patch 0033): what preprocessing wrote (commands in indirect
++       * command buffers, their ranges and root tables) is read by the
++       * vertex and fragment stages and by indirect command execution of
++       * later encoders. */
++      if (cmd->dgc_icb.pre_barrier) {
++         mtl_barrier_after_stages(cmd->metal.compute, MTL_STAGE_DISPATCH,
++                                  MTL_STAGE_VERTEX | MTL_STAGE_FRAGMENT |
++                                     MTL_STAGE_DISPATCH,
++                                  MTL_VISIBILITY_OPTION_RESOURCE_ALIAS);
++         cmd->dgc_icb.pre_barrier = false;
++      }
+       end_encoder(cmd, cmd->metal.compute);
+       cmd->metal.compute = NULL;
+       cmd->dgc_icb.compute_gen++;
+@@ -909,6 +920,7 @@ kk_push_constants(UNUSED struct kk_cmd_buffer *cmd,
+                   const VkPushConstantsInfoKHR *info)
+ {
+    memcpy(desc->root.push + info->offset, info->pValues, info->size);
++   desc->push_end_B = MAX2(desc->push_end_B, info->offset + info->size);
+    desc->root_dirty = true;
+ }
+ 
+@@ -1045,7 +1057,9 @@ kk_upload_descriptor_root(struct kk_cmd_buffer *cmd,
+ {
+    struct kk_descriptor_state *desc = kk_get_descriptors_state(cmd, bind_point);
+    struct kk_root_descriptor_table *root = &desc->root;
+-   struct kk_ptr root_ptr = kk_pool_alloc(cmd, sizeof(*root), 8u);
++   /* FineWine (patch 0033): 16-byte aligned and sized, the generated-command
++    * kernel copies it in 16-byte units */
++   struct kk_ptr root_ptr = kk_pool_alloc(cmd, align(sizeof(*root), 16), 16u);
+    if (unlikely(!root_ptr.gpu))
+       return 0u;
+ 
+diff --git a/src/kosmickrisp/vulkan/kk_cmd_buffer.h b/src/kosmickrisp/vulkan/kk_cmd_buffer.h
+index ab96989..449f876 100644
+--- a/src/kosmickrisp/vulkan/kk_cmd_buffer.h
++++ b/src/kosmickrisp/vulkan/kk_cmd_buffer.h
+@@ -74,6 +74,9 @@ struct kk_descriptor_state {
+ 
+    uint32_t push_dirty;
+    struct kk_push_descriptor_set *push[KK_MAX_SETS];
++
++   /* FineWine (patch 0033): end of the push constants set so far, in bytes */
++   uint32_t push_end_B;
+ };
+ 
+ #define KK_SINK_RO_OFFSET 64
+@@ -321,6 +324,23 @@ struct kk_cmd_buffer {
+       struct util_dynarray retired; /* struct kk_dgc_icb */
+       /* Counts compute encoders that ended */
+       uint32_t compute_gen;
++      /* FineWine (patch 0033): calls preprocessed with this as the state
++       * command buffer (struct kk_dgc_pre_entry), and the render ICB their
++       * commands go to, arena_used commands of it taken */
++      struct util_dynarray pre;
++      struct kk_dgc_icb arena;
++      uint32_t arena_used;
++      /* The arena's reference count once another command buffer's
++       * preprocessing wrote into it (NULL until then), and the shared ICBs
++       * this command buffer holds a reference to: written by its kernels
++       * for another state command buffer, or arenas it retired. Such an ICB
++       * goes back to the device when the last holder is reset. */
++      struct kk_dgc_icb_share *arena_share;
++      struct util_dynarray held; /* struct kk_dgc_icb_share * */
++      /* Preprocessing kernels were recorded into the current compute encoder:
++       * a barrier before it ends makes their commands visible to later
++       * encoders (also of later command buffers) */
++      bool pre_barrier;
+    } dgc_icb;
+    /* Set at vkBeginCommandBuffer. One-time-submit buffers skip command
+     * enqueueing in the trampolines since they can never be replayed. */
+@@ -328,6 +348,9 @@ struct kk_cmd_buffer {
+    /* Metal command buffers are single-shot: a resubmission must re-record
+     * by replaying the enqueued commands (see rerecord_cmd_buffer). */
+    bool submitted;
++   /* FineWine (patch 0033): being re-recorded by the queue for another
++    * submission (rerecord_and_commit_cmd_buffer) */
++   bool fw_rerecording;
+ 
+    struct {
+       struct {
+diff --git a/src/kosmickrisp/vulkan/kk_cmd_dgc.c b/src/kosmickrisp/vulkan/kk_cmd_dgc.c
+index c7724cb..43de52b 100644
+--- a/src/kosmickrisp/vulkan/kk_cmd_dgc.c
++++ b/src/kosmickrisp/vulkan/kk_cmd_dgc.c
+@@ -15,6 +15,8 @@
+ #include "libkk.h"
+ 
+ #include "util/macros.h"
++#include "vk_descriptor_set_layout.h"
++#include "vk_pipeline_layout.h"
+ 
+ static bool
+ kk_dgc_needs_roots(const struct vk_indirect_command_layout *layout)
+@@ -71,6 +73,11 @@ kk_dgc_layout_buffers(const struct vk_indirect_command_layout *layout,
+       offset += (uint64_t)max_seq * sizeof(VkDrawIndexedIndirectCommand);
+    }
+ 
++   /* FineWine (patch 0033): a preprocessed call's state words */
++   offset = align64(offset, 16);
++   bufs->pre_state = offset;
++   offset += LIBKK_DGC_STATE_DW * sizeof(uint32_t);
++
+    return align64(MAX2(offset, 16), 16);
+ }
+ 
+@@ -123,12 +130,209 @@ kk_GetGeneratedCommandsMemoryRequirementsEXT(
+    };
+ }
+ 
++/* FineWine (patch 0033): vkd3d-proton preprocesses its ExecuteIndirect calls
++ * ahead of the render pass (into an earlier command buffer, or batched for
++ * consecutive calls), then executes them with isPreprocessed. Doing the work
++ * here lets execution run an indirect command buffer the preprocessing kernel
++ * already filled, inside the render pass: before, every call ended the render
++ * pass for its compute work, and on Apple GPUs that stores and reloads every
++ * attachment. Calls that cannot be done ahead (dispatches, hang diagnostics,
++ * FW_KK_DGC_CLAMP, conditional rendering, what needs the unroll kernel, no
++ * room for the ICB) leave nothing and are done at execution as before. */
+ VKAPI_ATTR void VKAPI_CALL
+ kk_CmdPreprocessGeneratedCommandsEXT(
+    VkCommandBuffer commandBuffer,
+    const VkGeneratedCommandsInfoEXT *pGeneratedCommandsInfo,
+    VkCommandBuffer stateCommandBuffer)
+ {
++   VK_FROM_HANDLE(kk_cmd_buffer, cmd, commandBuffer);
++   VK_FROM_HANDLE(kk_cmd_buffer, state, stateCommandBuffer);
++   VK_FROM_HANDLE(kk_indirect_commands_layout, layout,
++                  pGeneratedCommandsInfo->indirectCommandsLayout);
++   const VkGeneratedCommandsInfoEXT *info = pGeneratedCommandsInfo;
++
++   if (info->maxSequenceCount == 0 || !state)
++      return;
++   if (layout->vk.dgc_info & BITFIELD_BIT(MESA_VK_DGC_DISPATCH))
++      return;
++   /* A command buffer re-recorded for another submission replays this with
++    * the state command buffer of the first recording, which is not
++    * recording any more (and may still run its ICBs): leave it all to
++    * execution then. */
++   if (state->vk.state != MESA_VK_COMMAND_BUFFER_STATE_RECORDING ||
++       cmd->vk.state != MESA_VK_COMMAND_BUFFER_STATE_RECORDING)
++      return;
++   /* The queue's re-recording runs on the submitting thread: the state
++    * command buffer may be recording again, on another thread, with state
++    * that has nothing to do with this call. */
++   if (cmd->fw_rerecording)
++      return;
++   if (kk_fw_skip_draw(state)) {
++      kk_dgc_pre_refuse(state, info);
++      return;
++   }
++
++   kk_cmd_preprocess_draw_generated(cmd, state, layout, info);
++}
++
++struct kk_dgc_pre_entry *
++kk_dgc_pre_find(struct kk_cmd_buffer *cmd,
++                const struct kk_indirect_commands_layout *layout,
++                const VkGeneratedCommandsInfoEXT *info)
++{
++   /* The latest preprocessing of the same buffer counts */
++   util_dynarray_foreach_reverse(&cmd->dgc_icb.pre, struct kk_dgc_pre_entry,
++                                 e) {
++      if (e->preprocess == info->preprocessAddress)
++         return !e->refused && e->layout == layout &&
++                      e->stream == info->indirectAddress &&
++                      e->count == info->sequenceCountAddress &&
++                      e->max_seq == info->maxSequenceCount
++                   ? e
++                   : NULL;
++   }
++   return NULL;
++}
++
++void
++kk_dgc_pre_refuse(struct kk_cmd_buffer *state_cmd,
++                  const VkGeneratedCommandsInfoEXT *info)
++{
++   /* Only needed when an entry for the buffer is there: without, nothing
++    * matches anyway */
++   bool earlier = false;
++   util_dynarray_foreach(&state_cmd->dgc_icb.pre, struct kk_dgc_pre_entry, e)
++      earlier |= e->preprocess == info->preprocessAddress;
++   if (earlier)
++      util_dynarray_append(&state_cmd->dgc_icb.pre,
++                           ((struct kk_dgc_pre_entry){
++                              .preprocess = info->preprocessAddress,
++                              .refused = true,
++                           }));
++}
++
++/* Adds [start_B, end_B) of the root table to the parts p copies. */
++static void
++kk_dgc_fused_range(struct kk_dgc_fused_params *p, uint32_t start_B,
++                   uint32_t end_B)
++{
++   const uint32_t root_q =
++      align(sizeof(struct kk_root_descriptor_table), 16) / 16;
++   uint32_t s = start_B / 16, e = MIN2(DIV_ROUND_UP(end_B, 16), root_q);
++   if (s >= e)
++      return;
++
++   if (p->range_count) {
++      uint32_t k = p->range_count - 1;
++      uint32_t last_e = p->range_start_q[k] + p->range_len_q[k];
++      /* Touching or overlapping the previous one, or no slot left */
++      if (s <= last_e || p->range_count == KK_DGC_FUSED_MAX_RANGES) {
++         p->range_len_q[k] = MAX2(last_e, e) - p->range_start_q[k];
++         return;
++      }
++   }
++   p->range_start_q[p->range_count] = s;
++   p->range_len_q[p->range_count] = e - s;
++   p->range_count++;
++}
++
++void
++kk_dgc_fused_from(const struct libkk_dgc_params *lp,
++                  const struct kk_indirect_commands_layout *layout,
++                  const struct kk_descriptor_state *desc,
++                  struct kk_dgc_fused_params *p)
++{
++   const struct vk_indirect_command_layout *vk = &layout->vk;
++
++   *p = (struct kk_dgc_fused_params){
++      .stream = lp->stream,
++      .count = lp->count,
++      .predicate = lp->predicate,
++      .state = lp->state,
++      .roots = lp->roots,
++      .template_root = lp->template_root,
++      .predicate_inverted = lp->predicate_inverted,
++      .max_seq = lp->max_seq,
++      .stream_stride_dw = lp->stream_stride_dw,
++      .root_stride_dw = lp->root_stride_dw,
++      .cmd_src_dw = lp->cmd_src_dw,
++      .indexed = !!(vk->dgc_info & BITFIELD_BIT(MESA_VK_DGC_DRAW_INDEXED)),
++      .has_ib = lp->has_ib,
++      .ib_src_dw = lp->ib_src_dw,
++      .ib_dx = lp->ib_dx,
++      .has_si = lp->has_si,
++      .si_dst_dw = lp->push_dw + lp->si_dst_dw,
++      .buffer_strides_dw = lp->buffer_strides_dw,
++      .attrib_base_dw = lp->attrib_base_dw,
++      .attrib_clamps_dw = lp->attrib_clamps_dw,
++      .pc_count = lp->pc_count,
++      .vb_count = lp->vb_count,
++      .attrib_count = lp->attrib_count,
++   };
++   for (uint32_t k = 0; k < lp->pc_count; k++) {
++      p->pc_dst_dw[k] = lp->push_dw + lp->pc_dst_dw[k];
++      p->pc_src_dw[k] = lp->pc_src_dw[k];
++   }
++   memcpy(p->vb_binding, lp->vb_binding, sizeof(p->vb_binding));
++   memcpy(p->vb_src_dw, lp->vb_src_dw, sizeof(p->vb_src_dw));
++   memcpy(p->attribs, lp->attribs, sizeof(p->attribs));
++
++   if (!p->roots)
++      return;
++
++   /* Which parts of the template each sequence's root table needs: the
++    * per-sequence copies are in the preprocess buffer, so a part not copied
++    * holds whatever was there. Push constants, descriptor sets and dynamic
++    * buffers up to what the pipeline layout has, and never less than the
++    * last one set; everything when there is no pipeline layout. Copying the
++    * whole 2.2 KB table for every sequence was most of the kernel's time. */
++   const struct kk_root_descriptor_table *root = &desc->root;
++   const uint32_t push_off = offsetof(struct kk_root_descriptor_table, push);
++   const uint32_t sets_off = offsetof(struct kk_root_descriptor_table, sets);
++   const uint32_t dyn_off =
++      offsetof(struct kk_root_descriptor_table, dynamic_buffers);
++   const uint32_t tail_off =
++      offsetof(struct kk_root_descriptor_table, set_dynamic_buffer_start);
++
++   VK_FROM_HANDLE(vk_pipeline_layout, pl, vk->layout);
++   if (!pl) {
++      kk_dgc_fused_range(p, 0, sizeof(*root));
++      return;
++   }
++
++   /* Push constants: what the layout has, and everything set so far (the
++    * bound shaders may have a larger layout than the commands layout's) */
++   uint32_t push_B = desc->push_end_B;
++   for (uint32_t r = 0; r < pl->push_range_count; r++)
++      push_B = MAX2(push_B, pl->push_ranges[r].offset + pl->push_ranges[r].size);
++   uint32_t nsets = pl->set_count, ndyn = 0;
++   for (uint32_t s = 0; s < pl->set_count; s++) {
++      if (pl->set_layouts[s])
++         ndyn = MAX2(ndyn, pl->dynamic_descriptor_offset[s] +
++                              pl->set_layouts[s]->dynamic_descriptor_count);
++   }
++   for (uint32_t s = 0; s < KK_MAX_SETS; s++) {
++      if (root->sets[s])
++         nsets = MAX2(nsets, s + 1);
++   }
++   for (uint32_t b = 0; b < KK_MAX_DYNAMIC_BUFFERS; b++) {
++      if (root->dynamic_buffers[b].base_addr || root->dynamic_buffers[b].size)
++         ndyn = MAX2(ndyn, b + 1);
++   }
++   /* Whatever the tokens write into the push constants */
++   for (uint32_t k = 0; k < lp->pc_count; k++)
++      push_B = MAX2(push_B, (lp->pc_dst_dw[k] + 1) * 4);
++   if (lp->has_si)
++      push_B = MAX2(push_B, (lp->si_dst_dw + 1) * 4);
++
++   kk_dgc_fused_range(p, 0, push_off);
++   kk_dgc_fused_range(p, push_off, push_off + MIN2(push_B, KK_MAX_PUSH_SIZE));
++   kk_dgc_fused_range(p, sets_off, sets_off + MIN2(nsets, KK_MAX_SETS) * 8);
++   kk_dgc_fused_range(
++      p, dyn_off,
++      dyn_off + MIN2(ndyn, KK_MAX_DYNAMIC_BUFFERS) *
++                   sizeof(struct kk_buffer_address));
++   kk_dgc_fused_range(p, tail_off, sizeof(*root));
+ }
+ 
+ VKAPI_ATTR void VKAPI_CALL
+@@ -149,7 +353,15 @@ kk_CmdExecuteGeneratedCommandsEXT(
+       return;
+ 
+    cmd->fw_in_dgc = true;
+-   if (dgc_dispatch)
++   /* FineWine (patch 0033): what vkCmdPreprocessGeneratedCommandsEXT did
++    * ahead runs in the render pass as it is */
++   struct kk_dgc_pre_entry *pre =
++      isPreprocessed && !dgc_dispatch
++         ? kk_dgc_pre_find(cmd, layout, pGeneratedCommandsInfo)
++         : NULL;
++   if (pre)
++      kk_cmd_draw_preprocessed(cmd, layout, pGeneratedCommandsInfo, pre);
++   else if (dgc_dispatch)
+       kk_cmd_dispatch_generated(cmd, layout, pGeneratedCommandsInfo);
+    else
+       kk_cmd_draw_generated(cmd, layout, pGeneratedCommandsInfo);
+@@ -186,6 +398,7 @@ kk_dgc_prepare(struct kk_cmd_buffer *cmd,
+       bufs->ib_info += base;
+    if (bufs->unrolled)
+       bufs->unrolled += base;
++   bufs->pre_state += base;
+ 
+    bool dispatch = vk->dgc_info & BITFIELD_BIT(MESA_VK_DGC_DISPATCH);
+ 
+@@ -241,10 +454,24 @@ kk_dgc_prepare(struct kk_cmd_buffer *cmd,
+       params->vb_count++;
+    }
+ 
+-   /* FineWine hang diagnostics: a copy of what this call's sequences were,
+-    * taken by the GPU while it processes them (the app's buffers may be
+-    * rewritten by later submissions before a report reads them). Nothing is
+-    * allocated and the fields stay 0 unless they are on. */
++   return true;
++}
++
++/* FineWine hang diagnostics: a copy of what this call's sequences were,
++ * taken by the GPU while libkk_dgc_process processes them (the app's buffers
++ * may be rewritten by later submissions before a report reads them). Nothing
++ * is allocated and the fields stay 0 unless they are on. Patch 0033: only for
++ * calls that take libkk_dgc_process (FW_KK_DGC_DIAG=1 sends all there). */
++void
++kk_dgc_prepare_diag(struct kk_cmd_buffer *cmd,
++                    const struct kk_indirect_commands_layout *layout,
++                    const VkGeneratedCommandsInfoEXT *info,
++                    struct libkk_dgc_params *params,
++                    struct kk_dgc_buffers *bufs)
++{
++   const struct vk_indirect_command_layout *vk = &layout->vk;
++   bool dispatch = vk->dgc_info & BITFIELD_BIT(MESA_VK_DGC_DISPATCH);
++
+    params->fw_clamp_inst = kk_fw_dgc_clamp();
+    if (kk_fw_hang_on) {
+       struct kk_fw_dgc_alloc fw = kk_fw_hang_dgc_begin(
+@@ -257,8 +484,6 @@ kk_dgc_prepare(struct kk_cmd_buffer *cmd,
+       bufs->fw_unroll_snap = fw.unroll_gpu;
+       bufs->fw_snap_n = fw.unroll_gpu ? fw.snap_n : 0;
+    }
+-
+-   return true;
+ }
+ 
+ void
+diff --git a/src/kosmickrisp/vulkan/kk_cmd_dgc.h b/src/kosmickrisp/vulkan/kk_cmd_dgc.h
+index 5dd65d9..296fea9 100644
+--- a/src/kosmickrisp/vulkan/kk_cmd_dgc.h
++++ b/src/kosmickrisp/vulkan/kk_cmd_dgc.h
+@@ -14,6 +14,7 @@
+ struct kk_cmd_buffer;
+ struct kk_device;
+ struct kk_dgc_icb_slot;
++struct kk_descriptor_state;
+ 
+ struct kk_indirect_commands_layout {
+    struct vk_indirect_command_layout vk;
+@@ -32,6 +33,10 @@ struct kk_dgc_buffers {
+    uint64_t unrolled;
+    /* FineWine: libkk_dgc_params.state, LIBKK_DGC_STATE_DW words */
+    uint64_t state;
++   /* FineWine (patch 0033): the state words of a preprocessed call, in the
++    * preprocess buffer: written by the preprocessing command buffer, read by
++    * the state command buffer, so in neither one's memory */
++   uint64_t pre_state;
+    /* FineWine hang diagnostics: where libkk_dgc_unroll copies its first
+     * fw_snap_n draws (0 = nowhere). */
+    uint64_t fw_unroll_snap;
+@@ -44,6 +49,14 @@ bool kk_dgc_prepare(struct kk_cmd_buffer *cmd,
+                     struct libkk_dgc_params *params,
+                     struct kk_dgc_buffers *bufs);
+ 
++/* Hang diagnostics and FW_KK_DGC_CLAMP for a call libkk_dgc_process runs:
++ * after kk_dgc_prepare, before kk_dgc_process. */
++void kk_dgc_prepare_diag(struct kk_cmd_buffer *cmd,
++                         const struct kk_indirect_commands_layout *layout,
++                         const VkGeneratedCommandsInfoEXT *info,
++                         struct libkk_dgc_params *params,
++                         struct kk_dgc_buffers *bufs);
++
+ void kk_dgc_process(struct kk_cmd_buffer *cmd,
+                     const struct libkk_dgc_params *params);
+ 
+@@ -71,6 +84,83 @@ struct kk_dgc_icb_params {
+    uint32_t pad;
+ };
+ 
++/* FineWine (patch 0033): one kernel per generated-commands call reads the
++ * count and the predicate, builds the root tables of the sequences used and
++ * encodes their commands (kk_dgc_icb_process_fill_draw / _dispatch in
++ * kk_dgc_icb.c), in place of libkk_dgc_process, libkk_dgc_unroll and the fill
++ * kernel. Indexed draws read the application's index buffer: the index count
++ * is clamped on the GPU to what the index buffer token (or the bound index
++ * buffer) holds past firstIndex. The 64-bit fields come first and the struct
++ * has no padding, so the MSL struct of the same fields has the same layout. */
++#define KK_DGC_FUSED_MAX_RANGES 8
++struct kk_dgc_fused_params {
++   uint64_t icb; /* MTLResourceID */
++   uint64_t stream;
++   uint64_t count;     /* 0: maxSequenceCount */
++   uint64_t predicate; /* 0: none */
++   uint64_t state;     /* LIBKK_DGC_STATE_RANGE_DW: {icb_base, count} */
++   uint64_t roots;     /* 0: template_root for every sequence */
++   uint64_t template_root;
++   uint64_t sampler_table;
++   uint64_t per_draw; /* 0: none */
++   uint64_t ib_addr;  /* the bound index buffer (no index buffer token) */
++
++   uint32_t ib_range_el; /* bound index buffer: indices it holds */
++   uint32_t ib_el_B;     /* bound index buffer: 2 or 4 */
++   uint32_t icb_base;    /* command of sequence 0 */
++   uint32_t predicate_inverted;
++   uint32_t max_seq;
++   uint32_t stream_stride_dw;
++   uint32_t root_stride_dw;
++   uint32_t cmd_src_dw;
++   uint32_t prim; /* enum mtl_primitive_type */
++   uint32_t indexed;
++   uint32_t has_ib; /* index buffer token */
++   uint32_t ib_src_dw;
++   uint32_t ib_dx;
++   uint32_t has_si;
++   uint32_t si_dst_dw; /* in the root table */
++   uint32_t local_size[3];
++   uint32_t buffer_strides_dw;
++   uint32_t attrib_base_dw;
++   uint32_t attrib_clamps_dw;
++   /* Parts of the root table copied from the template, in 16-byte units */
++   uint32_t range_count;
++   uint32_t range_start_q[KK_DGC_FUSED_MAX_RANGES];
++   uint32_t range_len_q[KK_DGC_FUSED_MAX_RANGES];
++   uint32_t pc_count;
++   uint32_t pc_dst_dw[LIBKK_DGC_MAX_PC_DWORDS]; /* in the root table */
++   uint32_t pc_src_dw[LIBKK_DGC_MAX_PC_DWORDS];
++   uint32_t vb_count;
++   uint32_t vb_binding[LIBKK_DGC_MAX_VBS];
++   uint32_t vb_src_dw[LIBKK_DGC_MAX_VBS];
++   uint32_t attrib_count;
++   struct libkk_dgc_attrib attribs[LIBKK_DGC_MAX_ATTRIBS];
++};
++
++/* FineWine (patch 0033): a call vkCmdPreprocessGeneratedCommandsEXT encoded
++ * into an indirect command buffer; vkCmdExecuteGeneratedCommandsEXT with
++ * isPreprocessed runs it in the render pass without compute work. Kept on the
++ * state command buffer until it is reset. */
++struct kk_dgc_pre_entry {
++   uint64_t preprocess;
++   uint64_t stream;
++   uint64_t count;
++   uint64_t state;
++   void *icb; /* mtl_indirect_command_buffer, owned by the state command buffer */
++   const void *layout;
++   uint32_t max_seq;
++   bool used;
++   /* The latest preprocessing of this preprocess buffer was not done ahead:
++    * earlier entries for it no longer count */
++   bool refused;
++};
++
++/* Marks preprocessAddress as not preprocessed on state_cmd (when an earlier
++ * call preprocessed into the same buffer) */
++void kk_dgc_pre_refuse(struct kk_cmd_buffer *state_cmd,
++                       const VkGeneratedCommandsInfoEXT *info);
++
+ void kk_dgc_icb_device_init(struct kk_device *dev);
+ void kk_dgc_icb_device_finish(struct kk_device *dev);
+ void kk_dgc_icb_cmd_release(struct kk_cmd_buffer *cmd);
+@@ -88,12 +178,64 @@ void kk_dgc_icb_log(struct kk_cmd_buffer *cmd, enum kk_dgc_icb_kind kind,
+                     uint32_t max_seq, const struct kk_dgc_icb_slot *slot,
+                     const char *why);
+ 
++/* FW_KK_DGC_ICB_LOG=1: one more line (counted with kk_dgc_icb_log's) */
++void kk_dgc_icb_log_line(const char *fmt, ...) PRINTFLIKE(1, 2);
++
+ /* Records the kernel that encodes the commands (after processing, in the
+  * compute encoder) and the barrier that makes them visible. False when it
+  * could not: the indirect command buffer must not be run then. */
+ bool kk_dgc_icb_fill(struct kk_cmd_buffer *cmd, struct kk_dgc_icb_slot *slot,
+                      enum kk_dgc_icb_kind kind, struct kk_dgc_icb_params *p);
+ 
++/* FineWine (patch 0033): records the fused kernel of kind into the compute
++ * encoder of cmd for p (icb, sampler_table and the grid are filled in here).
++ * With slot, into that ICB at p->icb_base 0, followed by the barrier that
++ * makes the commands visible; without, p->icb is set already (preprocessing)
++ * and the barrier comes once, when the compute encoder ends. False when the
++ * kernel could not be recorded: nothing may run the ICB then. */
++bool kk_dgc_icb_fused(struct kk_cmd_buffer *cmd, struct kk_dgc_icb_slot *slot,
++                      enum kk_dgc_icb_kind kind,
++                      struct kk_dgc_fused_params *p);
++
++/* True when the fused kernels are built and on (FW_KK_DGC_FUSED, not with
++ * FW_KK_DGC_CLAMP or FW_KK_DGC_DIAG, which need libkk_dgc_process). */
++bool kk_dgc_icb_fused_on(struct kk_device *dev, enum kk_dgc_icb_kind kind);
++
++/* Preprocessing: n commands of a render ICB the state command buffer owns
++ * until it is reset (and writer, the preprocessing command buffer, until it
++ * is: either may be reset first); *base is the first. False when there is no room in the
++ * budget (FW_KK_DGC_PRE_MAX, the share of FW_KK_DGC_ICB_BUDGET_MB
++ * preprocessing may take). */
++bool kk_dgc_icb_reserve(struct kk_cmd_buffer *cmd, struct kk_cmd_buffer *writer,
++                        uint32_t n, void **icb, uint64_t *resource_id,
++                        uint32_t *base);
++
++/* The fields of p that libkk_dgc_process's parameters (from kk_dgc_prepare)
++ * already hold; desc (the bind point's descriptors) and the layout's
++ * pipeline layout tell which parts of the root table the kernel copies. The
++ * caller sets prim, per_draw, the bound index buffer, local_size and the ICB. */
++void kk_dgc_fused_from(const struct libkk_dgc_params *lp,
++                       const struct kk_indirect_commands_layout *layout,
++                       const struct kk_descriptor_state *desc,
++                       struct kk_dgc_fused_params *p);
++
++/* The preprocessed entry for this call on cmd, NULL if none (also when the
++ * latest preprocessing of its preprocess buffer was left to execution). */
++struct kk_dgc_pre_entry *
++kk_dgc_pre_find(struct kk_cmd_buffer *cmd,
++                const struct kk_indirect_commands_layout *layout,
++                const VkGeneratedCommandsInfoEXT *info);
++
++bool kk_cmd_preprocess_draw_generated(
++   struct kk_cmd_buffer *cmd, struct kk_cmd_buffer *state_cmd,
++   const struct kk_indirect_commands_layout *layout,
++   const VkGeneratedCommandsInfoEXT *info);
++
++void kk_cmd_draw_preprocessed(struct kk_cmd_buffer *cmd,
++                              const struct kk_indirect_commands_layout *layout,
++                              const VkGeneratedCommandsInfoEXT *info,
++                              struct kk_dgc_pre_entry *e);
++
+ /* After the encoder (enc) ran the commands. */
+ void kk_dgc_icb_executed(struct kk_cmd_buffer *cmd,
+                          struct kk_dgc_icb_slot *slot,
+diff --git a/src/kosmickrisp/vulkan/kk_cmd_dispatch.c b/src/kosmickrisp/vulkan/kk_cmd_dispatch.c
+index c0a8d29..92b2775 100644
+--- a/src/kosmickrisp/vulkan/kk_cmd_dispatch.c
++++ b/src/kosmickrisp/vulkan/kk_cmd_dispatch.c
+@@ -199,6 +199,33 @@ kk_cmd_dispatch_generated(struct kk_cmd_buffer *cmd,
+    kk_dgc_icb_log(cmd, KK_DGC_ICB_COMPUTE, info->maxSequenceCount, icb, no_icb);
+    params.icb = icb != NULL;
+ 
++   /* FineWine (patch 0033): processing and encoding in one kernel */
++   if (icb && kk_dgc_icb_fused_on(kk_cmd_buffer_device(cmd),
++                                  KK_DGC_ICB_COMPUTE)) {
++      struct kk_dgc_fused_params p;
++      kk_dgc_fused_from(&params, layout, desc, &p);
++      p.local_size[0] = local_size.x;
++      p.local_size[1] = local_size.y;
++      p.local_size[2] = local_size.z;
++      kk_dgc_icb_log_line("FineWine dgc icb: dispatches in one kernel");
++      if (likely(kk_dgc_icb_fused(cmd, icb, KK_DGC_ICB_COMPUTE, &p))) {
++         kk_flush_compute_state(cmd);
++
++         mtl_compute_encoder *encoder = cs_get_compute(cmd);
++         kk_fw_hang_note_icb(cmd, cs, KK_FW_BIND_COMPUTE);
++         mtl_compute_execute_icb_indirect(
++            encoder, icb->icb.handle,
++            bufs.state + LIBKK_DGC_STATE_RANGE_DW * sizeof(uint32_t));
++         kk_dgc_icb_executed(cmd, icb, KK_DGC_ICB_COMPUTE, encoder);
++      }
++
++      if (desc->root.addr)
++         kk_cmd_bind_root_to_argument_table(cmd, desc->root.addr);
++      kk_cmd_barrier_chain_clear_stage(cmd, MTL_STAGE_DISPATCH);
++      return;
++   }
++
++   kk_dgc_prepare_diag(cmd, layout, info, &params, &bufs);
+    kk_dgc_process(cmd, &params);
+ 
+    if (icb) {
+diff --git a/src/kosmickrisp/vulkan/kk_cmd_draw.c b/src/kosmickrisp/vulkan/kk_cmd_draw.c
+index 0d733af..cf46def 100644
+--- a/src/kosmickrisp/vulkan/kk_cmd_draw.c
++++ b/src/kosmickrisp/vulkan/kk_cmd_draw.c
+@@ -1690,6 +1690,100 @@ kk_upload_geometry_params(struct kk_cmd_buffer *cmd,
+    return kk_pool_upload(cmd, &params, sizeof(params), 8).gpu;
+ }
+ 
++/* Depth clamp and viewport Z emulation in the root table (see the mapping in
++ * kk_flush_dynamic_state). */
++static void
++kk_root_set_depth_emulation(const struct vk_dynamic_graphics_state *dyn,
++                            struct kk_root_descriptor_table *root)
++{
++   bool clamp = dyn->rs.depth_clamp_enable;
++   bool clip = vk_rasterization_state_depth_clip_enable(&dyn->rs);
++
++   root->draw.emulate_depth_clamp = clamp && clip;
++   root->draw.emulate_viewport_z = !clamp && !clip;
++   if (root->draw.emulate_depth_clamp || root->draw.emulate_viewport_z) {
++      /* Ensure viewport depth ranges are up to date now, since we are
++       * dirtying root anyway. */
++      for (uint32_t i = 0; i < dyn->vp.viewport_count; i++) {
++         const VkViewport *vp = &dyn->vp.viewports[i];
++
++         /* These are mutually exclusive. Clamp expects the actual minimum
++          * and maximum values, viewport transform supports inverted depth */
++         if (root->draw.emulate_depth_clamp) {
++            root->draw.viewport_z_range[i * 2] =
++               MIN2(vp->minDepth, vp->maxDepth);
++            root->draw.viewport_z_range[i * 2 + 1] =
++               MAX2(vp->minDepth, vp->maxDepth);
++         } else {
++            root->draw.viewport_z_range[i * 2] = vp->minDepth;
++            root->draw.viewport_z_range[i * 2 + 1] = vp->maxDepth;
++         }
++      }
++   }
++}
++
++/* The vertex attributes' bases, clamps and strides in the root table. */
++static void
++kk_root_set_vertex_attribs(struct kk_cmd_buffer *cmd,
++                           struct kk_root_descriptor_table *root)
++{
++   struct kk_graphics_state *gfx = &cmd->state.gfx;
++   struct vk_dynamic_graphics_state *dyn = &cmd->vk.dynamic_graphics_state;
++   struct kk_shader *vs = cmd->state.shaders[MESA_SHADER_VERTEX];
++   unsigned slot = 0;
++   u_foreach_bit(i, vs->info.vs.attribs_read) {
++      if (dyn->vi->attributes_valid & BITFIELD_BIT(i)) {
++         struct vk_vertex_attribute_state attr = dyn->vi->attributes[i];
++         struct kk_addr_range vb = gfx->vb.addr_range[attr.binding];
++
++         root->draw.attrib_clamps[slot] = kk_calculate_vbo_clamp(
++            vb.addr, 0, vk_format_to_pipe_format(attr.format), vb.range,
++            dyn->vi_binding_strides[attr.binding], attr.offset,
++            &root->draw.attrib_base[slot]);
++         root->draw.buffer_strides[attr.binding] =
++            dyn->vi_binding_strides[attr.binding];
++      }
++      slot++;
++   }
++}
++
++/* FineWine (patch 0033): the graphics root table the next draw would bind,
++ * uploaded, without recording anything and without taking the dirty state:
++ * the root-table parts of kk_flush_dynamic_state, done for every field.
++ * Preprocessing runs before the render pass it is executed in. 0 on
++ * failure. */
++static uint64_t
++kk_gfx_root_snapshot(struct kk_cmd_buffer *cmd, struct kk_cmd_buffer *alloc)
++{
++   struct kk_device *dev = kk_cmd_buffer_device(cmd);
++   struct kk_descriptor_state *desc = &cmd->state.gfx.descriptors;
++   struct vk_dynamic_graphics_state *dyn = &cmd->vk.dynamic_graphics_state;
++
++   if (desc->push_dirty)
++      kk_cmd_buffer_flush_push_descriptors(cmd, desc);
++
++   struct kk_ptr ptr = kk_pool_alloc(
++      alloc, align(sizeof(struct kk_root_descriptor_table), 16), 16u);
++   if (unlikely(!ptr.gpu))
++      return 0;
++   struct kk_root_descriptor_table *root = ptr.cpu;
++   memcpy(root, &desc->root, sizeof(*root));
++
++   u_foreach_bit(ndx, dyn->vi->bindings_valid)
++      root->draw.buffer_strides[ndx] = dyn->vi_binding_strides[ndx];
++   root->draw.clip_z_coeff =
++      dyn->vp.depth_clip_negative_one_to_one ? 0.5f : 0.0f;
++   kk_root_set_depth_emulation(dyn, root);
++   memcpy(root->draw.blend_constant, dyn->cb.blend_constants,
++          sizeof(root->draw.blend_constant));
++   if (cmd->state.shaders[MESA_SHADER_VERTEX])
++      kk_root_set_vertex_attribs(cmd, root);
++
++   root->addr = ptr.gpu;
++   root->atomic64 = dev->atomic64.bo->gpu;
++   return ptr.gpu;
++}
++
+ static void
+ kk_flush_dynamic_state(struct kk_cmd_buffer *cmd)
+ {
+@@ -1793,35 +1887,13 @@ kk_flush_dynamic_state(struct kk_cmd_buffer *cmd)
+        * - Clamp On, Clip On:
+        *     Use Metal's clip mode, and emulate clamp in the fragment shader.
+        */
+-      bool clamp = dyn->rs.depth_clamp_enable;
+       bool clip = vk_rasterization_state_depth_clip_enable(&dyn->rs);
+ 
+       enum mtl_depth_clip_mode mode =
+          clip ? MTL_DEPTH_CLIP_MODE_CLIP : MTL_DEPTH_CLIP_MODE_CLAMP;
+       mtl_set_depth_clip_mode(enc, mode);
+ 
+-      desc->root.draw.emulate_depth_clamp = clamp && clip;
+-      desc->root.draw.emulate_viewport_z = !clamp && !clip;
+-      if (desc->root.draw.emulate_depth_clamp ||
+-          desc->root.draw.emulate_viewport_z) {
+-         /* Ensure viewport depth ranges are up to date now, since we are
+-          * dirtying root anyway. */
+-         for (uint32_t i = 0; i < dyn->vp.viewport_count; i++) {
+-            const VkViewport *vp = &dyn->vp.viewports[i];
+-
+-            /* These are mutually exclusive. Clamp expects the actual minimum
+-             * and maximum values, viewport transform supports inverted depth */
+-            if (desc->root.draw.emulate_depth_clamp) {
+-               desc->root.draw.viewport_z_range[i * 2] =
+-                  MIN2(vp->minDepth, vp->maxDepth);
+-               desc->root.draw.viewport_z_range[i * 2 + 1] =
+-                  MAX2(vp->minDepth, vp->maxDepth);
+-            } else {
+-               desc->root.draw.viewport_z_range[i * 2] = vp->minDepth;
+-               desc->root.draw.viewport_z_range[i * 2 + 1] = vp->maxDepth;
+-            }
+-         }
+-      }
++      kk_root_set_depth_emulation(dyn, &desc->root);
+       desc->root_dirty = true;
+    }
+ 
+@@ -1857,22 +1929,7 @@ kk_flush_dynamic_state(struct kk_cmd_buffer *cmd)
+ 
+    if (IS_DIRTY(VI) || IS_DIRTY(VI_BINDINGS_VALID) ||
+        IS_DIRTY(VI_BINDING_STRIDES) || gfx->dirty & KK_DIRTY_VB) {
+-      struct kk_shader *vs = cmd->state.shaders[MESA_SHADER_VERTEX];
+-      unsigned slot = 0;
+-      u_foreach_bit(i, vs->info.vs.attribs_read) {
+-         if (dyn->vi->attributes_valid & BITFIELD_BIT(i)) {
+-            struct vk_vertex_attribute_state attr = dyn->vi->attributes[i];
+-            struct kk_addr_range vb = gfx->vb.addr_range[attr.binding];
+-
+-            desc->root.draw.attrib_clamps[slot] = kk_calculate_vbo_clamp(
+-               vb.addr, 0, vk_format_to_pipe_format(attr.format), vb.range,
+-               dyn->vi_binding_strides[attr.binding], attr.offset,
+-               &desc->root.draw.attrib_base[slot]);
+-            desc->root.draw.buffer_strides[attr.binding] =
+-               dyn->vi_binding_strides[attr.binding];
+-         }
+-         slot++;
+-      }
++      kk_root_set_vertex_attribs(cmd, &desc->root);
+       desc->root_dirty = true;
+    }
+ 
+@@ -3447,47 +3504,60 @@ kk_draw_generated_icb(struct kk_cmd_buffer *cmd, struct kk_dgc_icb_slot *slot,
+    cmd->keep_heap = keep_heap;
+ }
+ 
+-void
+-kk_cmd_draw_generated(struct kk_cmd_buffer *cmd,
+-                      const struct kk_indirect_commands_layout *layout,
+-                      const VkGeneratedCommandsInfoEXT *info)
++/* FineWine (patch 0033): whether the generated indexed draws can read the
++ * application's index buffer from the indirect command buffer, as the direct
++ * draws would (same rules), instead of indices libkk_dgc_unroll wrote: no
++ * last-vertex flat shading, lists without list restart, strips only with
++ * restart (Metal always restarts strips) at the default index, and no 8-bit
++ * indices (Metal has none). The fused kernel clamps each index count to the
++ * index buffer, so nothing is read past it. */
++static bool
++kk_dgc_native_ib(struct kk_cmd_buffer *cmd, struct kk_draw_command *data,
++                 const struct vk_indirect_command_layout *vk)
+ {
+    struct kk_device *dev = kk_cmd_buffer_device(cmd);
+-   struct vk_dynamic_graphics_state *dyn = &cmd->vk.dynamic_graphics_state;
+-   struct kk_graphics_state *gfx = &cmd->state.gfx;
+-   struct kk_descriptor_state *desc = &gfx->descriptors;
+-   const struct vk_indirect_command_layout *vk = &layout->vk;
++   bool has_ib = vk->dgc_info & BITFIELD_BIT(MESA_VK_DGC_IB);
+ 
+-   struct libkk_dgc_params params;
+-   struct kk_dgc_buffers bufs;
+-   if (!kk_dgc_prepare(cmd, layout, info, &params, &bufs))
+-      return;
++   if (requires_unroll_flatshade(cmd, data))
++      return false;
+ 
+-   kk_flush_gfx_state(cmd);
+-   params.template_root = desc->root.addr;
++   if (has_ib) {
++      /* D3D12 index buffer views are 16 or 32 bits */
++      if (!vk->index_mode_is_dx && dev->vk.enabled_features.indexTypeUint8)
++         return false;
++   } else if (data->index_buffer_el_size_B != 2 &&
++              data->index_buffer_el_size_B != 4) {
++      return false;
++   }
+ 
+-   struct kk_shader *vs = cmd->state.shaders[MESA_SHADER_VERTEX];
+-   if (vs && (vk->dgc_info & BITFIELD_BIT(MESA_VK_DGC_VB))) {
+-      uint32_t slot = 0;
+-      u_foreach_bit(i, vs->info.vs.attribs_read) {
+-         if (slot == LIBKK_DGC_MAX_ATTRIBS)
+-            break;
+-         if (dyn->vi->attributes_valid & BITFIELD_BIT(i)) {
+-            struct vk_vertex_attribute_state attr = dyn->vi->attributes[i];
+-            params.attribs[slot] = (struct libkk_dgc_attrib){
+-               .binding = attr.binding,
+-               .offset_B = attr.offset,
+-               .size_B = util_format_get_blocksize(
+-                  vk_format_to_pipe_format(attr.format)),
+-               .valid = 1,
+-            };
+-         }
+-         slot++;
+-      }
+-      params.attrib_count = slot;
++   switch (data->prim) {
++   case MESA_PRIM_POINTS:
++   case MESA_PRIM_LINES:
++   case MESA_PRIM_TRIANGLES:
++      return !requires_unroll_restart(cmd, data);
++   case MESA_PRIM_LINE_STRIP:
++   case MESA_PRIM_TRIANGLE_STRIP:
++      if (!data->restart)
++         return false;
++      /* With an index buffer token each sequence has its own index size;
++       * the unroll kernel restarts at that size's maximum too */
++      return has_ib || !requires_unroll_restart(cmd, data);
++   default:
++      return false;
+    }
++}
+ 
++/* The draw generated commands of the layout make with the state bound now. */
++static struct kk_draw_command
++kk_dgc_draw_command(struct kk_cmd_buffer *cmd,
++                    const struct vk_indirect_command_layout *vk,
++                    const VkGeneratedCommandsInfoEXT *info,
++                    const struct kk_dgc_buffers *bufs)
++{
++   struct vk_dynamic_graphics_state *dyn = &cmd->vk.dynamic_graphics_state;
++   struct kk_graphics_state *gfx = &cmd->state.gfx;
+    bool indexed = vk->dgc_info & BITFIELD_BIT(MESA_VK_DGC_DRAW_INDEXED);
++
+    struct kk_draw_command data = {
+       .prim = vk_topology_to_mesa(dyn->ia.primitive_topology),
+       .upload_mask = build_per_draw_upload_mask(cmd),
+@@ -3496,10 +3566,285 @@ kk_cmd_draw_generated(struct kk_cmd_buffer *cmd,
+       .indirect = true,
+       .indexed = indexed,
+       .draw_count = info->maxSequenceCount,
+-      .indirect_command.addr = bufs.cmds,
+-      .indirect_command.stride = bufs.cmd_stride_B,
++      .indirect_command.addr = bufs->cmds,
++      .indirect_command.stride = bufs->cmd_stride_B,
+    };
+    kk_set_draw_state(cmd, &data);
++   return data;
++}
++
++/* The vertex attributes the processing kernels patch for vertex buffer
++ * tokens. */
++static void
++kk_dgc_set_attribs(struct kk_cmd_buffer *cmd,
++                   const struct vk_indirect_command_layout *vk,
++                   struct libkk_dgc_params *params)
++{
++   struct vk_dynamic_graphics_state *dyn = &cmd->vk.dynamic_graphics_state;
++   struct kk_shader *vs = cmd->state.shaders[MESA_SHADER_VERTEX];
++   if (!vs || !(vk->dgc_info & BITFIELD_BIT(MESA_VK_DGC_VB)))
++      return;
++
++   uint32_t slot = 0;
++   u_foreach_bit(i, vs->info.vs.attribs_read) {
++      if (slot == LIBKK_DGC_MAX_ATTRIBS)
++         break;
++      if (dyn->vi->attributes_valid & BITFIELD_BIT(i)) {
++         struct vk_vertex_attribute_state attr = dyn->vi->attributes[i];
++         params->attribs[slot] = (struct libkk_dgc_attrib){
++            .binding = attr.binding,
++            .offset_B = attr.offset,
++            .size_B = util_format_get_blocksize(
++               vk_format_to_pipe_format(attr.format)),
++            .valid = 1,
++         };
++      }
++      slot++;
++   }
++   params->attrib_count = slot;
++}
++
++/* FineWine (patch 0033): the draw fields of the fused kernel's parameters. */
++static void
++kk_dgc_fused_draw(struct kk_dgc_fused_params *p,
++                  const struct kk_draw_command *data, uint64_t per_draw)
++{
++   p->prim = mesa_prim_to_mtl_primitive_type(data->prim);
++   p->per_draw = per_draw;
++   if (data->indexed && !p->has_ib) {
++      uint32_t el_B = data->index_buffer_el_size_B;
++      p->ib_addr = data->index_buffer.addr;
++      p->ib_el_B = el_B;
++      p->ib_range_el =
++         el_B ? (uint32_t)MIN2(data->index_buffer.range / el_B, UINT32_MAX)
++              : 0u;
++   }
++}
++
++/* Draw ID 0 per-draw data for indirect command buffer draws (vertex and
++ * instance bases are Metal's own); 0 when the shaders read none. *ok is
++ * false when the upload failed. */
++static uint64_t
++kk_dgc_per_draw(struct kk_cmd_buffer *cmd, const struct kk_draw_command *data,
++                bool *ok)
++{
++   struct kk_graphics_state *gfx = &cmd->state.gfx;
++   *ok = true;
++   if (!data->upload_mask)
++      return 0;
++   gfx->per_draw_data.draw_id = 0;
++   uint64_t per_draw =
++      kk_pool_upload(cmd, &gfx->per_draw_data, sizeof(gfx->per_draw_data), 8u)
++         .gpu;
++   *ok = per_draw != 0;
++   return per_draw;
++}
++
++/* FineWine (patch 0033): one call's generated draws through the fused kernel
++ * (no unroll, one dispatch) and an indirect command buffer. */
++static void
++kk_draw_generated_fused(struct kk_cmd_buffer *cmd, struct kk_dgc_icb_slot *slot,
++                        const struct kk_indirect_commands_layout *layout,
++                        const struct libkk_dgc_params *params,
++                        const struct kk_draw_command *data)
++{
++   struct kk_graphics_state *gfx = &cmd->state.gfx;
++
++   bool ok;
++   uint64_t per_draw = kk_dgc_per_draw(cmd, data, &ok);
++   if (unlikely(!ok))
++      return;
++
++   struct kk_dgc_fused_params p;
++   kk_dgc_fused_from(params, layout, &gfx->descriptors, &p);
++   kk_dgc_fused_draw(&p, data, per_draw);
++   if (unlikely(!kk_dgc_icb_fused(cmd, slot, KK_DGC_ICB_RENDER, &p)))
++      return;
++
++   if (cmd->state.shaders[MESA_SHADER_FRAGMENT])
++      kk_cmd_barrier_chain_clear_stage(cmd, MTL_STAGE_FRAGMENT);
++   kk_cmd_barrier_chain_clear_stage(cmd, MTL_STAGE_VERTEX);
++
++   /* The compute work above ended the render pass. */
++   if (gfx->need_to_start_render_pass)
++      kk_flush_gfx_state(cmd);
++   mtl_render_encoder *enc = cs_get_render(cmd);
++
++   kk_fw_hang_note_icb(cmd, cmd->state.shaders[MESA_SHADER_VERTEX],
++                       KK_FW_BIND_GRAPHICS);
++   mtl_render_execute_icb_indirect(enc, slot->icb.handle,
++                                   params->state + LIBKK_DGC_STATE_RANGE_DW *
++                                                      sizeof(uint32_t));
++   kk_dgc_icb_executed(cmd, slot, KK_DGC_ICB_RENDER, enc);
++}
++
++/* FineWine (patch 0033): vkCmdPreprocessGeneratedCommandsEXT for draws.
++ * Records the fused kernel into cmd (outside any render pass) with the state
++ * of state_cmd, into commands of an ICB state_cmd keeps until it is reset;
++ * the root table template and per-draw data go to state_cmd's upload memory.
++ * Returns false (nothing recorded) when the call is left to execution. */
++bool
++kk_cmd_preprocess_draw_generated(
++   struct kk_cmd_buffer *cmd, struct kk_cmd_buffer *state_cmd,
++   const struct kk_indirect_commands_layout *layout,
++   const VkGeneratedCommandsInfoEXT *info)
++{
++   struct kk_device *dev = kk_cmd_buffer_device(cmd);
++   const struct vk_indirect_command_layout *vk = &layout->vk;
++   const char *no = NULL;
++
++   if (!dev->dgc_icb.on || !dev->dgc_icb.pre_on ||
++       !kk_dgc_icb_fused_on(dev, KK_DGC_ICB_RENDER))
++      no = "off";
++   else if (state_cmd->state.cond_render.enabled)
++      no = "conditional rendering";
++   else if (info->maxSequenceCount > dev->dgc_icb.pre_max)
++      no = "above FW_KK_DGC_PRE_MAX";
++
++   struct kk_dgc_buffers bufs = {0};
++   struct kk_draw_command data = {0};
++   if (!no) {
++      data = kk_dgc_draw_command(state_cmd, vk, info, &bufs);
++      no = kk_dgc_icb_draw_no(state_cmd, &data);
++      if (!no && data.indexed && !kk_dgc_native_ib(state_cmd, &data, vk))
++         no = "indices need unrolling";
++   }
++
++   struct libkk_dgc_params params;
++   uint64_t template_root = 0, per_draw = 0;
++   if (!no && !kk_dgc_prepare(state_cmd, layout, info, &params, &bufs))
++      no = "no preprocess buffer or memory";
++   if (!no) {
++      /* With per-sequence root tables only the preprocessing kernel reads
++       * the template: in that command buffer's memory then (and the state
++       * words in the preprocess buffer), so the state command buffer may be
++       * reset before the kernel runs. Without, the draws bind the template
++       * itself and the kernel never reads it. */
++      template_root =
++         kk_gfx_root_snapshot(state_cmd, params.roots ? cmd : state_cmd);
++      params.state = bufs.pre_state;
++      bool ok;
++      per_draw = kk_dgc_per_draw(state_cmd, &data, &ok);
++      if (!template_root || !ok)
++         no = "no memory";
++   }
++
++   void *icb = NULL;
++   uint64_t icb_id = 0;
++   uint32_t base = 0;
++   if (!no && !kk_dgc_icb_reserve(state_cmd, cmd, info->maxSequenceCount,
++                                  &icb, &icb_id, &base))
++      no = "no indirect command buffer within the budget";
++
++   if (!no) {
++      params.template_root = template_root;
++      kk_dgc_set_attribs(state_cmd, vk, &params);
++
++      struct kk_dgc_fused_params p;
++      kk_dgc_fused_from(&params, layout, &state_cmd->state.gfx.descriptors,
++                        &p);
++      kk_dgc_fused_draw(&p, &data, per_draw);
++      p.icb = icb_id;
++      p.icb_base = base;
++      if (!kk_dgc_icb_fused(cmd, NULL, KK_DGC_ICB_RENDER, &p))
++         no = "no memory";
++   }
++
++   if (no) {
++      kk_dgc_icb_log_line("FineWine dgc icb: preprocess, maxSequenceCount "
++                          "%u: left to execution (%s)",
++                          info->maxSequenceCount, no);
++      /* An earlier call preprocessed into the same buffer must not run */
++      kk_dgc_pre_refuse(state_cmd, info);
++      return false;
++   }
++
++   util_dynarray_append(&state_cmd->dgc_icb.pre,
++                        ((struct kk_dgc_pre_entry){
++                           .preprocess = info->preprocessAddress,
++                           .stream = info->indirectAddress,
++                           .count = info->sequenceCountAddress,
++                           .state = params.state,
++                           .icb = icb,
++                           .layout = layout,
++                           .max_seq = info->maxSequenceCount,
++                        }));
++   kk_dgc_icb_log_line("FineWine dgc icb: preprocess, maxSequenceCount %u: "
++                       "commands %u-%u of an indirect command buffer of %u%s",
++                       info->maxSequenceCount, base,
++                       base + info->maxSequenceCount - 1,
++                       state_cmd->dgc_icb.arena.cap,
++                       cmd == state_cmd ? "" : " (another command buffer)");
++   return true;
++}
++
++/* FineWine (patch 0033): vkCmdExecuteGeneratedCommandsEXT of a call
++ * preprocessed with this command buffer as the state command buffer: the
++ * commands are encoded already, so only the render pass state is flushed and
++ * the ICB run, without compute work that would end the render pass. */
++void
++kk_cmd_draw_preprocessed(struct kk_cmd_buffer *cmd,
++                         const struct kk_indirect_commands_layout *layout,
++                         const VkGeneratedCommandsInfoEXT *info,
++                         struct kk_dgc_pre_entry *e)
++{
++   struct kk_descriptor_state *desc = &cmd->state.gfx.descriptors;
++
++   /* What preprocessing could not see (the render pass begins later) or
++    * what changed since: done here as if nothing had been preprocessed. */
++   struct kk_dgc_buffers no_bufs = {0};
++   struct kk_draw_command data =
++      kk_dgc_draw_command(cmd, &layout->vk, info, &no_bufs);
++   const char *no = kk_dgc_icb_draw_no(cmd, &data);
++   if (!no && cmd->state.cond_render.enabled)
++      no = "conditional rendering";
++   if (no) {
++      kk_dgc_icb_log_line("FineWine dgc icb: execute, maxSequenceCount %u: "
++                          "preprocessed but done again (%s)",
++                          info->maxSequenceCount, no);
++      kk_cmd_draw_generated(cmd, layout, info);
++      return;
++   }
++
++   kk_flush_gfx_state(cmd);
++
++   if (cmd->state.shaders[MESA_SHADER_FRAGMENT])
++      kk_cmd_barrier_chain_clear_stage(cmd, MTL_STAGE_FRAGMENT);
++   kk_cmd_barrier_chain_clear_stage(cmd, MTL_STAGE_VERTEX);
++
++   mtl_render_encoder *enc = cs_get_render(cmd);
++   kk_fw_hang_note_icb(cmd, cmd->state.shaders[MESA_SHADER_VERTEX],
++                       KK_FW_BIND_GRAPHICS);
++   mtl_render_execute_icb_indirect(
++      enc, e->icb, e->state + LIBKK_DGC_STATE_RANGE_DW * sizeof(uint32_t));
++   kk_dgc_icb_log_line("FineWine dgc icb: execute, maxSequenceCount %u: "
++                       "preprocessed, in the render pass",
++                       info->maxSequenceCount);
++
++   if (desc->root.addr)
++      kk_cmd_bind_root_to_argument_table(cmd, desc->root.addr);
++}
++
++void
++kk_cmd_draw_generated(struct kk_cmd_buffer *cmd,
++                      const struct kk_indirect_commands_layout *layout,
++                      const VkGeneratedCommandsInfoEXT *info)
++{
++   struct kk_device *dev = kk_cmd_buffer_device(cmd);
++   struct kk_graphics_state *gfx = &cmd->state.gfx;
++   struct kk_descriptor_state *desc = &gfx->descriptors;
++   const struct vk_indirect_command_layout *vk = &layout->vk;
++
++   struct libkk_dgc_params params;
++   struct kk_dgc_buffers bufs;
++   if (!kk_dgc_prepare(cmd, layout, info, &params, &bufs))
++      return;
++
++   kk_flush_gfx_state(cmd);
++   params.template_root = desc->root.addr;
++   kk_dgc_set_attribs(cmd, vk, &params);
++
++   struct kk_draw_command data = kk_dgc_draw_command(cmd, vk, info, &bufs);
+ 
+    /* FineWine: through an indirect command buffer when it can */
+    const char *no_icb = kk_dgc_icb_draw_no(cmd, &data);
+@@ -3509,6 +3854,23 @@ kk_cmd_draw_generated(struct kk_cmd_buffer *cmd,
+    kk_dgc_icb_log(cmd, KK_DGC_ICB_RENDER, info->maxSequenceCount, icb, no_icb);
+    params.icb = icb != NULL;
+ 
++   /* FineWine (patch 0033): one kernel, the application's indices */
++   bool fused = icb && kk_dgc_icb_fused_on(dev, KK_DGC_ICB_RENDER);
++   if (fused && data.indexed && !kk_dgc_native_ib(cmd, &data, vk)) {
++      kk_dgc_icb_log_line("FineWine dgc icb: draws take the unroll kernel "
++                          "(restart, fan, flat shading or 8-bit indices)");
++      fused = false;
++   }
++   if (fused) {
++      kk_dgc_icb_log_line("FineWine dgc icb: draws in one kernel%s",
++                          data.indexed ? ", the application's indices" : "");
++      kk_draw_generated_fused(cmd, icb, layout, &params, &data);
++      if (desc->root.addr)
++         kk_cmd_bind_root_to_argument_table(cmd, desc->root.addr);
++      return;
++   }
++
++   kk_dgc_prepare_diag(cmd, layout, info, &params, &bufs);
+    kk_dgc_process(cmd, &params);
+ 
+    if (icb) {
+diff --git a/src/kosmickrisp/vulkan/kk_device.h b/src/kosmickrisp/vulkan/kk_device.h
+index 0968ce6..16e07db 100644
+--- a/src/kosmickrisp/vulkan/kk_device.h
++++ b/src/kosmickrisp/vulkan/kk_device.h
+@@ -96,6 +96,14 @@ struct kk_dgc_icb_device {
+    bool compiled;
+    bool budget_warned;
+    mtl_compute_pipeline_state *fill[2]; /* by enum kk_dgc_icb_kind */
++   /* FineWine (patch 0033): the fused kernels (NULL: not built or off), the
++    * switches FW_KK_DGC_FUSED, FW_KK_DGC_PRE and FW_KK_DGC_DIAG, the largest call
++    * preprocessing takes (FW_KK_DGC_PRE_MAX) and the bytes all ICBs may hold
++    * when preprocessing takes another one (3/4 of budget_B) */
++   mtl_compute_pipeline_state *fused[2];
++   bool fused_on, pre_on, diag;
++   uint32_t pre_max;
++   uint64_t pre_budget_B;
+    struct util_dynarray free[2];        /* struct kk_dgc_icb, idle */
+    /* Under lock: bytes held by command buffers and bytes idle in free[] */
+    uint64_t live_B, idle_B;
+diff --git a/src/kosmickrisp/vulkan/kk_dgc_icb.c b/src/kosmickrisp/vulkan/kk_dgc_icb.c
+index 1ab0188..39868cd 100644
+--- a/src/kosmickrisp/vulkan/kk_dgc_icb.c
++++ b/src/kosmickrisp/vulkan/kk_dgc_icb.c
+@@ -57,6 +57,7 @@
+ #include "util/u_atomic.h"
+ #include "util/u_math.h"
+ 
++#include <stdarg.h>
+ #include <stdlib.h>
+ 
+ /* ICBs kept idle per kind per device */
+@@ -64,9 +65,14 @@
+ /* ICB sizes are multiples of this, in commands */
+ #define KK_DGC_ICB_MIN_CAP 4096u
+ #define KK_DGC_ICB_MB (1024ull * 1024ull)
++/* FineWine (patch 0033): commands of a preprocessing ICB several calls share */
++#define KK_DGC_ICB_ARENA 16384u
+ /* Buffers per command: root table, sampler table, per-draw data */
+ #define KK_DGC_ICB_BINDS 3u
+ 
++#define KK_DGC_STR(x)  #x
++#define KK_DGC_XSTR(x) KK_DGC_STR(x)
++
+ /* struct kk_dgc_icb_params; command_buffer is the ICB's MTLResourceID */
+ static const char kk_dgc_icb_msl[] =
+    "#include <metal_stdlib>\n"
+@@ -139,8 +145,215 @@ static const char kk_dgc_icb_msl[] =
+    "   c.set_kernel_buffer((device char *)p.sampler_table, 1);\n"
+    "   c.concurrent_dispatch_threadgroups(uint3(d[0], d[1], d[2]),\n"
+    "                                      uint3(p.local_x, p.local_y, p.local_z));\n"
++   "}\n"
++   "\n"
++   /* FineWine (patch 0033): struct kk_dgc_fused_params (kk_cmd_dgc.h) */
++   "struct kk_dgc_attrib {\n"
++   "   uint binding, offset_B, size_B, valid;\n"
++   "};\n"
++   "\n"
++   "struct kk_dgc_fused_params {\n"
++   "   command_buffer icb;\n"
++   "   ulong stream, count, predicate, state, roots, template_root, sampler_table;\n"
++   "   ulong per_draw, ib_addr;\n"
++   "   uint ib_range_el, ib_el_B, icb_base, predicate_inverted, max_seq;\n"
++   "   uint stream_stride_dw, root_stride_dw, cmd_src_dw, prim, indexed;\n"
++   "   uint has_ib, ib_src_dw, ib_dx, has_si, si_dst_dw;\n"
++   "   uint local_size[3];\n"
++   "   uint buffer_strides_dw, attrib_base_dw, attrib_clamps_dw;\n"
++   "   uint range_count;\n"
++   "   uint range_start_q[" KK_DGC_XSTR(KK_DGC_FUSED_MAX_RANGES) "];\n"
++   "   uint range_len_q[" KK_DGC_XSTR(KK_DGC_FUSED_MAX_RANGES) "];\n"
++   "   uint pc_count;\n"
++   "   uint pc_dst_dw[" KK_DGC_XSTR(LIBKK_DGC_MAX_PC_DWORDS) "];\n"
++   "   uint pc_src_dw[" KK_DGC_XSTR(LIBKK_DGC_MAX_PC_DWORDS) "];\n"
++   "   uint vb_count;\n"
++   "   uint vb_binding[" KK_DGC_XSTR(LIBKK_DGC_MAX_VBS) "];\n"
++   "   uint vb_src_dw[" KK_DGC_XSTR(LIBKK_DGC_MAX_VBS) "];\n"
++   "   uint attrib_count;\n"
++   "   kk_dgc_attrib attribs[" KK_DGC_XSTR(LIBKK_DGC_MAX_ATTRIBS) "];\n"
++   "};\n"
++   "\n"
++   /* The sequences used: maxSequenceCount, the count buffer, the predicate */
++   "static uint\n"
++   "kk_fused_count(device const kk_dgc_fused_params &p)\n"
++   "{\n"
++   "   uint count = p.max_seq;\n"
++   "   if (p.count != 0ul)\n"
++   "      count = min(*(device const uint *)p.count, p.max_seq);\n"
++   "   if (p.predicate != 0ul) {\n"
++   "      bool zero = *(device const uint *)p.predicate == 0u;\n"
++   "      if (zero != (p.predicate_inverted != 0u))\n"
++   "         count = 0u;\n"
++   "   }\n"
++   "   return count;\n"
++   "}\n"
++   "\n"
++   /* Sequence i's root table: the live parts of the template, then the push
++    * constants, sequence index and vertex buffers of its tokens (as
++    * libkk_dgc_process does) */
++   "static device char *\n"
++   "kk_fused_root(device const kk_dgc_fused_params &p, uint i,\n"
++   "              device const uint *seq)\n"
++   "{\n"
++   "   if (p.roots == 0ul)\n"
++   "      return (device char *)p.template_root;\n"
++   "\n"
++   "   device uint *root = (device uint *)p.roots + (ulong)i * p.root_stride_dw;\n"
++   "   device uint4 *r4 = (device uint4 *)root;\n"
++   "   device const uint4 *t4 = (device const uint4 *)p.template_root;\n"
++   "   for (uint r = 0u; r < p.range_count; r++) {\n"
++   "      uint e = p.range_start_q[r] + p.range_len_q[r];\n"
++   "      for (uint q = p.range_start_q[r]; q < e; q++)\n"
++   "         r4[q] = t4[q];\n"
++   "   }\n"
++   "\n"
++   "   for (uint k = 0u; k < p.pc_count; k++)\n"
++   "      root[p.pc_dst_dw[k]] = seq[p.pc_src_dw[k]];\n"
++   "   if (p.has_si != 0u)\n"
++   "      root[p.si_dst_dw] = i;\n"
++   "\n"
++   "   for (uint v = 0u; v < p.vb_count; v++) {\n"
++   "      uint binding = p.vb_binding[v];\n"
++   "      device const uint *vb = seq + p.vb_src_dw[v];\n"
++   "      ulong va = (ulong)vb[0] | ((ulong)vb[1] << 32);\n"
++   "      uint size_B = vb[2], stride_B = vb[3];\n"
++   "      root[p.buffer_strides_dw + binding] = stride_B;\n"
++   "      for (uint a = 0u; a < p.attrib_count; a++) {\n"
++   "         if (p.attribs[a].valid == 0u || p.attribs[a].binding != binding)\n"
++   "            continue;\n"
++   "         ulong base = 0ul;\n"
++   "         uint clamp = 0u;\n"
++   "         uint needed_B = p.attribs[a].offset_B + p.attribs[a].size_B;\n"
++   "         if (size_B >= needed_B) {\n"
++   "            base = va + p.attribs[a].offset_B;\n"
++   "            clamp = stride_B != 0u ? (size_B - needed_B) / stride_B : 0xffffffffu;\n"
++   "         }\n"
++   "         root[p.attrib_base_dw + a * 2u] = (uint)base;\n"
++   "         root[p.attrib_base_dw + a * 2u + 1u] = (uint)(base >> 32);\n"
++   "         root[p.attrib_clamps_dw + a] = clamp;\n"
++   "      }\n"
++   "   }\n"
++   "   return (device char *)root;\n"
++   "}\n"
++   "\n"
++   /* Index sizes Metal reads (8-bit indices take the unroll path) */
++   "static uint\n"
++   "kk_fused_index_size(uint format, bool dx)\n"
++   "{\n"
++   "   if (dx)\n"
++   "      return format == 57u ? 2u : format == 42u ? 4u : 0u;\n"
++   "   return format == 0u ? 2u : format == 1u ? 4u : 0u;\n"
++   "}\n"
++   "\n"
++   "kernel void\n"
++   "kk_dgc_icb_process_fill_draw(device const kk_dgc_fused_params &p [[buffer(0)]],\n"
++   "                             uint i [[thread_position_in_grid]])\n"
++   "{\n"
++   "   if (i >= p.max_seq)\n"
++   "      return;\n"
++   "   uint count = kk_fused_count(p);\n"
++   "   if (i == 0u) {\n"
++   "      device uint *s = (device uint *)p.state;\n"
++   "      s[0] = p.icb_base;\n"
++   "      s[1] = count;\n"
++   "   }\n"
++   "   if (i >= count)\n"
++   "      return;\n"
++   "\n"
++   "   device const uint *seq = (device const uint *)p.stream + (ulong)i * p.stream_stride_dw;\n"
++   "   device const uint *d = seq + p.cmd_src_dw;\n"
++   "   render_command c(p.icb, p.icb_base + i);\n"
++   "   uint n = d[0], inst = d[1];\n"
++   "   ulong ib = 0ul;\n"
++   "   uint el = 0u;\n"
++   "   if (p.indexed != 0u) {\n"
++   "      uint range_el;\n"
++   "      if (p.has_ib != 0u) {\n"
++   "         device const uint *t = seq + p.ib_src_dw;\n"
++   "         ib = (ulong)t[0] | ((ulong)t[1] << 32);\n"
++   "         el = kk_fused_index_size(t[3], p.ib_dx != 0u);\n"
++   "         range_el = el != 0u ? t[2] / el : 0u;\n"
++   "      } else {\n"
++   "         ib = p.ib_addr;\n"
++   "         el = p.ib_el_B;\n"
++   "         range_el = p.ib_range_el;\n"
++   "      }\n"
++   /* No index read past what the index buffer holds after firstIndex, and
++    * none through a null or misaligned address */
++   "      uint first = d[2];\n"
++   "      n = min(n, first < range_el ? range_el - first : 0u);\n"
++   "      if (ib == 0ul || (el != 2u && el != 4u) || (ib & (ulong)(el - 1u)) != 0ul)\n"
++   "         n = 0u;\n"
++   "   }\n"
++   "   if (n == 0u || inst == 0u) {\n"
++   "      c.reset();\n"
++   "      return;\n"
++   "   }\n"
++   "\n"
++   "   device char *root = kk_fused_root(p, i, seq);\n"
++   "   device char *samplers = (device char *)p.sampler_table;\n"
++   "   device char *per_draw = p.per_draw ? (device char *)p.per_draw : root;\n"
++   "   c.set_vertex_buffer(root, 0);\n"
++   "   c.set_vertex_buffer(samplers, 1);\n"
++   "   c.set_vertex_buffer(per_draw, 2);\n"
++   "   c.set_fragment_buffer(root, 0);\n"
++   "   c.set_fragment_buffer(samplers, 1);\n"
++   "   c.set_fragment_buffer(per_draw, 2);\n"
++   "\n"
++   "   primitive_type prim = static_cast<primitive_type>(p.prim);\n"
++   "   if (p.indexed == 0u)\n"
++   "      c.draw_primitives(prim, d[2], n, inst, d[3]);\n"
++   "   else if (el == 2u)\n"
++   "      c.draw_indexed_primitives(prim, n, (device ushort *)ib + d[2], inst, d[3], d[4]);\n"
++   "   else\n"
++   "      c.draw_indexed_primitives(prim, n, (device uint *)ib + d[2], inst, d[3], d[4]);\n"
++   "}\n"
++   "\n"
++   "kernel void\n"
++   "kk_dgc_icb_process_fill_dispatch(device const kk_dgc_fused_params &p [[buffer(0)]],\n"
++   "                                 uint i [[thread_position_in_grid]])\n"
++   "{\n"
++   "   if (i >= p.max_seq)\n"
++   "      return;\n"
++   "   uint count = kk_fused_count(p);\n"
++   "   if (i == 0u) {\n"
++   "      device uint *s = (device uint *)p.state;\n"
++   "      s[0] = p.icb_base;\n"
++   "      s[1] = count;\n"
++   "   }\n"
++   "   if (i >= count)\n"
++   "      return;\n"
++   "\n"
++   "   device const uint *seq = (device const uint *)p.stream + (ulong)i * p.stream_stride_dw;\n"
++   "   device const uint *d = seq + p.cmd_src_dw;\n"
++   "   compute_command c(p.icb, p.icb_base + i);\n"
++   "   if (d[0] == 0u || d[1] == 0u || d[2] == 0u) {\n"
++   "      c.reset();\n"
++   "      return;\n"
++   "   }\n"
++   "   c.set_kernel_buffer(kk_fused_root(p, i, seq), 0);\n"
++   "   c.set_kernel_buffer((device char *)p.sampler_table, 1);\n"
++   "   c.concurrent_dispatch_threadgroups(uint3(d[0], d[1], d[2]),\n"
++   "                                      uint3(p.local_size[0], p.local_size[1], p.local_size[2]));\n"
+    "}\n";
+ 
++static const char *const kk_dgc_icb_fused_entry[2] = {
++   [KK_DGC_ICB_RENDER] = "kk_dgc_icb_process_fill_draw",
++   [KK_DGC_ICB_COMPUTE] = "kk_dgc_icb_process_fill_dispatch",
++};
++
++/* The MSL struct above has these fields in this order: 64-bit ones first and
++ * no padding, so both layouts agree. */
++static_assert(offsetof(struct kk_dgc_fused_params, ib_range_el) == 10 * 8,
++              "64-bit fields first");
++static_assert(offsetof(struct kk_dgc_fused_params, attribs) ==
++                 10 * 8 + 4 * (22 + 2 * KK_DGC_FUSED_MAX_RANGES + 1 +
++                               2 * LIBKK_DGC_MAX_PC_DWORDS + 1 +
++                               2 * LIBKK_DGC_MAX_VBS + 1),
++              "no padding between the 32-bit fields");
++static_assert(sizeof(struct kk_dgc_fused_params) % 8 == 0, "8-byte size");
++
+ static const char *const kk_dgc_icb_entry[2] = {
+    [KK_DGC_ICB_RENDER] = "kk_dgc_icb_fill_draw",
+    [KK_DGC_ICB_COMPUTE] = "kk_dgc_icb_fill_dispatch",
+@@ -171,6 +384,11 @@ kk_dgc_icb_device_init(struct kk_device *dev)
+    d->idle_max_B = MIN2(
+       kk_dgc_icb_env_u32("FW_KK_DGC_ICB_POOL_MB", 256u) * KK_DGC_ICB_MB,
+       d->budget_B);
++   d->fused_on = kk_dgc_icb_env_u32("FW_KK_DGC_FUSED", 1) != 0;
++   d->diag = kk_dgc_icb_env_u32("FW_KK_DGC_DIAG", 0) != 0;
++   d->pre_on = d->fused_on && kk_dgc_icb_env_u32("FW_KK_DGC_PRE", 1) != 0;
++   d->pre_max = kk_dgc_icb_env_u32("FW_KK_DGC_PRE_MAX", 65536u);
++   d->pre_budget_B = d->budget_B / 4u * 3u;
+ }
+ 
+ static void
+@@ -192,6 +410,8 @@ kk_dgc_icb_device_finish(struct kk_device *dev)
+       util_dynarray_fini(&d->free[k]);
+       if (d->fill[k])
+          mtl_release(d->fill[k]);
++      if (d->fused[k])
++         mtl_release(d->fused[k]);
+    }
+    simple_mtx_destroy(&d->lock);
+ }
+@@ -216,6 +436,15 @@ kk_dgc_icb_pipeline(struct kk_device *dev, enum kk_dgc_icb_kind kind)
+             d->fill[k] = mtl_new_compute_pipeline_state(
+                dev->mtl_compiler_handle, fn, LIBKK_DGC_FILL_WIDTH, false);
+             mtl_release(fn);
++
++            /* FineWine (patch 0033) */
++            if (d->fused_on) {
++               fn = mtl_new_library_function_descriptor(
++                  lib, kk_dgc_icb_fused_entry[k]);
++               d->fused[k] = mtl_new_compute_pipeline_state(
++                  dev->mtl_compiler_handle, fn, LIBKK_DGC_FILL_WIDTH, false);
++               mtl_release(fn);
++            }
+          }
+          mtl_release(lib);
+       }
+@@ -223,6 +452,9 @@ kk_dgc_icb_pipeline(struct kk_device *dev, enum kk_dgc_icb_kind kind)
+          mesa_logw("FineWine: the generated-command kernels for indirect "
+                    "command buffers could not be built; generated commands "
+                    "run one by one");
++      else if (d->fused_on && (!d->fused[0] || !d->fused[1]))
++         mesa_logw("FineWine: the one-kernel generated-command path could not "
++                   "be built; generated commands take the kernels before it");
+    }
+    simple_mtx_unlock(&d->lock);
+    return d->fill[kind];
+@@ -406,6 +638,79 @@ kk_dgc_icb_put(struct kk_device *dev, enum kk_dgc_icb_kind kind,
+    *icb = (struct kk_dgc_icb){0};
+ }
+ 
++/* FineWine (patch 0033): a preprocessing arena written by the kernels of
++ * another command buffer than its state command buffer. Either may be reset
++ * first (the spec only needs the state command buffer to be recording at
++ * vkCmdPreprocessGeneratedCommandsEXT), so the ICB goes back to the device
++ * when the last of them is: before, a state command buffer reset while the
++ * preprocessing command buffer had not run gave the ICB to other command
++ * buffers that the preprocessing kernel then wrote into. */
++struct kk_dgc_icb_share {
++   uint32_t refs;
++   struct kk_dgc_icb icb;
++};
++
++static void
++kk_dgc_icb_unref(struct kk_device *dev, struct kk_dgc_icb_share *share)
++{
++   if (!p_atomic_dec_zero(&share->refs))
++      return;
++   kk_dgc_icb_log_line("FineWine dgc icb: a preprocessing indirect command "
++                       "buffer of %u, shared, goes back to the device",
++                       share->icb.cap);
++   kk_dgc_icb_put(dev, KK_DGC_ICB_RENDER, &share->icb);
++   free(share);
++}
++
++/* holder takes a reference to cmd's arena (once per arena) */
++static bool
++kk_dgc_icb_share_arena(struct kk_cmd_buffer *cmd, struct kk_cmd_buffer *holder)
++{
++   struct kk_dgc_icb_share *share = cmd->dgc_icb.arena_share;
++   if (!share) {
++      share = calloc(1, sizeof(*share));
++      if (!share)
++         return false;
++      share->refs = 1; /* cmd's */
++      share->icb = cmd->dgc_icb.arena;
++      cmd->dgc_icb.arena_share = share;
++   }
++
++   unsigned n = util_dynarray_num_elements(&holder->dgc_icb.held,
++                                           struct kk_dgc_icb_share *);
++   if (n && *util_dynarray_element(&holder->dgc_icb.held,
++                                   struct kk_dgc_icb_share *, n - 1) == share)
++      return true;
++   if (!util_dynarray_grow(&holder->dgc_icb.held, struct kk_dgc_icb_share *,
++                           1))
++      return false;
++   p_atomic_inc(&share->refs);
++   *util_dynarray_element(&holder->dgc_icb.held, struct kk_dgc_icb_share *,
++                          n) = share;
++   return true;
++}
++
++/* cmd stops using its arena: back to the device, or one reference less */
++static void
++kk_dgc_icb_drop_arena(struct kk_device *dev, struct kk_cmd_buffer *cmd,
++                      bool now)
++{
++   if (cmd->dgc_icb.arena_share) {
++      if (now)
++         kk_dgc_icb_unref(dev, cmd->dgc_icb.arena_share);
++      else
++         util_dynarray_append(&cmd->dgc_icb.held, cmd->dgc_icb.arena_share);
++      cmd->dgc_icb.arena_share = NULL;
++   } else if (cmd->dgc_icb.arena.handle) {
++      if (now)
++         kk_dgc_icb_put(dev, KK_DGC_ICB_RENDER, &cmd->dgc_icb.arena);
++      else
++         util_dynarray_append(&cmd->dgc_icb.retired, cmd->dgc_icb.arena);
++   }
++   cmd->dgc_icb.arena = (struct kk_dgc_icb){0};
++   cmd->dgc_icb.arena_used = 0;
++}
++
+ void
+ kk_dgc_icb_cmd_release(struct kk_cmd_buffer *cmd)
+ {
+@@ -424,6 +729,14 @@ kk_dgc_icb_cmd_release(struct kk_cmd_buffer *cmd)
+    util_dynarray_foreach(&cmd->dgc_icb.retired, struct kk_dgc_icb, icb)
+       kk_dgc_icb_put(dev, icb->kind, icb);
+    util_dynarray_clear(&cmd->dgc_icb.retired);
++
++   /* FineWine (patch 0033): preprocessed calls */
++   kk_dgc_icb_drop_arena(dev, cmd, true);
++   util_dynarray_foreach(&cmd->dgc_icb.held, struct kk_dgc_icb_share *, share)
++      kk_dgc_icb_unref(dev, *share);
++   util_dynarray_clear(&cmd->dgc_icb.held);
++   util_dynarray_clear(&cmd->dgc_icb.pre);
++   cmd->dgc_icb.pre_barrier = false;
+ }
+ 
+ void
+@@ -440,18 +753,27 @@ kk_dgc_icb_cmd_finish(struct kk_cmd_buffer *cmd)
+       }
+    }
+    util_dynarray_fini(&cmd->dgc_icb.retired);
++   util_dynarray_fini(&cmd->dgc_icb.pre);
++   util_dynarray_fini(&cmd->dgc_icb.held);
+ }
+ 
+-void
+-kk_dgc_icb_log(struct kk_cmd_buffer *cmd, enum kk_dgc_icb_kind kind,
+-               uint32_t max_seq, const struct kk_dgc_icb_slot *slot,
+-               const char *why)
++/* FW_KK_DGC_ICB_LOG: true for at most 1000 lines */
++static bool
++kk_dgc_icb_log_on(void)
+ {
+    static int on = -1;
+    static uint32_t lines;
+    if (on < 0)
+       on = kk_dgc_icb_env_u32("FW_KK_DGC_ICB_LOG", 0) != 0;
+-   if (!on || p_atomic_inc_return(&lines) > 1000)
++   return on && p_atomic_inc_return(&lines) <= 1000;
++}
++
++void
++kk_dgc_icb_log(struct kk_cmd_buffer *cmd, enum kk_dgc_icb_kind kind,
++               uint32_t max_seq, const struct kk_dgc_icb_slot *slot,
++               const char *why)
++{
++   if (!kk_dgc_icb_log_on())
+       return;
+ 
+    struct kk_device *dev = kk_cmd_buffer_device(cmd);
+@@ -547,6 +869,110 @@ kk_dgc_icb_fill(struct kk_cmd_buffer *cmd, struct kk_dgc_icb_slot *slot,
+    return true;
+ }
+ 
++bool
++kk_dgc_icb_fused_on(struct kk_device *dev, enum kk_dgc_icb_kind kind)
++{
++   /* FW_KK_DGC_CLAMP, and the hang reports' copies of the sequences
++    * (FW_KK_DGC_DIAG=1 with hang diagnostics on), work in libkk_dgc_process */
++   if (!dev->dgc_icb.fused_on || kk_fw_dgc_clamp() ||
++       (kk_fw_hang_on && dev->dgc_icb.diag))
++      return false;
++   return kk_dgc_icb_pipeline(dev, kind) && dev->dgc_icb.fused[kind];
++}
++
++bool
++kk_dgc_icb_fused(struct kk_cmd_buffer *cmd, struct kk_dgc_icb_slot *slot,
++                 enum kk_dgc_icb_kind kind, struct kk_dgc_fused_params *p)
++{
++   struct kk_device *dev = kk_cmd_buffer_device(cmd);
++   mtl_compute_encoder *enc = cs_get_compute(cmd);
++
++   if (slot) {
++      /* As in kk_dgc_icb_fill */
++      uint32_t gen = cmd->dgc_icb.compute_gen;
++      if (slot->fenced &&
++          (kind == KK_DGC_ICB_RENDER || slot->fence_gen != gen)) {
++         mtl_wait_for_fence(enc, slot->fence[slot->last], MTL_STAGE_DISPATCH);
++         slot->waited_gen[slot->last] = gen + 1u;
++      }
++      p->icb = slot->icb.resource_id;
++      p->icb_base = 0;
++   }
++   p->sampler_table = dev->samplers.table.bo->gpu;
++
++   struct kk_ptr gpu = kk_pool_upload(cmd, p, sizeof(*p), 16u);
++   if (unlikely(!gpu.gpu))
++      return false;
++
++   mtl_set_address(cmd->argument_table, gpu.gpu, 0u);
++   mtl_compute_set_pipeline_state(enc, dev->dgc_icb.fused[kind]);
++   kk_fw_hang_note_dispatch(cmd, NULL, KK_FW_BIND_COMPUTE, false);
++   /* One thread per sequence up to the maximum; those past the count return
++    * at once (an indirect grid from the count was not faster) */
++   mtl_dispatch_threads(enc, (struct mtl_size){p->max_seq, 1u, 1u},
++                        (struct mtl_size){LIBKK_DGC_FILL_WIDTH, 1u, 1u});
++   kk_cmd_barrier_chain_clear_stage(cmd, MTL_STAGE_DISPATCH);
++   mtl_set_address(cmd->argument_table, cmd->state.root_addr, 0u);
++
++   if (slot)
++      kk_dgc_barrier(cmd);
++   else
++      cmd->dgc_icb.pre_barrier = true;
++   return true;
++}
++
++bool
++kk_dgc_icb_reserve(struct kk_cmd_buffer *cmd, struct kk_cmd_buffer *writer,
++                   uint32_t n, void **icb, uint64_t *resource_id,
++                   uint32_t *base)
++{
++   struct kk_device *dev = kk_cmd_buffer_device(cmd);
++   struct kk_dgc_icb_device *d = &dev->dgc_icb;
++   struct kk_dgc_icb *arena = &cmd->dgc_icb.arena;
++
++   if (n == 0 || n > d->pre_max || n > d->max_seq)
++      return false;
++
++   if (!arena->handle || arena->cap - cmd->dgc_icb.arena_used < n) {
++      /* Small calls share one; a large one gets its own, and the next calls
++       * take what it leaves */
++      uint32_t want = MAX2(n, KK_DGC_ICB_ARENA);
++      uint64_t guess_B = p_atomic_read(&d->per_cmd_B[KK_DGC_ICB_RENDER]) *
++                         align(want, KK_DGC_ICB_MIN_CAP);
++      /* Leave room for the ICBs of calls not preprocessed */
++      if (p_atomic_read(&d->live_B) + guess_B > d->pre_budget_B)
++         return false;
++
++      struct kk_dgc_icb fresh;
++      if (!kk_dgc_icb_get(dev, KK_DGC_ICB_RENDER, want, &fresh))
++         return false;
++      kk_dgc_icb_drop_arena(dev, cmd, false);
++      *arena = fresh;
++      cmd->dgc_icb.arena_used = 0;
++   }
++
++   /* Written by another command buffer's kernel: that one keeps it too */
++   if (writer != cmd && !kk_dgc_icb_share_arena(cmd, writer))
++      return false;
++
++   *icb = arena->handle;
++   *resource_id = arena->resource_id;
++   *base = cmd->dgc_icb.arena_used;
++   cmd->dgc_icb.arena_used += n;
++   return true;
++}
++
++void
++kk_dgc_icb_log_line(const char *fmt, ...)
++{
++   if (!kk_dgc_icb_log_on())
++      return;
++   va_list ap;
++   va_start(ap, fmt);
++   mesa_log_v(MESA_LOG_INFO, MESA_LOG_TAG, fmt, ap);
++   va_end(ap);
++}
++
+ void
+ kk_dgc_icb_executed(struct kk_cmd_buffer *cmd, struct kk_dgc_icb_slot *slot,
+                     enum kk_dgc_icb_kind kind, void *enc)
+diff --git a/src/kosmickrisp/vulkan/kk_queue.c b/src/kosmickrisp/vulkan/kk_queue.c
+index 35d5373..7299146 100644
+--- a/src/kosmickrisp/vulkan/kk_queue.c
++++ b/src/kosmickrisp/vulkan/kk_queue.c
+@@ -194,8 +194,11 @@ rerecord_and_commit_cmd_buffer(struct kk_queue *queue,
+    if (cmd->drawable)
+       mtl_command_buffer_use_drawable_residency(rerecord->metal.cmd_buf,
+                                                 cmd->drawable);
++   /* FineWine (patch 0033): nothing is preprocessed ahead in a replay */
++   rerecord->fw_rerecording = true;
+    vk_cmd_queue_execute(&cmd->vk.cmd_queue, rerecord_handle,
+                         &dev->vk.dispatch_table);
++   rerecord->fw_rerecording = false;
+ 
+    result = kk_EndCommandBuffer(rerecord_handle);
+    if (result != VK_SUCCESS)

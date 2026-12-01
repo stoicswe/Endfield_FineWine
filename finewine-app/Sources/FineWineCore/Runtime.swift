@@ -62,6 +62,10 @@ public enum RuntimeCapability: String, CaseIterable, Codable, Sendable {
     case nativeDisplayMode
     /// DualSense controller settings (runtime patches 0084-0088).
     case dualSense
+    /// The signature the runtime puts on FineWine's nvngx.dll is seen only in a prefix that
+    /// opts in, so NVIDIA's Streamline can load the DLSS-to-MetalFX shim there (runtime patch
+    /// 0099 plus the signing step in scripts/build-dxmt.sh; the `trustFineWineNVNGX` setting).
+    case trustFineWineNVNGX
 }
 
 /// `runtime.json`: the description of a Wine build FineWine can run programs with. In a

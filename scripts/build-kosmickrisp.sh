@@ -27,7 +27,7 @@
 #                licenses/, SOURCES            licence texts; what it was built from
 #              `install` stops if the driver needs any library outside /usr/lib and
 #              /System/Library, if its minimum macOS is not 26.0, or if a copy of it in another
-#              folder does not load and create a Vulkan device; it then leaves nothing staged.
+#              folder fails the load test (KK_LOADTEST below); it then leaves nothing staged.
 #              With RUNTIME_DIR set, `install` also copies that folder to
 #              <RUNTIME_DIR>/lib/kosmickrisp and, when the runtime has a runtime.json, adds the
 #              "vulkan-kosmickrisp" entry, which is how the app knows the runtime has it, with
@@ -38,6 +38,7 @@
 #
 # Usage:  scripts/build-kosmickrisp.sh [all]     deps -> fetch -> apply -> configure -> build -> install
 #         scripts/build-kosmickrisp.sh <step>    deps | fetch | apply | configure | build | install | runtime | clean
+#         scripts/build-kosmickrisp.sh loadtest <dylib>   only the load test, on a driver built before
 #         scripts/build-kosmickrisp.sh host      says whether this Mac can build the driver
 #                                                (exit status 0) or what it lacks (1)
 #         `all` builds the dependencies only when they are missing or their pins have changed;
@@ -48,6 +49,20 @@
 # Env:    BUILD_DIR (default ./build), RUNTIME_DIR (default none: nothing is installed into a
 #         runtime), KK_PATCHES (default patches/kosmickrisp), KK_LLVM (default Homebrew's llvm),
 #         PYTHON (default python3), and every MESA_* key of finewine-sources.lock.
+#         KK_LOADTEST   how `install` tests the driver:
+#           full   loads a copy from another folder and creates a Vulkan device on Metal
+#           light  loads a copy from another folder, checks the three vk_icd* entry points and
+#                  creates a VkInstance; then lists the GPUs and only reports when there is
+#                  none it can use (0 devices, VK_SUCCESS; an error from the listing still
+#                  fails, since it means a GPU was found and not set up). For machines whose GPU has no Metal 4 (virtual machines,
+#                  CI runners): there a device cannot be created, and trying is not safe.
+#           auto   (default) full when a GPU in this Mac supports Metal 4 and the Apple7 family
+#                  (a small program asks Metal; it sends no GPU work), light otherwise.
+#         The mode that ran is printed and written to <build>/kosmickrisp-script-build/loadtest-result
+#         (first line "full" or "light", then what the test said). KK_LOADTEST_PRETEND_INCAPABLE=1
+#         makes `auto` act as if the GPU check said no, and the light test as if no GPU was
+#         listed, to try the light path on a Mac that has Metal 4 (nothing is sent to the GPU).
+#         KK_VULKAN_INCLUDE: the Vulkan headers for the load test (default Mesa's, in the source).
 set -euo pipefail
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 . "$REPO/scripts/lib/sources-lock.sh"; lock_load   # MESA_*, BREW_LLVM_MAJOR
@@ -72,6 +87,8 @@ DYLIB_NAME=libvulkan_kosmickrisp.dylib
 # The first Mesa checkout of this work (the spike's). Read only: when it is at the pinned
 # commit, Mesa is fetched from it and not from the network.
 MESA_LOCAL="${MESA_LOCAL:-$BUILD_DIR/mesa-kosmickrisp-src}"
+KK_LOADTEST="${KK_LOADTEST:-auto}"
+LOADTEST_RESULT="$TOP/loadtest-result"
 
 log(){ printf '\n\033[1m==> %s\033[0m\n' "$*"; }
 die(){ echo "ERROR: $*" >&2; exit 1; }
@@ -158,6 +175,15 @@ cmd_deps(){
     || die "the static libraries did not come out, see $TOP/deps-*.log"
   if ls "$DEPS"/lib/*.dylib >/dev/null 2>&1; then die "a shared library was installed into $DEPS/lib"; fi
 
+  deps_host_parts
+  deps_stamp > "$DEPS/.finewine-built-from"
+  echo "dependencies: $DEPS"
+}
+
+# The two parts of $DEPS that point into this Mac's Homebrew: the libzstd link and the Python
+# environment (whose python is a link to Homebrew's). Made again on their own when a copy of
+# $DEPS from elsewhere (CI's cache) has them pointing at something that is not there.
+deps_host_parts(){
   # LLVM's static libraries ask for libzstd, which Homebrew has and macOS does not. A folder
   # with that one library is put on the linker's path, in place of all of Homebrew's lib.
   local zstd="$BREW_PREFIX/opt/zstd/lib/libzstd.dylib"
@@ -165,18 +191,24 @@ cmd_deps(){
   mkdir -p "$DEPS/hostlib"; ln -sf "$zstd" "$DEPS/hostlib/libzstd.dylib"
 
   log "Python packages for Mesa's build ($MESA_PYTHON_PACKAGES)"
+  rm -rf "$VENV"
   "$PYTHON" -m venv "$VENV" || die "could not make a Python environment with $PYTHON"
   # shellcheck disable=SC2086 # a list of package==version words
   "$VENV/bin/pip" install --quiet --disable-pip-version-check $MESA_PYTHON_PACKAGES > "$TOP/deps-python.log" 2>&1 \
     || die "pip failed, see $TOP/deps-python.log"
-  deps_stamp > "$DEPS/.finewine-built-from"
-  echo "dependencies: $DEPS"
 }
 
 deps_if_needed(){
   check_host
   if [ -f "$DEPS/.finewine-built-from" ] && [ "$(cat "$DEPS/.finewine-built-from")" = "$(deps_stamp)" ]; then
-    echo "dependencies in $DEPS are up to date"
+    # The stamp matches (built here, or restored from CI's cache): the libraries are used as
+    # they are. Only the links into Homebrew are checked, and remade if they lead nowhere.
+    if [ -e "$DEPS/hostlib/libzstd.dylib" ] && "$VENV/bin/python" -c 'import mako, yaml, packaging' 2>/dev/null; then
+      echo "dependencies in $DEPS are up to date"
+    else
+      echo "dependencies in $DEPS are up to date, but their links into Homebrew are not: making those again"
+      deps_host_parts
+    fi
   else
     cmd_deps
   fi
@@ -273,39 +305,123 @@ $bad"
   codesign --verify --strict "$dylib" || die "$dylib has no valid signature"
 }
 
+# Asks Metal whether a GPU in this Mac can run KosmicKrisp: the driver takes the first device
+# that supports MTLGPUFamilyMetal4 (src/kosmickrisp/bridge/mtl_device.m), and FineWine's
+# patches assume Apple7 or later. Only queries; nothing is sent to the GPU. Prints what it found
+# and exits 0 when the answer is yes, 10 when it is no; anything else is a failure of the check.
+metal_probe(){   # <work folder>
+  local work="$1"
+  if [ "${KK_LOADTEST_PRETEND_INCAPABLE:-0}" = 1 ]; then
+    echo "no GPU with Metal 4 (KK_LOADTEST_PRETEND_INCAPABLE=1: the check was not asked)"; return 10
+  fi
+  cat > "$work/metalprobe.m" <<'OBJC'
+#import <Foundation/Foundation.h>
+#import <Metal/Metal.h>
+
+int main(void)
+{
+    @autoreleasepool {
+        NSArray<id<MTLDevice>> *devs = MTLCopyAllDevices();
+        if (!devs.count) { printf("no Metal device at all\n"); return 10; }
+        for (id<MTLDevice> dev in devs) {
+            if ([dev supportsFamily:MTLGPUFamilyMetal4] && [dev supportsFamily:MTLGPUFamilyApple7]) {
+                printf("%s supports Metal 4 and Apple7\n", dev.name.UTF8String);
+                return 0;
+            }
+        }
+        printf("no GPU with Metal 4 and Apple7 (%s, %lu device(s))\n", devs[0].name.UTF8String,
+               (unsigned long)devs.count);
+        return 10;
+    }
+}
+OBJC
+  /usr/bin/clang -O1 -Wall -fobjc-arc "$MIN_FLAG" -framework Foundation -framework Metal \
+      -o "$work/metalprobe" "$work/metalprobe.m" >&2 || { echo "could not compile the Metal check"; return 1; }
+  "$work/metalprobe"
+}
+
 # Loads a copy of the driver from another folder the way Wine does (by full path, without the
-# Vulkan loader) and creates a device. Shows that nothing in it depends on where it was built.
+# Vulkan loader). Shows that nothing in it depends on where it was built. In full mode it then
+# creates a device; in light mode it stops after the instance (see KK_LOADTEST at the top).
 load_test(){   # <dylib>
-  local dylib="$1" work="$TOP/loadtest" away
-  rm -rf "$work"; mkdir -p "$work"
+  local dylib="$1" work="$TOP/loadtest" away mode why out
+  rm -rf "$work" "$LOADTEST_RESULT"; mkdir -p "$work"
+  case "$KK_LOADTEST" in
+    full|light) mode="$KK_LOADTEST"; why="KK_LOADTEST=$KK_LOADTEST" ;;
+    auto)
+      local rc=0; why="$(metal_probe "$work")" || rc=$?
+      case "$rc" in
+        0) mode=full ;;
+        10) mode=light ;;
+        *) die "the Metal check failed (status $rc): $why" ;;
+      esac ;;
+    *) die "KK_LOADTEST must be full, light or auto, not '$KK_LOADTEST'" ;;
+  esac
+  echo "load test mode: $mode ($why)"
   cat > "$work/loadtest.c" <<'C'
 #include <stdio.h>
+#include <string.h>
 #include <dlfcn.h>
 #include <vulkan/vulkan.h>
 
 typedef PFN_vkVoidFunction (*gipa_t)(VkInstance, const char *);
 
+/* loadtest <dylib> full|light [pretend-no-gpu] */
 int main(int argc, char **argv)
 {
+    if (argc < 3) return 2;
+    int full = !strcmp(argv[2], "full"), pretend = argc > 3 && !strcmp(argv[3], "pretend-no-gpu");
     void *lib = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL);
     if (!lib) { printf("dlopen failed: %s\n", dlerror()); return 1; }
     VkResult (*negotiate)(uint32_t *) = dlsym(lib, "vk_icdNegotiateLoaderICDInterfaceVersion");
     gipa_t gipa = (gipa_t)dlsym(lib, "vk_icdGetInstanceProcAddr");
+    void *gpdpa = dlsym(lib, "vk_icdGetPhysicalDeviceProcAddr");
+    if (!negotiate || !gipa || !gpdpa) {
+        printf("missing entry point:%s%s%s\n", negotiate ? "" : " vk_icdNegotiateLoaderICDInterfaceVersion",
+               gipa ? "" : " vk_icdGetInstanceProcAddr", gpdpa ? "" : " vk_icdGetPhysicalDeviceProcAddr");
+        return 1;
+    }
     uint32_t version = 7, count = 1, family = 0;
-    if (!negotiate || !gipa || negotiate(&version)) { printf("not a usable Vulkan driver\n"); return 1; }
+    if (negotiate(&version)) { printf("vk_icdNegotiateLoaderICDInterfaceVersion failed\n"); return 1; }
 
     VkApplicationInfo app = { VK_STRUCTURE_TYPE_APPLICATION_INFO, NULL, "loadtest", 1, "loadtest", 1, VK_API_VERSION_1_3 };
     VkInstanceCreateInfo ici = { VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO, NULL, 0, &app };
     VkInstance inst;
-    VkResult r = ((PFN_vkCreateInstance)gipa(NULL, "vkCreateInstance"))(&ici, NULL, &inst);
+    PFN_vkCreateInstance create_instance = (PFN_vkCreateInstance)gipa(NULL, "vkCreateInstance");
+    if (!create_instance) { printf("no vkCreateInstance\n"); return 1; }
+    VkResult r = create_instance(&ici, NULL, &inst);
     if (r) { printf("vkCreateInstance: %d\n", r); return 1; }
+    PFN_vkDestroyInstance destroy_instance = (PFN_vkDestroyInstance)gipa(inst, "vkDestroyInstance");
 
     VkPhysicalDevice gpu;
-    r = ((PFN_vkEnumeratePhysicalDevices)gipa(inst, "vkEnumeratePhysicalDevices"))(inst, &count, &gpu);
-    if ((r && r != VK_INCOMPLETE) || !count) { printf("vkEnumeratePhysicalDevices: %d, %u devices\n", r, count); return 1; }
+    if (pretend) { r = VK_SUCCESS; count = 0; }
+    else r = ((PFN_vkEnumeratePhysicalDevices)gipa(inst, "vkEnumeratePhysicalDevices"))(inst, &count, &gpu);
+    if ((r && r != VK_INCOMPLETE) || !count) {
+        /* Light mode accepts only "no GPU": KosmicKrisp skips a GPU without Metal 4 and returns
+           VK_SUCCESS with 0 devices. An error code means the driver found a GPU and failed to
+           set it up (or ran out of memory): that is a broken driver, in either mode. */
+        if (!full && (r == VK_SUCCESS || r == VK_INCOMPLETE)) {
+            /* Expected on a GPU without Metal 4: reported, not a failure. */
+            printf("load test (light): driver loaded, entry points found, instance created; no usable GPU "
+                   "(vkEnumeratePhysicalDevices: %d, %u devices%s), so no device was created\n",
+                   r, count, pretend ? ", pretended" : "");
+            destroy_instance(inst, NULL);
+            return 0;
+        }
+        printf("vkEnumeratePhysicalDevices: %d, %u devices\n", r, count);
+        return 1;
+    }
     VkPhysicalDeviceDriverProperties driver = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES };
     VkPhysicalDeviceProperties2 props = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, &driver };
     ((PFN_vkGetPhysicalDeviceProperties2)gipa(inst, "vkGetPhysicalDeviceProperties2"))(gpu, &props);
+    if (!full) {
+        printf("load test (light): %s %s lists %s, Vulkan %u.%u.%u; no device was created (light mode)\n",
+               driver.driverName, driver.driverInfo, props.properties.deviceName,
+               VK_API_VERSION_MAJOR(props.properties.apiVersion), VK_API_VERSION_MINOR(props.properties.apiVersion),
+               VK_API_VERSION_PATCH(props.properties.apiVersion));
+        destroy_instance(inst, NULL);
+        return 0;
+    }
 
     float priority = 1.0f;
     VkDeviceQueueCreateInfo queue = { VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO, NULL, 0, family, 1, &priority };
@@ -313,23 +429,29 @@ int main(int argc, char **argv)
     VkDevice device;
     r = ((PFN_vkCreateDevice)gipa(inst, "vkCreateDevice"))(gpu, &dci, NULL, &device);
     if (r) { printf("vkCreateDevice: %d\n", r); return 1; }
-    printf("load test: %s %s on %s, Vulkan %u.%u.%u, device created\n", driver.driverName, driver.driverInfo,
+    printf("load test (full): %s %s on %s, Vulkan %u.%u.%u, device created\n", driver.driverName, driver.driverInfo,
            props.properties.deviceName, VK_API_VERSION_MAJOR(props.properties.apiVersion),
            VK_API_VERSION_MINOR(props.properties.apiVersion), VK_API_VERSION_PATCH(props.properties.apiVersion));
     ((PFN_vkDestroyDevice)gipa(inst, "vkDestroyDevice"))(device, NULL);
-    ((PFN_vkDestroyInstance)gipa(inst, "vkDestroyInstance"))(inst, NULL);
+    destroy_instance(inst, NULL);
     return 0;
 }
 C
-  /usr/bin/clang -O1 -Wall "$MIN_FLAG" -I"$MESA_SRC/include" -o "$work/loadtest" "$work/loadtest.c" \
+  /usr/bin/clang -O1 -Wall "$MIN_FLAG" -I"${KK_VULKAN_INCLUDE:-$MESA_SRC/include}" -o "$work/loadtest" "$work/loadtest.c" \
     || die "could not compile the load test"
   away="$(mktemp -d "${TMPDIR:-/tmp}/kosmickrisp-loadtest.XXXXXX")"
   cp "$dylib" "$away/$DYLIB_NAME"
+  local pretend=()
+  [ "${KK_LOADTEST_PRETEND_INCAPABLE:-0}" != 1 ] || pretend=(pretend-no-gpu)
   # Without the user's and the system's Mesa settings files, and from a folder of its own.
-  if ( cd "$away" && env -i HOME="$away" "$work/loadtest" "$away/$DYLIB_NAME" ); then
+  if out="$(cd "$away" && env -i HOME="$away" "$work/loadtest" "$away/$DYLIB_NAME" "$mode" ${pretend[@]+"${pretend[@]}"})"; then
     rm -rf "$away"
+    echo "$out"
+    printf '%s\n%s\n%s\n' "$mode" "$why" "$out" > "$LOADTEST_RESULT"
   else
-    rm -rf "$away"; die "the driver did not load and create a device from another folder"
+    rm -rf "$away"; echo "$out"
+    if [ "$mode" = full ]; then die "the driver did not load and create a device from another folder (full load test)"
+    else die "the driver did not load, export its entry points or create an instance from another folder (light load test)"; fi
   fi
 }
 
@@ -431,8 +553,9 @@ case "${1:-all}" in
   build) cmd_build ;;
   install) cmd_install ;;
   runtime) cmd_runtime ;;
+  loadtest) [ -f "${2:-}" ] || die "usage: $0 loadtest <libvulkan_kosmickrisp.dylib>"; load_test "$2" ;;
   host) check_host; echo "this Mac can build KosmicKrisp (macOS $(sw_vers -productVersion), LLVM $LLVM_VERSION)" ;;
   clean) rm -rf "$TOP" "$OUT" "$MESA_SRC"; echo "removed $TOP, $OUT and $MESA_SRC (the dependencies stay: $DEPS)" ;;
   all) deps_if_needed; cmd_fetch; cmd_apply; cmd_configure; cmd_build; cmd_install ;;
-  *) die "unknown step '$1' (expected: deps, fetch, apply, configure, build, install, runtime, host, clean, all)" ;;
+  *) die "unknown step '$1' (expected: deps, fetch, apply, configure, build, install, runtime, loadtest, host, clean, all)" ;;
 esac

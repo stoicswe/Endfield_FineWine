@@ -246,6 +246,8 @@
 "config.dlss_metalfx_general_desc" = "ألعاب Direct3D 12 و Vulkan التي تقدم NVIDIA DLSS تستخدم Apple MetalFX بدلاً منها. تحتاج ألعاب Direct3D 11 إلى DXMT كطبقة Direct3D. لا يتأثر FSR.";
 "config.report_nvidia_title" = "الإبلاغ عن وحدة معالجة رسوميات NVIDIA";
 "config.report_nvidia_desc" = "يخبر برامج Windows بأن وحدة معالجة الرسوميات هي %@، بالاسم والمعرف. تعرض معظم الألعاب خيارات DLSS على بطاقات NVIDIA فقط. اتركه معطلاً للألعاب التي تحتوي على مسارات كود خاصة بـ NVIDIA لا تريدها.";
+"config.trust_finewine_nvngx_title" = "السماح لـ Streamline بتحميل DLSS الخاص بـ FineWine (استثناء التوقيع)";
+"config.trust_finewine_nvngx_desc" = "تصل بعض الألعاب (مثل Control Resonant) إلى DLSS عبر Streamline من NVIDIA، الذي لا يحمّل سوى nvngx.dll موقّع. فعّل هذا الخيار لتقبل فحوصات توقيع Windows في هذا البريفكس ملف nvngx.dll الخاص بـ FineWine — ذلك الملف فقط، وفقط عندما يكون ملف FineWine الخاص. تظل جميع الملفات الأخرى تُفحص بشكل طبيعي. معطّل ما لم تحتجه لعبة تستخدم Streamline.";
 "config.d3d9_label" = "Direct3D 9 والأقدم";
 "config.d3d9_note" = "“%@” لا يتضمن %@، لذا ستستخدم ألعاب Direct3D 9 ‏WineD3D حتى يتم اختيار بيئة تشغيل تحتوي عليه.";
 "config.vulkan_driver_label" = "برنامج تشغيل Vulkan";
@@ -254,7 +256,7 @@
 "config.kosmickrisp_runtime_lacks" = "“%@” لا يتضمن KosmicKrisp، لذا ستستخدم البرامج MoltenVK حتى يتم اختيار بيئة تشغيل تحتوي عليه.";
 "config.kosmickrisp_pinned_game" = "تبقى %@ على MoltenVK، وكل برنامج في الحاوية يستخدم برنامج التشغيل نفسه، لذا تستخدم هذه الحاوية MoltenVK.";
 "config.kosmickrisp_limits" = "لا يعمل بعد مع KosmicKrisp لبرامج Vulkan و Direct3D 12: ‏DLSS عبر MetalFX، وتكبير MetalFX، وتتبع الأشعة الخاص بـ FineWine، و«الإبلاغ عن وحدة معالجة رسوميات NVIDIA». لا تتأثر برامج Direct3D 10 و11 على DXMT.";
-"config.kosmickrisp_limits_with_dlss" = "لا يعمل بعد مع KosmicKrisp لبرامج Vulkan و Direct3D 12: ‏تكبير MetalFX، وتتبع الأشعة الخاص بـ FineWine، و«الإبلاغ عن وحدة معالجة رسوميات NVIDIA». يعمل ‏DLSS عبر MetalFX مع KosmicKrisp في بيئة التشغيل هذه. لا تتأثر برامج Direct3D 10 و11 على DXMT.";
+"config.kosmickrisp_limits_with_dlss" = "لا يعمل بعد مع KosmicKrisp لبرامج Vulkan و Direct3D 12: ‏تكبير MetalFX، وتتبع الأشعة الخاص بـ FineWine. يعمل ‏DLSS عبر MetalFX و«الإبلاغ عن وحدة معالجة رسوميات NVIDIA» مع KosmicKrisp في بيئة التشغيل هذه. لا تتأثر برامج Direct3D 10 و11 على DXMT.";
 "config.d3d12_label" = "Direct3D 12";
 "config.vkd3d_proton_needs_kosmickrisp" = "لا يعمل vkd3d-proton إلا مع KosmicKrisp كبرنامج تشغيل Vulkan، لذا تستخدم برامج Direct3D 12 ‏vkd3d الخاص بـ Wine إلى أن يُستخدم KosmicKrisp.";
 "config.vkd3d_proton_runtime_lacks" = "“%@” لا يتضمن vkd3d-proton، لذا ستستخدم برامج Direct3D 12 ‏vkd3d الخاص بـ Wine حتى يتم اختيار بيئة تشغيل تحتوي عليه.";

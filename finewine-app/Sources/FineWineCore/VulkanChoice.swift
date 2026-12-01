@@ -143,7 +143,11 @@ public struct VulkanChoice: Equatable, Sendable {
             notes.append("FineWine: the prefix asks for vkd3d-proton, but this runtime does not have it; Wine's vkd3d is used.")
         }
         if driver == .kosmickrisp, kosmicKrispTakesDLSS {
-            notes.append("FineWine: with KosmicKrisp, MetalFX upscaling, FineWine's ray tracing and the NVIDIA GPU report do not apply to Vulkan and Direct3D 12 programs yet; DLSS through MetalFX does. Direct3D 10 and 11 through DXMT are not affected.")
+            // A KosmicKrisp that takes the MetalFX request (patches/kosmickrisp/0019) comes from
+            // the same series as 0021, which reports the prefix's GPU ids to Vulkan programs;
+            // Direct3D 12 programs learn them from DXGI, NVAPI and D3DKMT (DXMT, runtime 0010).
+            // Only vkd3d-proton's own Vulkan instance keeps seeing the Apple GPU, on purpose.
+            notes.append("FineWine: with KosmicKrisp, MetalFX upscaling and FineWine's ray tracing do not apply to Vulkan and Direct3D 12 programs yet; DLSS through MetalFX and the NVIDIA GPU report do. Direct3D 10 and 11 through DXMT are not affected.")
         } else if driver == .kosmickrisp {
             notes.append("FineWine: with KosmicKrisp, DLSS through MetalFX, MetalFX upscaling, FineWine's ray tracing and the NVIDIA GPU report do not apply to Vulkan and Direct3D 12 programs yet. Direct3D 10 and 11 through DXMT are not affected.")
         }

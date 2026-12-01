@@ -94,6 +94,7 @@ out and nothing is passed to the runtime for it.
 | `restoreGamma` | Restore game brightness after switching apps | `FINEWINE_RESTORE_GAMMA` |
 | `nativeDisplayMode` | Full screen at the display's own resolution | `FINEWINE_NATIVE_DISPLAY_MODE` |
 | `dualSense` | DualSense controller settings | `FINEWINE_DS_*` |
+| `trustFineWineNVNGX` | Let Streamline load FineWine's DLSS | `FINEWINE_TRUST_FINEWINE_NVNGX` |
 
 Settings that are written to the prefix's registry (Windows version, Retina mode, DPI, virtual
 desktop, DLL overrides, the Option keys) work with any Wine and need no capability.
@@ -180,10 +181,15 @@ that choice greyed out, and a prefix set to it uses the default: MoltenVK, and W
   0095; where the library cannot be loaded, Wine says so in one line and uses MoltenVK). The
   driver must be the same for every program of a prefix. Nothing else in the runtime may be
   linked to the library (`scripts/lib/check-runtime-compat.sh` checks it). Under KosmicKrisp,
-  for Vulkan and Direct3D 12 programs: DLSS as MetalFX and FineWine's MetalFX upscaling do not
-  work yet, so `FINEWINE_DLSS` is not set (the driver would misread the request); there is no
-  ray tracing; and "Report an NVIDIA GPU" does not apply. Direct3D 10 and 11 through DXMT do
-  not use Vulkan and are as before.
+  for Vulkan and Direct3D 12 programs: FineWine's MetalFX upscaling does not work yet and there
+  is no ray tracing. DLSS as MetalFX works only with a KosmicKrisp whose entry says
+  `"metalfx": true` (patches/kosmickrisp 0019); on another one `FINEWINE_DLSS` is not set (the
+  driver would misread the request). "Report an NVIDIA GPU" applies: KosmicKrisp reports the
+  ids to Vulkan programs (patches/kosmickrisp 0021) except to vkd3d's own instance, and
+  Direct3D 12 programs learn them from DXGI, NVAPI and D3DKMT. Games that use NVIDIA Streamline
+  for DLSS (Control Resonant) still do not offer it: Streamline only loads a signed
+  `nvngx.dll`, and FineWine's is not signed (`tests/runtime/streamline-gates.c`). Direct3D 10
+  and 11 through DXMT do not use Vulkan and are as before.
 - `vkd3d-proton-d3d12`, vkd3d-proton as the Direct3D 12 in place of Wine's vkd3d
   (`{ "dllPath": "lib/vkd3d-proton", "overrides": {} }`, with `aarch64-windows/d3d12.dll` and
   `aarch64-windows/d3d12core.dll`, built as ARM64X and marked as Wine builtins;

@@ -247,6 +247,8 @@
 "config.dlss_metalfx_general_desc" = "Direct3D 12 and Vulkan games that offer NVIDIA DLSS use Apple's MetalFX instead. Direct3D 11 games need DXMT as the Direct3D layer. FSR is unaffected.";
 "config.report_nvidia_title" = "Report an NVIDIA GPU";
 "config.report_nvidia_desc" = "Tells Windows programs the GPU is an %@, by name and by id. Most games only show DLSS options on an NVIDIA GPU. Leave it off for games with NVIDIA-specific code paths you do not want.";
+"config.trust_finewine_nvngx_title" = "Let Streamline load FineWine's DLSS (signature exception)";
+"config.trust_finewine_nvngx_desc" = "Some games (such as Control Resonant) reach DLSS through NVIDIA's Streamline, which only loads a signed nvngx.dll. Turn this on to let Windows signature checks in this prefix accept FineWine's own nvngx.dll — only that one file, and only when it is FineWine's own. Every other file is still checked normally. Off unless a Streamline game needs it.";
 "config.d3d9_label" = "Direct3D 9 and older";
 "config.d3d9_note" = "“%@” doesn't include %@, so Direct3D 9 games will use WineD3D until a runtime that has it is chosen.";
 "config.vulkan_driver_label" = "Vulkan driver";
@@ -255,7 +257,7 @@
 "config.kosmickrisp_runtime_lacks" = "“%@” doesn't include KosmicKrisp, so programs use MoltenVK until a runtime that has it is chosen.";
 "config.kosmickrisp_pinned_game" = "%@ stays on MoltenVK, and every program in a prefix uses the same driver, so this prefix uses MoltenVK.";
 "config.kosmickrisp_limits" = "Not working with KosmicKrisp yet, for Vulkan and Direct3D 12 programs: DLSS through MetalFX, MetalFX upscaling, FineWine's ray tracing and “Report an NVIDIA GPU”. Direct3D 10 and 11 programs on DXMT are not affected.";
-"config.kosmickrisp_limits_with_dlss" = "Not working with KosmicKrisp yet, for Vulkan and Direct3D 12 programs: MetalFX upscaling, FineWine's ray tracing and “Report an NVIDIA GPU”. DLSS through MetalFX works with this runtime's KosmicKrisp. Direct3D 10 and 11 programs on DXMT are not affected.";
+"config.kosmickrisp_limits_with_dlss" = "Not working with KosmicKrisp yet, for Vulkan and Direct3D 12 programs: MetalFX upscaling and FineWine's ray tracing. DLSS through MetalFX and “Report an NVIDIA GPU” work with this runtime's KosmicKrisp. Direct3D 10 and 11 programs on DXMT are not affected.";
 "config.d3d12_label" = "Direct3D 12";
 "config.vkd3d_proton_needs_kosmickrisp" = "vkd3d-proton only works with KosmicKrisp as the Vulkan driver, so Direct3D 12 programs use Wine's vkd3d until KosmicKrisp is in use.";
 "config.vkd3d_proton_runtime_lacks" = "“%@” doesn't include vkd3d-proton, so Direct3D 12 programs use Wine's vkd3d until a runtime that has it is chosen.";

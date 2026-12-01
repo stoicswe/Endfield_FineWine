@@ -420,7 +420,8 @@ final class VulkanDriverTests: XCTestCase {
         var plan = try f.planner().plan(for: Program(name: "Game", windowsPath: #"C:\Game\Game.exe"#))
         XCTAssertEqual(plan.environment["FINEWINE_DLSS"], "1")
         XCTAssertFalse(plan.notes.contains(LaunchPlanner.droppedDLSSNote), "\(plan.notes)")
-        XCTAssertTrue(plan.notes.contains { $0.contains("DLSS through MetalFX does") }, "\(plan.notes)")
+        XCTAssertTrue(plan.notes.contains { $0.contains("DLSS through MetalFX and the NVIDIA GPU report do.") }, "\(plan.notes)")
+        XCTAssertFalse(plan.notes.contains { $0.contains("NVIDIA GPU report do not apply") }, "\(plan.notes)")
         XCTAssertFalse(plan.notes.contains { $0.contains("DLSS through MetalFX, MetalFX upscaling") }, "\(plan.notes)")
         // a FINEWINE_DLSS of the user's own stays as well
         f.prefix.metadata.settings.dlssThroughMetalFX = false
@@ -448,6 +449,42 @@ final class VulkanDriverTests: XCTestCase {
                                                             graphics: [WineRuntime.kosmicKrispKey: GraphicsBackendSpec(dllPath: "lib/kosmickrisp", overrides: [:], metalfx: true)]),
                                   root: root, kind: .managed)
         XCTAssertFalse(runtime.kosmicKrispTakesMetalFXRequests)
+    }
+
+    /// The "Let Streamline load FineWine's DLSS" setting (trustFineWineNVNGX) sets
+    /// FINEWINE_TRUST_FINEWINE_NVNGX only when it is on, DLSS-through-MetalFX is on, and the
+    /// runtime has the wintrust change; off by default, and absent on a runtime that lacks it.
+    func testTrustFineWineNVNGXIsOptInAndNeedsTheRuntimeCapability() throws {
+        // off by default: no variable
+        var s = PrefixSettings()
+        XCTAssertFalse(s.trustFineWineNVNGX)
+        XCTAssertNil(s.environmentVariables().first { $0.name == "FINEWINE_TRUST_FINEWINE_NVNGX" })
+
+        // on, with a runtime that has every capability: the variable is "1"
+        s.trustFineWineNVNGX = true
+        func value(_ caps: Set<RuntimeCapability>) -> String? {
+            s.environmentVariables(supporting: caps).first { $0.name == "FINEWINE_TRUST_FINEWINE_NVNGX" }?.value
+        }
+        XCTAssertEqual(value(Set(RuntimeCapability.allCases)), "1")
+
+        // on, but the runtime lacks the wintrust capability: nothing is set
+        var without = Set(RuntimeCapability.allCases)
+        without.remove(.trustFineWineNVNGX)
+        XCTAssertNil(value(without))
+
+        // on, but DLSS-through-MetalFX off: nothing is set (the shim would never load)
+        s.dlssThroughMetalFX = false
+        XCTAssertNil(value(Set(RuntimeCapability.allCases)))
+        s.dlssThroughMetalFX = true
+
+        // on, but the runtime lacks DLSS at all: nothing is set
+        var noDLSS = Set(RuntimeCapability.allCases)
+        noDLSS.remove(.dlss)
+        XCTAssertNil(value(noDLSS))
+
+        // a metadata file written before the key existed decodes to off
+        let decoded = try JSONDecoder().decode(PrefixSettings.self, from: Data("{}".utf8))
+        XCTAssertFalse(decoded.trustFineWineNVNGX)
     }
 
     /// runtime.json's `"metalfx": true` in the KosmicKrisp entry, as scripts/build-kosmickrisp.sh
@@ -793,7 +830,8 @@ final class VulkanDriverTests: XCTestCase {
                     "config.d3d12_label", "config.vkd3d_proton_needs_kosmickrisp", "config.vkd3d_proton_runtime_lacks",
                     "vulkandriver.moltenvk", "vulkandriver.kosmickrisp", "vulkandriver.moltenvk_desc",
                     "vulkandriver.kosmickrisp_desc", "d3d12backend.vkd3d", "d3d12backend.vkd3d_proton",
-                    "d3d12backend.vkd3d_desc", "d3d12backend.vkd3d_proton_desc"]
+                    "d3d12backend.vkd3d_desc", "d3d12backend.vkd3d_proton_desc",
+                    "config.trust_finewine_nvngx_title", "config.trust_finewine_nvngx_desc"]
         var english: [String: String] = [:]
         for language in ["en", "ar", "ja", "ko", "zh-Hans", "zh-Hant"] {
             let folder = try XCTUnwrap(Bundle.module.path(forResource: language, ofType: "lproj"), language)

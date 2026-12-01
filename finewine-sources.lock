@@ -97,6 +97,10 @@ LIBTHEORA_SHA256=ebdf77a8f5c0a8f7a9e42323844fa09502b34eb1d1fece7b5f54da41fe2122e
 BREW_LLVM_MAJOR=23
 BREW_LLD_MAJOR=23
 BREW_BISON_MAJOR=3
+# osslsigncode signs DXMT's nvngx.dll with a throwaway key at build time (scripts/build-dxmt.sh
+# install; Wine runtime patch 0099 explains why). It is a build tool only, GPL-3.0-or-later, and
+# nothing of it is shipped. Built and tested with 2.16 on 2026-11-30.
+BREW_OSSLSIGNCODE_MAJOR=2
 
 # The Steam bridge (scripts/build-steam-bridge.sh): Valve's lsteamclient, from
 # github.com/ValveSoftware/Proton at this commit, with the files in

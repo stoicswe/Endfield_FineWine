@@ -247,6 +247,8 @@
 "config.dlss_metalfx_general_desc" = "支持 DLSS 的 Direct3D 12 和 Vulkan 游戏将桥接至 MetalFX。Direct3D 11 游戏需以 DXMT 作为 Direct3D 层。FSR 不受影响。";
 "config.report_nvidia_title" = "伪装报告为 NVIDIA GPU";
 "config.report_nvidia_desc" = "向 Windows 程序汇报 GPU 为 %@（名称与硬件 ID）。多数游戏仅在检测到 NVIDIA 显卡时才开放 DLSS 选项。";
+"config.trust_finewine_nvngx_title" = "允许 Streamline 加载 FineWine 的 DLSS（签名例外）";
+"config.trust_finewine_nvngx_desc" = "部分游戏（如 Control Resonant）通过 NVIDIA 的 Streamline 使用 DLSS，而它只加载已签名的 nvngx.dll。开启此项后，本容器的 Windows 签名检查将接受 FineWine 自带的 nvngx.dll—仅限这一个文件，且仅当它确实是 FineWine 自带的文件时。其余所有文件仍照常检查。除非 Streamline 游戏需要，否则保持关闭。";
 "config.d3d9_label" = "Direct3D 9 及更早版本";
 "config.d3d9_note" = "“%@” 不包含 %@，在切换到包含它的运行时之前，Direct3D 9 游戏将使用 WineD3D。";
 "config.vulkan_driver_label" = "Vulkan 驱动";
@@ -255,7 +257,7 @@
 "config.kosmickrisp_runtime_lacks" = "“%@” 不包含 KosmicKrisp，在切换到包含它的运行时之前，程序将使用 MoltenVK。";
 "config.kosmickrisp_pinned_game" = "%@ 保持使用 MoltenVK，而同一容器中的所有程序使用相同的驱动，因此此容器使用 MoltenVK。";
 "config.kosmickrisp_limits" = "使用 KosmicKrisp 时，以下功能暂不适用于 Vulkan 和 Direct3D 12 程序：通过 MetalFX 桥接 DLSS、MetalFX 放大、FineWine 的光线追踪，以及“伪装报告为 NVIDIA GPU”。通过 DXMT 运行的 Direct3D 10/11 程序不受影响。";
-"config.kosmickrisp_limits_with_dlss" = "使用 KosmicKrisp 时，以下功能暂不适用于 Vulkan 和 Direct3D 12 程序：MetalFX 放大、FineWine 的光线追踪，以及“伪装报告为 NVIDIA GPU”。通过 MetalFX 桥接 DLSS 可在此运行时的 KosmicKrisp 上使用。通过 DXMT 运行的 Direct3D 10/11 程序不受影响。";
+"config.kosmickrisp_limits_with_dlss" = "使用 KosmicKrisp 时，以下功能暂不适用于 Vulkan 和 Direct3D 12 程序：MetalFX 放大，以及 FineWine 的光线追踪。通过 MetalFX 桥接 DLSS 与“伪装报告为 NVIDIA GPU”可在此运行时的 KosmicKrisp 上使用。通过 DXMT 运行的 Direct3D 10/11 程序不受影响。";
 "config.d3d12_label" = "Direct3D 12";
 "config.vkd3d_proton_needs_kosmickrisp" = "vkd3d-proton 只能在 Vulkan 驱动为 KosmicKrisp 时工作，因此在使用 KosmicKrisp 之前，Direct3D 12 程序将使用 Wine 自带的 vkd3d。";
 "config.vkd3d_proton_runtime_lacks" = "“%@” 不包含 vkd3d-proton，在切换到包含它的运行时之前，Direct3D 12 程序将使用 Wine 自带的 vkd3d。";

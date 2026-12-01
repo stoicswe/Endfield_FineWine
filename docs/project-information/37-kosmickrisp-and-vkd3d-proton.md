@@ -820,6 +820,197 @@ multiview and pipeline-statistics queries with ICBs (they take or would need the
 GS and tessellation stay per sequence (about 180 us each natively) - if Control's slow
 encoders show "GS/tess emulation" in the report, that needs a GPU-driven emulation pass next.
 
+## Patch 0033: preprocessed generated draws run inside the render pass (2026-11-30)
+
+**Why.** With 0031 in place, Control Resonant's slow frames (3024x1898, M3, 110-120 ms of GPU
+time, per-encoder timestamps over 30 frames) still spent 48.9 ms in 222 render passes with
+generated draws, 34.4 ms in 222 compute passes between them ("DGC-prep": `libkk_dgc_process`,
+`libkk_dgc_unroll`, `write_u32`) and 18.4 ms in gaps between encoders. Every
+`vkCmdExecuteGeneratedCommandsEXT` did compute work where the render pass was, so the pass
+ended and began again per call, and on Apple's tile-based GPUs that stores and reloads every
+attachment. vkd3d-proton (`libs/vkd3d/command.c`) already calls
+`vkCmdPreprocessGeneratedCommandsEXT` for nearly every ExecuteIndirect on KosmicKrisp, which is
+not on its list of tilers (`device_workarounds.c`): hoisted into the init command buffer when
+the list is outside a render pass, otherwise batched (the render pass ends once, all calls of
+the run are preprocessed, one barrier COMMAND_PREPROCESS -> DRAW_INDIRECT, then all executed
+with `isPreprocessed`). KosmicKrisp's preprocess was empty, so execution did everything.
+
+**Options looked at** (native Metal model and probes in `build/kk-release/dgc-perf-bench/`):
+tile shaders encoding the ICB (`dispatchThreadsPerTile`) and an object stage both compile, but
+later draws would need a barrier inside the pass, which on a tiler is a partial render (the
+same cost as a split), and the object stage would turn every vertex shader into a mesh shader.
+Encoding from the vertex stage with rasterization off was not run: the headers do not say
+which stage `executeCommandsInBuffer` reads in, and a wrong guess runs half-written commands.
+Real preprocessing needs nothing undefined, so that is what was built.
+
+**What** (`patches/kosmickrisp/0033-kk-preprocessed-generated-draws-run-inside-the-render-pass.patch`):
+
+- Preprocessing does the work for draws. With the state command buffer's state it uploads the
+  root table as the next draw would bind it (a CPU-only copy of `kk_flush_dynamic_state`'s root
+  fields; push descriptors are flushed) and the per-draw data into that command buffer's upload
+  memory, takes commands from a render ICB that command buffer keeps until it is reset (calls
+  share one of 16,384 commands; a bigger call gets its own and the next calls take what it
+  leaves), and records one kernel into the preprocessing command buffer. Execution with
+  `isPreprocessed` finds the call (same preprocess buffer, stream, count buffer, layout and
+  maximum), flushes the render state and runs the ICB in the render pass. A barrier at the end
+  of the preprocessing compute encoder (dispatch -> vertex, fragment, dispatch) makes the
+  commands visible to later encoders, also in later command buffers.
+- One kernel per call, `kk_dgc_icb_process_fill_draw` / `_dispatch` (MSL in `kk_dgc_icb.c`):
+  each thread reads count and predicate, thread 0 writes the ICB range, threads past the count
+  return, the rest build their root table and encode their command. It replaces
+  `libkk_dgc_process`, the heap reset, `libkk_dgc_unroll` and the fill kernel (four dispatches
+  and three barriers) whenever the call can use it, preprocessed or not. A direct grid of
+  `maxSequenceCount` threads: the model showed no gain from an indirect grid. Root tables per
+  sequence copy only what is in use (draw section, push constants, sets and dynamic buffers up
+  to the pipeline layout's and never below the last one set, the tail; everything without a
+  pipeline layout) in 16-byte units; root uploads are 16-byte aligned for that.
+- Indexed draws read the application's index buffer, from the index-buffer token or the bound
+  one, under the direct draws' rules: lists without list restart, strips only with restart at
+  the default index, no last-vertex flat shading, no 8-bit indices (Vulkan-mode tokens when
+  `indexTypeUint8` is on, a bound 8-bit buffer). The kernel clamps the index count to what the
+  buffer holds past firstIndex (token size, or bound range), and resets the command for a null
+  or misaligned address or an index type Metal cannot read: ICB draws have no index buffer
+  length, so this is their only bound. vkd3d-proton's tokens are DXGI mode (16/32-bit), so
+  Control's draws qualify. Everything else keeps the unroll kernel.
+- Left to execution (done there as before, or with the one kernel): dispatches (they end no
+  render pass), conditional rendering at preprocess or at execute, what needs the unroll,
+  tessellation, geometry shaders and the other cases 0031 runs one by one, multiview at
+  execution, `maxSequenceCount` above `FW_KK_DGC_PRE_MAX` (65,536), and a new ICB that would take
+  all ICBs past 3/4 of `FW_KK_DGC_ICB_BUDGET_MB` (the last quarter stays for calls not
+  preprocessed). A command buffer the queue re-records for another submission never
+  preprocesses: its state command buffer is not recording, or is recording again (maybe on
+  another thread) with state that has nothing to do with the call.
+- Lifetimes, when the preprocessing command buffer is not the state command buffer (the spec
+  only needs the state command buffer to be recording at the call, so either may be reset
+  first): the state words (count and ICB range) are in the preprocess buffer (its size
+  requirement grew by 32 bytes), the root table template is in the preprocessing command
+  buffer's memory when only its kernel reads it (layouts with per-sequence root tables; without,
+  the draws bind the template, so it stays with the state command buffer), and the ICB is
+  shared with a reference count: it goes back to the device when the last of the two is reset
+  (`FW_KK_DGC_ICB_LOG` says "shared, goes back to the device").
+- Matching: a preprocess left to execution adds a marker for its preprocess buffer, so an
+  execute after it does not find an older call preprocessed into the same buffer (same stream,
+  count buffer, layout and maximum) and run that call's commands.
+- Push constants in per-sequence root tables: up to the end of the commands layout's pipeline
+  layout ranges and its tokens, and also up to the end of what `vkCmdPushConstants` set (a
+  commands layout with a push constant token may name a pipeline layout with less than the
+  bound pipeline's; without push constant or sequence index tokens the runtime keeps no
+  pipeline layout and the whole table is copied).
+- Switches: `FW_KK_DGC_FUSED=0` (0031's kernels), `FW_KK_DGC_PRE=0` (nothing ahead),
+  `FW_KK_DGC_PRE_MAX`; `FW_KK_DGC_ICB=0` as before. `FW_KK_DGC_ICB_LOG=1` also logs each
+  preprocess ("commands a-b of an indirect command buffer of n", "(another command buffer)" when
+  hoisted, or "left to execution (why)"), each preprocessed execute, and which kernels a call
+  took.
+- Hang diagnostics (0029): the new paths stay on with them, so encoder timestamps measure what
+  runs. The "FineWine dgc:" copies of a call's sequences are made only for calls that take
+  `libkk_dgc_process`; `FW_KK_DGC_DIAG=1` (with diagnostics on) and `FW_KK_DGC_CLAMP` send every
+  call there, as before 0033.
+
+Test driver: `build/kk-release/libvulkan_kosmickrisp-perf2.dylib` (0001-0033, signed ad hoc).
+`libvulkan_kosmickrisp-combined.dylib`, which the Control prefix loads, was left as it was.
+
+**Checked** (Apple M3, macOS 27.3, drivers loaded directly; each new GPU program ran first
+under `MTL_DEBUG_LAYER=1` without an error; no GPU work longer than about 0.3 s;
+`MTL_SHADER_VALIDATION` not used):
+
+| Check | Result |
+|---|---|
+| Series | 0001-0033 apply to a fresh 681b4df (`git archive` of `build/mesa-kosmickrisp-src`) into `build/kk-release/verify33/mesa`, the tree equals `build/kk-release/mesa`, and it builds |
+| `build/kk-final/dgctest/kkdgc` (29 new cases; the version before is `kkdgc-before-0033.c`) | all 70 checks pass with `FW_KK_DGC_ICB=1` and `0`, `FW_KK_DGC_FUSED=0`, `FW_KK_DGC_PRE=0`, `FW_KK_DGC_PRE_MAX=100`, `FW_KK_DGC_ICB_MAX=100`, `FW_KK_DGC_ICB_BUDGET_MB=4`, `FW_KK_DGC_ICB_POOL_MB=1`, `FINEWINE_KK_LOG=1` (with and without `FW_KK_DGC_DIAG=1`), and under `MTL_DEBUG_LAYER=1` (ICB on and off) |
+| New cases | batched (`pre-*`) and hoisted into a second command buffer (`hoist-*`): draws, DXGI and Vulkan index-buffer tokens, bound index buffer, count 0, maximum, no count buffer, three calls sharing one ICB, occlusion (48 samples), conditional rendering begun after preprocessing (false and true: redone at execution), 8-bit indices and restart strips, both command buffers submitted twice (`-resub`: the re-recording leaves it to execution); review fixes: `pre-refused` (one preprocess buffer, count 1 then 3, second preprocess left to execution: draws 3; the driver before drew 1), `hoist-reset` (state command buffer reset before the preprocessing one runs), `hoist-rerecord` (preprocessing command buffer resubmitted while the state one records again), `push-range-0/1/2` (commands layout with 16 bytes of push constants, pipeline with 24; the driver before lost bytes 16-23). `KKDGC_OLD_DRIVER=1` skips the two that are unsafe on the driver before the fixes |
+| `KKDGC_NO_U8=1` (indexTypeUint8 off) | Vulkan-mode tokens and restart strips take the application's indices, preprocessed and not; all pass, also under `MTL_DEBUG_LAYER=1` |
+| `kkprobe`, `kkheap` (under `MTL_DEBUG_LAYER=1`), `kkheap heap`, `kkalloc` (50,000 draws, 3 frames, 2 pools) | pass |
+| `kkdgc_dgcdiag` | passes with logging off and on; with `FW_KK_HANG_MS=0.001`: 6 "FineWine dgc:" lines (calls still on `libkk_dgc_process`), no "never wrote"; adding `FW_KK_DGC_DIAG=1` gives the same 22 lines as the 0001-0032 driver |
+
+Benchmark (`kkdgc <driver> bench`, per call, CPU record + submit and wait, submits under about
+250 ms, 300 ms pauses; raw output and the script in `build/kk-release/dgc-perf-bench/0033/`).
+New options: `KKDGC_BENCH_DXGI=1` (DXGI index-buffer tokens), `KKDGC_BENCH_PRE=1|2` (batched or
+hoisted preprocessing), `KKDGC_BENCH_RT=WxH` (an RGBA8 and an RGBA16F target filled with noise,
+loaded and stored), `KKDGC_BENCH_MIX=n` (every n-th call has the full size, the others 1,000
+sequences with 30 used). Quads are 4x4 pixels on the big targets.
+
+| Case | 0001-0032 (combined) | 0033 |
+|---|---|---|
+| 3024x1898, C DXGI, 100 calls of 1,000 with 30 used, not preprocessed | 0.17 + 0.42 ms | 0.17 + 0.46 ms |
+| same, batched / hoisted | 0.18 + 0.45 / 0.16 + 0.45 ms | 0.17 + **0.05** / 0.28 + **0.06** ms |
+| 3024x1898, C DXGI, 120 calls, every 40th 13,000 with 10,000 used, not preprocessed | 0.16 + 0.41 ms | 0.18 + 0.39 ms |
+| same, batched / hoisted | 0.17 + 0.48 / 0.18 + 0.51 ms | 0.42 + **0.07** / 0.40 + **0.11** ms |
+| 3024x1898, B (push constants + vertex buffers), batched / hoisted | 0.08 + 0.43 / 0.15 + 0.39 ms | 0.24 + **0.08** / 0.13 + **0.05** ms |
+| 16x16, B, 40,000 with 300 used, 8 calls | 0.12 + 0.71 ms | 0.06 + 0.26 ms |
+| 16x16, C DXGI tokens | 0.20 + 0.88 ms | 0.06 + 0.19 ms |
+| 16x16, C Vulkan tokens (8-bit indices on: unroll) | 0.30 + 0.87 ms | 0.08 + 0.50 ms |
+| 16x16, D bound index buffer | 0.28 + 0.78 ms | 0.06 + 0.22 ms |
+| 16x16, A (draw only), 200 calls | 0.12-0.13 + 0.30-0.36 ms | 0.07-0.12 + 0.28-0.38 ms (noise) |
+
+Recording a preprocessed call costs more CPU (0.4 ms per call in the mixed case, which takes a
+new ICB for each 13,000-sequence call); the 0.08-0.13 ms of the others is within the noise.
+Not preprocessed, the split stays and dominates on big targets.
+
+After the review fixes (`results-after-fix.txt`, same script): the big-target preprocessed
+cases are unchanged (submit and wait 0.05 / 0.09 / 0.02 ms batched, 0.04 / 0.10 / 0.04 ms
+hoisted). The 16x16 cases were noisy (load average 13-18 from other builds); run back to back,
+the drivers before and after the fixes fell in the same ranges (B 0.27-0.80 ms, C 0.45-0.83 ms).
+
+**Not checked:** Control Resonant. With `FW_KK_DGC_ICB_LOG=1` the log should show "preprocess,
+... commands" and "execute, ... preprocessed, in the render pass" lines for the game's calls (if
+it shows "left to execution", the reason is in brackets); then the per-encoder timestamps again
+(`FW_KK_HANG_TS=encoder`), where the "DGC-prep" compute passes between the render passes should
+be gone. A native Metal model of Control-like frames predicted about 61 -> 15 ms GPU time; the
+estimate for the game was 110-120 -> 50-65 ms. ICB memory: a command buffer holds about 720
+bytes per `maxSequenceCount` of its preprocessed calls (Control: about 210,000-285,000, so
+150-210 MB per command buffer in flight); past 3/4 of the 768 MB budget calls are left to
+execution, which still works. Vertex fetch through vertex pulling issues the load before its
+bounds select (`kk_nir_lower_vbo.c`), and a vertex buffer token too small for an attribute
+gives base 0: an out-of-range vertex index still reads past the buffer. Unchanged here (the
+unroll copied index values as they were); the fix is to clamp the element and base before the
+load.
+
+## CI: KosmicKrisp required in release builds (2026-11-30)
+
+**Why.** `build-finewine-full.yml` ran with `KOSMICKRISP=try`, because a virtual machine may not
+pass the driver's load test (it creates a Vulkan device, and the driver needs a GPU with Metal 4).
+So a runner that could not build or load the driver quietly shipped a build without it.
+
+**What changed.**
+
+- `build-finewine-full.yml` has a `kosmickrisp` input, default `"1"` (required). Release, beta
+  and nightly pass nothing, so they get `"1"`. `"try"` and `"0"` are still there for experiments
+  (Run workflow by hand). `build-finewine.yml` (app only) is not affected.
+- `scripts/build-kosmickrisp.sh` has `KK_LOADTEST=full|light|auto` (default `auto`). `auto` asks
+  Metal (a small Objective-C program, queries only) whether any GPU supports
+  `MTLGPUFamilyMetal4` and `MTLGPUFamilyApple7`: yes means `full` (the old test, a device is
+  created), no means `light`: the driver loads from another folder, exports
+  `vk_icdNegotiateLoaderICDInterfaceVersion`, `vk_icdGetInstanceProcAddr` and
+  `vk_icdGetPhysicalDeviceProcAddr`, and creates a `VkInstance`; then it lists GPUs and only
+  reports when there is none (0 devices with VK_SUCCESS). A load, export or instance failure,
+  or an error code from listing the GPUs, still stops the build. The
+  mode and the test's output go to `build/kosmickrisp-script-build/loadtest-result`; the
+  runtime.json entry is written as before in either mode. `KK_LOADTEST_PRETEND_INCAPABLE=1`
+  tries the light path on a Mac that has Metal 4, without touching the GPU. New step:
+  `build-kosmickrisp.sh loadtest <dylib>` runs only the load test (`KK_VULKAN_INCLUDE` names the
+  Vulkan headers when there is no Mesa source).
+- `build/kosmickrisp-deps` (about 50 MB) is cached (restore before the build, save right after
+  it, also when later steps fail), keyed on the runner's arch, the toolchain hash, Homebrew's
+  LLVM version and Python, and `finewine-sources.lock` + `scripts/build-kosmickrisp.sh`. A
+  restored copy is used when its stamp matches; if its links into Homebrew (libzstd, the venv's
+  python) lead nowhere, only those are made again. Homebrew's LLVM is not cached (a bottle).
+- "Verify the bundle" also checks: the shader overlay (`win32u.so` exports
+  `finewine_shader_activity`; `winemac.so` has `FWShaderOverlayPanel` and
+  `FWShaderOverlayProgressBar`; winemetal.so, mtld3d.so and MoltenVK name
+  `finewine_shader_activity`); with `KOSMICKRISP=1` both runtime.json entries; the
+  `vulkan-kosmickrisp` entry has `metalfx: true`; every `patches/kosmickrisp/*.patch` is listed
+  in the driver's `SOURCES`; marker strings for 0019, 0025-0029, 0031-0033 (0030 has none);
+  and the load test result. The job summary says whether the load test was full or light.
+  When a new patch leaves a string in the driver, add it to the MARKERS list in the workflow.
+
+**Checked locally** (on the M3): `full`, `light`, `auto` (chose full) and the pretended
+no-Metal-4 path on a copy of the runtime's driver, each under half a second; a non-Vulkan
+dylib and a garbage file fail the light test; the Verify step's script against
+build/finewine-runtime (it correctly reports that runtime as built without 0030-0032; with
+those left out it passes, and fails for a missing runtime.json entry, missing `metalfx` or a
+missing result file); actionlint. **Not checked:** a real CI run, the cache round trip, and
+the light path on a real VM GPU.
+
 ## Decisions on the plan's open questions (user, 2026-11-29)
 
 - **Mesa patches ported from Mach9's fork may be carried** (MIT; LLM-generated upstream of Mach9).
@@ -867,3 +1058,59 @@ encoders show "GS/tess emulation" in the report, that needs a GPU-driven emulati
 - Not yet built: the `FINEWINE_STEAM_OVERLAY=0` switch in the Steam bridge and the context
   trace in ntdll (both edited in source, see page 36). The Infinite Warfare prefix already has
   the variable set.
+
+## Streamline DLSS: the "Let Streamline load FineWine's DLSS" prefix setting (2026-11-30)
+
+Games that reach DLSS through NVIDIA's Streamline (Control Resonant; also Arknights: Endfield)
+pass every adapter / NvAPI / LUID / HWS gate on FineWine (`tests/runtime/streamline-gates.c`).
+What stopped them is the NGX loader inside `sl.common`: for `C:\windows\system32\nvngx.dll` it
+calls `CryptQueryObject(CERT_QUERY_OBJECT_FILE, CERT_QUERY_CONTENT_FLAG_PKCS7_SIGNED_EMBED,
+CERT_QUERY_FORMAT_FLAG_BINARY)` and, only if that finds an embedded signature,
+`WinVerifyTrust(WINTRUST_ACTION_GENERIC_VERIFY_V2, WTD_STATEACTION_VERIFY then CLOSE)`. No signer
+name is read between or after the two calls (traced with `+wintrust,+crypt`). FineWine's
+`nvngx.dll` (DXMT's DLSS-to-MetalFX shim) was unsigned, so `CryptQueryObject` failed with
+`CRYPT_E_NO_MATCH` ("failed to load NGXCore: -2146885623") before `WinVerifyTrust` was ever called,
+and Streamline dropped `sl.dlss` / `sl.dlss_g`.
+
+A first version turned `WinVerifyTrust`'s no-signature result into success; it had no effect,
+because the loader stops at `CryptQueryObject`. The working design:
+
+- `scripts/build-dxmt.sh install` signs `nvngx.dll` with osslsigncode and a key made for that one
+  build and deleted straight after (no key is kept or committed; `BREW_OSSLSIGNCODE_MAJOR` in
+  `finewine-sources.lock`; CI installs osslsigncode).
+- Wine does not check who signed a file, only the signature and the digest of the file's bytes,
+  so a signed shim alone would load in every prefix. Runtime patch `0099` (wintrust,
+  `WINTRUST_GetSignedMsgFromPEFile`, which both `CryptQueryObject` and `WinVerifyTrust` go
+  through) treats a Wine built-in's signature as absent unless `FINEWINE_TRUST_FINEWINE_NVNGX=1`
+  and the file actually opened (judged by its handle) is `C:\windows\system32\nvngx.dll`. A Wine
+  built-in is judged by the loader's own rule ("Wine builtin DLL" and its NUL at offset 0x40); for
+  such a file Wine runs the runtime's own built-in rather than the file's code. Files that are
+  not Wine built-ins are not touched in any prefix. Nothing is forced to success: the signature
+  is checked as usual, so a changed file fails its digest.
+- App setting `PrefixSettings.trustFineWineNVNGX` ("Let Streamline load FineWine's DLSS"), off by
+  default, shown under "Report an NVIDIA GPU", greyed out unless the runtime has the
+  `trustFineWineNVNGX` capability and DLSS. When on (and DLSS-through-MetalFX is on) the launch
+  environment gets `FINEWINE_TRUST_FINEWINE_NVNGX=1`.
+- DXMT patch `0017` (nvngx shim) also reports `FrameInterpolation.Available` beside
+  `FrameGeneration.Available`. Not required in the end: DLSS-G was reported supported with the
+  shim from before it too; it is kept so both names agree.
+
+Existing prefixes get the signed `nvngx.dll` in system32 when Wine updates them for the new
+runtime (`wineboot --update`, which Wine runs on its own when the runtime's `wine.inf` changes,
+or "Update prefix" in the app).
+
+Verified without the game, in a trial runtime (an APFS copy) with the new `wintrust.dll` and the
+signed shim from `build-dxmt.sh install`:
+
+- `tests/runtime/wintrust-finewine-nvngx.c` (Streamline's two calls): variable unset -> the system
+  `nvngx.dll` shows no signature (`0x800b0100`); variable `1` -> found and trusted (`0`). In both
+  runs the same bytes at another path, and a handle to that copy passed with the system path,
+  show no signature; a changed shim at the system path fails its digest (`0x80096010`) when opted
+  in; a signed non-built-in file is untouched. With an unpatched `wintrust.dll` the same test
+  fails (the signed shim is trusted everywhere), so the gate is what makes the checkbox real.
+- The `slhost` harness (Control Resonant's own Streamline 2.12 DLLs, copied read-only into a
+  throwaway prefix; D3D12 on KosmicKrisp): variable unset -> "failed to load NGXCore", DLSS and
+  DLSS-G `loaded=0 supported=32`, as before; variable `1` -> "NGX loaded", `slIsFeatureSupported`
+  returns `eOk` for DLSS and DLSS-G (Reflex and PCL `eOk` as before). DLSS-RR stays unsupported
+  (the shim has no ray reconstruction). No DLSS evaluate was run, and nothing was tried with the
+  game itself.

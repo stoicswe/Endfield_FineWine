@@ -413,6 +413,14 @@ public struct PrefixSettings: Codable, Equatable, Sendable {
     /// ids. The memory stays what it is. Games only offer DLSS on an NVIDIA adapter, so they
     /// need this to show the option; it is off by default because it is not the truth.
     public var reportNvidiaGPU: Bool = false
+    /// Let NVIDIA's Streamline load FineWine's own nvngx.dll (the DLSS-to-MetalFX shim), which
+    /// is not signed by NVIDIA. Some games (Control Resonant and other Streamline titles) reach
+    /// DLSS through Streamline's NGX loader, which only loads a signed nvngx.dll. The runtime
+    /// signs the shim at build time with a throwaway key; with this on, that signature is seen
+    /// in this prefix, for C:\windows\system32\nvngx.dll only, and checked like any other
+    /// (a changed file fails). Off, the shim looks unsigned, as before. Other files are never
+    /// affected. Off by default; needs `dlssThroughMetalFX` to do anything.
+    public var trustFineWineNVNGX: Bool = false
     /// What draws Direct3D 9 and older (see `Direct3D9Backend`); LaunchPlan puts DXVK's or
     /// mtld3d's `d3d9.dll` in place when the runtime has it. WineD3D by default: the other two
     /// have been tried with few games.
@@ -601,6 +609,7 @@ public struct PrefixSettings: Codable, Equatable, Sendable {
         macAppearance = try c.decodeIfPresent(Bool.self, forKey: .macAppearance) ?? d.macAppearance
         dlssThroughMetalFX = try c.decodeIfPresent(Bool.self, forKey: .dlssThroughMetalFX) ?? d.dlssThroughMetalFX
         reportNvidiaGPU = try c.decodeIfPresent(Bool.self, forKey: .reportNvidiaGPU) ?? d.reportNvidiaGPU
+        trustFineWineNVNGX = try c.decodeIfPresent(Bool.self, forKey: .trustFineWineNVNGX) ?? d.trustFineWineNVNGX
         // A prefix saved before the choice existed had DXVK on or off; an unknown choice (from a
         // newer FineWine) falls back to what the older key says.
         let onVulkan = try c.decodeIfPresent(Bool.self, forKey: .legacyDirect3DOnVulkan) ?? false
@@ -859,6 +868,15 @@ public struct PrefixSettings: Codable, Equatable, Sendable {
             // nvngx.dll where the DLSS SDK inside a game looks for NVIDIA's, and Direct3D 11
             // DLSS runs as MetalFX. Without it DXMT removes that registration.
             if graphicsBackend == .dxmt { out.append(("DXMT_ENABLE_NVEXT", "1")) }
+            // Games that reach DLSS through NVIDIA's Streamline (Control Resonant and other
+            // Streamline titles) load nvngx.dll only if it carries a signature Windows accepts.
+            // The runtime signs FineWine's nvngx.dll at build time but treats that signature as
+            // absent (runtime patch 0099) unless this variable is set, and even then only for
+            // C:\windows\system32\nvngx.dll. A runtime without the change would ignore the
+            // variable, so it is set only when the capability is there.
+            if trustFineWineNVNGX && has(.trustFineWineNVNGX) {
+                out.append(("FINEWINE_TRUST_FINEWINE_NVNGX", "1"))
+            }
         }
         // The ids the GPU is reported under, to each layer a program can ask: Vulkan
         // (MoltenVK), Wine's Direct3D (which Direct3D 12 also reports through), and DXMT.

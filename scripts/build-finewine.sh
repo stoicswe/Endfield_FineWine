@@ -39,9 +39,11 @@
 #                          says); otherwise a note, and a runtime without the two. A build
 #                          that starts and fails stops the script.
 #                   1      always; a Mac that cannot build them is an error
-#                   try    as unset, but a failed build is a note too (for build machines
-#                          whose graphics may not run the driver's load test)
+#                   try    as unset, but a failed build is a note too (for experiments)
 #                   0      never
+#                   The driver's load test needs no Metal 4 GPU: KK_LOADTEST (see
+#                   scripts/build-kosmickrisp.sh) runs a light test on one without, so CI's
+#                   release, beta and nightly builds use KOSMICKRISP=1.
 #   FINEWINE_VERSION, CODESIGN_ID, ICON_VARIANT   for FineWine.app, as in its build-app.sh
 #   JOBS, WINE_TAG, RUNTIME_VERSION               for the runtime, as in its script
 #   DEVELOPER_DIR   the Xcode to use; found in /Applications when xcode-select points at the

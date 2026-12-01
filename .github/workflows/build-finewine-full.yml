@@ -9,8 +9,8 @@
 #   Windows side for ARM64, x64 and 32-bit x86) · FEX (twice: for x64 and for 32-bit programs) ·
 #   DXMT (which needs LLVM 15, built once and cached; its Windows DLLs for 64-bit and for 32-bit
 #   programs) · KosmicKrisp (the second Vulkan driver, for macOS 26 and later) and vkd3d-proton
-#   (the second Direct3D 12, which needs it), when the runner can build and load the driver ·
-#   FineWine.app with the lot inside
+#   (the second Direct3D 12, which needs it): required unless the `kosmickrisp` input says
+#   otherwise · FineWine.app with the lot inside
 #
 # Every source it downloads is pinned to an exact commit in finewine-sources.lock, and the
 # build stops if what it fetched is not that; Homebrew's tools are checked by major version.
@@ -47,6 +47,15 @@ on:
         required: false
         default: "dev"
         type: string
+      kosmickrisp:
+        description: KosmicKrisp and vkd3d-proton (1 = required, try = left out if their build fails, 0 = not built)
+        required: false
+        default: "1"
+        type: choice
+        options:
+          - "1"
+          - "try"
+          - "0"
   workflow_call:
     inputs:
       runner:
@@ -64,6 +73,11 @@ on:
         required: false
         default: "dev"
         type: string
+      kosmickrisp:
+        description: KosmicKrisp and vkd3d-proton (1 = required, the default for release, beta and nightly; try or 0 for experiments)
+        required: false
+        default: "1"
+        type: string
 
 permissions:
   contents: read
@@ -79,6 +93,8 @@ jobs:
     timeout-minutes: 330
     env:
       BUILD_DIR: ${{ github.workspace }}/build
+      # KosmicKrisp: "1" unless the caller asked for "try" or "0" (see the Build step).
+      KOSMICKRISP: ${{ inputs.kosmickrisp || '1' }}
       HOMEBREW_NO_INSTALL_CLEANUP: "1"
       HOMEBREW_NO_AUTO_UPDATE: "1"
     steps:
@@ -122,7 +138,8 @@ jobs:
           # shaders glslang compiles), MoltenVK and mtld3d's Mac side (rust). KosmicKrisp's
           # build uses meson, ninja, cmake and glslang too, Homebrew's LLVM and pkgconf (both
           # installed by the runtime's script below) and zstd, which LLVM's libraries ask for.
-          brew install cmake ninja meson glslang rust zstd
+          # osslsigncode signs nvngx.dll for Streamline (scripts/build-dxmt.sh).
+          brew install cmake ninja meson glslang rust zstd osslsigncode
           ./scripts/build-finewine-runtime.sh deps
 
       # DXMT compiles its shaders with Apple's Metal compiler, which recent Xcodes download
@@ -188,6 +205,34 @@ jobs:
           path: build/dxmt-llvm
           key: ${{ steps.llvm.outputs.cache-primary-key }}
 
+      # KosmicKrisp's dependencies (SPIRV-Headers, SPIRV-Tools and the SPIRV-LLVM-Translator,
+      # static, plus a Python environment for Mesa's build): build/kosmickrisp-deps, about
+      # 50 MB. scripts/build-kosmickrisp.sh uses a restored copy when its stamp file
+      # (.finewine-built-from: the pins, the LLVM version, the Python packages) matches, and
+      # remakes only the links into Homebrew (libzstd, the environment's python) when those lead
+      # nowhere. The translator is built against Homebrew's LLVM, so its exact version is in the
+      # key. Homebrew's LLVM itself is not cached: it is a bottle that the runtime's deps step
+      # installs in a minute or two. Saved right after the build step, even when a later step
+      # fails.
+      - name: Identify KosmicKrisp's host tools
+        id: kktools
+        if: env.KOSMICKRISP != '0'
+        shell: bash
+        run: |
+          set -euo pipefail
+          llvm="$("$(brew --prefix)/opt/llvm/bin/llvm-config" --version 2>/dev/null || echo none)"
+          py="$(python3 -c 'import os, sys; print(os.path.realpath(sys.executable), sys.version.split()[0])')"
+          echo "LLVM $llvm, Python $py"
+          echo "hash=$(printf '%s\n%s\n' "$llvm" "$py" | shasum -a 256 | cut -c1-16)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore KosmicKrisp's dependencies
+        id: kkdeps
+        if: env.KOSMICKRISP != '0'
+        uses: actions/cache/restore@v4
+        with:
+          path: build/kosmickrisp-deps
+          key: kosmickrisp-deps-${{ runner.arch }}-${{ steps.toolchain.outputs.hash }}-${{ steps.kktools.outputs.hash }}-${{ hashFiles('finewine-sources.lock', 'scripts/build-kosmickrisp.sh') }}
+
       - name: Build the runtime and FineWine.app
         shell: bash
         env:
@@ -198,16 +243,39 @@ jobs:
           FINEWINE_COMMIT: ${{ github.sha }}
           SKIP_TESTS: "1"     # see the note at the top; the unit tests ran above
           SKIP_ARCHIVE: "1"   # the runtime ships inside the app here, not as its own archive
-          # KosmicKrisp and vkd3d-proton are built when the runner can (macOS 26 or later), and
-          # left out with a note when their build fails: its last step loads the driver and
-          # creates a Vulkan device on Metal, which a virtual machine may not manage. The
-          # runtime is complete without them. "Verify the bundle" says which it was.
-          KOSMICKRISP: "try"
+          # KOSMICKRISP comes from the job's env: "1" (the default, and what release, beta and
+          # nightly use) makes KosmicKrisp and vkd3d-proton required, so a runner that cannot
+          # build them fails the job instead of quietly shipping a build without them. "try"
+          # (left out with a note when their build fails) and "0" are for experiments.
+          # The driver's load test: "auto" creates a Vulkan device when the runner's GPU has
+          # Metal 4, and otherwise (a virtual machine's GPU) runs the light test: the driver
+          # loads from another folder, exports its vk_icd* entry points and creates an instance.
+          # "Verify the bundle" and the job summary say which one ran.
+          KK_LOADTEST: "auto"
         run: |
           set -euo pipefail
           if [ -z "${FINEWINE_VERSION:-}" ]; then unset FINEWINE_VERSION; fi
           ./scripts/build-finewine.sh all
           df -h "$RUNNER_WORKSPACE" | tail -1
+
+      # Only a complete build has the stamp file (written last by build-kosmickrisp.sh deps).
+      - name: Check KosmicKrisp's dependencies
+        id: kkdeps-built
+        if: ${{ !cancelled() && env.KOSMICKRISP != '0' && steps.kkdeps.outputs.cache-hit != 'true' }}
+        shell: bash
+        run: |
+          if [ -f build/kosmickrisp-deps/.finewine-built-from ]; then
+            echo "complete=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "KosmicKrisp's dependencies were not built completely: not saved"
+          fi
+
+      - name: Save KosmicKrisp's dependencies
+        if: ${{ !cancelled() && steps.kkdeps-built.outputs.complete == 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: build/kosmickrisp-deps
+          key: ${{ steps.kkdeps.outputs.cache-primary-key }}
 
       - name: Verify the bundle
         shell: bash
@@ -248,9 +316,61 @@ jobs:
             [ ! -e "$RT/$stray" ] || fail "the runtime in the app has a stray $stray"
           done
           ls "$RT"/lib/libMoltenVK*.dylib >/dev/null 2>&1 || fail "the runtime in the app has no MoltenVK"
-          # KosmicKrisp and vkd3d-proton are optional (see KOSMICKRISP above), but never half there.
+          # The shader-compile overlay (runtime patch 0098): win32u.so owns the shared activity
+          # block, winemac.so draws the panel, and each graphics layer reports to it.
+          nm -gU "$RT/lib/wine/aarch64-unix/win32u.so" | grep ' _finewine_shader_activity$' >/dev/null \
+            || fail "shader overlay: win32u.so does not export finewine_shader_activity (runtime patch 0098)"
+          for cls in FWShaderOverlayPanel FWShaderOverlayProgressBar; do
+            LC_ALL=C grep -a -q -F "$cls" "$RT/lib/wine/aarch64-unix/winemac.so" \
+              || fail "shader overlay: winemac.so has no $cls (runtime patch 0098)"
+          done
+          mvk=("$RT"/lib/libMoltenVK*.dylib)
+          for layer in "$RT/lib/wine/aarch64-unix/winemetal.so" "$RT/lib/wine/aarch64-unix/mtld3d.so" "${mvk[0]}"; do
+            LC_ALL=C grep -a -q -F finewine_shader_activity "$layer" \
+              || fail "shader overlay: ${layer#"$RT"/} does not report shader compiles (no finewine_shader_activity)"
+          done
+          # KosmicKrisp and vkd3d-proton: required with KOSMICKRISP=1 (the default), optional
+          # with "try" and "0", and never half there.
+          if [ "$KOSMICKRISP" = 1 ]; then
+            grep -q '"vulkan-kosmickrisp"' "$RT/runtime.json" || fail "KOSMICKRISP=1, but runtime.json does not list vulkan-kosmickrisp"
+            grep -q '"vkd3d-proton-d3d12"' "$RT/runtime.json" || fail "KOSMICKRISP=1, but runtime.json does not list vkd3d-proton-d3d12"
+          fi
           if grep -q '"vulkan-kosmickrisp"' "$RT/runtime.json"; then
-            [ -f "$RT/lib/kosmickrisp/libvulkan_kosmickrisp.dylib" ] || fail "runtime.json lists KosmicKrisp, but the driver is not in the app"
+            KK="$RT/lib/kosmickrisp/libvulkan_kosmickrisp.dylib"
+            [ -f "$KK" ] || fail "runtime.json lists KosmicKrisp, but the driver is not in the app"
+            python3 -c 'import json, sys; e = json.load(open(sys.argv[1]))["graphics"]["vulkan-kosmickrisp"]; sys.exit(0 if e.get("metalfx") is True and e.get("dllPath") == "lib/kosmickrisp" else 1)' "$RT/runtime.json" \
+              || fail "runtime.json's vulkan-kosmickrisp entry does not say metalfx: true with dllPath lib/kosmickrisp"
+            # Every patch in patches/kosmickrisp must be in the driver's own list (SOURCES)...
+            [ -f "$RT/lib/kosmickrisp/SOURCES" ] || fail "KosmicKrisp in the app has no SOURCES file"
+            missing=""
+            for p in patches/kosmickrisp/*.patch; do
+              grep -q -F "$(basename "$p")" "$RT/lib/kosmickrisp/SOURCES" || missing="$missing $(basename "$p")"
+            done
+            [ -z "$missing" ] || fail "KosmicKrisp in the app was built without:$missing"
+            # ...and the patches that leave a string in the driver must have left it (0030 has none).
+            while IFS='|' read -r patch marker; do
+              LC_ALL=C grep -a -q -F "$marker" "$KK" || fail "KosmicKrisp in the app has no '$marker' (patches/kosmickrisp/$patch)"
+            done <<'MARKERS'
+          0019|FineWine MetalFX
+          0025|finewine_shader_activity
+          0026|FineWine log files %n %p
+          0027|FW_KK_ATOMIC_WA
+          0028|the geometry heap grew from
+          0029|FineWine hang diagnostics
+          0031|FW_KK_DGC_ICB_BUDGET_MB
+          0032|FW_KK_ALLOCATOR_KEEP_MB
+          0033|FW_KK_DGC_PRE_MAX
+          MARKERS
+            # Which load test the driver passed (scripts/build-kosmickrisp.sh, KK_LOADTEST).
+            result="build/kosmickrisp-script-build/loadtest-result"
+            [ -f "$result" ] || fail "KosmicKrisp is in the app, but no load test result was recorded ($result)"
+            mode="$(sed -n 1p "$result")"
+            echo "KosmicKrisp load test: $mode ($(sed -n 2p "$result"))"
+            sed -n '3,$p' "$result"
+            if [ "$mode" = light ]; then
+              echo "::notice::KosmicKrisp passed the light load test only (loads, exports its entry points, creates an instance): this runner's GPU cannot create a Vulkan device on Metal 4."
+            fi
+            echo "KK_LOADTEST_MODE=$mode" >> "$GITHUB_ENV"
             echo "KOSMICKRISP_IN=yes" >> "$GITHUB_ENV"
           else
             echo "::notice::This build has no KosmicKrisp: MoltenVK is its only Vulkan driver."
@@ -337,7 +457,12 @@ jobs:
             echo "- Version: \`${APP_VER:-not built}\` (\`$SHORT_SHA\`)"
             [ ! -f finewine-app/test.log ] || echo "- Unit tests: $(grep -E 'Executed [0-9]+ tests' finewine-app/test.log | tail -n 1 | sed 's/^[[:space:]]*//')"
             echo "- Runtime smoke check on this runner: ${{ steps.smoke.outcome }}"
-            echo "- KosmicKrisp in the runtime: ${KOSMICKRISP_IN:-not built}; vkd3d-proton: ${VKD3D_PROTON_IN:-not built}"
+            echo "- KosmicKrisp in the runtime: ${KOSMICKRISP_IN:-not built}; vkd3d-proton: ${VKD3D_PROTON_IN:-not built} (KOSMICKRISP=$KOSMICKRISP)"
+            case "${KK_LOADTEST_MODE:-}" in
+              full)  echo "- KosmicKrisp load test: full (a Vulkan device was created on this runner's GPU)" ;;
+              light) echo "- KosmicKrisp load test: light (loads, exports its entry points, creates an instance; this runner's GPU cannot create a device)" ;;
+              *)     echo "- KosmicKrisp load test: not run" ;;
+            esac
             echo "- The runtime's own checks (scripts/test-finewine-runtime.sh) are not run in CI; run them on a Mac."
             echo "- Ad-hoc signed: right-click → Open on first launch."
           } >> "$GITHUB_STEP_SUMMARY"

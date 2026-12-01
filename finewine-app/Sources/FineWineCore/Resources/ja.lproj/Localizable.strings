@@ -247,6 +247,8 @@
 "config.dlss_metalfx_general_desc" = "Direct3D 12 および Vulkan ゲームで MetalFX を使用します。Direct3D 11 ゲームには DXMT が必要です。FSR はそのまま動作します。";
 "config.report_nvidia_title" = "NVIDIA GPU として報告";
 "config.report_nvidia_desc" = "GPU が %@ であると Windows プログラムに偽装報告します。多くのゲームは NVIDIA GPU を検出した場合にのみ DLSS を有効化します。";
+"config.trust_finewine_nvngx_title" = "Streamline に FineWine の DLSS を読み込ませる（署名例外）";
+"config.trust_finewine_nvngx_desc" = "一部のゲーム（Control Resonant など）は NVIDIA の Streamline 経由で DLSS を利用し、署名済みの nvngx.dll だけを読み込みます。これをオンにすると、このプレフィックスの Windows 署名検査が FineWine 自身の nvngx.dll を受け入れます—その 1 ファイルのみ、かつ FineWine 自身のものである場合に限ります。他のファイルは通常どおり検査されます。Streamline のゲームが必要とする場合を除き、オフのままにします。";
 "config.d3d9_label" = "Direct3D 9 以前";
 "config.d3d9_note" = "「%@」には %@ が含まれていないため、含まれるランタイムを選択するまで Direct3D 9 のゲームには WineD3D が使用されます。";
 "config.vulkan_driver_label" = "Vulkan ドライバ";
@@ -255,7 +257,7 @@
 "config.kosmickrisp_runtime_lacks" = "「%@」には KosmicKrisp が含まれていないため、含まれるランタイムを選択するまで MoltenVK が使用されます。";
 "config.kosmickrisp_pinned_game" = "%@ は MoltenVK のまま動かします。プレフィックス内のプログラムはすべて同じドライバを使うため、このプレフィックスでは MoltenVK が使用されます。";
 "config.kosmickrisp_limits" = "KosmicKrisp では、Vulkan と Direct3D 12 のプログラムで次の機能がまだ使えません：MetalFX による DLSS、MetalFX アップスケーリング、FineWine のレイトレーシング、「NVIDIA GPU として報告」。DXMT で動く Direct3D 10/11 のプログラムには影響しません。";
-"config.kosmickrisp_limits_with_dlss" = "KosmicKrisp では、Vulkan と Direct3D 12 のプログラムで次の機能がまだ使えません：MetalFX アップスケーリング、FineWine のレイトレーシング、「NVIDIA GPU として報告」。MetalFX による DLSS は、このランタイムの KosmicKrisp で使えます。DXMT で動く Direct3D 10/11 のプログラムには影響しません。";
+"config.kosmickrisp_limits_with_dlss" = "KosmicKrisp では、Vulkan と Direct3D 12 のプログラムで次の機能がまだ使えません：MetalFX アップスケーリング、FineWine のレイトレーシング。MetalFX による DLSS と「NVIDIA GPU として報告」は、このランタイムの KosmicKrisp で使えます。DXMT で動く Direct3D 10/11 のプログラムには影響しません。";
 "config.d3d12_label" = "Direct3D 12";
 "config.vkd3d_proton_needs_kosmickrisp" = "vkd3d-proton は Vulkan ドライバが KosmicKrisp のときだけ動作するため、KosmicKrisp が使われるまで Direct3D 12 のプログラムには Wine の vkd3d が使用されます。";
 "config.vkd3d_proton_runtime_lacks" = "「%@」には vkd3d-proton が含まれていないため、含まれるランタイムを選択するまで Direct3D 12 のプログラムには Wine の vkd3d が使用されます。";

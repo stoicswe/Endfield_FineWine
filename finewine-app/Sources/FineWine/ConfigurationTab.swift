@@ -210,6 +210,11 @@ struct ConfigurationTab: View {
                     Text(l10n.tr("config.report_nvidia_desc", PrefixSettings.reportedGPUName))
                 }
                 .disabled(lacks(.gpuIdentity))
+                Toggle(isOn: $draft.trustFineWineNVNGX) {
+                    Text(l10n.tr("config.trust_finewine_nvngx_title"))
+                    Text(l10n.tr("config.trust_finewine_nvngx_desc"))
+                }
+                .disabled(lacks(.dlss) || lacks(.trustFineWineNVNGX))
                 Row(label: l10n.tr("config.d3d9_label"), detail: draft.direct3D9Backend.summary) {
                     Picker(l10n.tr("config.d3d9_label"), selection: $draft.direct3D9Backend) {
                         ForEach(Direct3D9Backend.allCases, id: \.self) { backend in

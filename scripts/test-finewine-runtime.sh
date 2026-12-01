@@ -37,8 +37,10 @@
 #      with vkd3d-proton in the runtime, what that offers, renders and presents on KosmicKrisp, and
 #      whether its minimum and maximum filtering samplers reduce and ExecuteIndirect changes state
 #      per command; with a KosmicKrisp that takes FineWine's MetalFX request, the window's MetalFX
-#      upscale and DLSS for Vulkan, Wine's vkd3d and vkd3d-proton (tests/runtime/vulkan-layered-api.c,
-#      d3d12-caps.c, d3d12-dxil-draw.c, d3d12-minmax.c, d3d12-execute-indirect.c and the tests of 5)
+#      upscale and DLSS for Vulkan, Wine's vkd3d and vkd3d-proton, and Streamline's DLSS checks
+#      with and without the prefix trusting FineWine's nvngx.dll (tests/runtime/vulkan-layered-api.c,
+#      d3d12-caps.c, d3d12-dxil-draw.c, d3d12-minmax.c, d3d12-execute-indirect.c,
+#      streamline-gates.c and the tests of 5)
 #   6e. shows an overlay while shaders compile: the counter's protocol; what MoltenVK and
 #      KosmicKrisp count (tests/moltenvk/shader-activity.c); the overlay over ARM64, x64 and 32-bit
 #      windows with injected compiles, its macOS 15 material, none for a console program, on screen
@@ -955,6 +957,38 @@ else
     else fail "DLSS for Vulkan failed for:$bad"; fi
   fi
 fi
+
+# The "Let Streamline load FineWine's DLSS" setting (runtime patch 0099): the signature that
+# scripts/build-dxmt.sh puts on nvngx.dll is seen (by CryptQueryObject and WinVerifyTrust, the
+# way Streamline's NGX loader checks it) only for C:\windows\system32\nvngx.dll and only when the
+# prefix opted in (FINEWINE_TRUST_FINEWINE_NVNGX=1); other paths, a handle to another file, a
+# changed file and files that are not Wine built-ins behave as before. No GPU work.
+NVNGX="$RT/lib/wine/aarch64-windows/nvngx.dll"
+if [ ! -f "$NVNGX" ]; then
+  echo "  - Streamline signature check skipped: no nvngx.dll in this runtime (scripts/build-dxmt.sh all)"
+else
+  export WINEPREFIX="$WORK/pfx1"
+  # The prefix's own system32 nvngx.dll (which Wine put there) is kept aside and put back
+  # after, since the DLSS checks for Direct3D 11 below load it.
+  sys_nvngx="$WINEPREFIX/drive_c/windows/system32/nvngx.dll"
+  rm -f "$WORK/nvngx-kept.dll"; [ -f "$sys_nvngx" ] && cp -p "$sys_nvngx" "$WORK/nvngx-kept.dll"
+  cp "$NVNGX" "$sys_nvngx"
+  mkdir -p "$WINEPREFIX/drive_c/wtn"
+  if build_arm64 "$WORK/wtn.exe" "$REPO/tests/runtime/wintrust-finewine-nvngx.c" -lwintrust -lcrypt32 -limagehlp; then
+    off="$("$RT/bin/wine" "$WORK/wtn.exe" 'C:\wtn' </dev/null 2>/dev/null | tr -d '\r' | tail -n 1)"
+    on="$(FINEWINE_TRUST_FINEWINE_NVNGX=1 "$RT/bin/wine" "$WORK/wtn.exe" 'C:\wtn' </dev/null 2>/dev/null | tr -d '\r' | tail -n 1)"
+    case "$off|$on" in
+      "wintrust-finewine-nvngx: ok|wintrust-finewine-nvngx: ok")
+        pass "Streamline signature: FineWine's signed nvngx.dll counts only at system32 and only when the prefix opts in; other paths, handles, changed and non-built-in files unchanged" ;;
+      *"skipped"*) echo "  - Streamline signature check skipped: this runtime's nvngx.dll is not signed (scripts/build-dxmt.sh install signs it)" ;;
+      *) fail "Streamline signature gate is not narrow (off: '$off', on: '$on')" ;;
+    esac
+  else
+    fail "could not build tests/runtime/wintrust-finewine-nvngx.c"
+  fi
+  if [ -f "$WORK/nvngx-kept.dll" ]; then mv -f "$WORK/nvngx-kept.dll" "$sys_nvngx"; else rm -f "$sys_nvngx"; fi
+fi
+"$RT/bin/wineserver" -k 2>/dev/null
 
 # The GPU a prefix can ask to be reported: an NVIDIA GeForce RTX 5080, by name and by its ids
 # (10de:2c02). Set the way FineWine sets them, they must reach Vulkan, Direct3D 12 and Direct3D
@@ -1950,6 +1984,36 @@ else
         done
         if [ -z "$bad" ]; then pass "DLSS for Direct3D 12 as MetalFX (super resolution, frame generation) through vkd3d-proton on KosmicKrisp: $kk_archs"
         else fail "DLSS for Direct3D 12 through vkd3d-proton on KosmicKrisp failed for:$bad"; fi
+      fi
+
+      # What NVIDIA's Streamline checks before it offers DLSS to a Direct3D 12 game
+      # (tests/runtime/streamline-gates.c): the adapter's ids and LUID through DXGI, D3DKMT,
+      # NVAPI and the device, hardware GPU scheduling, NGXPath and nvngx.dll's answers. Run the
+      # way the app runs a prefix with "DLSS through MetalFX", "Report an NVIDIA GPU" and DXMT on,
+      # Direct3D 12 on vkd3d-proton. Its last line says whether Streamline's NGX loader would take
+      # the system nvngx.dll: only with "Let Streamline load FineWine's DLSS" on
+      # (FINEWINE_TRUST_FINEWINE_NVNGX=1, runtime patch 0099). No frames are drawn.
+      if [ "$kk_dlss_ok" = 1 ] && [ -f "$RT/lib/dxmt/aarch64-windows/d3d11.dll" ]; then
+        # shellcheck disable=SC2086
+        kk_slg="$(kk_programs streamline-gates $D3D12_LIBS -lwintrust -lcrypt32)"
+        bad=""
+        # shellcheck disable=SC2086
+        kk_built streamline-gates.c $kk_slg || kk_slg=""
+        for exe in $kk_slg; do
+          for trust in 0 1; do
+            out="$(kk_proton "$exe" "$RT/lib/vkd3d-proton:$RT/lib/dxmt" FINEWINE_DLSS=1 DXMT_ENABLE_NVEXT=1 \
+                   FINEWINE_GPU_VENDOR_ID=10de FINEWINE_GPU_DEVICE_ID=2c02 FINEWINE_GPU_NAME="NVIDIA GeForce RTX 5080" \
+                   WINE_D3D_CONFIG="VideoPciVendorID=0x10de,VideoPciDeviceID=0x2c02" \
+                   DXMT_CONFIG='dxgi.customVendorId=10de;dxgi.customDeviceId=2c02;dxgi.customDeviceDesc="NVIDIA GeForce RTX 5080"' \
+                   FINEWINE_TRUST_FINEWINE_NVNGX=$trust | grep -a '^ok  \|^FAIL\|^info \|^streamline-gates: ')"
+            kk_late "$exe" && bad="$bad $(basename "$exe" .exe)/$trust(timed out after $kk_limit s)"
+            case "$out" in *"streamline-gates: ok"*) ;; *) bad="$bad $(basename "$exe" .exe)/$trust"; echo "$out" | grep -a '^FAIL\|^streamline' | head -n 4 | cut -c1-200 ;; esac
+            if [ "$trust" = 1 ]; then want="would load"; else want="refuses"; fi
+            case "$out" in *"Streamline's NGX loader $want it"*) ;; *) bad="$bad $(basename "$exe" .exe)/$trust(signature: expected '$want')"; echo "$out" | grep -a '^info ' | cut -c1-200 ;; esac
+          done
+        done
+        if [ -n "$kk_slg" ] && [ -z "$bad" ]; then pass "Streamline's DLSS checks pass on vkd3d-proton with DXMT's DXGI (NVIDIA ids, LUIDs, GPU scheduling, NVAPI, NGX), and its NGX loader takes nvngx.dll only when the prefix opts in: $kk_archs"
+        elif [ -n "$kk_slg" ]; then fail "Streamline's DLSS checks on vkd3d-proton failed for:$bad"; fi
       fi
     fi
   else
