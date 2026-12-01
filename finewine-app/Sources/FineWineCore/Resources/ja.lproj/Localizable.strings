@@ -299,11 +299,23 @@
 "config.appearance_card" = "外観";
 "config.appearance_footnote" = "標準の Windows コントロールを使用する要素（Wine ツール等）に適用されます。ゲーム独自の UI には影響しません。";
 "config.mac_appearance_title" = "macOS に合わせる";
-"config.mac_appearance_desc" = "Windows コントロールに Mac のライト/ダークカラー、アクセントカラー、システムフォントを適用します。";
+"config.mac_appearance_desc" = "Windows コントロールに Mac のライト/ダークカラー、アクセントカラー、システムフォントを適用し、ボタン、チェックボックス、プログレスバー、スクロールバーを Mac と同じ方法で描画します。";
 "config.mac_icons_title" = "Mac スタイルのアプリアイコン";
 "config.mac_icons_desc" = "プログラムは Dock で、持っている最大サイズのアイコンを Mac アプリと同じ角丸の四角形に載せて表示されます。今後作成するショートカットアプリも同じになります。";
 "config.mac_file_dialogs_title" = "Mac の開く／保存パネル";
 "config.mac_file_dialogs_desc" = "プログラムがファイルやフォルダを尋ねるとき、Windows のダイアログの代わりに Mac 標準のパネルを表示します。Finder のサイドバー、外部ドライブ、iCloud、検索が使えます。プログラムが独自のコントロールを追加したダイアログは Windows のままです。";
+"config.mac_message_boxes_title" = "メッセージを Mac のアラートで表示";
+"config.mac_message_boxes_desc" = "タスクダイアログを含むプログラムのメッセージや質問を Mac のアラートとして表示し、Mac のボタン、「今後確認しない」チェックボックス、Return キー・Esc キーを使えます。";
+"config.mac_menus_title" = "Mac のメニュー";
+"config.mac_menus_desc" = "プログラムの右クリックメニュー、トレイアイコンのメニュー、ドロップダウンリストを Mac のメニューとして表示します。プログラムが自分で描画するメニューやリストは Windows のままです。";
+"config.mac_menu_bar_title" = "メニューを Mac のメニューバーに表示";
+"config.mac_menu_bar_desc" = "ウインドウが最前面にあるとき、そのメニューバーをウインドウ内ではなく Mac のメニューバーに表示します。";
+"config.mac_pickers_title" = "Mac のカラー／フォントパネル";
+"config.mac_pickers_desc" = "プログラムが色やフォントを尋ねるとき、Mac のパネルを表示します。プログラムが独自に変更したダイアログは Windows のままです。";
+"config.mac_shell_title" = "Dock の進行状況と通知";
+"config.mac_shell_desc" = "プログラムのタスクバーの進行状況とバッジを Dock アイコンに表示し、通知領域のメッセージを Mac の通知として表示します。";
+"config.live_controls_title" = "ライブ Mac コントロール（実験的）";
+"config.live_controls_desc" = "ボタン、チェックボックス、プログレスバー、スライダーを Mac のアニメーション付きの本物の Mac コントロールとして Windows のコントロールの上に表示します。クリックやキー入力は引き続き Windows のコントロールが受け取ります。「macOS に合わせる」が必要です。";
 "config.keyboard_card" = "キーボードとマウス";
 "config.left_opt_alt" = "左 Option キーを Alt として扱う";
 "config.right_opt_alt" = "右 Option キーを Alt として扱う";
@@ -705,6 +717,13 @@
 "steam.launch_options_problem" = "次のゲームは FineWine では Steam から起動できません: %@。起動オプションが NAME=value 形式の設定で始まっており、これは NotProton 自身のツールでのみ有効です（Steam は「OS Error 260」と表示します）。Steam でゲームの「プロパティ」を開き、「起動オプション」を消去してください。";
 "steam.hide_prefixes_title" = "Steam ゲームのプレフィックスを隠す";
 "steam.hide_prefixes_desc" = "Steam から起動した各ゲームには専用のプレフィックスがあります。オン: FineWine の一覧に表示しません。プレフィックスはそのまま残り、Steam からは引き続き起動できます。";
+"steamsettings.status_on" = "FineWine に設定したゲームは、Steam のゲームページ (プロパティ > 互換性、NotProton の「Developer」見出しの下) に FineWine の設定が表示されます (グラフィックス、Vulkan ドライバ、Direct3D 12、MSync、Metal HUD、MetalFX、レンダリングサイズ、DLSS、NVIDIA GPU として報告、フルスクリーン)。そこでの選択は Steam からの起動時にプレフィックスの設定に上乗せされます。「Default」はプレフィックス自身の設定のままです。";
+"steamsettings.status_off" = "FineWine の設定はまだ Steam のゲームページにありません。Steam ツールを再インストールすると追加されます。";
+"steamsettings.launch_options_hint" = "NotProton がない場合は、Steam のゲームの起動オプションに同じ設定を入力します。例: env FINEWINE_HUD=1 FINEWINE_VULKAN=kosmickrisp %%command%%。名前: %@。";
+"steamsettings.status_no_notproton" = "NotProton が必要です: ゲームの Steam 設定ページは NotProton が提供します。";
+"steamsettings.status_too_old" = "NotProton 1.2.9 以降が必要です (この Mac は %@): 古いバージョンは Steam が起動できない形式で設定を保存します。";
+"steamsettings.err_no_notproton" = "NotProton 1.2.9 以降がインストールされていないため、FineWine の設定を追加する Steam の設定ページがありません。";
+"steamsettings.whole_prefix_note" = "Steam からは、ゲームのプレフィックスで他に何も実行されていないときにだけ変更されます。";
 
 /* Collecting logs for a bug report */
 "context.collect_logs" = "ログを収集…";

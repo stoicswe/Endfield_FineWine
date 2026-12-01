@@ -406,8 +406,14 @@ JSON
   "$REPO/scripts/lib/build-steam-helper.sh" "$OUT" || die "could not build the Steam helper"
   # The program that lets Discord find a Windows game by its file name (runtime patch 0039).
   "$REPO/scripts/lib/build-presence-helper.sh" "$OUT" "$MACOS_MIN" || die "could not build the presence helper"
+  # The app that posts programs' balloon messages as macOS notifications (runtime patch 0108).
+  "$REPO/scripts/lib/build-notification-helper.sh" "$OUT" "$MACOS_MIN" || die "could not build the notification helper"
   # The program that answers Call of Duty's start-up questions (runtime-extras/dialog-answerer).
   "$REPO/scripts/build-dialog-answerer.sh" "$OUT" || die "could not build the dialog answerer"
+  # The stand-in for Paradox's dowser.exe, which cannot load on macOS ARM64 (runtime-extras/paradox-dowser).
+  "$REPO/scripts/build-paradox-dowser.sh" "$OUT" || die "could not build the Paradox dowser stand-in"
+  # Wine Mono, Wine's .NET Framework, which installers' .NET custom actions and .NET programs need.
+  "$REPO/scripts/build-wine-mono.sh" "$OUT" || die "could not add Wine Mono"
   # Packaging starts from an empty folder, so the two add-ons built by their own scripts are
   # put back when their builds exist: FEX (x64 programs) and DXMT (Direct3D 10 and 11 on Metal).
   if [ -f "$BUILD_DIR/fex-arm64ec/Bin/libarm64ecfex.dll" ]; then

@@ -298,11 +298,23 @@
 "config.appearance_card" = "المظهر";
 "config.appearance_footnote" = "ينطبق على أي شيء في هذه الحاوية يستخدم عناصر تحكم Windows القياسية، بما في ذلك أدوات Wine. يتم رسم إطارات النوافذ وأشرطة العناوين دائماً بواسطة macOS. لا تتأثر الألعاب التي ترسم واجهتها الخاصة.";
 "config.mac_appearance_title" = "مطابقة macOS";
-"config.mac_appearance_desc" = "تأخذ عناصر تحكم Windows ألوان Mac الفاتحة أو الداكنة، ولون التمييز وخط Mac. يتم تحديثه عند فتح أداة Wine بعد تغيير مظهر Mac.";
+"config.mac_appearance_desc" = "تأخذ عناصر تحكم Windows ألوان Mac الفاتحة أو الداكنة، ولون التمييز وخط Mac، وتُرسم الأزرار ومربعات الاختيار وأشرطة التقدم وأشرطة التمرير كما يرسمها Mac. يتم تحديثه عند فتح أداة Wine بعد تغيير مظهر Mac.";
 "config.mac_icons_title" = "أيقونات تطبيقات بنمط Mac";
 "config.mac_icons_desc" = "تظهر البرامج في الـ Dock وأيقونتها على المربع المستدير الحواف الخاص بأيقونات تطبيقات Mac، بأكبر حجم متوفر لدى البرنامج. تطبيقات الاختصارات التي تُنشأ من الآن فصاعداً تطابق ذلك.";
 "config.mac_file_dialogs_title" = "لوحات الفتح والحفظ في Mac";
 "config.mac_file_dialogs_desc" = "عندما يطلب برنامج ملفًا أو مجلدًا، تُعرض لوحة Mac نفسها بدلًا من لوحة Windows: مع الشريط الجانبي لـ Finder والأقراص الخارجية و iCloud والبحث. مربع الحوار الذي أضاف إليه البرنامج عناصر تحكم خاصة به يبقى مربع حوار Windows.";
+"config.mac_message_boxes_title" = "تنبيهات Mac للرسائل";
+"config.mac_message_boxes_desc" = "تُعرض رسائل البرنامج وأسئلته، بما فيها مربعات حوار المهام، كتنبيهات Mac، بأزرار Mac ومربع الاختيار «لا تسأل مرة أخرى» ومفتاحي Return وEscape.";
+"config.mac_menus_title" = "قوائم Mac";
+"config.mac_menus_desc" = "تُعرض قوائم النقر بزر الماوس الأيمن وقوائم أيقونات شريط النظام والقوائم المنسدلة في البرنامج كقوائم Mac. تبقى القائمة التي يرسمها البرنامج بنفسه كما هي في Windows.";
+"config.mac_menu_bar_title" = "القوائم في شريط قوائم Mac";
+"config.mac_menu_bar_desc" = "يُعرض شريط قوائم النافذة في شريط قوائم Mac عندما تكون النافذة في المقدمة، بدلاً من عرضه داخل النافذة.";
+"config.mac_pickers_title" = "لوحات الألوان والخطوط في Mac";
+"config.mac_pickers_desc" = "عندما يطلب برنامج لونًا أو خطًا، تُعرض لوحة Mac. يبقى مربع الحوار الذي خصّصه البرنامج كما هو في Windows.";
+"config.mac_shell_title" = "التقدم في Dock والإشعارات";
+"config.mac_shell_desc" = "يُعرض تقدم البرنامج وشارته في شريط المهام على أيقونته في Dock، وتُعرض رسائل منطقة الإشعارات كإشعارات Mac.";
+"config.live_controls_title" = "عناصر تحكم Mac حية (تجريبي)";
+"config.live_controls_desc" = "تصبح الأزرار ومربعات الاختيار وأشرطة التقدم والمنزلقات عناصر تحكم Mac حقيقية بحركات Mac، فوق عناصر Windows التي تظل تتلقى كل نقرة ومفتاح. يتطلب «مطابقة macOS».";
 "config.keyboard_card" = "لوحة المفاتيح والفأرة";
 "config.left_opt_alt" = "مفتاح Option الأيسر يعمل كـ Alt";
 "config.right_opt_alt" = "مفتاح Option الأيمن يعمل كـ Alt";
@@ -700,6 +712,13 @@
 "steam.launch_options_problem" = "لا يستطيع Steam تشغيل هذه الألعاب عبر FineWine: %@. خيارات التشغيل فيها تبدأ بإعدادات بالصيغة NAME=value، وهي صيغة لا تفهمها إلا أدوات NotProton نفسها (يعرض Steam «OS Error 260»). في Steam، افتح خصائص اللعبة وامسح خيارات التشغيل.";
 "steam.hide_prefixes_title" = "إخفاء حاويات ألعاب Steam";
 "steam.hide_prefixes_desc" = "لكل لعبة تُشغَّل من Steam حاوية خاصة بها. عند التفعيل: لا تظهر في قوائم FineWine؛ تبقى في مكانها ويستمر Steam في تشغيلها.";
+"steamsettings.status_on" = "تظهر إعدادات FineWine في صفحة كل لعبة مضبوطة على FineWine في Steam: الخصائص > التوافق، تحت عنوان «Developer» الخاص بـ NotProton (الرسوميات، مشغّل Vulkan، Direct3D 12، MSync، Metal HUD، MetalFX، حجم العرض، DLSS، الإبلاغ عن معالج NVIDIA، ملء الشاشة). يُطبَّق الاختيار هناك عند التشغيل من Steam فوق إعدادات الحاوية؛ ويُبقي «Default» إعداد الحاوية نفسه.";
+"steamsettings.status_off" = "إعدادات FineWine ليست في صفحات الألعاب على Steam بعد. أعد تثبيت أداة Steam لإضافتها.";
+"steamsettings.launch_options_hint" = "بدون NotProton، اكتب الإعدادات نفسها في خيارات التشغيل للعبة في Steam، مثلًا: env FINEWINE_HUD=1 FINEWINE_VULKAN=kosmickrisp %%command%%. الأسماء: %@.";
+"steamsettings.status_no_notproton" = "يتطلب NotProton: صفحة إعدادات اللعبة في Steam تأتي منه.";
+"steamsettings.status_too_old" = "يتطلب NotProton 1.2.9 أو أحدث (على هذا الـ Mac الإصدار %@): الإصدارات الأقدم تحفظ الإعدادات بصيغة لا يستطيع Steam تشغيلها.";
+"steamsettings.err_no_notproton" = "NotProton 1.2.9 أو أحدث غير مثبّت، لذا لا توجد صفحة إعدادات في Steam لإضافة إعدادات FineWine إليها.";
+"steamsettings.whole_prefix_note" = "من Steam، لا يتغيّر هذا إلا عندما لا يعمل شيء آخر في حاوية اللعبة.";
 
 /* Collecting logs for a bug report */
 "context.collect_logs" = "جمع السجلات…";

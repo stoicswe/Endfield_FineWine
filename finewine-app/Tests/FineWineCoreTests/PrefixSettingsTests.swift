@@ -501,6 +501,71 @@ final class PrefixSettingsTests: XCTestCase {
                       "a prefix saved before the setting existed")
     }
 
+    func testMacMessageBoxesAreOnAndTurnOffWithAVariable() throws {
+        var settings = PrefixSettings()
+        XCTAssertTrue(settings.macMessageBoxes)
+        XCTAssertFalse(settings.environmentVariables().contains { $0.0 == "FINEWINE_NATIVE_MESSAGE_BOXES" })
+        settings.macMessageBoxes = false
+        XCTAssertTrue(settings.environmentVariables().contains { $0.0 == "FINEWINE_NATIVE_MESSAGE_BOXES" && $0.1 == "0" })
+        XCTAssertFalse(settings.environmentVariables(supporting: [.msync]).contains { $0.0 == "FINEWINE_NATIVE_MESSAGE_BOXES" },
+                       "a runtime without Mac alerts is not told about them")
+        XCTAssertTrue(try JSONDecoder().decode(PrefixSettings.self, from: Data("{}".utf8)).macMessageBoxes,
+                      "a prefix saved before the setting existed")
+    }
+
+    func testMacMenusAndMenuBarSwitches() throws {
+        var settings = PrefixSettings()
+        XCTAssertTrue(settings.macMenus)
+        XCTAssertTrue(settings.macMenuBar)
+        XCTAssertFalse(settings.environmentVariables().contains { $0.0.hasPrefix("FINEWINE_MAC_MENU") })
+        settings.macMenuBar = false
+        XCTAssertTrue(settings.environmentVariables().contains { $0.0 == "FINEWINE_MAC_MENU_BAR" && $0.1 == "0" })
+        settings.macMenus = false
+        let env = settings.environmentVariables()
+        XCTAssertTrue(env.contains { $0.0 == "FINEWINE_MAC_MENUS" && $0.1 == "0" })
+        XCTAssertFalse(env.contains { $0.0 == "FINEWINE_MAC_MENU_BAR" }, "all menus off covers the menu bar")
+        XCTAssertFalse(settings.environmentVariables(supporting: [.msync]).contains { $0.0.hasPrefix("FINEWINE_MAC_MENU") })
+        let old = try JSONDecoder().decode(PrefixSettings.self, from: Data("{}".utf8))
+        XCTAssertTrue(old.macMenus && old.macMenuBar, "a prefix saved before the settings existed")
+    }
+
+    func testDockNotificationsAndPickersSwitches() throws {
+        var settings = PrefixSettings()
+        XCTAssertTrue(settings.macDockAndNotifications)
+        XCTAssertTrue(settings.macColorFontPanels)
+        XCTAssertFalse(settings.environmentVariables().contains { ["FINEWINE_MAC_SHELL", "FINEWINE_NATIVE_PICKERS"].contains($0.0) })
+        settings.macDockAndNotifications = false
+        settings.macColorFontPanels = false
+        let env = settings.environmentVariables()
+        XCTAssertTrue(env.contains { $0.0 == "FINEWINE_MAC_SHELL" && $0.1 == "0" })
+        XCTAssertTrue(env.contains { $0.0 == "FINEWINE_NATIVE_PICKERS" && $0.1 == "0" })
+        XCTAssertFalse(settings.environmentVariables(supporting: [.msync]).contains { $0.0 == "FINEWINE_MAC_SHELL" })
+        let old = try JSONDecoder().decode(PrefixSettings.self, from: Data("{}".utf8))
+        XCTAssertTrue(old.macDockAndNotifications && old.macColorFontPanels, "a prefix saved before the settings existed")
+    }
+
+    func testLiveControlsAreOffAndNeedMatchMacOS() throws {
+        var settings = PrefixSettings()
+        XCTAssertFalse(settings.liveMacControls, "experimental: off by default")
+        XCTAssertFalse(settings.environmentVariables().contains { $0.0 == "FINEWINE_LIVE_CONTROLS" })
+        settings.liveMacControls = true
+        XCTAssertTrue(settings.environmentVariables().contains { $0.0 == "FINEWINE_LIVE_CONTROLS" && $0.1 == "1" })
+        settings.macAppearance = false
+        XCTAssertFalse(settings.environmentVariables().contains { $0.0 == "FINEWINE_LIVE_CONTROLS" },
+                       "live controls go with Match macOS")
+        settings.macAppearance = true
+        XCTAssertFalse(settings.environmentVariables(supporting: [.msync]).contains { $0.0 == "FINEWINE_LIVE_CONTROLS" })
+        XCTAssertFalse(try JSONDecoder().decode(PrefixSettings.self, from: Data("{}".utf8)).liveMacControls)
+    }
+
+    func testMacControlsFollowMatchMacOS() {
+        var settings = PrefixSettings()
+        XCTAssertFalse(settings.environmentVariables().contains { $0.0 == "FINEWINE_MAC_CONTROLS" })
+        settings.macAppearance = false
+        XCTAssertTrue(settings.environmentVariables().contains { $0.0 == "FINEWINE_MAC_CONTROLS" && $0.1 == "0" })
+        XCTAssertFalse(settings.environmentVariables(supporting: [.msync]).contains { $0.0 == "FINEWINE_MAC_CONTROLS" })
+    }
+
     func testRawMouseFastX87AudioPeriodAndGammaDefaults() {
         let settings = PrefixSettings()
         XCTAssertFalse(settings.rawMouse)

@@ -1,0 +1,151 @@
+ntdll: run Burn's own children and Paradox's launcher stubs for real
+
+Two changes where a program is started (NtCreateUserProcess).
+
+1. Patch 0014 starts a do-nothing program in place of 32-bit setup programs of the runtimes
+   Wine provides (vc_redist and friends). A WiX Burn bundle runs such a setup program
+   "embedded" (-burn.embedded <pipe>), and that one starts its own elevated engine
+   (-burn.elevated <pipe>) and clean-room copy (-burn.clean.room); each parent waits up to five
+   minutes for the child to connect to its pipe. The stand-in never connects, so the bundle
+   failed with ERROR_TIMEOUT (1460). A program started with any of Burn's -burn.* switches is
+   now run for real (32-bit programs run since runtime 0043). Seen with the Paradox Launcher's
+   installer, which installs VC_redist.x64.exe that way; it now installs.
+
+2. Paradox's launcher stubs, Launcher\dowser.exe in each Paradox game and bootstrapper-v2.exe
+   in the launcher's folder, are x64 Go 1.13 programs linked at 0x400000 with their
+   relocations stripped: they can only run below 4 GB, which a macOS ARM64 process never has
+   (STATUS_CONFLICTING_ADDRESSES, nothing appears). The Paradox Launcher starts
+   bootstrapper-v2.exe itself to restart after updating, so FineWine's app cannot catch it. A
+   program with one of those names, x64, based below 4 GB and without relocations is started
+   as the runtime's stand-in for both (lib/finewine/paradox-dowser, runtime-extras/
+   paradox-dowser) when the runtime has it, with the original command line: the stand-in reads
+   which program it replaces from argv[0], does its job and starts Paradox Launcher.exe. The
+   stand-in's path is kept for the life of the process: attr points at it until the process
+   exists.
+
+Tested: the Paradox Launcher 2024.15 installer (Burn) ran to the end with VC++ installed; the
+launcher restarted through bootstrapper-v2.exe (started by cmd's start, the way the launcher
+does) and showed its window.
+
+--- a/dlls/ntdll/unix/process.c
++++ b/dlls/ntdll/unix/process.c
+@@ -685,6 +685,79 @@
+  * a game's installer starts one and waits for it to succeed. Wine has those runtimes built in,
+  * so in place of such a setup program a program that does nothing is run.
+  * FINEWINE_NO_REDIST_STANDIN=1 turns this off. */
++/* FineWine: a WiX Burn bundle (the Paradox Launcher's installer, and others) runs a runtime's
++ * setup program, itself a Burn bundle, "embedded" (-burn.embedded <pipe>), and that one starts
++ * its own elevated engine (-burn.elevated <pipe>) and clean-room copy (-burn.clean.room); each
++ * parent waits up to five minutes for the child to connect to its pipe. The do-nothing stand-in
++ * never connects, so the bundle fails with ERROR_TIMEOUT. A program started with any of Burn's
++ * own -burn.* switches is run for real: 32-bit programs run since runtime 0043. */
++static BOOL finewine_is_burn_internal( const UNICODE_STRING *cmdline )
++{
++    static const char flag[] = "-burn.";
++    const unsigned int flag_len = sizeof(flag) - 1;
++    unsigned int len, i, j;
++
++    if (!cmdline || !cmdline->Buffer) return FALSE;
++    len = cmdline->Length / sizeof(WCHAR);
++    for (i = 0; i + flag_len <= len; i++)
++    {
++        for (j = 0; j < flag_len; j++)
++        {
++            WCHAR c = cmdline->Buffer[i + j];
++            if (c >= 'A' && c <= 'Z') c += 32;
++            if (c != (WCHAR)flag[j]) break;
++        }
++        if (j == flag_len) return TRUE;
++    }
++    return FALSE;
++}
++
++/* FineWine: Paradox's launcher stubs, dowser.exe and bootstrapper-v2.exe, are x64 Go programs
++ * linked at 0x400000 with their relocations stripped. They can only run below 4 GB, which a
++ * macOS ARM64 process never has (STATUS_CONFLICTING_ADDRESSES, nothing appears). The Paradox
++ * Launcher starts bootstrapper-v2.exe itself to restart after an update, so the runtime's
++ * stand-in for both (lib/finewine/paradox-dowser, runtime-extras/paradox-dowser) is started in
++ * their place, with their own command line: it does their job and starts the launcher. */
++static BOOL finewine_is_paradox_stub( const UNICODE_STRING *nt_name, const struct pe_image_info *info )
++{
++    static const char * const names[] = { "dowser.exe", "bootstrapper-v2.exe" };
++    const WCHAR *name = nt_name->Buffer, *end, *p;
++    unsigned int i, j, len;
++
++    if (!name || info->machine != IMAGE_FILE_MACHINE_AMD64) return FALSE;
++    if (info->base >= 0x100000000ull || !(info->image_charact & IMAGE_FILE_RELOCS_STRIPPED)) return FALSE;
++    end = name + nt_name->Length / sizeof(WCHAR);
++    for (p = name; p < end; p++) if (*p == '\\' || *p == '/') name = p + 1;
++    len = end - name;
++    for (i = 0; i < ARRAY_SIZE(names); i++)
++    {
++        if (len != strlen( names[i] )) continue;
++        for (j = 0; j < len; j++)
++        {
++            WCHAR c = name[j];
++            if (c >= 'A' && c <= 'Z') c += 32;
++            if (c != (unsigned char)names[i][j]) break;
++        }
++        if (j == len) return TRUE;
++    }
++    return FALSE;
++}
++
++/* The stand-in's NT path, or NULL when this runtime has none. */
++static WCHAR *finewine_paradox_stub_standin(void)
++{
++    static const char rel[] = "/../../lib/finewine/paradox-dowser/aarch64-windows/finewine-paradox-dowser.exe";
++    WCHAR *nt = NULL;
++    char *unix_path;
++
++    if (!data_dir || !(unix_path = malloc( strlen( data_dir ) + sizeof(rel) ))) return NULL;
++    strcpy( unix_path, data_dir );
++    strcat( unix_path, rel );
++    if (access( unix_path, F_OK ) || unix_to_nt_file_name( unix_path, &nt, FILE_OPEN )) nt = NULL;
++    free( unix_path );
++    return nt;
++}
++
+ static BOOL finewine_is_provided_redistributable( const UNICODE_STRING *nt_name )
+ {
+     static const char * const names[] = { "vc_redist", "vcredist", "dxsetup", "dxwebsetup", "directx_",
+@@ -800,7 +873,8 @@
+         }
+         goto done;
+     }
+-    if (pe_info.machine == IMAGE_FILE_MACHINE_I386 && finewine_is_provided_redistributable( &path ))
++    if (pe_info.machine == IMAGE_FILE_MACHINE_I386 && finewine_is_provided_redistributable( &path )
++        && !finewine_is_burn_internal( &params->CommandLine ))
+     {
+         /* see finewine_is_provided_redistributable: run a program that does nothing and succeeds */
+         static const WCHAR standinW[] = {'\\','?','?','\\','C',':','\\','w','i','n','d','o','w','s','\\',
+@@ -818,6 +892,29 @@
+         InitializeObjectAttributes( &attr, &standin, OBJ_CASE_INSENSITIVE, 0, 0 );
+         if ((status = get_pe_file_info( &attr, &nt_name, &unix_name, &file_handle, &pe_info ))) goto done;
+         machine = 0;
++    }
++    if (finewine_is_paradox_stub( &path, &pe_info ))
++    {
++        /* attr keeps pointing at the name until the process is created: it must outlive this
++         * block. Kept for the life of the process (one small string). */
++        static UNICODE_STRING standin;
++        static WCHAR *standin_name;
++
++        if (!standin_name) standin_name = finewine_paradox_stub_standin();
++        if (standin_name)
++        {
++            MESSAGE( "wine: %s only loads below 4 GB; starting FineWine's stand-in for it\n", debugstr_us(&path) );
++            RtlInitUnicodeString( &standin, standin_name );
++            NtClose( file_handle );
++            file_handle = 0;
++            free( unix_name );
++            unix_name = NULL;
++            free( nt_name.Buffer );
++            nt_name.Buffer = NULL;
++            InitializeObjectAttributes( &attr, &standin, OBJ_CASE_INSENSITIVE, 0, 0 );
++            if ((status = get_pe_file_info( &attr, &nt_name, &unix_name, &file_handle, &pe_info ))) goto done;
++            machine = 0;
++        }
+     }
+     if (!machine)
+     {

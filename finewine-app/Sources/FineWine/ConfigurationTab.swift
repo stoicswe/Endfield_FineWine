@@ -362,6 +362,41 @@ struct ConfigurationTab: View {
                     Text(l10n.tr("config.mac_file_dialogs_desc"))
                 }
                 .disabled(lacks(.macFileDialogs))
+                Divider()
+                Toggle(isOn: $draft.macMessageBoxes) {
+                    Text(l10n.tr("config.mac_message_boxes_title"))
+                    Text(l10n.tr("config.mac_message_boxes_desc"))
+                }
+                .disabled(lacks(.macMessageBoxes))
+                Divider()
+                Toggle(isOn: $draft.macMenus) {
+                    Text(l10n.tr("config.mac_menus_title"))
+                    Text(l10n.tr("config.mac_menus_desc"))
+                }
+                .disabled(lacks(.macMenus))
+                Toggle(isOn: $draft.macMenuBar) {
+                    Text(l10n.tr("config.mac_menu_bar_title"))
+                    Text(l10n.tr("config.mac_menu_bar_desc"))
+                }
+                .disabled(lacks(.macMenus) || !draft.macMenus)
+                Divider()
+                Toggle(isOn: $draft.macColorFontPanels) {
+                    Text(l10n.tr("config.mac_pickers_title"))
+                    Text(l10n.tr("config.mac_pickers_desc"))
+                }
+                .disabled(lacks(.macPickers))
+                Divider()
+                Toggle(isOn: $draft.macDockAndNotifications) {
+                    Text(l10n.tr("config.mac_shell_title"))
+                    Text(l10n.tr("config.mac_shell_desc"))
+                }
+                .disabled(lacks(.macShell))
+                Divider()
+                Toggle(isOn: $draft.liveMacControls) {
+                    Text(l10n.tr("config.live_controls_title"))
+                    Text(l10n.tr("config.live_controls_desc"))
+                }
+                .disabled(lacks(.liveControls) || !draft.macAppearance)
             }
 
             Card(title: l10n.tr("config.keyboard_card"), symbol: "keyboard") {

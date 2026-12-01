@@ -491,6 +491,9 @@ public struct LaunchPlanner {
     /// high DPI scaling behaviour: Application"). See `dpiAwareEnvironment`.
     public static let dpiAwareVariable = "FINEWINE_DPI_AWARE"
 
+    /// The variable that turns the Mac alerts in place of Windows message boxes off (runtime 0103).
+    public static let nativeMessageBoxesVariable = "FINEWINE_NATIVE_MESSAGE_BOXES"
+
     /// A game is run as DPI aware whether it says so or not. One that does not, in a prefix
     /// with a high DPI (a Retina prefix has 192), is told a screen half the size of the display
     /// modes it is offered and sizes its full-screen window by the mode, so the window comes
@@ -510,6 +513,15 @@ public struct LaunchPlanner {
         guard prefix.metadata.settings.steamForHoYoverse, runtime.supports(.steamStandIn),
               runtime.steamStandIn != nil else { return nil }
         return SteamStandIn.appID(forWindowsPath: program.windowsPath)
+    }
+
+    /// The runtime's stand-in to start in place of the program, when the program is Paradox's
+    /// dowser.exe, which cannot load on a Mac (`ParadoxDowser`), and the runtime has the stand-in.
+    public func paradoxDowserStandIn(for program: Program) -> URL? {
+        guard let standIn = runtime.paradoxDowserStandIn,
+              let exe = WindowsPath.macURL(for: program.windowsPath, inPrefix: prefix.directory),
+              ParadoxDowser.needsStandIn(at: exe) else { return nil }
+        return standIn
     }
 
     /// The Steam app id of a program: the prefix's when Steam made it, else what the game's
@@ -586,12 +598,12 @@ public struct LaunchPlanner {
 
     /// Runs nothing, so that Wine starts its own background processes (and brings the prefix up
     /// to date after the runtime changed) before a program is started. As for an update, the
-    /// offer to download Wine Mono and Wine Gecko is skipped.
+    /// offer to download Wine Mono and Wine Gecko is skipped (`addonOverrides`).
     /// It is run to its end (the background processes keep its standard output and error, so
     /// it discards them), so that nothing of it is still starting when Wine is ended for a copy.
     public func warmUpPlan() throws -> LaunchPlan {
         var env = environment()
-        env["WINEDLLOVERRIDES"] = (env["WINEDLLOVERRIDES"].map { $0 + ";" } ?? "") + "mscoree=d;mshtml=d"
+        env["WINEDLLOVERRIDES"] = (env["WINEDLLOVERRIDES"].map { $0 + ";" } ?? "") + addonOverrides
         return LaunchPlan(executable: try wine(), arguments: ["cmd", "/c", "exit"], environment: env,
                           workingDirectory: prefix.directory, discardsOutput: true)
     }
@@ -627,6 +639,10 @@ public struct LaunchPlanner {
         } else if program.openGLThroughDirect3D9 {
             notes.append("FineWine: OpenGL through Direct3D 9 is on, but not offered for this program with this runtime; Wine's OpenGL is used")
         }
+        if let standIn = paradoxDowserStandIn(for: program) {
+            arguments.insert(WindowsPath.windowsPath(for: standIn, inPrefix: prefix.directory), at: 0)
+            notes.append(ParadoxDowser.note)
+        }
         if let steamID = steamAppID(for: program) {
             arguments.insert(SteamStandIn.windowsPath, at: 0)
             for name in ["SteamGameId", "SteamAppId"] where env[name] == nil { env[name] = steamID }
@@ -635,6 +651,13 @@ public struct LaunchPlanner {
         // variables keep the last word; a DLL the user has an override for is left alone.
         let fixes = gameFixes(for: program)
         for (name, value) in fixes.environment where env[name] == nil { env[name] = value }
+        // The dialog answerer clicks the game's Windows message boxes. Shown as Mac alerts
+        // (runtime 0103, the macMessageBoxes setting) there is no Windows box for it to find,
+        // so a game it answers for keeps Windows ones.
+        if !fixes.startupDialogExecutables.isEmpty, runtime.dialogAnswerer != nil,
+           env[Self.nativeMessageBoxesVariable] == nil {
+            env[Self.nativeMessageBoxesVariable] = "0"
+        }
         if !fixes.dllOverrides.isEmpty {
             let existing = env["WINEDLLOVERRIDES"] ?? ""
             let named = Self.overrideNames(existing)
@@ -672,13 +695,22 @@ public struct LaunchPlanner {
                    environment: environment(), workingDirectory: prefix.directory)
     }
 
+    /// The DLLs turned off while Wine sets a prefix up or brings it up to date, so that it does
+    /// not offer to download Wine Gecko or Wine Mono. A runtime that ships Wine Mono
+    /// (`WineRuntime.hasWineMono`) keeps mscoree on: Wine then installs Mono's support package
+    /// (the .NET registry and folders) from the runtime, with no dialog, which .NET programs and
+    /// installers' .NET custom actions need (the Paradox Launcher's installer).
+    public var addonOverrides: String {
+        runtime.hasWineMono ? "mshtml=d" : "mscoree=d;mshtml=d"
+    }
+
     public func plan(for action: WinebootAction) throws -> LaunchPlan {
         var env = environment()
         if action == .initialize || action == .update {
             // Setting a prefix up makes Wine offer to download Wine Mono (.NET) and Wine Gecko
             // (HTML) in dialogs that would sit behind FineWine's own progress display. Turning
-            // the two DLLs off for this one run skips the offer; nothing is installed or removed.
-            env["WINEDLLOVERRIDES"] = (env["WINEDLLOVERRIDES"].map { $0 + ";" } ?? "") + "mscoree=d;mshtml=d"
+            // the DLLs off for this one run skips the offer (`addonOverrides`).
+            env["WINEDLLOVERRIDES"] = (env["WINEDLLOVERRIDES"].map { $0 + ";" } ?? "") + addonOverrides
         }
         var arguments = ["wineboot", action.rawValue]
         if action == .initialize, let setup = runtime.manifest.prefixSetup, !setup.isEmpty {

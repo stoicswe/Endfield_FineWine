@@ -299,11 +299,23 @@
 "config.appearance_card" = "모양 및 스타일";
 "config.appearance_footnote" = "Wine 도구를 포함하여 표준 Windows 컨트롤을 사용하는 프로그램에 적용됩니다. 창 프레임은 macOS가 그리며, 자체 UI를 렌더링하는 게임은 영향받지 않습니다.";
 "config.mac_appearance_title" = "macOS 스타일 일치";
-"config.mac_appearance_desc" = "Windows 컨트롤에 Mac의 라이트/다크 모드 색상, 강조 색상 및 시스템 폰트를 적용합니다.";
+"config.mac_appearance_desc" = "Windows 컨트롤에 Mac의 라이트/다크 모드 색상, 강조 색상 및 시스템 폰트를 적용하고, 버튼·체크박스·진행 막대·스크롤 막대를 Mac 방식으로 그립니다.";
 "config.mac_icons_title" = "Mac 스타일 앱 아이콘";
 "config.mac_icons_desc" = "프로그램이 가진 가장 큰 크기의 아이콘을 Mac 앱 아이콘의 둥근 사각형 위에 Dock에 표시합니다. 앞으로 만드는 바로 가기 앱도 같게 표시됩니다.";
 "config.mac_file_dialogs_title" = "Mac 열기 및 저장 패널";
 "config.mac_file_dialogs_desc" = "프로그램이 파일이나 폴더를 물을 때 Windows 대화상자 대신 Mac의 패널을 표시합니다. Finder 사이드바, 외장 드라이브, iCloud, 검색을 쓸 수 있습니다. 프로그램이 자체 컨트롤을 추가한 대화상자는 Windows 대화상자로 유지됩니다.";
+"config.mac_message_boxes_title" = "메시지용 Mac 알림";
+"config.mac_message_boxes_desc" = "작업 대화 상자를 포함한 프로그램의 메시지와 질문을 Mac 알림으로 표시하며, Mac 버튼과 ‘다시 묻지 않음’ 체크박스, Return 및 Esc 키를 사용합니다.";
+"config.mac_menus_title" = "Mac 메뉴";
+"config.mac_menus_desc" = "프로그램의 오른쪽 클릭 메뉴, 트레이 아이콘 메뉴와 드롭다운 목록을 Mac 메뉴로 표시합니다. 프로그램이 직접 그리는 메뉴나 목록은 Windows 방식 그대로 표시됩니다.";
+"config.mac_menu_bar_title" = "Mac 메뉴 막대의 메뉴";
+"config.mac_menu_bar_desc" = "창이 앞에 있을 때 창의 메뉴 막대를 창 안이 아니라 Mac 메뉴 막대에 표시합니다.";
+"config.mac_pickers_title" = "Mac 색상 및 서체 패널";
+"config.mac_pickers_desc" = "프로그램이 색상이나 서체를 물을 때 Mac 패널을 표시합니다. 프로그램이 직접 바꾼 대화 상자는 Windows 방식 그대로 표시됩니다.";
+"config.mac_shell_title" = "Dock 진행률 및 알림";
+"config.mac_shell_desc" = "프로그램의 작업 표시줄 진행률과 배지를 Dock 아이콘에 표시하고, 알림 영역 메시지를 Mac 알림으로 표시합니다.";
+"config.live_controls_title" = "실시간 Mac 컨트롤(실험적)";
+"config.live_controls_desc" = "버튼, 체크박스, 진행 막대, 슬라이더를 Mac 애니메이션이 있는 실제 Mac 컨트롤로 Windows 컨트롤 위에 표시하며, 클릭과 키 입력은 그대로 Windows 컨트롤이 받습니다. ‘macOS 스타일 일치’가 필요합니다.";
 "config.keyboard_card" = "키보드 및 마우스";
 "config.left_opt_alt" = "왼쪽 Option 키를 Alt로 동작";
 "config.right_opt_alt" = "오른쪽 Option 키를 Alt로 동작";
@@ -705,6 +717,13 @@
 "steam.launch_options_problem" = "다음 게임은 FineWine으로 Steam에서 시작할 수 없습니다: %@. 실행 옵션이 NAME=value 형식의 설정으로 시작하는데, 이는 NotProton 자체 도구에서만 동작합니다(Steam은 “OS Error 260”을 표시합니다). Steam에서 게임의 속성을 열고 실행 옵션을 지우십시오.";
 "steam.hide_prefixes_title" = "Steam 게임의 프리픽스 숨기기";
 "steam.hide_prefixes_desc" = "Steam에서 시작한 게임마다 전용 프리픽스가 있습니다. 켬: FineWine 목록에 표시하지 않습니다. 프리픽스는 그대로 남고 Steam에서 계속 시작할 수 있습니다.";
+"steamsettings.status_on" = "FineWine으로 설정한 게임은 Steam 게임 페이지(속성 > 호환성, NotProton의 'Developer' 제목 아래)에 FineWine 설정이 표시됩니다(그래픽, Vulkan 드라이버, Direct3D 12, MSync, Metal HUD, MetalFX, 렌더링 크기, DLSS, NVIDIA GPU 보고, 전체 화면). 그곳의 선택은 Steam에서 시작할 때 프리픽스 설정 위에 적용되며, 'Default'는 프리픽스 자체 설정을 유지합니다.";
+"steamsettings.status_off" = "FineWine 설정이 아직 Steam 게임 페이지에 없습니다. Steam 도구를 다시 설치하면 추가됩니다.";
+"steamsettings.launch_options_hint" = "NotProton이 없으면 Steam에서 게임의 실행 옵션에 같은 설정을 입력하세요. 예: env FINEWINE_HUD=1 FINEWINE_VULKAN=kosmickrisp %%command%%. 이름: %@.";
+"steamsettings.status_no_notproton" = "NotProton이 필요합니다: 게임의 Steam 설정 페이지는 NotProton이 제공합니다.";
+"steamsettings.status_too_old" = "NotProton 1.2.9 이상이 필요합니다(이 Mac: %@). 이전 버전은 Steam이 시작할 수 없는 형식으로 설정을 저장합니다.";
+"steamsettings.err_no_notproton" = "NotProton 1.2.9 이상이 설치되어 있지 않아 FineWine 설정을 추가할 Steam 설정 페이지가 없습니다.";
+"steamsettings.whole_prefix_note" = "Steam에서는 게임의 프리픽스에서 다른 것이 실행 중이지 않을 때만 바뀝니다.";
 
 /* Collecting logs for a bug report */
 "context.collect_logs" = "로그 수집…";

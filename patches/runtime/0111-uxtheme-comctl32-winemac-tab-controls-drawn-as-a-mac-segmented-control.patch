@@ -1,0 +1,182 @@
+diff --git a/dlls/comctl32/tab.c b/dlls/comctl32/tab.c
+index 02cd8a8..feac8e2 100644
+--- a/dlls/comctl32/tab.c
++++ b/dlls/comctl32/tab.c
+@@ -1704,6 +1704,17 @@ TAB_DrawItemInterior(const TAB_INFO *infoPtr, HDC hdc, INT iItem, RECT *drawRect
+     else
+       SetTextColor(hdc, comctl32_color.clrBtnText);
+   }
++#if __WINE_COMCTL32_VERSION == 6
++  else
++  {
++    /* FineWine: a themed tab's label in the theme's text colour; the DC's was left as whatever
++     * it last was, black on a dark theme's tabs */
++    COLORREF color;
++    if (FAILED(GetThemeColor(GetWindowTheme(infoPtr->hwnd), TABP_TABITEM, TIS_NORMAL, TMT_TEXTCOLOR, &color)))
++      color = comctl32_color.clrBtnText;
++    SetTextColor(hdc, color);
++  }
++#endif
+ 
+   /*
+    * if owner draw, tell the owner to draw
+diff --git a/dlls/uxtheme/macdraw.c b/dlls/uxtheme/macdraw.c
+index 5f0448b..844c2a5 100644
+--- a/dlls/uxtheme/macdraw.c
++++ b/dlls/uxtheme/macdraw.c
+@@ -59,6 +59,7 @@ enum mac_class
+     MAC_COMBOBOX,
+     MAC_EDIT,
+     MAC_SPIN,
++    MAC_TAB,        /* runtime patch 0111 */
+ };
+ 
+ static const struct { const WCHAR *name; enum mac_class cls; } mac_classes[] =
+@@ -70,6 +71,7 @@ static const struct { const WCHAR *name; enum mac_class cls; } mac_classes[] =
+     { L"ComboBox",  MAC_COMBOBOX },
+     { L"Edit",      MAC_EDIT },
+     { L"Spin",      MAC_SPIN },
++    { L"Tab",       MAC_TAB },
+ };
+ 
+ static enum mac_class mac_class_of_name( const WCHAR *name )
+@@ -315,6 +317,38 @@ static BOOL mac_part( enum mac_class cls, int part, int state, UINT *kind, UINT
+         }
+         return FALSE;
+ 
++    case MAC_TAB:
++        /* runtime patch 0111: tabs as a segmented control over a rounded box */
++        switch (part)
++        {
++        case TABP_TABITEM:
++        case TABP_TABITEMLEFTEDGE:
++        case TABP_TABITEMRIGHTEDGE:
++        case TABP_TABITEMBOTHEDGE:
++        case TABP_TOPTABITEM:
++        case TABP_TOPTABITEMLEFTEDGE:
++        case TABP_TOPTABITEMRIGHTEDGE:
++        case TABP_TOPTABITEMBOTHEDGE:
++        {
++            int edge = (part - 1) % 4;   /* 0 middle, 1 left, 2 right, 3 both */
++            *kind = MACDRV_CONTROL_TAB_ITEM;
++            if (edge == 1 || edge == 3) *flags |= MACDRV_CONTROL_FIRST;
++            if (edge == 2 || edge == 3) *flags |= MACDRV_CONTROL_LAST;
++            if (part >= TABP_TOPTABITEM || state == TIS_SELECTED) *flags |= MACDRV_CONTROL_CHECKED;
++            else if (state == TIS_HOT) *flags |= MACDRV_CONTROL_HOT;
++            else if (state == TIS_DISABLED) *flags |= MACDRV_CONTROL_DISABLED;
++            return TRUE;
++        }
++        case TABP_PANE:
++            *kind = MACDRV_CONTROL_TAB_PANE;
++            return TRUE;
++        case TABP_BODY:
++        case TABP_AEROWIZARDBODY:
++            *kind = MACDRV_CONTROL_TAB_BODY;
++            return TRUE;
++        }
++        return FALSE;
++
+     case MAC_NONE:
+         break;
+     }
+@@ -330,6 +364,10 @@ HRESULT UXTHEME_MacDrawBackground( HTHEME theme, HDC hdc, int part, int state, c
+ 
+     if (cls == MAC_NONE || !mac_part( cls, part, state, &kind, &flags )) return E_NOTIMPL;
+     if (!kind) return S_OK;
++    /* tabs are redrawn on their own as the mouse moves over them, with nothing under them cleared:
++     * their translucent shapes would pile up, so they go over the window colour, as the body does */
++    if (kind == MACDRV_CONTROL_TAB_BODY || kind == MACDRV_CONTROL_TAB_ITEM)
++        FillRect( hdc, rect, GetSysColorBrush( COLOR_BTNFACE ) );
+     return maclook_draw( hdc, rect, kind, flags ) ? S_OK : E_NOTIMPL;
+ }
+ 
+@@ -377,6 +415,9 @@ BOOL UXTHEME_MacColor( HTHEME theme, int part, int state, int prop, COLORREF *co
+     case MAC_COMBOBOX:
+         disabled = state == 4;
+         break;
++    case MAC_TAB:
++        disabled = state == TIS_DISABLED;
++        break;
+     default:
+         return FALSE;
+     }
+diff --git a/dlls/winemac.drv/cocoa_maclook.m b/dlls/winemac.drv/cocoa_maclook.m
+index a15018a..4b8777e 100644
+--- a/dlls/winemac.drv/cocoa_maclook.m
++++ b/dlls/winemac.drv/cocoa_maclook.m
+@@ -264,6 +264,52 @@ static BOOL draw_part_by_hand(unsigned int kind, unsigned int state, NSRect boun
+         draw_symbol(@"chevron.down", r, MAX(MIN(r.size.width, r.size.height) * 0.42, 6), disabled, nil);
+         return YES;
+     }
++    case MACDRV_CONTROL_TAB_ITEM:
++    {
++        /* tabs as a Mac segmented control: a grey track, rounded at the ends of the row, with
++         * the selected tab raised as a pill on it */
++        CGFloat segment = MIN(h, 24), radius = 7;
++        NSRect track = NSMakeRect(0, (h - segment) / 2, w, segment);
++        NSRect shape = track;
++
++        if (!(state & MACDRV_CONTROL_FIRST)) { shape.origin.x -= radius; shape.size.width += radius; }
++        if (!(state & MACDRV_CONTROL_LAST)) shape.size.width += radius;
++        [NSGraphicsContext saveGraphicsState];
++        NSRectClip(bounds);
++        [track_color(dark) setFill];
++        [[NSBezierPath bezierPathWithRoundedRect:shape xRadius:radius yRadius:radius] fill];
++        if (state & MACDRV_CONTROL_CHECKED)
++        {
++            NSShadow* shadow = [[[NSShadow alloc] init] autorelease];
++            NSRect pill = NSInsetRect(track, 2, 2);
++
++            shadow.shadowColor = [NSColor colorWithWhite:0 alpha:dark ? 0.4 : 0.15];
++            shadow.shadowBlurRadius = 1.5;
++            shadow.shadowOffset = NSMakeSize(0, -0.5);
++            [shadow set];
++            [(dark ? [NSColor colorWithWhite:0.40 alpha:1] : [NSColor whiteColor]) setFill];
++            [[NSBezierPath bezierPathWithRoundedRect:pill xRadius:radius - 2 yRadius:radius - 2] fill];
++        }
++        else if (pressed || (state & MACDRV_CONTROL_HOT))
++        {
++            [bezel_color(dark, NO) setFill];
++            [[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(track, 2, 2) xRadius:radius - 2 yRadius:radius - 2] fill];
++        }
++        [NSGraphicsContext restoreGraphicsState];
++        return YES;
++    }
++    case MACDRV_CONTROL_TAB_BODY:
++        /* the window colour, filled by uxtheme: the box has no tint, since most programs put a
++         * page of the window colour in it */
++        return YES;
++    case MACDRV_CONTROL_TAB_PANE:
++    {
++        /* the box under the tabs, as a Mac tab view's: a rounded border */
++        NSBezierPath* path = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(bounds, 0.5, 0.5) xRadius:8 yRadius:8];
++        [[NSColor separatorColor] setStroke];
++        [path stroke];
++        return YES;
++    }
+     case MACDRV_CONTROL_STEPPER_UP:
+     case MACDRV_CONTROL_STEPPER_DOWN:
+     {
+diff --git a/dlls/winemac.drv/maclook.h b/dlls/winemac.drv/maclook.h
+index 73dc9f9..755ba04 100644
+--- a/dlls/winemac.drv/maclook.h
++++ b/dlls/winemac.drv/maclook.h
+@@ -159,6 +159,9 @@
+ #define MACDRV_CONTROL_STEPPER_UP      15   /* half of an up-down control */
+ #define MACDRV_CONTROL_STEPPER_DOWN    16
+ #define MACDRV_CONTROL_SIZE_GRIP       17
++#define MACDRV_CONTROL_TAB_ITEM        18   /* runtime patch 0111: a tab, as a segment */
++#define MACDRV_CONTROL_TAB_PANE        19   /* the box the tabs' pages are in */
++#define MACDRV_CONTROL_TAB_BODY        20   /* a page's background inside it (over the window colour) */
+ 
+ /* macdrv_draw_control_params.state */
+ #define MACDRV_CONTROL_DISABLED    0x0001
+@@ -174,6 +177,8 @@
+ #define MACDRV_CONTROL_DIR_DOWN    0x2000
+ #define MACDRV_CONTROL_DIR_LEFT    0x4000
+ #define MACDRV_CONTROL_DIR_RIGHT   0x8000
++#define MACDRV_CONTROL_FIRST       0x20000  /* a tab at the start of its row: rounded on the left */
++#define MACDRV_CONTROL_LAST        0x40000  /* at the end: rounded on the right */
+ 
+ /* The largest part drawn, in pixels each way; a bigger one is left to Windows' drawing. */
+ #define MACDRV_CONTROL_MAX_SIZE 4096

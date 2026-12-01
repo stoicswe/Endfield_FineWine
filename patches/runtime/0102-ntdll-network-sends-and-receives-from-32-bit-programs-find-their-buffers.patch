@@ -1,0 +1,33 @@
+ntdll: network sends and receives from 32-bit programs find their buffers
+
+ws2_32 hands its socket requests to ntdll in structures whose pointer fields are 64 bits wide
+(struct afd_recvmsg_params, afd_sendmsg_params, afd_transmit_params: buffers_ptr, addr_ptr,
+control_ptr, addr_len_ptr, ws_flags_ptr, head_ptr, tail_ptr). In a 32-bit program those fields
+hold the program's own 32-bit pointers, zero-extended, and socket.c turned them back into
+pointers with a plain cast. In FineWine's 32-bit mode the program's memory lives in a window
+above 4 GB (runtime 0043), so the cast pointed below 4 GB, where a macOS process has nothing:
+every send and receive failed with STATUS_ACCESS_VIOLATION (WSAEFAULT, 10014), so no 32-bit
+program could use the network at all. Seen as the Paradox Launcher installer (a 32-bit WiX
+Burn bundle) failing to download the VC++ runtime with 0x80072f7d, and wininet's "send failed".
+
+u64_to_user_ptr now gives such values the window base (WINE_WOW_WINDOW_PTR64, which leaves
+NULL, small values and 64-bit pointers alone, and is a plain cast outside a 32-bit process).
+The WSABUF entries themselves already went through ULongToPtr.
+
+Tested with a small wininet program, 32- and 64-bit: http and https fetches answered 200
+(before: 32-bit failed with 10014 / 12157).
+
+--- a/dlls/ntdll/unix/socket.c
++++ b/dlls/ntdll/unix/socket.c
+@@ -96,7 +96,10 @@
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(winsock);
+ 
+-#define u64_to_user_ptr(u) ((void *)(uintptr_t)(u))
++/* A 32-bit program's pointers reach here in 64-bit fields (ws2_32 fills buffers_ptr, addr_ptr and
++ * the rest from its own 32-bit pointers), so they have no window base yet (runtime 0043). The
++ * base is 0 outside a 32-bit process. */
++#define u64_to_user_ptr(u) WINE_WOW_WINDOW_PTR64(u)
+ 
+ union unix_sockaddr
+ {

@@ -485,6 +485,27 @@ public struct PrefixSettings: Codable, Equatable, Sendable {
     /// iCloud and search, and no drive Z: to find one's way through. A dialog a program has
     /// put controls of its own into stays Wine's. On by default.
     public var macFileDialogs: Bool = true
+    /// Show a program's message boxes as Mac alerts, with the Mac's buttons, icon and Return
+    /// and Escape keys (runtime patch 0103). A message box with a Help button or an icon of
+    /// the program's own stays Wine's. On by default.
+    public var macMessageBoxes: Bool = true
+    /// Show a program's pop-up menus (right-click menus, tray icon menus) as Mac menus
+    /// (runtime patch 0107). A menu a program draws itself stays Wine's. On by default.
+    public var macMenus: Bool = true
+    /// Put a window's menu bar in the Mac's menu bar while the window is in front, instead of
+    /// inside the window (runtime patch 0107). Windows are then shorter by the bar's height.
+    /// Needs `macMenus`. On by default.
+    public var macMenuBar: Bool = true
+    /// Show a program's taskbar progress and overlay icon on its Dock icon, and its notification
+    /// area balloon messages as macOS notifications (runtime patch 0108). On by default.
+    public var macDockAndNotifications: Bool = true
+    /// Show the Mac's colour and font panels when a program asks for a colour or a font
+    /// (runtime patch 0109). A dialog a program has customised stays Wine's. On by default.
+    public var macColorFontPanels: Bool = true
+    /// Show push buttons, check boxes, radio buttons, progress bars and sliders as live AppKit
+    /// controls placed over the Windows ones, with the Mac's animations (runtime patch 0110).
+    /// Experimental: off by default. Clicks and keys still go to the Windows controls.
+    public var liveMacControls: Bool = false
     /// Honkai: Star Rail's first connection is refused and its first signature-catalogue
     /// lookup answered with success, without which it does not start (runtime patch 0057).
     public var starRailWorkarounds: Bool = true
@@ -558,7 +579,8 @@ public struct PrefixSettings: Codable, Equatable, Sendable {
     public static let reportedGPUName = "NVIDIA GeForce RTX 5080"
     /// Apple's PCI vendor id, which is what the GPU really is.
     public static let appleGPUVendorID: UInt16 = 0x106B
-    /// Give Windows controls macOS colours, fonts and the Mac's accent colour.
+    /// Give Windows controls macOS colours, fonts and the Mac's accent colour; with a runtime that
+    /// has `macControls`, the controls themselves are drawn by AppKit too.
     public var macAppearance: Bool = true
     /// Wine debug channels (`WINEDEBUG`). `-all` is silent and fastest.
     public var debugChannels: String = "-all"
@@ -628,6 +650,12 @@ public struct PrefixSettings: Codable, Equatable, Sendable {
         fullScreenMode = try c.decodeIfPresent(FullScreenMode.self, forKey: .fullScreenMode) ?? d.fullScreenMode
         macStyleIcons = try c.decodeIfPresent(Bool.self, forKey: .macStyleIcons) ?? d.macStyleIcons
         macFileDialogs = try c.decodeIfPresent(Bool.self, forKey: .macFileDialogs) ?? d.macFileDialogs
+        macMessageBoxes = try c.decodeIfPresent(Bool.self, forKey: .macMessageBoxes) ?? d.macMessageBoxes
+        macMenus = try c.decodeIfPresent(Bool.self, forKey: .macMenus) ?? d.macMenus
+        macMenuBar = try c.decodeIfPresent(Bool.self, forKey: .macMenuBar) ?? d.macMenuBar
+        macDockAndNotifications = try c.decodeIfPresent(Bool.self, forKey: .macDockAndNotifications) ?? d.macDockAndNotifications
+        macColorFontPanels = try c.decodeIfPresent(Bool.self, forKey: .macColorFontPanels) ?? d.macColorFontPanels
+        liveMacControls = try c.decodeIfPresent(Bool.self, forKey: .liveMacControls) ?? d.liveMacControls
         starRailWorkarounds = try c.decodeIfPresent(Bool.self, forKey: .starRailWorkarounds) ?? d.starRailWorkarounds
         gameFixes = try c.decodeIfPresent(Bool.self, forKey: .gameFixes) ?? d.gameFixes
         startWineAhead = try c.decodeIfPresent(Bool.self, forKey: .startWineAhead) ?? d.startWineAhead
@@ -807,6 +835,17 @@ public struct PrefixSettings: Codable, Equatable, Sendable {
         }
         if has(.macIcons), !macStyleIcons { out.append(("FINEWINE_MAC_ICONS", "0")) }
         if has(.macFileDialogs), !macFileDialogs { out.append(("FINEWINE_NATIVE_FILE_DIALOGS", "0")) }
+        // Controls drawn by AppKit are part of matching macOS; off, Wine draws them its way.
+        if has(.macControls), !macAppearance { out.append(("FINEWINE_MAC_CONTROLS", "0")) }
+        if has(.macMessageBoxes), !macMessageBoxes { out.append(("FINEWINE_NATIVE_MESSAGE_BOXES", "0")) }
+        if has(.macMenus) {
+            if !macMenus { out.append(("FINEWINE_MAC_MENUS", "0")) }
+            else if !macMenuBar { out.append(("FINEWINE_MAC_MENU_BAR", "0")) }
+        }
+        if has(.macShell), !macDockAndNotifications { out.append(("FINEWINE_MAC_SHELL", "0")) }
+        if has(.macPickers), !macColorFontPanels { out.append(("FINEWINE_NATIVE_PICKERS", "0")) }
+        // Live controls draw over the controls that "Match macOS" draws, so they need it on.
+        if has(.liveControls), liveMacControls, macAppearance { out.append(("FINEWINE_LIVE_CONTROLS", "1")) }
         if has(.starRailWorkarounds), !starRailWorkarounds { out.append(("FINEWINE_STARRAIL_WORKAROUNDS", "0")) }
         if has(.compatSwitches), hideWineExports { out.append(("FINEWINE_HIDE_WINE_EXPORTS", "1")) }
         if has(.emulator), hideHypervisor { out.append(("FEX_HIDEHYPERVISORBIT", "1")) }

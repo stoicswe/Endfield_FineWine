@@ -1,0 +1,1795 @@
+diff --git a/dlls/comctl32_v6/taskdialog.c b/dlls/comctl32_v6/taskdialog.c
+index 5018eb0..48674a9 100644
+--- a/dlls/comctl32_v6/taskdialog.c
++++ b/dlls/comctl32_v6/taskdialog.c
+@@ -33,6 +33,8 @@
+ #include "comctl32.h"
+ 
+ #include "wine/debug.h"
++#include "winternl.h"
++#include "../winemac.drv/maclook_client.h"
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(taskdialog);
+ 
+@@ -1373,6 +1375,197 @@ static INT_PTR CALLBACK taskdialog_proc(HWND hwnd, UINT msg, WPARAM wParam, LPAR
+     return TRUE;
+ }
+ 
++/*
++ * FineWine: a task dialog shown as a Mac alert (dlls/winemac.drv/cocoa_maclook.m).
++ *
++ * The main instruction is the alert's bold line; the content, the expanded information and the
++ * footer are the text below it. Custom buttons (command links by their first line) and common
++ * buttons are the alert's buttons, the default one first; radio buttons are above them, the
++ * verification check box below. A task dialog with a callback, a progress bar or a timer stays
++ * Wine's, since those need a dialog window to talk to.
++ */
++
++/* text with its <a href=...> and </a> taken out: without a callback a link does nothing */
++static WCHAR *mac_strip_links( WCHAR *text )
++{
++    WCHAR *in = text, *out = text;
++
++    if (!text) return NULL;
++    while (*in)
++    {
++        if (in[0] == '<' && (in[1] == 'a' || in[1] == 'A') && (in[2] == ' ' || in[2] == '>'))
++        {
++            while (*in && *in != '>') in++;
++            if (*in) in++;
++            continue;
++        }
++        if (in[0] == '<' && in[1] == '/' && (in[2] == 'a' || in[2] == 'A') && in[3] == '>')
++        {
++            in += 4;
++            continue;
++        }
++        *out++ = *in++;
++    }
++    *out = 0;
++    return text;
++}
++
++static WCHAR *mac_text( const TASKDIALOGCONFIG *config, BOOL user_resource, const WCHAR *text )
++{
++    const WCHAR *res = NULL;
++    WCHAR *ret;
++    INT length;
++
++    if (!text) return NULL;
++    if (IS_INTRESOURCE(text))
++    {
++        if (!(length = LoadStringW( user_resource ? config->hInstance : COMCTL32_hModule, (UINT_PTR)text, (WCHAR *)&res, 0 )))
++            return NULL;
++    }
++    else
++    {
++        res = text;
++        length = lstrlenW( text );
++    }
++    if ((ret = Alloc( (length + 1) * sizeof(WCHAR) ))) memcpy( ret, res, length * sizeof(WCHAR) );
++    if (ret && (config->dwFlags & TDF_ENABLE_HYPERLINKS)) mac_strip_links( ret );
++    return ret;
++}
++
++/* the text pieces joined by blank lines */
++static WCHAR *mac_join( WCHAR *a, WCHAR *b )
++{
++    WCHAR *ret;
++    INT la, lb;
++
++    if (!b || !*b) { Free( b ); return a; }
++    if (!a || !*a) { Free( a ); return b; }
++    la = lstrlenW( a );
++    lb = lstrlenW( b );
++    if ((ret = Alloc( (la + lb + 3) * sizeof(WCHAR) )))
++    {
++        memcpy( ret, a, la * sizeof(WCHAR) );
++        ret[la] = ret[la + 1] = '\n';
++        memcpy( ret + la + 2, b, (lb + 1) * sizeof(WCHAR) );
++    }
++    Free( a );
++    Free( b );
++    return ret;
++}
++
++static HRESULT mac_task_dialog( const TASKDIALOGCONFIG *config, int *button, int *radio_button, BOOL *verification )
++{
++    static const struct { DWORD flag; int id; UINT label; } commons[] =
++    {
++        { TDCBF_OK_BUTTON, IDOK, IDS_BUTTON_OK }, { TDCBF_YES_BUTTON, IDYES, IDS_BUTTON_YES },
++        { TDCBF_NO_BUTTON, IDNO, IDS_BUTTON_NO }, { TDCBF_RETRY_BUTTON, IDRETRY, IDS_BUTTON_RETRY },
++        { TDCBF_CANCEL_BUTTON, IDCANCEL, IDS_BUTTON_CANCEL }, { TDCBF_CLOSE_BUTTON, IDCLOSE, IDS_BUTTON_CLOSE },
++    };
++    struct maclook_alert alert = { 0 };
++    struct maclook_alert_result result;
++    int ids[MACDRV_ALERT_MAX_BUTTONS], order[MACDRV_ALERT_MAX_BUTTONS], radio_ids[MACDRV_ALERT_MAX_RADIOS];
++    WCHAR *labels[MACDRV_ALERT_MAX_BUTTONS] = { 0 }, *radios[MACDRV_ALERT_MAX_RADIOS] = { 0 };
++    WCHAR *title, *text, *suppression;
++    UINT count = 0, i, n, def = 0;
++    HRESULT hr = E_NOTIMPL;
++    BOOL shown;
++
++    if (config->pfCallback) return E_NOTIMPL;
++    if (config->dwFlags & (TDF_SHOW_PROGRESS_BAR | TDF_SHOW_MARQUEE_PROGRESS_BAR | TDF_CALLBACK_TIMER)) return E_NOTIMPL;
++    if (config->cButtons > MACDRV_ALERT_MAX_BUTTONS) return E_NOTIMPL;
++    if (config->cRadioButtons > MACDRV_ALERT_MAX_RADIOS) return E_NOTIMPL;
++
++    /* the buttons in Windows' order: custom ones, then common ones */
++    for (i = 0; i < config->cButtons && count < MACDRV_ALERT_MAX_BUTTONS; i++)
++    {
++        WCHAR *label = mac_text( config, TRUE, config->pButtons[i].pszButtonText ), *nl;
++        /* a command link's note is on its second line */
++        if (label && (nl = wcschr( label, '\n' ))) *nl = 0;
++        ids[count] = config->pButtons[i].nButtonID;
++        labels[count++] = label;
++    }
++    for (i = 0; i < ARRAY_SIZE(commons); i++)
++    {
++        if (!(config->dwCommonButtons & commons[i].flag)) continue;
++        if (count == MACDRV_ALERT_MAX_BUTTONS) goto done;
++        ids[count] = commons[i].id;
++        labels[count++] = mac_text( config, FALSE, MAKEINTRESOURCEW(commons[i].label) );
++    }
++    if (!count)
++    {
++        ids[count] = IDOK;
++        labels[count++] = mac_text( config, FALSE, MAKEINTRESOURCEW(IDS_BUTTON_OK) );
++    }
++
++    /* the default button first, as on a Mac */
++    for (i = 0; i < count; i++) if (ids[i] == config->nDefaultButton) def = i;
++    order[0] = def;
++    for (i = 0, n = 1; i < count; i++) if (i != def) order[n++] = i;
++    alert.button_count = count;
++    alert.cancel_button = ~0u;
++    for (i = 0; i < count; i++)
++    {
++        alert.buttons[i] = labels[order[i]];
++        if (ids[order[i]] == IDCANCEL) alert.cancel_button = i;
++    }
++
++    for (i = 0; i < config->cRadioButtons; i++)
++    {
++        radio_ids[i] = config->pRadioButtons[i].nButtonID;
++        radios[i] = mac_text( config, TRUE, config->pRadioButtons[i].pszButtonText );
++        alert.radios[i] = radios[i];
++        if (radio_ids[i] == config->nDefaultRadioButton) alert.radio_default = i;
++    }
++    alert.radio_count = config->cRadioButtons;
++    if (!alert.radio_count || (config->dwFlags & TDF_NO_DEFAULT_RADIO_BUTTON)) alert.radio_default = ~0u;
++    else if (!config->nDefaultRadioButton) alert.radio_default = 0;
++
++    title = mac_text( config, TRUE, config->pszMainInstruction );
++    if (!title || !*title)
++    {
++        Free( title );
++        title = mac_text( config, TRUE, config->pszWindowTitle );
++    }
++    text = mac_text( config, TRUE, config->pszContent );
++    text = mac_join( text, mac_text( config, TRUE, config->pszExpandedInformation ));
++    text = mac_join( text, mac_text( config, TRUE, config->pszFooter ));
++    suppression = mac_text( config, TRUE, config->pszVerificationText );
++
++    alert.owner = config->hwndParent;
++    alert.title = title;
++    alert.text = text;
++    alert.suppression = suppression;
++    alert.suppression_checked = (config->dwFlags & TDF_VERIFICATION_FLAG_CHECKED) != 0;
++    if (config->dwFlags & TDF_USE_HICON_MAIN) alert.custom_icon = config->hMainIcon;
++    else if (config->pszMainIcon == TD_WARNING_ICON) alert.icon = MACDRV_ALERT_ICON_WARNING;
++    else if (config->pszMainIcon == TD_ERROR_ICON) alert.icon = MACDRV_ALERT_ICON_STOP;
++    else if (config->pszMainIcon == TD_INFORMATION_ICON) alert.icon = MACDRV_ALERT_ICON_INFO;
++    else if (config->pszMainIcon && config->hInstance)
++        alert.custom_icon = LoadIconW( config->hInstance, config->pszMainIcon );
++
++    shown = maclook_run_alert( &alert, &result );
++    if (shown)
++    {
++        int id;
++
++        if (result.button >= 0 && result.button < (int)count) id = ids[order[result.button]];
++        else id = IDCANCEL;
++        TRACE( "-> button %d, radio %d, verification %d\n", id, result.radio, result.suppression );
++        if (button) *button = id;
++        if (radio_button) *radio_button = (result.radio >= 0 && result.radio < (int)config->cRadioButtons) ? radio_ids[result.radio] : 0;
++        if (verification) *verification = result.suppression;
++        hr = S_OK;
++    }
++
++    Free( title );
++    Free( text );
++    Free( suppression );
++    for (i = 0; i < config->cRadioButtons; i++) Free( radios[i] );
++done:
++    for (i = 0; i < count; i++) Free( labels[i] );
++    return hr;
++}
++
+ /***********************************************************************
+  * TaskDialogIndirect [COMCTL32.@]
+  */
+@@ -1388,6 +1581,9 @@ HRESULT WINAPI TaskDialogIndirect(const TASKDIALOGCONFIG *taskconfig, int *butto
+     if (!taskconfig || taskconfig->cbSize != sizeof(TASKDIALOGCONFIG))
+         return E_INVALIDARG;
+ 
++    /* FineWine: a Mac alert where it can be one */
++    if (mac_task_dialog(taskconfig, button, radio_button, verification_flag_checked) == S_OK) return S_OK;
++
+     dialog_info.taskconfig = taskconfig;
+ 
+     template = create_taskdialog_template(taskconfig);
+diff --git a/dlls/comdlg32/Makefile.in b/dlls/comdlg32/Makefile.in
+index daeaab2..e514870 100644
+--- a/dlls/comdlg32/Makefile.in
++++ b/dlls/comdlg32/Makefile.in
+@@ -19,6 +19,7 @@ SOURCES = \
+ 	fontdlg.c \
+ 	itemdlg.c \
+ 	macpanel.c \
++	macpicker.c \
+ 	pd32_collate.svg \
+ 	pd32_landscape.svg \
+ 	pd32_nocollate.svg \
+diff --git a/dlls/comdlg32/colordlg.c b/dlls/comdlg32/colordlg.c
+index 6fec7bc..c2594cf 100644
+--- a/dlls/comdlg32/colordlg.c
++++ b/dlls/comdlg32/colordlg.c
+@@ -37,6 +37,7 @@
+ #include "cdlg.h"
+ 
+ #include "wine/debug.h"
++#include "macpicker.h"
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(commdlg);
+ 
+@@ -1277,6 +1278,12 @@ BOOL WINAPI ChooseColorW( CHOOSECOLORW *lpChCol )
+ 
+     if (!lpChCol) return FALSE;
+ 
++    /* FineWine: the Mac's colour panel (macpicker.c) */
++    {
++        BOOL ret;
++        if (mac_choose_color( lpChCol, &ret )) return ret;
++    }
++
+     if (lpChCol->Flags & CC_ENABLETEMPLATEHANDLE)
+     {
+         if (!(template = LockResource(lpChCol->hInstance)))
+diff --git a/dlls/comdlg32/fontdlg.c b/dlls/comdlg32/fontdlg.c
+index ad957a1..4392139 100644
+--- a/dlls/comdlg32/fontdlg.c
++++ b/dlls/comdlg32/fontdlg.c
+@@ -34,6 +34,7 @@
+ #include "wine/debug.h"
+ #include "cderr.h"
+ #include "cdlg.h"
++#include "macpicker.h"
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(commdlg);
+ 
+@@ -177,9 +178,13 @@ BOOL WINAPI ChooseFontW(LPCHOOSEFONTW lpChFont)
+     HRSRC hResInfo;
+     HINSTANCE hDlginst;
+     HGLOBAL hDlgTmpl;
++    BOOL mac_ret;
+ 
+     TRACE("(%p)\n", lpChFont);
+ 
++    /* FineWine: the Mac's font panel (macpicker.c) */
++    if (mac_choose_font( lpChFont, &mac_ret )) return mac_ret;
++
+     if ( (lpChFont->Flags&CF_ENABLETEMPLATEHANDLE)!=0 )
+     {
+         template=lpChFont->hInstance;
+@@ -231,9 +236,13 @@ BOOL WINAPI ChooseFontA(LPCHOOSEFONTA lpChFont)
+     HRSRC hResInfo;
+     HINSTANCE hDlginst;
+     HGLOBAL hDlgTmpl;
++    BOOL mac_ret;
+ 
+     TRACE("(%p)\n", lpChFont);
+ 
++    /* FineWine: the Mac's font panel (macpicker.c) */
++    if (mac_choose_font_a( lpChFont, &mac_ret )) return mac_ret;
++
+     if ( (lpChFont->Flags&CF_ENABLETEMPLATEHANDLE)!=0 )
+     {
+         template=lpChFont->hInstance;
+diff --git a/dlls/comdlg32/macpicker.c b/dlls/comdlg32/macpicker.c
+new file mode 100644
+index 0000000..386f440
+--- /dev/null
++++ b/dlls/comdlg32/macpicker.c
+@@ -0,0 +1,169 @@
++/*
++ * FineWine: the Mac's colour panel and font panel for ChooseColor and ChooseFont.
++ *
++ * The panels are shown modally with OK and Cancel buttons (dlls/winemac.drv/cocoa_maclook.m),
++ * start from the colour or font the program gives, and what is chosen comes back in the
++ * program's CHOOSECOLOR or CHOOSEFONT as Wine's dialogs would put it there. A dialog with a
++ * hook or a template of the program's own stays Wine's, as does a font dialog that may only
++ * offer fixed-pitch fonts, which the Mac's panel cannot be limited to.
++ * FINEWINE_NATIVE_PICKERS=0 turns this off.
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++#include <stdarg.h>
++
++#include "ntstatus.h"
++#define WIN32_NO_STATUS
++#include "windef.h"
++#include "winbase.h"
++#include "winternl.h"
++#include "wingdi.h"
++#include "winuser.h"
++#include "winnls.h"
++#include "commdlg.h"
++#include "wine/debug.h"
++
++#include "macpicker.h"
++#include "../winemac.drv/maclook_client.h"
++
++WINE_DEFAULT_DEBUG_CHANNEL(commdlg);
++
++/* TRUE when the panel was shown; *ret is then what ChooseColorW returns. */
++BOOL mac_choose_color( CHOOSECOLORW *cc, BOOL *ret )
++{
++    struct macdrv_picker_request request = { MACDRV_PICKER_COLOR };
++    struct macdrv_alert_poll_params poll;
++    BOOL ok;
++
++    if (cc->Flags & (CC_ENABLEHOOK | CC_ENABLETEMPLATE | CC_ENABLETEMPLATEHANDLE)) return FALSE;
++
++    request.owner = HandleToUlong( cc->hwndOwner );
++    request.color = (cc->Flags & CC_RGBINIT) ? cc->rgbResult & 0xffffff : 0;
++    if (!maclook_run_picker( &request, cc->hwndOwner, &poll, &ok )) return FALSE;
++
++    if (ok) cc->rgbResult = poll.color & 0xffffff;
++    TRACE( "-> %d, %06lx\n", ok, cc->rgbResult );
++    *ret = ok;
++    return TRUE;
++}
++
++static int font_dpi( const CHOOSEFONTW *cf )
++{
++    HDC hdc;
++    int dpi;
++
++    if ((cf->Flags & CF_PRINTERFONTS) && cf->hDC) return GetDeviceCaps( cf->hDC, LOGPIXELSY );
++    hdc = GetDC( 0 );
++    dpi = GetDeviceCaps( hdc, LOGPIXELSY );
++    ReleaseDC( 0, hdc );
++    return dpi ? dpi : 96;
++}
++
++/* TRUE when the panel was shown; *ret is then what ChooseFontW returns. cf->lpLogFont is
++ * filled in, and cf->lpszStyle with CF_USESTYLE. */
++BOOL mac_choose_font( CHOOSEFONTW *cf, BOOL *ret )
++{
++    struct macdrv_picker_request request = { MACDRV_PICKER_FONT };
++    struct macdrv_alert_poll_params poll;
++    LOGFONTW *lf = cf->lpLogFont;
++    int dpi = font_dpi( cf );
++    BOOL ok;
++
++    if (cf->Flags & (CF_ENABLEHOOK | CF_ENABLETEMPLATE | CF_ENABLETEMPLATEHANDLE | CF_FIXEDPITCHONLY)) return FALSE;
++    if (!lf) return FALSE;
++
++    request.owner = HandleToUlong( cf->hwndOwner );
++    request.font_size = 120;
++    request.font_weight = FW_NORMAL;
++    if (cf->Flags & CF_INITTOLOGFONTSTRUCT)
++    {
++        lstrcpynW( (WCHAR *)request.font_face, lf->lfFaceName, ARRAY_SIZE(request.font_face) );
++        if (lf->lfHeight < 0) request.font_size = MulDiv( -lf->lfHeight, 720, dpi );
++        else if (lf->lfHeight > 0) request.font_size = MulDiv( lf->lfHeight, 720, dpi ) * 8 / 10;
++        else if (cf->iPointSize) request.font_size = cf->iPointSize;
++        request.font_weight = lf->lfWeight ? lf->lfWeight : FW_NORMAL;
++        request.font_italic = lf->lfItalic != 0;
++    }
++    if (cf->Flags & CF_LIMITSIZE)
++    {
++        request.font_min_size = cf->nSizeMin * 10;
++        request.font_max_size = cf->nSizeMax * 10;
++    }
++
++    if (!maclook_run_picker( &request, cf->hwndOwner, &poll, &ok )) return FALSE;
++    *ret = ok;
++    if (!ok) return TRUE;
++
++    {
++        BYTE underline = (cf->Flags & CF_EFFECTS) ? lf->lfUnderline : 0;
++        BYTE strikeout = (cf->Flags & CF_EFFECTS) ? lf->lfStrikeOut : 0;
++
++        memset( lf, 0, sizeof(*lf) );
++        lf->lfHeight = -MulDiv( poll.font_size, dpi, 720 );
++        lf->lfWeight = poll.font_weight;
++        lf->lfItalic = poll.font_italic != 0;
++        lf->lfUnderline = underline;
++        lf->lfStrikeOut = strikeout;
++        lf->lfCharSet = DEFAULT_CHARSET;
++        lf->lfOutPrecision = OUT_DEFAULT_PRECIS;
++        lf->lfClipPrecision = CLIP_DEFAULT_PRECIS;
++        lf->lfQuality = DEFAULT_QUALITY;
++        lf->lfPitchAndFamily = DEFAULT_PITCH | FF_DONTCARE;
++        lstrcpynW( lf->lfFaceName, (const WCHAR *)poll.font_face, LF_FACESIZE );
++    }
++    cf->iPointSize = poll.font_size;
++    cf->nFontType = SCREEN_FONTTYPE | (poll.font_weight >= FW_BOLD ? BOLD_FONTTYPE : REGULAR_FONTTYPE) |
++                    (poll.font_italic ? ITALIC_FONTTYPE : 0);
++    if ((cf->Flags & CF_USESTYLE) && cf->lpszStyle)
++    {
++        const WCHAR *style = L"Regular";
++        if (poll.font_weight >= FW_BOLD && poll.font_italic) style = L"Bold Italic";
++        else if (poll.font_weight >= FW_BOLD) style = L"Bold";
++        else if (poll.font_italic) style = L"Italic";
++        lstrcpyW( cf->lpszStyle, style );
++    }
++    TRACE( "-> %s %u.%u pt, weight %lu, italic %u\n", debugstr_w(lf->lfFaceName), poll.font_size / 10,
++           poll.font_size % 10, lf->lfWeight, lf->lfItalic );
++    return TRUE;
++}
++
++/* ChooseFontA's: the same, with the font in LOGFONTA. */
++BOOL mac_choose_font_a( CHOOSEFONTA *cf, BOOL *ret )
++{
++    CHOOSEFONTW cfw;
++    LOGFONTW lfw;
++    WCHAR style[64];
++
++    if (!cf->lpLogFont) return FALSE;
++    memcpy( &cfw, cf, sizeof(cfw) );
++    cfw.lpLogFont = &lfw;
++    memcpy( &lfw, cf->lpLogFont, FIELD_OFFSET( LOGFONTW, lfFaceName ));
++    MultiByteToWideChar( CP_ACP, 0, cf->lpLogFont->lfFaceName, -1, lfw.lfFaceName, LF_FACESIZE );
++    lfw.lfFaceName[LF_FACESIZE - 1] = 0;
++    cfw.lpszStyle = (cf->Flags & CF_USESTYLE) && cf->lpszStyle ? style : NULL;
++    if (cfw.lpszStyle) style[0] = 0;
++
++    if (!mac_choose_font( &cfw, ret )) return FALSE;
++    if (!*ret) return TRUE;
++
++    memcpy( cf->lpLogFont, &lfw, FIELD_OFFSET( LOGFONTA, lfFaceName ));
++    WideCharToMultiByte( CP_ACP, 0, lfw.lfFaceName, -1, cf->lpLogFont->lfFaceName, LF_FACESIZE, NULL, NULL );
++    cf->lpLogFont->lfFaceName[LF_FACESIZE - 1] = 0;
++    cf->iPointSize = cfw.iPointSize;
++    cf->nFontType = cfw.nFontType;
++    if (cfw.lpszStyle) WideCharToMultiByte( CP_ACP, 0, style, -1, cf->lpszStyle, 64, NULL, NULL );
++    return TRUE;
++}
+diff --git a/dlls/comdlg32/macpicker.h b/dlls/comdlg32/macpicker.h
+new file mode 100644
+index 0000000..dbb29cb
+--- /dev/null
++++ b/dlls/comdlg32/macpicker.h
+@@ -0,0 +1,28 @@
++/*
++ * FineWine: the Mac's colour and font panels for ChooseColor and ChooseFont (macpicker.c).
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++#ifndef __WINE_COMDLG32_MACPICKER_H
++#define __WINE_COMDLG32_MACPICKER_H
++
++/* TRUE when the panel was shown, and *ret is what the API returns; FALSE when Wine's dialog
++ * is to be shown. */
++extern BOOL mac_choose_color( CHOOSECOLORW *cc, BOOL *ret );
++extern BOOL mac_choose_font( CHOOSEFONTW *cf, BOOL *ret );
++extern BOOL mac_choose_font_a( CHOOSEFONTA *cf, BOOL *ret );
++
++#endif /* __WINE_COMDLG32_MACPICKER_H */
+diff --git a/dlls/shlwapi/msgbox.c b/dlls/shlwapi/msgbox.c
+index bb227a1..16efd36 100644
+--- a/dlls/shlwapi/msgbox.c
++++ b/dlls/shlwapi/msgbox.c
+@@ -28,6 +28,8 @@
+ #include "shlwapi.h"
+ #include "wine/debug.h"
+ #include "resource.h"
++#include "winternl.h"
++#include "../winemac.drv/maclook_client.h"
+ 
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(shell);
+@@ -89,9 +91,9 @@ static INT_PTR CALLBACK SHDlgProcEx(HWND hDlg, UINT uMsg, WPARAM wParam, LPARAM
+         {
+           DWORD dwZero = 0;
+ 
+-          /* The user clicked 'don't show again', so set the key */
+-          SHRegSetUSValueW(szDontShowKey, d->lpszId, REG_DWORD, &dwZero,
+-                           sizeof(dwZero), SHREGSET_DEFAULT);
++          /* The user clicked 'don't show again', so set the key. FineWine: made if it is not
++           * there yet, which SHRegSetUSValueW does not do */
++          RegSetKeyValueW(HKEY_CURRENT_USER, szDontShowKey, d->lpszId, REG_DWORD, &dwZero, sizeof(dwZero));
+         }
+         if (!d->dlgProc || !d->dlgProc(hDlg, uMsg, wParam, lParam))
+           EndDialog(hDlg, wParam);
+@@ -271,10 +273,75 @@ INT_PTR WINAPI SHMessageBoxCheckA(HWND hWnd, LPCSTR lpszText, LPCSTR lpszTitle,
+  *
+  * Unicode version of SHMessageBoxCheckA.
+  */
++/* FineWine: the message as a Mac alert with its "don't show again" check box
++ * (dlls/winemac.drv/cocoa_maclook.m). As with Wine's dialog, Yes answers IDOK and No IDCANCEL,
++ * and the check box is remembered whichever button is pressed. -1 when no alert was shown. */
++static INT_PTR mac_message_box_check(HWND hWnd, LPCWSTR lpszText, LPCWSTR lpszTitle, DWORD dwType, LPCWSTR lpszId)
++{
++  /* user32's own labels, in the user's language */
++  static const struct { UINT id; const WCHAR *fallback; } labels[] =
++      { { 800, L"OK" }, { 801, L"Cancel" }, { 805, L"Yes" }, { 806, L"No" } };
++  HMODULE user32 = GetModuleHandleW(L"user32.dll");
++  WCHAR text[4][64];
++  struct maclook_alert alert = { 0 };
++  struct maclook_alert_result result;
++  INT_PTR ids[2];
++  unsigned int i;
++
++  for (i = 0; i < ARRAY_SIZE(labels); i++)
++    if (!user32 || !LoadStringW(user32, labels[i].id, text[i], ARRAY_SIZE(text[i])))
++      lstrcpynW(text[i], labels[i].fallback, ARRAY_SIZE(text[i]));
++
++  alert.owner = hWnd;
++  alert.title = lpszTitle;
++  alert.text = lpszText;
++  alert.icon = MACDRV_ALERT_ICON_NONE;
++  alert.suppression = L"Don't show me this message again";
++  alert.cancel_button = ~0u;
++  switch (dwType)
++  {
++  case 0:  /* OK */
++    alert.button_count = 1;
++    alert.buttons[0] = text[0];
++    ids[0] = IDOK;
++    alert.cancel_button = 0;
++    break;
++  case 1:  /* OK and Cancel */
++    alert.button_count = 2;
++    alert.buttons[0] = text[0];
++    alert.buttons[1] = text[1];
++    ids[0] = IDOK;
++    ids[1] = IDCANCEL;
++    alert.cancel_button = 1;
++    break;
++  default: /* Yes and No */
++    alert.button_count = 2;
++    alert.buttons[0] = text[2];
++    alert.buttons[1] = text[3];
++    ids[0] = IDOK;
++    ids[1] = IDCANCEL;
++    break;
++  }
++
++  if (!maclook_run_alert(&alert, &result)) return -1;
++  if (result.suppression)
++  {
++    DWORD dwZero = 0;
++    RegSetKeyValueW(HKEY_CURRENT_USER, szDontShowKey, lpszId, REG_DWORD, &dwZero, sizeof(dwZero));
++  }
++  return (result.button >= 0 && result.button < (int)alert.button_count) ? ids[result.button] : IDCANCEL;
++}
++
+ INT_PTR WINAPI SHMessageBoxCheckW(HWND hWnd, LPCWSTR lpszText, LPCWSTR lpszTitle,
+                                   DWORD dwType, INT_PTR iRet, LPCWSTR lpszId)
+ {
+   DLGDATA d;
++  INT_PTR ret;
++
++  if (!SHRegGetBoolUSValueW(szDontShowKey, lpszId, FALSE, TRUE))
++    return iRet;
++  if ((ret = mac_message_box_check(hWnd, lpszText, lpszTitle, dwType, lpszId)) != -1)
++    return ret;
+ 
+   d.lpszTitle = lpszTitle;
+   d.lpszText = lpszText;
+diff --git a/dlls/user32/msgbox.c b/dlls/user32/msgbox.c
+index 8f30e7a..5caedc2 100644
+--- a/dlls/user32/msgbox.c
++++ b/dlls/user32/msgbox.c
+@@ -518,9 +518,11 @@ INT WINAPI MessageBoxIndirectA( LPMSGBOXPARAMSA msgbox )
+  *
+  * The buttons, the icon and the default button come from the message box's style; the alert
+  * lists the default button first, as a Mac alert does. Escape answers as it does in Windows:
+- * with Cancel, or with OK when OK is the only button. A message box with a Help button or an
+- * icon of the program's own stays Wine's, as do message boxes when FINEWINE_NATIVE_MESSAGE_BOXES
+- * is 0 or the driver is not the Mac one.
++ * with Cancel, or with OK when OK is the only button. A Help button is the alert's round Help
++ * button, which calls the program's help callback, or sends WM_HELP to the owner, without
++ * closing the alert (runtime patch 0109); an icon of the program's own is the alert's icon.
++ * Message boxes stay Wine's when FINEWINE_NATIVE_MESSAGE_BOXES is 0 or the driver is not the
++ * Mac one.
+  */
+ 
+ /* How often the alert is asked whether it has closed, when no message arrives. */
+@@ -572,13 +574,13 @@ static int mac_message_box( const MSGBOXPARAMSW *msgbox )
+     UINT label_lens[MACDRV_ALERT_MAX_BUTTONS];
+     unsigned int count = 0, i, n, def, size, pos, cancel_id = 0;
+     WCHAR *title, *text;
++    UINT icon_w = 0, icon_h = 0, *icon_bits = NULL, helps = 0;
+     HWND owner = NULL;
+     BOOL disabled = FALSE, quit = FALSE;
+     WPARAM quit_code = 0;
+     int ret = -1;
+ 
+     if (maclook_env_off( L"FINEWINE_NATIVE_MESSAGE_BOXES" )) return -1;
+-    if (msgbox->dwStyle & (MB_HELP | MB_USERICON)) return -1;
+ 
+     switch (msgbox->dwStyle & MB_TYPEMASK)
+     {
+@@ -604,7 +606,13 @@ static int mac_message_box( const MSGBOXPARAMSW *msgbox )
+     if (!title) title = mac_alert_string( user32_module, MAKEINTRESOURCEW(IDS_ERROR) );
+     text = mac_alert_string( msgbox->hInstance, msgbox->lpszText );
+ 
+-    size = sizeof(*request);
++    if ((msgbox->dwStyle & MB_ICONMASK) == MB_USERICON && msgbox->lpszIcon)
++    {
++        HICON user_icon = LoadIconW( msgbox->hInstance, msgbox->lpszIcon );
++        if (user_icon) icon_bits = maclook_icon_bits( user_icon, &icon_w, &icon_h );
++    }
++
++    size = sizeof(*request) + 4 + icon_w * icon_h * 4;
+     if (title) size += (lstrlenW( title ) + 1) * sizeof(WCHAR);
+     if (text) size += (lstrlenW( text ) + 1) * sizeof(WCHAR);
+     for (i = 0; i < count; i++)
+@@ -627,7 +635,17 @@ static int mac_message_box( const MSGBOXPARAMSW *msgbox )
+     }
+     request->button_count = count;
+     request->cancel_button = ~0u;
++    if (msgbox->dwStyle & MB_HELP) request->flags |= MACDRV_ALERT_HELP;
+     pos = sizeof(*request);
++    if (icon_bits)
++    {
++        pos = (pos + 3) & ~3;
++        request->icon_bits = pos;
++        request->icon_width = icon_w;
++        request->icon_height = icon_h;
++        memcpy( (char *)request + pos, icon_bits, icon_w * icon_h * 4 );
++        pos += icon_w * icon_h * 4;
++    }
+     request->title = mac_alert_put( request, &pos, title, title ? lstrlenW( title ) : 0 );
+     request->text = mac_alert_put( request, &pos, text, text ? lstrlenW( text ) : 0 );
+     for (i = 0; i < count; i++)
+@@ -659,6 +677,15 @@ static int mac_message_box( const MSGBOXPARAMSW *msgbox )
+         MSG msg;
+ 
+         if (__wine_unix_call( handle, MACDRV_UNIX_ALERT_POLL, &poll )) poll.status = MACDRV_ALERT_CLOSED;
++        while (helps < poll.help_count)
++        {
++            /* as the dialog's WM_HELP does */
++            HELPINFO hi = { sizeof(hi), HELPINFO_WINDOW, IDHELP, msgbox->hwndOwner, msgbox->dwContextHelpId };
++
++            helps++;
++            if (msgbox->lpfnMsgBoxCallback) msgbox->lpfnMsgBoxCallback( &hi );
++            else if (msgbox->hwndOwner) SendMessageW( msgbox->hwndOwner, WM_HELP, 0, (LPARAM)&hi );
++        }
+         if (poll.status != MACDRV_ALERT_PENDING) break;
+ 
+         NtUserMsgWaitForMultipleObjectsEx( 0, NULL, MAC_ALERT_POLL_INTERVAL, QS_ALLINPUT, MWMO_INPUTAVAILABLE );
+@@ -692,6 +719,7 @@ static int mac_message_box( const MSGBOXPARAMSW *msgbox )
+     TRACE_(msgbox)( "-> %d\n", ret );
+ 
+ done:
++    HeapFree( GetProcessHeap(), 0, icon_bits );
+     HeapFree( GetProcessHeap(), 0, title );
+     HeapFree( GetProcessHeap(), 0, text );
+     return ret;
+diff --git a/dlls/winemac.drv/cocoa_maclook.m b/dlls/winemac.drv/cocoa_maclook.m
+index f1a6ef2..a15018a 100644
+--- a/dlls/winemac.drv/cocoa_maclook.m
++++ b/dlls/winemac.drv/cocoa_maclook.m
+@@ -1,9 +1,12 @@
+ /*
+  * FineWine: Wine's own windows drawn the way a Mac draws them.
+  *
+- * Alerts. user32's MessageBox asks here first (dlls/user32/msgbox.c): the message is shown as
+- * an NSAlert, run modally on the main thread the way the file panels are (cocoa_filepanel.m),
+- * and the Windows thread asks for the answer while it keeps handling its window messages.
++ * Alerts and pickers. user32's MessageBox, shlwapi's SHMessageBoxCheck and comctl32's
++ * TaskDialog ask here first: the message is shown as an NSAlert, with the task dialog's radio
++ * buttons, its "don't show again" check box and a Help button where there is one. comdlg32's
++ * ChooseColor and ChooseFont show the Mac's colour and font panels. They run modally on the main
++ * thread the way the file panels do (cocoa_filepanel.m), and the Windows thread asks for the
++ * answer while it keeps handling its window messages.
+  *
+  * Control parts. uxtheme, user32 and comctl32 ask here to have a part of a control drawn: a
+  * push button, a check box, the track and the bar of a progress bar, the parts of a scroll
+@@ -370,37 +373,37 @@ int macdrv_draw_control(unsigned int kind, unsigned int state, unsigned int widt
+ 
+ 
+ /*
+- * ---------- alerts ----------
++ * ---------- alerts and pickers ----------
++ *
++ * An alert (user32's MessageBox, shlwapi's SHMessageBoxCheck, comctl32's TaskDialog) and a
++ * picker (comdlg32's ChooseColor and ChooseFont) both run modally on the main thread from the
++ * run loop, as the file panels do; the Windows thread that asked polls for the answer while it
++ * keeps handling its messages, and closes them when it is done (ALERT_POLL and ALERT_END).
+  */
+ 
+-@interface WineAlert : NSObject
+-{
+-    NSString* title;
+-    NSString* text;
+-    NSArray<NSString*>* buttons;
+-    unsigned int icon;
+-    NSUInteger cancelButton;
+-    NSString* appName;
+-
+-    NSAlert* alert;
+-    int forcedAnswer;                   /* what a test said the answer is, or -1 */
+-
+-    /* the result; read from other threads under @synchronized(self) */
+-    int status;
+-    int button;
+-    BOOL ended;
+-}
+-
+-    - (id) initWithRequest:(const struct macdrv_alert_request*)request;
++@protocol WineModalDialog <NSObject>
+     - (BOOL) start;
+     - (void) end;
+-    - (int) status:(int*)outButton;
+-
++    - (void) poll:(struct macdrv_alert_poll_params*)params;
+ @end
+ 
+-static NSMutableDictionary<NSNumber*, WineAlert*>* alerts;
++static NSMutableDictionary<NSNumber*, id<WineModalDialog>>* alerts;
+ static unsigned long long next_alert = 1;
+ 
++/* As the file panels do: above every window of the program, even a full-screen one. */
++static void raise_above_wine_windows(NSWindow* window)
++{
++    NSInteger level = [window level];
++
++    if (!window) return;
++    for (NSWindow* other in [NSApp windows])
++    {
++        if ([other isKindOfClass:[WineWindow class]] && [other isVisible] && [other level] >= level)
++            level = [other level] + 1;
++    }
++    if (level != [window level]) [window setLevel:level];
++}
++
+ static NSString* alert_string(const struct macdrv_alert_request* request, unsigned int offset)
+ {
+     const unsigned short* str;
+@@ -431,6 +434,55 @@ - (int) status:(int*)outButton;
+     return out;
+ }
+ 
++static NSImage* image_from_bits(const void* bits, unsigned int width, unsigned int height)
++{
++    CFDataRef data = CFDataCreate(NULL, bits, width * height * 4);
++    CGDataProviderRef provider = data ? CGDataProviderCreateWithCFData(data) : NULL;
++    CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
++    CGImageRef cgimage = provider ? CGImageCreate(width, height, 8, 32, width * 4, space,
++                                                  kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little,
++                                                  provider, NULL, false, kCGRenderingIntentDefault) : NULL;
++    NSImage* image = nil;
++
++    if (cgimage) image = [[[NSImage alloc] initWithCGImage:cgimage size:NSMakeSize(width, height)] autorelease];
++    CGImageRelease(cgimage);
++    CGColorSpaceRelease(space);
++    CGDataProviderRelease(provider);
++    if (data) CFRelease(data);
++    return image;
++}
++
++
++@interface WineAlert : NSObject <WineModalDialog, NSAlertDelegate>
++{
++    NSString* title;
++    NSString* text;
++    NSArray<NSString*>* buttons;
++    NSArray<NSString*>* radios;
++    NSString* suppression;
++    NSImage* customIcon;
++    unsigned int icon;
++    unsigned int flags;
++    NSUInteger cancelButton;
++    NSUInteger radioDefault;
++
++    NSAlert* alert;
++    NSArray<NSButton*>* radioButtons;
++    int forcedAnswer;                   /* what a test said the answer is, or -1 */
++
++    /* the result; read from other threads under @synchronized(self) */
++    int status;
++    int button;
++    int radio;
++    int suppressionChecked;
++    unsigned int helpCount;
++    BOOL ended;
++}
++
++    - (id) initWithRequest:(const struct macdrv_alert_request*)request;
++
++@end
++
+ @implementation WineAlert
+ 
+     - (id) initWithRequest:(const struct macdrv_alert_request*)request
+@@ -439,7 +491,9 @@ - (id) initWithRequest:(const struct macdrv_alert_request*)request
+         if (self)
+         {
+             NSMutableArray<NSString*>* labels = [NSMutableArray array];
++            NSMutableArray<NSString*>* radioLabels = [NSMutableArray array];
+             const char* answer = getenv("FINEWINE_ALERT_ANSWER");
++            BOOL extended = request->size >= sizeof(*request);
+             unsigned int i;
+ 
+             title = [alert_string(request, request->title) copy];
+@@ -453,8 +507,39 @@ - (id) initWithRequest:(const struct macdrv_alert_request*)request
+             buttons = [labels copy];
+             icon = request->icon;
+             cancelButton = request->cancel_button < [buttons count] ? request->cancel_button : NSNotFound;
++            radio = -1;
++            radioDefault = NSNotFound;
++
++            if (extended)
++            {
++                flags = request->flags;
++                suppression = [mac_label(alert_string(request, request->suppression) ?: @"") copy];
++                if (![suppression length]) { [suppression release]; suppression = nil; }
++                for (i = 0; i < request->radio_count && i < MACDRV_ALERT_MAX_RADIOS; i++)
++                    [radioLabels addObject:mac_label(alert_string(request, request->radios[i]) ?: @"")];
++                radios = [radioLabels copy];
++                if (request->radio_default < [radios count])
++                {
++                    radioDefault = request->radio_default;
++                    radio = (int)radioDefault;
++                }
++                if (request->icon_width && request->icon_height && request->icon_bits &&
++                    request->icon_width <= 256 && request->icon_height <= 256 &&
++                    request->icon_bits + request->icon_width * request->icon_height * 4 <= request->size)
++                    customIcon = [image_from_bits((const char*)request + request->icon_bits,
++                                                  request->icon_width, request->icon_height) retain];
++                suppressionChecked = (flags & MACDRV_ALERT_SUPPRESSION_CHECKED) != 0;
++            }
++
+             forcedAnswer = (answer && *answer) ? atoi(answer) : -1;
+             if (forcedAnswer >= (int)[buttons count]) forcedAnswer = (int)[buttons count] - 1;
++            /* a test can also pick a radio button and the check box: "1,2,1" */
++            if (answer && strchr(answer, ','))
++            {
++                const char* p = strchr(answer, ',') + 1;
++                if ([radios count]) radio = MIN(atoi(p), (int)[radios count] - 1);
++                if ((p = strchr(p, ','))) suppressionChecked = atoi(p + 1) != 0;
++            }
+         }
+         return self;
+     }
+@@ -464,6 +549,10 @@ - (void) dealloc
+         [title release];
+         [text release];
+         [buttons release];
++        [radios release];
++        [suppression release];
++        [customIcon release];
++        [radioButtons release];
+         [alert release];
+         [super dealloc];
+     }
+@@ -480,6 +569,41 @@ - (void) finishWithButton:(int)index
+         }
+     }
+ 
++    - (void) chooseRadio:(NSButton*)sender
++    {
++        @synchronized(self) { radio = (int)sender.tag; }
++    }
++
++    /* Help answers without closing the alert, as the Help button of a message box does. */
++    - (BOOL) alertShowHelp:(NSAlert*)a
++    {
++        @synchronized(self) { helpCount++; }
++        return YES;
++    }
++
++    - (NSView*) radioView
++    {
++        NSStackView* stack;
++        NSMutableArray<NSButton*>* list = [NSMutableArray array];
++        NSUInteger i;
++
++        if (![radios count]) return nil;
++        for (i = 0; i < [radios count]; i++)
++        {
++            NSButton* b = [NSButton radioButtonWithTitle:radios[i] target:self action:@selector(chooseRadio:)];
++            b.tag = (NSInteger)i;
++            b.state = (NSInteger)i == radio ? NSControlStateValueOn : NSControlStateValueOff;
++            [list addObject:b];
++        }
++        radioButtons = [list copy];
++        stack = [NSStackView stackViewWithViews:list];
++        stack.orientation = NSUserInterfaceLayoutOrientationVertical;
++        stack.alignment = NSLayoutAttributeLeading;
++        stack.spacing = 6;
++        [stack setFrameSize:stack.fittingSize];
++        return stack;
++    }
++
+     - (void) createAlert
+     {
+         NSString* message = [title length] ? title : text;
+@@ -487,6 +611,7 @@ - (void) createAlert
+         NSUInteger i;
+ 
+         alert = [[NSAlert alloc] init];
++        alert.delegate = self;
+         alert.messageText = message ? message : @"";
+         if (information) alert.informativeText = information;
+         switch (icon)
+@@ -502,6 +627,15 @@ - (void) createAlert
+             alert.alertStyle = NSAlertStyleInformational;
+             break;
+         }
++        if (customIcon) alert.icon = customIcon;
++        if (flags & MACDRV_ALERT_HELP) alert.showsHelp = YES;
++        if (suppression)
++        {
++            alert.showsSuppressionButton = YES;
++            alert.suppressionButton.title = suppression;
++            alert.suppressionButton.state = suppressionChecked ? NSControlStateValueOn : NSControlStateValueOff;
++        }
++        alert.accessoryView = [self radioView];
+ 
+         for (i = 0; i < [buttons count]; i++)
+         {
+@@ -510,25 +644,11 @@ - (void) createAlert
+         }
+     }
+ 
+-    /* As the file panels do: above every window of the program, even a full-screen one. */
+-    - (void) raiseAboveWineWindows
+-    {
+-        NSWindow* window = [alert window];
+-        NSInteger level = [window level];
+-
+-        if (!window) return;
+-        for (NSWindow* other in [NSApp windows])
+-        {
+-            if ([other isKindOfClass:[WineWindow class]] && [other isVisible] && [other level] >= level)
+-                level = [other level] + 1;
+-        }
+-        if (level != [window level]) [window setLevel:level];
+-    }
+-
+     - (void) applicationDidBecomeActive:(NSNotification*)notification
+     {
+-        [self performSelector:@selector(raiseAboveWineWindows) withObject:nil afterDelay:0.1
+-                      inModes:@[NSRunLoopCommonModes]];
++        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 100 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
++            raise_above_wine_windows([alert window]);
++        });
+     }
+ 
+     /* On the main thread, from the run loop and not from one of the driver's requests. */
+@@ -561,9 +681,8 @@ - (void) run
+                                                      name:NSApplicationDidBecomeActiveNotification
+                                                    object:NSApp];
+         [alert layout];
+-        [self raiseAboveWineWindows];
+-        [self performSelector:@selector(raiseAboveWineWindows) withObject:nil afterDelay:0.1
+-                      inModes:@[NSRunLoopCommonModes]];
++        raise_above_wine_windows([alert window]);
++        [self applicationDidBecomeActive:nil];
+ 
+         [[WineApplicationController sharedController] tryToActivateIgnoringOtherApps:YES];
+         response = [alert runModal];
+@@ -571,14 +690,16 @@ - (void) run
+         [[NSNotificationCenter defaultCenter] removeObserver:self
+                                                         name:NSApplicationDidBecomeActiveNotification
+                                                       object:NSApp];
+-        [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(raiseAboveWineWindows) object:nil];
++
++        if (suppression && forcedAnswer < 0)
++            @synchronized(self) { suppressionChecked = alert.suppressionButton.state == NSControlStateValueOn; }
+ 
+         index = (int)(response - NSAlertFirstButtonReturn);
+         if (index < 0 || index >= (int)[buttons count]) index = -1;
+         [self finishWithButton:index];
+     }
+ 
+-    /* On the main thread. NO when no alert can be shown now, and user32 shows Wine's box. */
++    /* On the main thread. NO when no alert can be shown now, and Wine's dialog is shown. */
+     - (BOOL) start
+     {
+         WineApplicationController* controller = [WineApplicationController sharedController];
+@@ -606,18 +727,275 @@ - (void) end
+         });
+     }
+ 
+-    - (int) status:(int*)outButton
++    - (void) poll:(struct macdrv_alert_poll_params*)params
+     {
+         @synchronized(self)
+         {
+-            *outButton = button;
+-            return status;
++            params->status = status;
++            params->button = button;
++            params->radio = radio;
++            params->suppression = suppressionChecked;
++            params->help_count = helpCount;
+         }
+     }
+ 
+ @end
+ 
+ 
++/* The Mac's colour panel or font panel, run modally with OK and Cancel buttons, as the
++ * Windows dialogs are. */
++@interface WinePicker : NSObject <WineModalDialog, NSWindowDelegate>
++{
++    unsigned int kind;
++    NSColor* color;
++    NSFont* font;
++    unsigned int minSize, maxSize;
++
++    NSPanel* panel;
++    const char* forced;                 /* what a test said the answer is */
++
++    int status;
++    BOOL ended;
++}
++
++    - (id) initWithRequest:(const struct macdrv_picker_request*)request;
++
++@end
++
++static unsigned int win_weight(NSFont* font)
++{
++    static const unsigned int weights[] = { 100, 100, 200, 300, 300, 400, 500, 600, 700, 700, 800, 900, 900, 900, 900, 900 };
++    NSInteger w = [[NSFontManager sharedFontManager] weightOfFont:font];
++    return weights[MIN(MAX(w, 0), 15)];
++}
++
++@implementation WinePicker
++
++    - (id) initWithRequest:(const struct macdrv_picker_request*)request
++    {
++        self = [super init];
++        if (self)
++        {
++            kind = request->kind;
++            forced = getenv("FINEWINE_PICKER_ANSWER");
++            color = [[NSColor colorWithSRGBRed:(request->color & 0xff) / 255.0
++                                         green:((request->color >> 8) & 0xff) / 255.0
++                                          blue:((request->color >> 16) & 0xff) / 255.0 alpha:1] retain];
++            if (kind == MACDRV_PICKER_FONT)
++            {
++                NSUInteger len = 0;
++                NSString* face;
++                CGFloat size = request->font_size ? request->font_size / 10.0 : 12;
++                NSFontManager* manager = [NSFontManager sharedFontManager];
++
++                while (len < 32 && request->font_face[len]) len++;
++                face = [NSString stringWithCharacters:request->font_face length:len];
++                font = [NSFont fontWithName:face size:size];
++                if (!font && [face length])
++                    font = [manager fontWithFamily:face traits:0 weight:5 size:size];
++                if (!font) font = [NSFont systemFontOfSize:size];
++                if (request->font_weight >= 600) font = [manager convertFont:font toHaveTrait:NSBoldFontMask];
++                if (request->font_italic) font = [manager convertFont:font toHaveTrait:NSItalicFontMask];
++                [font retain];
++                minSize = request->font_min_size;
++                maxSize = request->font_max_size;
++            }
++        }
++        return self;
++    }
++
++    - (void) dealloc
++    {
++        [color release];
++        [font release];
++        [super dealloc];
++    }
++
++    - (void) finish:(int)newStatus
++    {
++        @synchronized(self) { if (status == MACDRV_ALERT_PENDING) status = newStatus; }
++    }
++
++    - (void) ok:(id)sender { [NSApp stopModalWithCode:NSModalResponseOK]; }
++    - (void) cancel:(id)sender { [NSApp stopModalWithCode:NSModalResponseCancel]; }
++
++    - (void) windowWillClose:(NSNotification*)notification
++    {
++        if ([NSApp modalWindow] == panel) [NSApp stopModalWithCode:NSModalResponseCancel];
++    }
++
++    /* the font panel's changes come here (NSFontManager's target) */
++    - (void) changeFont:(id)sender
++    {
++        NSFont* changed = [sender convertFont:font];
++        @synchronized(self) { [font release]; font = [changed retain]; }
++    }
++
++    - (NSView*) buttonsView
++    {
++        NSButton* cancel = [NSButton buttonWithTitle:@"Cancel" target:self action:@selector(cancel:)];
++        NSButton* ok = [NSButton buttonWithTitle:@"OK" target:self action:@selector(ok:)];
++        NSStackView* stack;
++
++        cancel.keyEquivalent = @"\033";
++        ok.keyEquivalent = @"\r";
++        stack = [NSStackView stackViewWithViews:@[cancel, ok]];
++        stack.edgeInsets = NSEdgeInsetsMake(8, 12, 8, 12);
++        [stack setFrameSize:NSMakeSize(MAX(stack.fittingSize.width, 220), stack.fittingSize.height)];
++        stack.alignment = NSLayoutAttributeCenterY;
++        stack.distribution = NSStackViewDistributionGravityAreas;
++        [stack setHuggingPriority:NSLayoutPriorityDefaultLow forOrientation:NSLayoutConstraintOrientationHorizontal];
++        return stack;
++    }
++
++    - (void) run
++    {
++        NSModalResponse response;
++        BOOL closed;
++
++        @synchronized(self) { closed = ended; }
++        if (closed)
++        {
++            [self finish:MACDRV_ALERT_CLOSED];
++            return;
++        }
++
++        if (kind == MACDRV_PICKER_COLOR)
++        {
++            NSColorPanel* colorPanel = [NSColorPanel sharedColorPanel];
++            colorPanel.showsAlpha = NO;
++            colorPanel.color = color;
++            colorPanel.continuous = YES;
++            panel = colorPanel;
++        }
++        else
++        {
++            NSFontManager* manager = [NSFontManager sharedFontManager];
++            manager.target = self;
++            [manager setSelectedFont:font isMultiple:NO];
++            panel = [manager fontPanel:YES];
++        }
++        [(id)panel setAccessoryView:[self buttonsView]];
++        panel.delegate = self;
++        [panel center];
++
++        if (forced)
++        {
++            const char* delay = getenv("FINEWINE_PICKER_ANSWER_DELAY");
++            int64_t ms = delay ? atoll(delay) : 0;
++            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, ms * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
++                [self applyForcedAnswer];
++                [NSApp stopModalWithCode:strcmp(forced, "cancel") ? NSModalResponseOK : NSModalResponseCancel];
++            });
++        }
++
++        raise_above_wine_windows(panel);
++        [[WineApplicationController sharedController] tryToActivateIgnoringOtherApps:YES];
++        response = [NSApp runModalForWindow:panel];
++
++        if (kind == MACDRV_PICKER_COLOR && response == NSModalResponseOK && !forced)
++            @synchronized(self) { [color release]; color = [((NSColorPanel*)panel).color retain]; }
++        if (kind == MACDRV_PICKER_FONT) [NSFontManager sharedFontManager].target = nil;
++        panel.delegate = nil;
++        [(id)panel setAccessoryView:nil];
++        [panel orderOut:nil];
++        [self finish:response == NSModalResponseOK ? MACDRV_ALERT_ANSWERED : MACDRV_ALERT_CLOSED];
++    }
++
++    /* For tests: FINEWINE_PICKER_ANSWER is "cancel", "#rrggbb", or "Family,size". */
++    - (void) applyForcedAnswer
++    {
++        NSString* answer = [NSString stringWithUTF8String:forced];
++
++        if ([answer isEqualToString:@"cancel"]) return;
++        if (kind == MACDRV_PICKER_COLOR && [answer hasPrefix:@"#"] && [answer length] == 7)
++        {
++            unsigned int rgb = 0;
++            [[NSScanner scannerWithString:[answer substringFromIndex:1]] scanHexInt:&rgb];
++            @synchronized(self)
++            {
++                [color release];
++                color = [[NSColor colorWithSRGBRed:((rgb >> 16) & 0xff) / 255.0 green:((rgb >> 8) & 0xff) / 255.0
++                                              blue:(rgb & 0xff) / 255.0 alpha:1] retain];
++            }
++        }
++        else if (kind == MACDRV_PICKER_FONT)
++        {
++            NSArray<NSString*>* parts = [answer componentsSeparatedByString:@","];
++            NSFont* f = [[NSFontManager sharedFontManager] fontWithFamily:parts[0] traits:0 weight:5
++                                                                     size:[parts count] > 1 ? [parts[1] doubleValue] : 12];
++            if (f) @synchronized(self) { [font release]; font = [f retain]; }
++        }
++    }
++
++    - (BOOL) start
++    {
++        WineApplicationController* controller = [WineApplicationController sharedController];
++
++        if (forced && !getenv("FINEWINE_PICKER_ANSWER_DELAY"))
++        {
++            [self applyForcedAnswer];
++            [self finish:strcmp(forced, "cancel") ? MACDRV_ALERT_ANSWERED : MACDRV_ALERT_CLOSED];
++            return YES;
++        }
++        if ([controller areDisplaysCaptured]) return NO;
++        [controller transformProcessToForeground:YES];
++        [self performSelector:@selector(run) withObject:nil afterDelay:0 inModes:@[NSRunLoopCommonModes]];
++        return YES;
++    }
++
++    - (void) end
++    {
++        @synchronized(self) { ended = YES; }
++        OnMainThreadAsync(^{
++            if (panel && [NSApp modalWindow] == panel) [NSApp abortModal];
++        });
++    }
++
++    - (void) poll:(struct macdrv_alert_poll_params*)params
++    {
++        @synchronized(self)
++        {
++            NSColor* rgb = [color colorUsingColorSpace:[NSColorSpace sRGBColorSpace]];
++            params->status = status;
++            params->button = status == MACDRV_ALERT_ANSWERED ? 0 : -1;
++            params->radio = -1;
++            params->color = (unsigned int)lround(rgb.redComponent * 255) |
++                            ((unsigned int)lround(rgb.greenComponent * 255) << 8) |
++                            ((unsigned int)lround(rgb.blueComponent * 255) << 16);
++            if (font)
++            {
++                NSString* family = font.familyName ?: font.fontName;
++                double size = font.pointSize;
++                NSUInteger len = MIN([family length], 31);
++
++                if (minSize && size * 10 < minSize) size = minSize / 10.0;
++                if (maxSize && size * 10 > maxSize) size = maxSize / 10.0;
++                memset(params->font_face, 0, sizeof(params->font_face));
++                [family getCharacters:params->font_face range:NSMakeRange(0, len)];
++                params->font_size = (unsigned int)lround(size * 10);
++                params->font_weight = win_weight(font);
++                params->font_italic = ([[NSFontManager sharedFontManager] traitsOfFont:font] & NSItalicFontMask) != 0;
++            }
++        }
++    }
++
++@end
++
++
++static unsigned long long register_dialog(id<WineModalDialog> dialog)
++{
++    unsigned long long handle;
++
++    @synchronized([WineAlert class])
++    {
++        if (!alerts) alerts = [[NSMutableDictionary alloc] init];
++        handle = next_alert++;
++        alerts[@(handle)] = dialog;
++    }
++    return handle;
++}
++
+ /***********************************************************************
+  *              macdrv_alert_begin
+  *
+@@ -630,41 +1008,53 @@ unsigned long long macdrv_alert_begin(const struct macdrv_alert_request* request
+ {
+     __block unsigned long long handle = 0;
+ 
+-    if (request->size < sizeof(*request)) return 0;
++    if (request->size < offsetof(struct macdrv_alert_request, flags)) return 0;
+ 
+     OnMainThread(^{
+         WineAlert* wineAlert = [[WineAlert alloc] initWithRequest:request];
+ 
+-        if (![wineAlert start])
+-        {
+-            [wineAlert release];
+-            return;
+-        }
+-        @synchronized([WineAlert class])
+-        {
+-            if (!alerts) alerts = [[NSMutableDictionary alloc] init];
+-            handle = next_alert++;
+-            alerts[@(handle)] = wineAlert;
+-        }
++        if ([wineAlert start]) handle = register_dialog(wineAlert);
+         [wineAlert release];
+     });
+     return handle;
+ }
+ }
+ 
+-int macdrv_alert_poll(unsigned long long handle, int* button)
++/***********************************************************************
++ *              macdrv_picker_begin
++ *
++ * Shows the colour or font panel. Returns the number to ask for the answer with, or 0.
++ */
++unsigned long long macdrv_picker_begin(const struct macdrv_picker_request* request)
++{
++@autoreleasepool
++{
++    __block unsigned long long handle = 0;
++
++    if (request->kind != MACDRV_PICKER_COLOR && request->kind != MACDRV_PICKER_FONT) return 0;
++    OnMainThread(^{
++        WinePicker* picker = [[WinePicker alloc] initWithRequest:request];
++
++        if ([picker start]) handle = register_dialog(picker);
++        [picker release];
++    });
++    return handle;
++}
++}
++
++void macdrv_alert_poll(struct macdrv_alert_poll_params* params)
+ {
+ @autoreleasepool
+ {
+-    WineAlert* wineAlert;
++    id<WineModalDialog> dialog;
+ 
+-    *button = -1;
++    params->status = MACDRV_ALERT_CLOSED;
++    params->button = params->radio = -1;
+     @synchronized([WineAlert class])
+     {
+-        wineAlert = [[alerts[@(handle)] retain] autorelease];
++        dialog = [[alerts[@(params->handle)] retain] autorelease];
+     }
+-    if (!wineAlert) return MACDRV_ALERT_CLOSED;
+-    return [wineAlert status:button];
++    if (dialog) [dialog poll:params];
+ }
+ }
+ 
+@@ -672,14 +1062,14 @@ void macdrv_alert_end(unsigned long long handle)
+ {
+ @autoreleasepool
+ {
+-    WineAlert* wineAlert;
++    id<WineModalDialog> dialog;
+ 
+     @synchronized([WineAlert class])
+     {
+-        wineAlert = [[alerts[@(handle)] retain] autorelease];
++        dialog = [[alerts[@(handle)] retain] autorelease];
+         [alerts removeObjectForKey:@(handle)];
+     }
+-    [wineAlert end];
++    [dialog end];
+ }
+ }
+ 
+diff --git a/dlls/winemac.drv/macdrv_cocoa.h b/dlls/winemac.drv/macdrv_cocoa.h
+index 68ce578..39b1c7c 100644
+--- a/dlls/winemac.drv/macdrv_cocoa.h
++++ b/dlls/winemac.drv/macdrv_cocoa.h
+@@ -575,7 +575,10 @@ extern int macdrv_show_notification(WineStatusItem *item, CFStringRef title, CFS
+ /* the Mac's look for Wine's own windows (FineWine), see cocoa_maclook.m */
+ struct macdrv_alert_request;
+ extern unsigned long long macdrv_alert_begin(const struct macdrv_alert_request *request);
+-extern int macdrv_alert_poll(unsigned long long handle, int *button);
++struct macdrv_alert_poll_params;
++struct macdrv_picker_request;
++extern void macdrv_alert_poll(struct macdrv_alert_poll_params *params);
++extern unsigned long long macdrv_picker_begin(const struct macdrv_picker_request *request);
+ extern void macdrv_alert_end(unsigned long long handle);
+ extern int macdrv_draw_control(unsigned int kind, unsigned int state, unsigned int width, unsigned int height,
+                                unsigned int scale, void *bits);
+diff --git a/dlls/winemac.drv/macdrv_main.c b/dlls/winemac.drv/macdrv_main.c
+index 22f8b58..dfc5128 100644
+--- a/dlls/winemac.drv/macdrv_main.c
++++ b/dlls/winemac.drv/macdrv_main.c
+@@ -889,10 +889,23 @@ static NTSTATUS macdrv_unix_alert_poll(void *arg)
+ {
+     struct macdrv_alert_poll_params *params = arg;
+ 
+-    params->status = macdrv_alert_poll(params->handle, &params->button);
++    macdrv_alert_poll(params);
+     return STATUS_SUCCESS;
+ }
+ 
++C_ASSERT( unix_picker_begin == MACDRV_UNIX_PICKER_BEGIN );
++
++static NTSTATUS macdrv_unix_picker_begin(void *arg)
++{
++    struct macdrv_picker_begin_params *params = arg;
++    const struct macdrv_picker_request *request = param_ptr(params->request);
++
++    params->handle = 0;
++    if (!request) return STATUS_INVALID_PARAMETER;
++    params->handle = macdrv_picker_begin(request);
++    return params->handle ? STATUS_SUCCESS : STATUS_NOT_SUPPORTED;
++}
++
+ static NTSTATUS macdrv_unix_alert_end(void *arg)
+ {
+     struct macdrv_alert_end_params *params = arg;
+@@ -952,6 +965,7 @@ const unixlib_entry_t __wine_unix_call_funcs[] =
+     macdrv_unix_draw_control,
+     macdrv_unix_dock_progress,
+     macdrv_unix_dock_overlay,
++    macdrv_unix_picker_begin,
+ };
+ 
+ C_ASSERT( ARRAYSIZE(__wine_unix_call_funcs) == unix_funcs_count );
+@@ -987,6 +1001,7 @@ const unixlib_entry_t __wine_unix_call_wow64_funcs[] =
+     macdrv_unix_draw_control,
+     macdrv_unix_dock_progress,
+     macdrv_unix_dock_overlay,
++    macdrv_unix_picker_begin,
+ };
+ 
+ C_ASSERT( ARRAYSIZE(__wine_unix_call_wow64_funcs) == unix_funcs_count );
+diff --git a/dlls/winemac.drv/maclook.h b/dlls/winemac.drv/maclook.h
+index 23191e6..89cc7d2 100644
+--- a/dlls/winemac.drv/maclook.h
++++ b/dlls/winemac.drv/maclook.h
+@@ -37,10 +37,16 @@
+ #define MACDRV_UNIX_DRAW_CONTROL   8
+ #define MACDRV_UNIX_DOCK_PROGRESS  9   /* runtime patch 0108 */
+ #define MACDRV_UNIX_DOCK_OVERLAY  10
++#define MACDRV_UNIX_PICKER_BEGIN  11   /* runtime patch 0109; answered with ALERT_POLL and ALERT_END */
+ 
+ /* ---------- alerts ---------- */
+ 
+-#define MACDRV_ALERT_MAX_BUTTONS 4
++#define MACDRV_ALERT_MAX_BUTTONS 8
++#define MACDRV_ALERT_MAX_RADIOS  8
++
++/* macdrv_alert_request.flags */
++#define MACDRV_ALERT_HELP                 0x0001  /* a Help button, which answers without closing */
++#define MACDRV_ALERT_SUPPRESSION_CHECKED  0x0002  /* the check box below the buttons starts checked */
+ 
+ /* macdrv_alert_request.icon */
+ #define MACDRV_ALERT_ICON_NONE      0   /* the program's own icon, as every Mac alert has */
+@@ -68,6 +74,16 @@
+     unsigned int button_count;
+     unsigned int cancel_button;     /* the index Escape answers with, or ~0u for none */
+     unsigned int buttons[MACDRV_ALERT_MAX_BUTTONS];
++    /* runtime patch 0109 */
++    unsigned int flags;             /* MACDRV_ALERT_* */
++    unsigned int suppression;       /* the label of a check box below the buttons ("Don't ask again") */
++    unsigned int radio_count;       /* radio buttons above the buttons */
++    unsigned int radio_default;     /* the one selected at first, or ~0u */
++    unsigned int radios[MACDRV_ALERT_MAX_RADIOS];
++    unsigned int icon_width;        /* an icon of the program's own, or 0 */
++    unsigned int icon_height;
++    unsigned int icon_bits;         /* offset of icon_width * icon_height 32-bit pixels, rows from the
++                                     * top, blue first, premultiplied */
+ };
+ 
+ struct macdrv_alert_begin_params
+@@ -81,6 +97,40 @@
+     unsigned long long handle;
+     int status;                     /* out: MACDRV_ALERT_* */
+     int button;                     /* out: with MACDRV_ALERT_ANSWERED */
++    /* runtime patch 0109 */
++    int radio;                      /* out: the radio button selected, or -1 */
++    int suppression;                /* out: whether the check box is checked */
++    unsigned int help_count;        /* out: how often Help was pressed so far */
++    /* the colour and font pickers' answer (MACDRV_UNIX_PICKER_BEGIN) */
++    unsigned int color;             /* 0x00bbggrr */
++    unsigned short font_face[32];   /* the family, UTF-16 */
++    unsigned int font_size;         /* in tenths of a point */
++    unsigned int font_weight;       /* 100 to 900 */
++    unsigned int font_italic;
++};
++
++/* ---------- the colour and font pickers (runtime patch 0109) ---------- */
++
++#define MACDRV_PICKER_COLOR 1
++#define MACDRV_PICKER_FONT  2
++
++struct macdrv_picker_request
++{
++    unsigned int kind;              /* MACDRV_PICKER_* */
++    unsigned int owner;
++    unsigned int color;             /* the colour to start with, 0x00bbggrr */
++    unsigned short font_face[32];   /* the font to start with */
++    unsigned int font_size;         /* tenths of a point */
++    unsigned int font_weight;
++    unsigned int font_italic;
++    unsigned int font_min_size;     /* tenths of a point; 0 for no limit */
++    unsigned int font_max_size;
++};
++
++struct macdrv_picker_begin_params
++{
++    unsigned long long request;     /* in: struct macdrv_picker_request * */
++    unsigned long long handle;      /* out: for ALERT_POLL and ALERT_END; 0 if none is shown */
+ };
+ 
+ struct macdrv_alert_end_params
+diff --git a/dlls/winemac.drv/maclook_client.h b/dlls/winemac.drv/maclook_client.h
+index 345c4ae..3637e56 100644
+--- a/dlls/winemac.drv/maclook_client.h
++++ b/dlls/winemac.drv/maclook_client.h
+@@ -197,4 +197,244 @@ static inline BOOL maclook_draw( HDC hdc, const RECT *rect, UINT kind, UINT stat
+     return ret;
+ }
+ 
++/*
++ * ---------- alerts and pickers (runtime patch 0109) ----------
++ *
++ * For the DLLs other than user32 (which has its own loop, as its message functions are win32u's):
++ * show an alert or a picker and wait for the answer while the thread keeps handling its
++ * messages, with the owner disabled meanwhile as a modal dialog does.
++ */
++
++/* An icon's pixels, premultiplied, rows from the top, for an alert or the Dock; NULL if none. */
++static inline UINT *maclook_icon_bits( HICON icon, UINT *width, UINT *height )
++{
++    BITMAPINFO bmi = { { sizeof(bmi.bmiHeader) } };
++    UINT *bits = NULL, *mask = NULL, count, i;
++    BOOL has_alpha = FALSE;
++    ICONINFO info;
++    BITMAP bm;
++    HDC hdc;
++
++    if (!icon || !GetIconInfo( icon, &info )) return NULL;
++    if (info.hbmColor && GetObjectW( info.hbmColor, sizeof(bm), &bm ) &&
++        bm.bmWidth > 0 && bm.bmHeight > 0 && bm.bmWidth <= 256 && bm.bmHeight <= 256)
++    {
++        count = bm.bmWidth * bm.bmHeight;
++        bmi.bmiHeader.biWidth = bm.bmWidth;
++        bmi.bmiHeader.biHeight = -bm.bmHeight;
++        bmi.bmiHeader.biPlanes = 1;
++        bmi.bmiHeader.biBitCount = 32;
++        bmi.bmiHeader.biCompression = BI_RGB;
++        hdc = CreateCompatibleDC( 0 );
++        if ((bits = HeapAlloc( GetProcessHeap(), 0, count * 4 )) &&
++            GetDIBits( hdc, info.hbmColor, 0, bm.bmHeight, bits, &bmi, DIB_RGB_COLORS ))
++        {
++            for (i = 0; i < count && !has_alpha; i++) has_alpha = (bits[i] >> 24) != 0;
++            if (has_alpha)
++                for (i = 0; i < count; i++)
++                {
++                    UINT a = bits[i] >> 24;
++                    bits[i] = (a << 24) | ((((bits[i] >> 16) & 0xff) * a / 255) << 16) |
++                              ((((bits[i] >> 8) & 0xff) * a / 255) << 8) | ((bits[i] & 0xff) * a / 255);
++                }
++            else if (info.hbmMask && (mask = HeapAlloc( GetProcessHeap(), 0, count * 4 )) &&
++                     GetDIBits( hdc, info.hbmMask, 0, bm.bmHeight, mask, &bmi, DIB_RGB_COLORS ))
++                for (i = 0; i < count; i++) bits[i] = (mask[i] & 0xffffff) ? 0 : (bits[i] | 0xff000000);
++            else
++                for (i = 0; i < count; i++) bits[i] |= 0xff000000;
++            *width = bm.bmWidth;
++            *height = bm.bmHeight;
++        }
++        else
++        {
++            HeapFree( GetProcessHeap(), 0, bits );
++            bits = NULL;
++        }
++        HeapFree( GetProcessHeap(), 0, mask );
++        DeleteDC( hdc );
++    }
++    if (info.hbmColor) DeleteObject( info.hbmColor );
++    if (info.hbmMask) DeleteObject( info.hbmMask );
++    return bits;
++}
++
++/* Waits for an alert or picker to be answered. poll is filled in with the answer; on_help is
++ * called each time Help is pressed. */
++static inline void maclook_wait( unixlib_handle_t handle, unsigned long long dialog, HWND owner,
++                                 struct macdrv_alert_poll_params *poll, void (*on_help)(void *), void *context )
++{
++    struct macdrv_alert_end_params end = { dialog };
++    BOOL disabled = FALSE, quit = FALSE;
++    unsigned int helps = 0;
++    WPARAM quit_code = 0;
++
++    if (owner && (owner = GetAncestor( owner, GA_ROOT )) && IsWindowEnabled( owner ))
++    {
++        EnableWindow( owner, FALSE );
++        disabled = TRUE;
++    }
++
++    memset( poll, 0, sizeof(*poll) );
++    poll->handle = dialog;
++    for (;;)
++    {
++        MSG msg;
++
++        if (__wine_unix_call( handle, MACDRV_UNIX_ALERT_POLL, poll )) poll->status = MACDRV_ALERT_CLOSED;
++        while (helps < poll->help_count)
++        {
++            helps++;
++            if (on_help) on_help( context );
++        }
++        if (poll->status != MACDRV_ALERT_PENDING) break;
++
++        MsgWaitForMultipleObjectsEx( 0, NULL, 40, QS_ALLINPUT, MWMO_INPUTAVAILABLE );
++        while (PeekMessageW( &msg, NULL, 0, 0, PM_REMOVE ))
++        {
++            if (msg.message == WM_QUIT)
++            {
++                quit = TRUE;
++                quit_code = msg.wParam;
++                break;
++            }
++            TranslateMessage( &msg );
++            DispatchMessageW( &msg );
++        }
++        if (quit)
++        {
++            poll->status = MACDRV_ALERT_CLOSED;
++            break;
++        }
++    }
++
++    __wine_unix_call( handle, MACDRV_UNIX_ALERT_END, &end );
++    if (disabled) EnableWindow( owner, TRUE );
++    if (owner && !quit) SetForegroundWindow( owner );
++    if (quit) PostQuitMessage( quit_code );
++}
++
++struct maclook_alert
++{
++    HWND owner;
++    const WCHAR *title;             /* the bold line */
++    const WCHAR *text;              /* below it */
++    UINT icon;                      /* MACDRV_ALERT_ICON_* */
++    HICON custom_icon;              /* or NULL */
++    UINT button_count;              /* the first is the default one */
++    const WCHAR *buttons[MACDRV_ALERT_MAX_BUTTONS];
++    UINT cancel_button;             /* the index Escape answers with, or ~0u */
++    UINT radio_count;
++    const WCHAR *radios[MACDRV_ALERT_MAX_RADIOS];
++    UINT radio_default;             /* or ~0u */
++    const WCHAR *suppression;       /* the check box's label, or NULL */
++    BOOL suppression_checked;
++    BOOL help;                      /* a Help button */
++    void (*on_help)(void *);
++    void *context;
++};
++
++struct maclook_alert_result
++{
++    int button;                     /* the index of the button, or -1 when closed without one */
++    int radio;                      /* or -1 */
++    BOOL suppression;
++};
++
++static inline UINT maclook_wcs_size( const WCHAR *str )
++{
++    return str ? (lstrlenW( str ) + 1) * sizeof(WCHAR) : 0;
++}
++
++static inline UINT maclook_put( char *block, UINT *pos, const WCHAR *str )
++{
++    UINT size = maclook_wcs_size( str ), offset = *pos;
++    if (!size) return 0;
++    memcpy( block + offset, str, size );
++    *pos += size;
++    return offset;
++}
++
++/* FALSE when no alert was shown (not on a Mac, switched off, or no room), and the caller shows
++ * its own dialog. */
++static inline BOOL maclook_run_alert( const struct maclook_alert *a, struct maclook_alert_result *result )
++{
++    struct macdrv_alert_begin_params begin = { 0 };
++    struct macdrv_alert_poll_params poll;
++    struct macdrv_alert_request *request;
++    unixlib_handle_t handle;
++    UINT size, pos, i, icon_w = 0, icon_h = 0, *icon = NULL;
++
++    result->button = result->radio = -1;
++    result->suppression = a->suppression_checked;
++    if (maclook_env_off( L"FINEWINE_NATIVE_MESSAGE_BOXES" )) return FALSE;
++    if (a->button_count > MACDRV_ALERT_MAX_BUTTONS || a->radio_count > MACDRV_ALERT_MAX_RADIOS) return FALSE;
++    if (!(handle = maclook_driver( TRUE ))) return FALSE;
++
++    if (a->custom_icon) icon = maclook_icon_bits( a->custom_icon, &icon_w, &icon_h );
++    size = sizeof(*request) + maclook_wcs_size( a->title ) + maclook_wcs_size( a->text ) +
++           maclook_wcs_size( a->suppression ) + icon_w * icon_h * 4 + 4;
++    for (i = 0; i < a->button_count; i++) size += maclook_wcs_size( a->buttons[i] );
++    for (i = 0; i < a->radio_count; i++) size += maclook_wcs_size( a->radios[i] );
++    if (!(request = HeapAlloc( GetProcessHeap(), HEAP_ZERO_MEMORY, size )))
++    {
++        HeapFree( GetProcessHeap(), 0, icon );
++        return FALSE;
++    }
++
++    request->size = size;
++    request->owner = HandleToUlong( a->owner );
++    request->icon = a->icon;
++    request->button_count = a->button_count;
++    request->cancel_button = a->cancel_button;
++    request->radio_count = a->radio_count;
++    request->radio_default = a->radio_default;
++    request->flags = (a->help ? MACDRV_ALERT_HELP : 0) | (a->suppression_checked ? MACDRV_ALERT_SUPPRESSION_CHECKED : 0);
++    pos = sizeof(*request);
++    if (icon)
++    {
++        pos = (pos + 3) & ~3;
++        request->icon_bits = pos;
++        request->icon_width = icon_w;
++        request->icon_height = icon_h;
++        memcpy( (char *)request + pos, icon, icon_w * icon_h * 4 );
++        pos += icon_w * icon_h * 4;
++    }
++    request->title = maclook_put( (char *)request, &pos, a->title );
++    request->text = maclook_put( (char *)request, &pos, a->text );
++    request->suppression = maclook_put( (char *)request, &pos, a->suppression );
++    for (i = 0; i < a->button_count; i++) request->buttons[i] = maclook_put( (char *)request, &pos, a->buttons[i] );
++    for (i = 0; i < a->radio_count; i++) request->radios[i] = maclook_put( (char *)request, &pos, a->radios[i] );
++    HeapFree( GetProcessHeap(), 0, icon );
++
++    begin.request = (ULONG_PTR)request;
++    if (__wine_unix_call( handle, MACDRV_UNIX_ALERT_BEGIN, &begin ) || !begin.handle)
++    {
++        HeapFree( GetProcessHeap(), 0, request );
++        return FALSE;
++    }
++    HeapFree( GetProcessHeap(), 0, request );
++
++    maclook_wait( handle, begin.handle, a->owner, &poll, a->on_help, a->context );
++    if (poll.status == MACDRV_ALERT_ANSWERED) result->button = poll.button;
++    result->radio = poll.radio;
++    result->suppression = poll.suppression;
++    return TRUE;
++}
++
++/* The colour or font panel. FALSE when it was not shown; *ok says whether OK was pressed. */
++static inline BOOL maclook_run_picker( const struct macdrv_picker_request *request, HWND owner,
++                                       struct macdrv_alert_poll_params *poll, BOOL *ok )
++{
++    struct macdrv_picker_begin_params begin = { (ULONG_PTR)request, 0 };
++    unixlib_handle_t handle;
++
++    *ok = FALSE;
++    if (maclook_env_off( L"FINEWINE_NATIVE_PICKERS" )) return FALSE;
++    if (!(handle = maclook_driver( TRUE ))) return FALSE;
++    if (__wine_unix_call( handle, MACDRV_UNIX_PICKER_BEGIN, &begin ) || !begin.handle) return FALSE;
++    maclook_wait( handle, begin.handle, owner, poll, NULL, NULL );
++    *ok = poll->status == MACDRV_ALERT_ANSWERED;
++    return TRUE;
++}
++
+ #endif /* __WINE_MACDRV_MACLOOK_CLIENT_H */
+diff --git a/dlls/winemac.drv/unixlib.h b/dlls/winemac.drv/unixlib.h
+index a0e1358..2072b05 100644
+--- a/dlls/winemac.drv/unixlib.h
++++ b/dlls/winemac.drv/unixlib.h
+@@ -32,6 +32,7 @@
+     unix_draw_control,
+     unix_dock_progress,     /* FineWine 0108 */
+     unix_dock_overlay,
++    unix_picker_begin,      /* FineWine 0109 */
+     unix_funcs_count
+ };
+ 

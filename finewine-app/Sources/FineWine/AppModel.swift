@@ -768,7 +768,7 @@ final class AppModel: ObservableObject {
     /// Installs the tool in Steam's tools folder and gets Valve's client files ready, so the
     /// first game does not have to wait for them.
     func installSteamTool() {
-        let tool = steamTool, client = steamClient
+        let tool = steamTool, client = steamClient, page = steamSettingsPage
         let valve = ValveClientFiles(directory: service.paths.valveClientFiles)
         let app = Bundle.main.bundleURL
         steamBusy = true
@@ -776,6 +776,8 @@ final class AppModel: ObservableObject {
             let failure: String? = await Task.detached(priority: .userInitiated) {
                 do {
                     try tool.install(app: app)
+                    // FineWine's settings on each game's Steam page, where NotProton can show them.
+                    page.installIfSupported()
                     try valve.ensure(adoptingFrom: client.valveFileSources)
                     return nil
                 } catch { return error.localizedDescription }
@@ -789,8 +791,13 @@ final class AppModel: ObservableObject {
     func removeSteamTool() {
         do { try steamTool.remove() }
         catch { show(error, title: tr("steam.err_remove_title")) }
+        // NotProton's page has no FineWine to set settings for any more.
+        try? steamSettingsPage.remove()
         steamRevision += 1
     }
+
+    /// FineWine's rows on NotProton's settings page in Steam.
+    var steamSettingsPage: NotProtonSettingsPage { NotProtonSettingsPage(client: steamClient) }
 
     // MARK: Programs and shortcuts
 

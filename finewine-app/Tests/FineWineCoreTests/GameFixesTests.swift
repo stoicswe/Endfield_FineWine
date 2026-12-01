@@ -117,10 +117,14 @@ final class StartupDialogTests: XCTestCase {
         XCTAssertEqual(f.runner.started[0].plan.arguments.first, #"C:\Games\BO3\BlackOps3.exe"#)
         XCTAssertEqual(f.runner.started[1].plan.arguments.last, "BlackOps3.exe")
         XCTAssertTrue(f.runner.started[1].logFile?.lastPathComponent.hasSuffix(" Game (start-up questions).log") == true)
+        // the game keeps Windows message boxes: a Mac alert has no box for the answerer to click
+        XCTAssertEqual(f.runner.started[0].plan.environment[LaunchPlanner.nativeMessageBoxesVariable], "0")
 
-        // another game: nothing beside it
+        // another game: nothing beside it, and its message boxes stay as the prefix sets them
         let other = try f.prefix(withGameAt: #"C:\Games\Other\Other.exe"#, steamAppID: "553850", name: "Other")
         XCTAssertNil(try f.service.planner(for: other).dialogAnswererPlan(for: other.metadata.programs[0]))
+        XCTAssertNil(try f.service.planner(for: other).plan(for: other.metadata.programs[0])
+            .environment[LaunchPlanner.nativeMessageBoxesVariable])
     }
 
     func testNoAnswererWithoutTheSettingOrTheRuntimesProgram() throws {

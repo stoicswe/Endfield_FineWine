@@ -1,0 +1,1075 @@
+diff --git a/dlls/comctl32/progress.c b/dlls/comctl32/progress.c
+index ae25187..9ddcff3 100644
+--- a/dlls/comctl32/progress.c
++++ b/dlls/comctl32/progress.c
+@@ -439,6 +439,20 @@ static LRESULT PROGRESS_Draw (PROGRESS_INFO *infoPtr, HDC hdc)
+ 
+     TRACE("(infoPtr=%p, hdc=%p)\n", infoPtr, hdc);
+ 
++    /* FineWine: a live AppKit progress bar over it (runtime patch 0110, experimental): a
++     * horizontal one in the default colours */
++    if (maclook_live_wanted())
++    {
++        DWORD live_style = GetWindowLongW (infoPtr->Self, GWL_STYLE);
++
++        if (!(live_style & PBS_VERTICAL) && infoPtr->ColorBar == CLR_DEFAULT && infoPtr->ColorBk == CLR_DEFAULT &&
++            maclook_live_control (infoPtr->Self, hdc, MACDRV_LIVE_PROGRESS,
++                                  (live_style & PBS_MARQUEE) ? MACDRV_LIVE_INDETERMINATE : 0,
++                                  infoPtr->CurVal, infoPtr->MinVal, infoPtr->MaxVal, 0, NULL, WM_CTLCOLORSTATIC))
++            return 0;
++        maclook_live_remove (infoPtr->Self);
++    }
++
+     pdi.infoPtr = infoPtr;
+     pdi.hdc = hdc;
+ 
+diff --git a/dlls/comctl32/trackbar.c b/dlls/comctl32/trackbar.c
+index 097ee77..35ffcc4 100644
+--- a/dlls/comctl32/trackbar.c
++++ b/dlls/comctl32/trackbar.c
+@@ -35,6 +35,8 @@
+ #include "wine/debug.h"
+ 
+ #include "comctl32.h"
++#include "winternl.h"
++#include "../winemac.drv/maclook_client.h"
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(trackbar);
+ 
+@@ -909,8 +911,40 @@ TRACKBAR_UpdateToolTip (const TRACKBAR_INFO *infoPtr)
+ }
+ 
+ 
++static void TRACKBAR_RefreshDrawn (TRACKBAR_INFO *infoPtr, HDC hdcDst);
++
++/* FineWine: a live AppKit slider over it (runtime patch 0110, experimental). TRUE when it
++ * shows the trackbar. One without a thumb, or with a selection range, is drawn as before. */
++static BOOL TRACKBAR_Live (const TRACKBAR_INFO *infoPtr, HDC hdc)
++{
++    DWORD style;
++    UINT state = 0, ticks = 0;
++
++    if (!maclook_live_wanted()) return FALSE;
++    style = GetWindowLongW (infoPtr->hwndSelf, GWL_STYLE);
++    if (style & (TBS_NOTHUMB | TBS_ENABLESELRANGE))
++    {
++        maclook_live_remove (infoPtr->hwndSelf);
++        return FALSE;
++    }
++    if (style & TBS_VERT) state |= MACDRV_CONTROL_VERTICAL;
++    if (style & WS_DISABLED) state |= MACDRV_CONTROL_DISABLED;
++    if (infoPtr->flags & TB_IS_FOCUSED) state |= MACDRV_CONTROL_FOCUSED;
++    if (!(style & TBS_NOTICKS) && infoPtr->uTicFreq && infoPtr->lRangeMax > infoPtr->lRangeMin)
++        ticks = (infoPtr->lRangeMax - infoPtr->lRangeMin) / infoPtr->uTicFreq + 1;
++    return maclook_live_control (infoPtr->hwndSelf, hdc, MACDRV_LIVE_SLIDER, state, infoPtr->lPos,
++                                 infoPtr->lRangeMin, infoPtr->lRangeMax, ticks, NULL, WM_CTLCOLORSTATIC);
++}
++
+ static void
+ TRACKBAR_Refresh (TRACKBAR_INFO *infoPtr, HDC hdcDst)
++{
++    if (TRACKBAR_Live (infoPtr, hdcDst)) return;
++    TRACKBAR_RefreshDrawn (infoPtr, hdcDst);
++}
++
++static void
++TRACKBAR_RefreshDrawn (TRACKBAR_INFO *infoPtr, HDC hdcDst)
+ {
+     RECT rcClient;
+     HDC hdc;
+diff --git a/dlls/comctl32_v6/button.c b/dlls/comctl32_v6/button.c
+index efeb731..a7af2ba 100644
+--- a/dlls/comctl32_v6/button.c
++++ b/dlls/comctl32_v6/button.c
+@@ -55,6 +55,8 @@
+ 
+ #include "comctl32.h"
+ #include "uiautomationclient.h"
++#include "winternl.h"
++#include "../winemac.drv/maclook_client.h"
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(button);
+ 
+@@ -237,13 +239,15 @@ static inline BOOL button_centers_text( LONG window_style )
+     return type <= BS_DEFPUSHBUTTON || type == BS_SPLITBUTTON || type == BS_DEFSPLITBUTTON;
+ }
+ 
++static BOOL live_button( const BUTTON_INFO *infoPtr, HDC hdc );
++
+ /* paint a button of any type */
+ static inline void paint_button( BUTTON_INFO *infoPtr, LONG style, UINT action )
+ {
+     if (btnPaintFunc[style] && IsWindowVisible(infoPtr->hwnd))
+     {
+         HDC hdc = GetDC( infoPtr->hwnd );
+-        btnPaintFunc[style]( infoPtr, hdc, action );
++        if (!live_button( infoPtr, hdc )) btnPaintFunc[style]( infoPtr, hdc, action );
+         ReleaseDC( infoPtr->hwnd, hdc );
+     }
+ }
+@@ -258,6 +262,53 @@ static inline WCHAR *get_button_text( const BUTTON_INFO *infoPtr )
+     return buffer;
+ }
+ 
++/* FineWine: a live AppKit control over the button (runtime patch 0110, experimental;
++ * dlls/winemac.drv/livecontrols.c). TRUE when it shows the button, which then only fills its
++ * background. Buttons with a picture, several lines, or a look of their own are drawn as before. */
++static BOOL live_button( const BUTTON_INFO *infoPtr, HDC hdc )
++{
++    LONG style = GetWindowLongW( infoPtr->hwnd, GWL_STYLE );
++    UINT type = get_button_type( style ), kind, state = 0;
++    LONG bstate;
++    WCHAR *text;
++    BOOL ret;
++
++    if (!maclook_live_wanted()) return FALSE;
++    switch (type)
++    {
++    case BS_PUSHBUTTON:
++    case BS_DEFPUSHBUTTON:   kind = MACDRV_LIVE_PUSH_BUTTON; break;
++    case BS_CHECKBOX:
++    case BS_AUTOCHECKBOX:
++    case BS_3STATE:
++    case BS_AUTO3STATE:      kind = MACDRV_LIVE_CHECKBOX; break;
++    case BS_RADIOBUTTON:
++    case BS_AUTORADIOBUTTON: kind = MACDRV_LIVE_RADIO; break;
++    default:
++        maclook_live_remove( infoPtr->hwnd );
++        return FALSE;
++    }
++    if (style & (BS_PUSHLIKE | BS_BITMAP | BS_ICON | BS_MULTILINE | BS_FLAT | BS_LEFTTEXT))
++    {
++        maclook_live_remove( infoPtr->hwnd );
++        return FALSE;
++    }
++
++    bstate = infoPtr->state;
++    if (type == BS_DEFPUSHBUTTON) state |= MACDRV_CONTROL_DEFAULT;
++    if (bstate & BST_PUSHED) state |= MACDRV_CONTROL_PRESSED;
++    if (bstate & BST_CHECKED) state |= MACDRV_CONTROL_CHECKED;
++    if (bstate & BST_INDETERMINATE) state |= MACDRV_CONTROL_MIXED;
++    if (bstate & BST_FOCUS) state |= MACDRV_CONTROL_FOCUSED;
++    if (style & WS_DISABLED) state |= MACDRV_CONTROL_DISABLED;
++
++    text = get_button_text( infoPtr );
++    ret = maclook_live_control( infoPtr->hwnd, hdc, kind, state, 0, 0, 0, 0, text,
++                                kind == MACDRV_LIVE_PUSH_BUTTON ? WM_CTLCOLORBTN : WM_CTLCOLORSTATIC );
++    Free( text );
++    return ret;
++}
++
+ /* get the default glyph size for split buttons */
+ static LONG get_default_glyph_size(const BUTTON_INFO *infoPtr)
+ {
+@@ -557,7 +608,9 @@ static LRESULT CALLBACK BUTTON_WindowProc(HWND hWnd, UINT uMsg, WPARAM wParam, L
+         theme = GetWindowTheme( hWnd );
+         hdc = wParam ? (HDC)wParam : BeginPaint( hWnd, &ps );
+ 
+-        if (is_themed_paint_supported(theme, btn_type))
++        if (live_button( infoPtr, hdc ))
++            ;  /* FineWine: shown by a live AppKit control */
++        else if (is_themed_paint_supported(theme, btn_type))
+         {
+             int drawState = get_draw_state(infoPtr);
+             UINT dtflags = BUTTON_BStoDT(style, GetWindowLongW(hWnd, GWL_EXSTYLE));
+diff --git a/dlls/user32/button.c b/dlls/user32/button.c
+index 7dc25c9..6439f1e 100644
+--- a/dlls/user32/button.c
++++ b/dlls/user32/button.c
+@@ -146,13 +146,15 @@ static UINT get_button_type( LONG window_style )
+     return (window_style & BS_TYPEMASK);
+ }
+ 
++static BOOL live_button( HWND hwnd, HDC hdc );
++
+ /* paint a button of any type */
+ static inline void paint_button( HWND hwnd, LONG style, UINT action )
+ {
+     if (btnPaintFunc[style] && IsWindowVisible(hwnd))
+     {
+         HDC hdc = NtUserGetDC( hwnd );
+-        btnPaintFunc[style]( hwnd, hdc, action );
++        if (!live_button( hwnd, hdc )) btnPaintFunc[style]( hwnd, hdc, action );
+         NtUserReleaseDC( hwnd, hdc );
+     }
+ }
+@@ -166,6 +168,53 @@ static inline WCHAR *get_button_text( HWND hwnd )
+     return buffer;
+ }
+ 
++/* FineWine: a live AppKit control over the button (runtime patch 0110, experimental;
++ * dlls/winemac.drv/livecontrols.c). TRUE when it shows the button, which then only fills its
++ * background. Buttons with a picture, several lines, or a look of their own are drawn as before. */
++static BOOL live_button( HWND hwnd, HDC hdc )
++{
++    LONG style = GetWindowLongW( hwnd, GWL_STYLE );
++    UINT type = get_button_type( style ), kind, state = 0;
++    LONG bstate;
++    WCHAR *text;
++    BOOL ret;
++
++    if (!maclook_live_wanted()) return FALSE;
++    switch (type)
++    {
++    case BS_PUSHBUTTON:
++    case BS_DEFPUSHBUTTON:   kind = MACDRV_LIVE_PUSH_BUTTON; break;
++    case BS_CHECKBOX:
++    case BS_AUTOCHECKBOX:
++    case BS_3STATE:
++    case BS_AUTO3STATE:      kind = MACDRV_LIVE_CHECKBOX; break;
++    case BS_RADIOBUTTON:
++    case BS_AUTORADIOBUTTON: kind = MACDRV_LIVE_RADIO; break;
++    default:
++        maclook_live_remove( hwnd );
++        return FALSE;
++    }
++    if (style & (BS_PUSHLIKE | BS_BITMAP | BS_ICON | BS_MULTILINE | BS_FLAT | BS_LEFTTEXT))
++    {
++        maclook_live_remove( hwnd );
++        return FALSE;
++    }
++
++    bstate = get_button_state( hwnd );
++    if (type == BS_DEFPUSHBUTTON) state |= MACDRV_CONTROL_DEFAULT;
++    if (bstate & BST_PUSHED) state |= MACDRV_CONTROL_PRESSED;
++    if (bstate & BST_CHECKED) state |= MACDRV_CONTROL_CHECKED;
++    if (bstate & BST_INDETERMINATE) state |= MACDRV_CONTROL_MIXED;
++    if (bstate & BST_FOCUS) state |= MACDRV_CONTROL_FOCUSED;
++    if (style & WS_DISABLED) state |= MACDRV_CONTROL_DISABLED;
++
++    text = get_button_text( hwnd );
++    ret = maclook_live_control( hwnd, hdc, kind, state, 0, 0, 0, 0, text,
++                                kind == MACDRV_LIVE_PUSH_BUTTON ? WM_CTLCOLORBTN : WM_CTLCOLORSTATIC );
++    HeapFree( GetProcessHeap(), 0, text );
++    return ret;
++}
++
+ /***********************************************************************
+  *           ButtonWndProc_common
+  */
+@@ -233,7 +282,7 @@ LRESULT ButtonWndProc_common(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam,
+     {
+         PAINTSTRUCT ps;
+         HDC hdc = wParam ? (HDC)wParam : NtUserBeginPaint( hWnd, &ps );
+-        if (btnPaintFunc[btn_type])
++        if (btnPaintFunc[btn_type] && !live_button( hWnd, hdc ))
+         {
+             int nOldMode = SetBkMode( hdc, OPAQUE );
+             (btnPaintFunc[btn_type])( hWnd, hdc, ODA_DRAWENTIRE );
+diff --git a/dlls/winemac.drv/Makefile.in b/dlls/winemac.drv/Makefile.in
+index e038612..0da9d85 100644
+--- a/dlls/winemac.drv/Makefile.in
++++ b/dlls/winemac.drv/Makefile.in
+@@ -24,6 +24,7 @@ SOURCES = \
+ 	cocoa_display.m \
+ 	cocoa_event.m \
+ 	cocoa_filepanel.m \
++	cocoa_livecontrols.m \
+ 	cocoa_maclook.m \
+ 	cocoa_nativemenu.m \
+ 	cocoa_main.m \
+@@ -39,6 +40,7 @@ SOURCES = \
+ 	image.c \
+ 	ime.c \
+ 	keyboard.c \
++	livecontrols.c \
+ 	macdrv_main.c \
+ 	mouse.c \
+ 	nativemenu.c \
+diff --git a/dlls/winemac.drv/cocoa_livecontrols.m b/dlls/winemac.drv/cocoa_livecontrols.m
+new file mode 100644
+index 0000000..4cbf17d
+--- /dev/null
++++ b/dlls/winemac.drv/cocoa_livecontrols.m
+@@ -0,0 +1,317 @@
++/*
++ * FineWine: live AppKit controls over Win32 controls (experimental) — the Objective-C side.
++ *
++ * Each live control is a WineLiveControlView in the window's content view, above Wine's own
++ * drawing, holding the real AppKit control: an NSButton, NSProgressIndicator or NSSlider. It
++ * takes no clicks (hitTest: answers nil), so the mouse reaches Wine's window under it and the
++ * Win32 control behind; it only shows the state the Win32 control reports when it repaints
++ * (livecontrols.c). Keyboard focus is shown as a focus ring, since the AppKit control is never
++ * the first responder.
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++#import "config.h"
++#import "macdrv.h"
++
++#import <Cocoa/Cocoa.h>
++
++#import "cocoa_app.h"
++#import "cocoa_event.h"
++#import "cocoa_window.h"
++#import "maclook.h"
++
++#pragma GCC diagnostic ignored "-Wdeclaration-after-statement"
++
++
++/* A Windows label as a Mac one: no "&" before the access key, "&&" as one "&". */
++static NSString* live_label(NSString* label)
++{
++    NSMutableString* out = [NSMutableString string];
++    NSUInteger i;
++
++    for (i = 0; i < [label length]; i++)
++    {
++        unichar c = [label characterAtIndex:i];
++        if (c == '&')
++        {
++            if (i + 1 < [label length] && [label characterAtIndex:i + 1] == '&') i++;
++            else continue;
++        }
++        [out appendFormat:@"%C", c];
++    }
++    return out;
++}
++
++@interface WineLiveControlView : NSView
++{
++    NSControl* control;
++    unsigned int kind;
++    BOOL focused;
++}
++
++    - (void) updateKind:(unsigned int)newKind state:(unsigned int)state value:(int)value min:(int)min max:(int)max
++                  ticks:(unsigned int)ticks title:(NSString*)title;
++
++@end
++
++@implementation WineLiveControlView
++
++    - (void) dealloc
++    {
++        [control release];
++        [super dealloc];
++    }
++
++    /* only shows: the mouse goes to Wine's view under it */
++    - (NSView*) hitTest:(NSPoint)point
++    {
++        return nil;
++    }
++
++    - (BOOL) isFlipped
++    {
++        return YES;
++    }
++
++    /* a marquee bar's animation restarted when it comes into a window */
++    - (void) viewDidMoveToWindow
++    {
++        [super viewDidMoveToWindow];
++        for (NSView* sub in self.subviews)
++            if ([sub isKindOfClass:[NSProgressIndicator class]] && ((NSProgressIndicator*)sub).indeterminate && self.window)
++                [(NSProgressIndicator*)sub startAnimation:nil];
++    }
++
++    - (NSControl*) makeControl
++    {
++        switch (kind)
++        {
++        case MACDRV_LIVE_PUSH_BUTTON:
++        {
++            NSButton* b = [NSButton buttonWithTitle:@"" target:nil action:nil];
++            b.bezelStyle = NSBezelStylePush;
++            return b;
++        }
++        case MACDRV_LIVE_CHECKBOX:
++            return [NSButton checkboxWithTitle:@"" target:nil action:nil];
++        case MACDRV_LIVE_RADIO:
++            return [NSButton radioButtonWithTitle:@"" target:nil action:nil];
++        case MACDRV_LIVE_SLIDER:
++            return [NSSlider sliderWithValue:0 minValue:0 maxValue:1 target:nil action:nil];
++        }
++        return nil;
++    }
++
++    - (void) updateKind:(unsigned int)newKind state:(unsigned int)state value:(int)value min:(int)min max:(int)max
++                  ticks:(unsigned int)ticks title:(NSString*)title
++    {
++        NSRect bounds = self.bounds;
++        CGFloat height = NSHeight(bounds);
++        BOOL disabled = (state & MACDRV_CONTROL_DISABLED) != 0;
++
++        /* the appearance of the program's colours (light or dark), not of the window's frame */
++        self.appearance = [NSAppearance appearanceNamed:(state & MACDRV_CONTROL_DARK) ? NSAppearanceNameDarkAqua
++                                                                                       : NSAppearanceNameAqua];
++
++        if (newKind != kind)
++        {
++            [[self subviews] makeObjectsPerformSelector:@selector(removeFromSuperview)];
++            [control release];
++            control = nil;
++            kind = newKind;
++        }
++
++        if (kind == MACDRV_LIVE_PROGRESS)
++        {
++            NSProgressIndicator* p = [[self subviews] firstObject];
++            if (![p isKindOfClass:[NSProgressIndicator class]])
++            {
++                p = [[[NSProgressIndicator alloc] initWithFrame:bounds] autorelease];
++                p.style = NSProgressIndicatorStyleBar;
++                p.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
++                [self addSubview:p];
++            }
++            p.frame = bounds;
++            p.minValue = min;
++            p.maxValue = max > min ? max : min + 1;
++            /* a new indicator starts out indeterminate, so its animation is started whenever it
++             * is to be one (starting it again does nothing) */
++            if (state & MACDRV_LIVE_INDETERMINATE)
++            {
++                p.indeterminate = YES;
++                [p startAnimation:nil];
++                /* and again once the window is on screen: an animation started before that
++                 * does not always run */
++                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 300 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
++                    if (p.indeterminate && p.window)
++                    {
++                        [p stopAnimation:nil];
++                        [p startAnimation:nil];
++                    }
++                });
++            }
++            else
++            {
++                [p stopAnimation:nil];
++                p.indeterminate = NO;
++                p.doubleValue = value;
++            }
++            return;
++        }
++
++        if (!control)
++        {
++            control = [[self makeControl] retain];
++            control.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
++            [self addSubview:control];
++        }
++        control.frame = bounds;
++        control.enabled = !disabled;
++
++        if ([control isKindOfClass:[NSButton class]])
++        {
++            NSButton* b = (NSButton*)control;
++
++            b.title = live_label(title ?: @"");
++            b.controlSize = height < 20 ? NSControlSizeSmall : NSControlSizeRegular;
++            b.font = [NSFont systemFontOfSize:[NSFont systemFontSizeForControlSize:b.controlSize]];
++            if (kind == MACDRV_LIVE_PUSH_BUTTON)
++                b.bezelColor = (state & MACDRV_CONTROL_DEFAULT) && !disabled ? [NSColor controlAccentColor] : nil;
++            else
++            {
++                b.allowsMixedState = YES;
++                if (state & MACDRV_CONTROL_MIXED) b.state = NSControlStateValueMixed;
++                else b.state = (state & MACDRV_CONTROL_CHECKED) ? NSControlStateValueOn : NSControlStateValueOff;
++            }
++            [b highlight:(state & MACDRV_CONTROL_PRESSED) != 0];
++        }
++        else if ([control isKindOfClass:[NSSlider class]])
++        {
++            NSSlider* s = (NSSlider*)control;
++            s.vertical = (state & MACDRV_CONTROL_VERTICAL) != 0;
++            s.minValue = min;
++            s.maxValue = max > min ? max : min + 1;
++            s.doubleValue = value;
++            s.numberOfTickMarks = ticks <= 50 ? ticks : 0;
++        }
++
++        if (focused != ((state & MACDRV_CONTROL_FOCUSED) != 0))
++        {
++            focused = !focused;
++            [self setNeedsDisplay:YES];
++        }
++    }
++
++    /* the focus ring of the Win32 control's keyboard focus, around the AppKit control */
++    - (void) drawRect:(NSRect)dirty
++    {
++        NSRect r;
++        CGFloat radius;
++
++        if (!focused || !control) return;
++        if (kind == MACDRV_LIVE_CHECKBOX || kind == MACDRV_LIVE_RADIO)
++        {
++            CGFloat side = MIN(NSHeight(self.bounds) - 2, 16);
++            r = NSMakeRect(2, (NSHeight(self.bounds) - side) / 2, side, side);
++            radius = kind == MACDRV_LIVE_RADIO ? side / 2 : 4;
++        }
++        else
++        {
++            r = NSInsetRect(self.bounds, 2, 2);
++            radius = 6;
++        }
++        [[[NSColor keyboardFocusIndicatorColor] colorWithAlphaComponent:0.6] setStroke];
++        NSBezierPath* path = [NSBezierPath bezierPathWithRoundedRect:r xRadius:radius yRadius:radius];
++        path.lineWidth = 3;
++        [path stroke];
++    }
++
++@end
++
++
++static NSMutableDictionary<NSNumber*, WineLiveControlView*>* live_views;
++static unsigned long long next_live_view = 1;
++
++/***********************************************************************
++ *              macdrv_live_view_set
++ *
++ * Shows a live control at frame (Cocoa screen coordinates, y going down from the top of the
++ * primary screen, as winemac's others) in window, creating it if view is 0. Returns its number.
++ */
++unsigned long long macdrv_live_view_set(WineWindow* window, unsigned long long view, unsigned int kind,
++                                        unsigned int state, int value, int min, int max, unsigned int ticks,
++                                        CFStringRef title, CGRect frame)
++{
++@autoreleasepool
++{
++    __block unsigned long long handle = view;
++    NSString* label = [[(NSString*)title copy] autorelease];
++
++    OnMainThread(^{
++        NSView* content = [window contentView];
++        WineLiveControlView* live;
++        NSRect rect = NSRectFromCGRect(frame);
++
++        if (!content) return;
++        [[WineApplicationController sharedController] flipRect:&rect];
++        rect = [window convertRectFromScreen:rect];
++        rect = [content convertRect:rect fromView:nil];
++
++        @synchronized([WineLiveControlView class])
++        {
++            if (!live_views) live_views = [[NSMutableDictionary alloc] init];
++            live = handle ? live_views[@(handle)] : nil;
++            if (!live)
++            {
++                live = [[[WineLiveControlView alloc] initWithFrame:rect] autorelease];
++                handle = next_live_view++;
++                live_views[@(handle)] = live;
++            }
++        }
++        if (live.superview != content)
++        {
++            [live removeFromSuperview];
++            [content addSubview:live positioned:NSWindowAbove relativeTo:nil];
++        }
++        live.frame = rect;
++        live.hidden = NO;
++        [live updateKind:kind state:state value:value min:min max:max ticks:ticks title:label];
++    });
++    return handle;
++}
++}
++
++void macdrv_live_view_hide(unsigned long long view)
++{
++    OnMainThreadAsync(^{
++        WineLiveControlView* live;
++        @synchronized([WineLiveControlView class]) { live = [[live_views[@(view)] retain] autorelease]; }
++        live.hidden = YES;
++    });
++}
++
++void macdrv_live_view_remove(unsigned long long view)
++{
++    OnMainThreadAsync(^{
++        WineLiveControlView* live;
++        @synchronized([WineLiveControlView class])
++        {
++            live = [[live_views[@(view)] retain] autorelease];
++            [live_views removeObjectForKey:@(view)];
++        }
++        [live removeFromSuperview];
++    });
++}
+diff --git a/dlls/winemac.drv/livecontrols.c b/dlls/winemac.drv/livecontrols.c
+new file mode 100644
+index 0000000..e493b62
+--- /dev/null
++++ b/dlls/winemac.drv/livecontrols.c
+@@ -0,0 +1,235 @@
++/*
++ * FineWine: live AppKit controls over Win32 controls (experimental) — the Unix side.
++ *
++ * With FINEWINE_LIVE_CONTROLS=1, a push button, check box, radio button, progress bar or slider
++ * is shown by a real AppKit control placed over it in its window (cocoa_livecontrols.m), with
++ * the Mac's live effects and animations. The AppKit control only shows: every click and key
++ * still goes to the Win32 control, which keeps its focus, tab order and messages, and asks again
++ * whenever it repaints (dlls/winemac.drv/maclook_client.h, maclook_live_control).
++ *
++ * A control only gets a live view while it is visible, lies whole inside each window it is in,
++ * and none of those windows scrolls; otherwise it is drawn as before. Views follow their
++ * controls when windows move, are hidden or are destroyed (macdrv_WindowPosChanged,
++ * macdrv_DestroyWindow).
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++#if 0
++#pragma makedep unix
++#endif
++
++#include "config.h"
++
++#include <pthread.h>
++#include <stdlib.h>
++#include <string.h>
++
++#include "macdrv.h"
++#include "maclook.h"
++
++WINE_DEFAULT_DEBUG_CHANNEL(macdrv);
++
++#define MAX_LIVE_CONTROLS 256
++
++struct live_control
++{
++    HWND hwnd;
++    HWND top;
++    unsigned long long view;    /* the Objective-C side's number */
++    struct macdrv_live_control_params last;
++    RECT rect;                  /* in screen coordinates when last placed */
++    BOOL shown;
++};
++
++static struct live_control live_controls[MAX_LIVE_CONTROLS];
++static unsigned int live_count;
++static pthread_mutex_t live_mutex = PTHREAD_MUTEX_INITIALIZER;
++
++static struct live_control *find_live( HWND hwnd )
++{
++    unsigned int i;
++    for (i = 0; i < live_count; i++) if (live_controls[i].hwnd == hwnd) return &live_controls[i];
++    return NULL;
++}
++
++static void remove_live( struct live_control *live )
++{
++    if (live->view) macdrv_live_view_remove( live->view );
++    *live = live_controls[--live_count];
++}
++
++/* Where the control is on the screen, or FALSE when it cannot have a live view now: hidden,
++ * partly outside a window it is in, or in a window that scrolls. */
++static BOOL live_geometry( HWND hwnd, HWND *top, RECT *rect )
++{
++    UINT dpi = NtUserGetWinMonitorDpi( hwnd, MDT_RAW_DPI );
++    HWND parent;
++
++    if (!NtUserIsWindowVisible( hwnd ))
++    {
++        TRACE( "%p is hidden\n", hwnd );
++        return FALSE;
++    }
++    if (!NtUserGetWindowRect( hwnd, rect, dpi ) || IsRectEmpty( rect )) return FALSE;
++
++    for (parent = NtUserGetAncestor( hwnd, GA_PARENT ); parent && parent != NtUserGetDesktopWindow();
++         parent = NtUserGetAncestor( parent, GA_PARENT ))
++    {
++        RECT client;
++        POINT pts[2];
++        DWORD style = NtUserGetWindowLongW( parent, GWL_STYLE );
++
++        if (style & (WS_VSCROLL | WS_HSCROLL))
++        {
++            TRACE( "%p is in %p, which scrolls\n", hwnd, parent );
++            return FALSE;
++        }
++        if (!NtUserGetClientRect( parent, &client, dpi )) return FALSE;
++        pts[0].x = client.left; pts[0].y = client.top;
++        pts[1].x = client.right; pts[1].y = client.bottom;
++        NtUserMapWindowPoints( parent, 0, pts, 2, dpi );
++        if (rect->left < pts[0].x || rect->top < pts[0].y || rect->right > pts[1].x || rect->bottom > pts[1].y)
++        {
++            TRACE( "%p %s is not whole inside %p (%d,%d)-(%d,%d), dpi %u\n", hwnd, wine_dbgstr_rect( rect ), parent,
++                   (int)pts[0].x, (int)pts[0].y, (int)pts[1].x, (int)pts[1].y, dpi );
++            return FALSE;
++        }
++        *top = parent;
++        if (!(style & WS_CHILD)) break;
++    }
++    return *top != NULL;
++}
++
++/* Shows or updates the view; FALSE when it cannot be shown. Called with live_mutex held. */
++static BOOL place_live( struct live_control *live )
++{
++    WineWindow *window;
++    CFStringRef title;
++    HWND top = NULL;
++    RECT rect;
++    unsigned int len = 0;
++
++    if (!live_geometry( live->hwnd, &top, &rect ) || top != live->top ||
++        !(window = macdrv_get_cocoa_window( top, FALSE )))
++    {
++        if (live->view && live->shown) macdrv_live_view_hide( live->view );
++        live->shown = FALSE;
++        return FALSE;
++    }
++
++    while (len < ARRAY_SIZE(live->last.title) && live->last.title[len]) len++;
++    title = CFStringCreateWithCharacters( NULL, live->last.title, len );
++    live->view = macdrv_live_view_set( window, live->view, live->last.kind, live->last.state, live->last.value,
++                                       live->last.min, live->last.max, live->last.ticks, title,
++                                       cgrect_mac_from_win( cgrect_from_rect( rect )));
++    if (title) CFRelease( title );
++    live->rect = rect;
++    live->shown = live->view != 0;
++    return live->shown;
++}
++
++static BOOL live_enabled(void)
++{
++    static int enabled = -1;
++    if (enabled < 0)
++    {
++        const char *value = getenv( "FINEWINE_LIVE_CONTROLS" );
++        enabled = value && !strcmp( value, "1" );
++    }
++    return enabled;
++}
++
++/***********************************************************************
++ *              macdrv_live_control
++ *
++ * Shows, updates or removes a control's live view. FALSE when the control is to be drawn as
++ * before.
++ */
++BOOL macdrv_live_control( const struct macdrv_live_control_params *params )
++{
++    HWND hwnd = UlongToHandle( params->hwnd );
++    struct live_control *live;
++    HWND top = NULL;
++    RECT rect;
++    BOOL ret = FALSE;
++
++    if (!live_enabled()) return FALSE;
++
++    pthread_mutex_lock( &live_mutex );
++    live = find_live( hwnd );
++    if (params->kind == MACDRV_LIVE_REMOVE)
++    {
++        if (live) remove_live( live );
++    }
++    else if (live && live->shown && !memcmp( &live->last, params, sizeof(*params) ))
++    {
++        /* nothing changed (a marquee bar repaints all the time; the AppKit one animates itself);
++         * moves come through macdrv_live_controls_window_changed */
++        ret = TRUE;
++    }
++    else if (live || (live_count < MAX_LIVE_CONTROLS && live_geometry( hwnd, &top, &rect )))
++    {
++        if (!live)
++        {
++            live = &live_controls[live_count++];
++            memset( live, 0, sizeof(*live) );
++            live->hwnd = hwnd;
++            live->top = top;
++        }
++        live->last = *params;
++        ret = place_live( live );
++    }
++    pthread_mutex_unlock( &live_mutex );
++    TRACE( "%p kind %u state %#x value %d: %s\n", hwnd, params->kind, params->state, params->value, ret ? "live" : "drawn" );
++    return ret;
++}
++
++/***********************************************************************
++ *              macdrv_live_controls_window_changed
++ *
++ * A window moved, was resized, shown or hidden: the live views in its top-level window follow.
++ */
++void macdrv_live_controls_window_changed( HWND hwnd )
++{
++    HWND top;
++    unsigned int i;
++
++    if (!live_enabled() || !live_count) return;
++    top = NtUserGetAncestor( hwnd, GA_ROOT );
++
++    pthread_mutex_lock( &live_mutex );
++    for (i = 0; i < live_count; i++)
++    {
++        struct live_control *live = &live_controls[i];
++        if (live->top != top && live->hwnd != hwnd) continue;
++        place_live( live );
++    }
++    pthread_mutex_unlock( &live_mutex );
++}
++
++/***********************************************************************
++ *              macdrv_live_controls_destroyed
++ */
++void macdrv_live_controls_destroyed( HWND hwnd )
++{
++    unsigned int i;
++
++    if (!live_enabled() || !live_count) return;
++    pthread_mutex_lock( &live_mutex );
++    for (i = live_count; i > 0; i--)
++        if (live_controls[i - 1].hwnd == hwnd || live_controls[i - 1].top == hwnd) remove_live( &live_controls[i - 1] );
++    pthread_mutex_unlock( &live_mutex );
++}
+diff --git a/dlls/winemac.drv/macdrv.h b/dlls/winemac.drv/macdrv.h
+index 8df6b55..55152de 100644
+--- a/dlls/winemac.drv/macdrv.h
++++ b/dlls/winemac.drv/macdrv.h
+@@ -219,6 +219,10 @@ extern INT macdrv_ToUnicodeEx(UINT virtKey, UINT scanCode, const BYTE *lpKeyStat
+ extern void macdrv_NotifyIMEStatus(HWND hwnd, UINT status);
+ extern BOOL macdrv_SetIMECompositionRect(HWND hwnd, RECT rect);
+ extern LRESULT macdrv_NativeMenu(UINT op, void *arg);
++struct macdrv_live_control_params;
++extern BOOL macdrv_live_control(const struct macdrv_live_control_params *params);
++extern void macdrv_live_controls_window_changed(HWND hwnd);
++extern void macdrv_live_controls_destroyed(HWND hwnd);
+ extern BOOL macdrv_query_menu_open(HWND hwnd, macdrv_query *query);
+ extern void macdrv_menu_closed(HWND hwnd);
+ extern void macdrv_menu_command(HWND hwnd, const macdrv_event *event);
+diff --git a/dlls/winemac.drv/macdrv_cocoa.h b/dlls/winemac.drv/macdrv_cocoa.h
+index 39b1c7c..b820681 100644
+--- a/dlls/winemac.drv/macdrv_cocoa.h
++++ b/dlls/winemac.drv/macdrv_cocoa.h
+@@ -566,6 +566,13 @@ extern unsigned long long macdrv_native_menu_begin(const struct macdrv_menu *men
+ extern int macdrv_native_menu_poll(unsigned long long handle, const void **chosen, const void **highlighted);
+ extern void macdrv_native_menu_end(unsigned long long handle);
+ 
++/* live AppKit controls over Win32 controls (FineWine), see cocoa_livecontrols.m */
++extern unsigned long long macdrv_live_view_set(WineWindow *window, unsigned long long view, unsigned int kind,
++                                               unsigned int state, int value, int min, int max, unsigned int ticks,
++                                               CFStringRef title, CGRect frame);
++extern void macdrv_live_view_hide(unsigned long long view);
++extern void macdrv_live_view_remove(unsigned long long view);
++
+ /* the Dock and Notification Center (FineWine), see cocoa_shell.m */
+ extern void macdrv_set_dock_progress(unsigned int state, unsigned int value);
+ extern void macdrv_set_dock_overlay(const void *bits, unsigned int width, unsigned int height);
+diff --git a/dlls/winemac.drv/macdrv_main.c b/dlls/winemac.drv/macdrv_main.c
+index dfc5128..88c4e74 100644
+--- a/dlls/winemac.drv/macdrv_main.c
++++ b/dlls/winemac.drv/macdrv_main.c
+@@ -894,6 +894,13 @@ static NTSTATUS macdrv_unix_alert_poll(void *arg)
+ }
+ 
+ C_ASSERT( unix_picker_begin == MACDRV_UNIX_PICKER_BEGIN );
++C_ASSERT( unix_live_control == MACDRV_UNIX_LIVE_CONTROL );
++
++/* FineWine: a live AppKit control over a Win32 control (livecontrols.c) */
++static NTSTATUS macdrv_unix_live_control(void *arg)
++{
++    return macdrv_live_control(arg) ? STATUS_SUCCESS : STATUS_NOT_SUPPORTED;
++}
+ 
+ static NTSTATUS macdrv_unix_picker_begin(void *arg)
+ {
+@@ -966,6 +973,7 @@ const unixlib_entry_t __wine_unix_call_funcs[] =
+     macdrv_unix_dock_progress,
+     macdrv_unix_dock_overlay,
+     macdrv_unix_picker_begin,
++    macdrv_unix_live_control,
+ };
+ 
+ C_ASSERT( ARRAYSIZE(__wine_unix_call_funcs) == unix_funcs_count );
+@@ -1002,6 +1010,7 @@ const unixlib_entry_t __wine_unix_call_wow64_funcs[] =
+     macdrv_unix_dock_progress,
+     macdrv_unix_dock_overlay,
+     macdrv_unix_picker_begin,
++    macdrv_unix_live_control,
+ };
+ 
+ C_ASSERT( ARRAYSIZE(__wine_unix_call_wow64_funcs) == unix_funcs_count );
+diff --git a/dlls/winemac.drv/maclook.h b/dlls/winemac.drv/maclook.h
+index 89cc7d2..73dc9f9 100644
+--- a/dlls/winemac.drv/maclook.h
++++ b/dlls/winemac.drv/maclook.h
+@@ -38,6 +38,7 @@
+ #define MACDRV_UNIX_DOCK_PROGRESS  9   /* runtime patch 0108 */
+ #define MACDRV_UNIX_DOCK_OVERLAY  10
+ #define MACDRV_UNIX_PICKER_BEGIN  11   /* runtime patch 0109; answered with ALERT_POLL and ALERT_END */
++#define MACDRV_UNIX_LIVE_CONTROL  12   /* runtime patch 0110 */
+ 
+ /* ---------- alerts ---------- */
+ 
+@@ -214,4 +215,32 @@
+ 
+ #define MACDRV_DOCK_OVERLAY_MAX 256
+ 
++/* ---------- live controls (runtime patch 0110, experimental) ----------
++ *
++ * A real AppKit control shown over a Win32 control, which goes on handling all input: the view
++ * only shows. macdrv_live_control_params.kind is MACDRV_LIVE_REMOVE to take it away. */
++
++#define MACDRV_LIVE_REMOVE       0
++#define MACDRV_LIVE_PUSH_BUTTON  1
++#define MACDRV_LIVE_CHECKBOX     2
++#define MACDRV_LIVE_RADIO        3
++#define MACDRV_LIVE_PROGRESS     4
++#define MACDRV_LIVE_SLIDER       5
++
++/* macdrv_live_control_params.state: MACDRV_CONTROL_DISABLED, _PRESSED, _DEFAULT, _CHECKED,
++ * _MIXED, _VERTICAL and _FOCUSED as for drawn parts, and: */
++#define MACDRV_LIVE_INDETERMINATE  0x10000   /* a marquee progress bar */
++
++struct macdrv_live_control_params
++{
++    unsigned int hwnd;          /* the control */
++    unsigned int kind;          /* MACDRV_LIVE_* */
++    unsigned int state;
++    int value;                  /* progress bars and sliders */
++    int min;
++    int max;
++    unsigned int ticks;         /* a slider's tick marks, 0 for none */
++    unsigned short title[128];  /* buttons: the label, UTF-16, with its '&' */
++};
++
+ #endif /* __WINE_MACDRV_MACLOOK_H */
+diff --git a/dlls/winemac.drv/maclook_client.h b/dlls/winemac.drv/maclook_client.h
+index 3637e56..cb25eb3 100644
+--- a/dlls/winemac.drv/maclook_client.h
++++ b/dlls/winemac.drv/maclook_client.h
+@@ -437,4 +437,67 @@ static inline BOOL maclook_run_picker( const struct macdrv_picker_request *reque
+     return TRUE;
+ }
+ 
++/*
++ * ---------- live controls (runtime patch 0110, experimental) ----------
++ *
++ * With FINEWINE_LIVE_CONTROLS=1, a control that paints asks for a real AppKit control to be
++ * shown over it (dlls/winemac.drv/livecontrols.c). TRUE when one is: the caller then only fills
++ * its background, so nothing of its own drawing shows around the AppKit control. A control a
++ * program has subclassed (it may draw on it) is drawn as before, as is any control when the
++ * driver says no (hidden, clipped, in a scrolling window).
++ */
++
++static inline BOOL maclook_live_wanted(void)
++{
++    static int wanted = -1;
++    if (wanted < 0)
++    {
++        WCHAR value[4];
++        wanted = GetEnvironmentVariableW( L"FINEWINE_LIVE_CONTROLS", value, ARRAY_SIZE(value) ) == 1 && value[0] == '1';
++    }
++    return wanted;
++}
++
++/* Takes the control's live view away, if it has one; it is then drawn as before. */
++static inline void maclook_live_remove( HWND hwnd )
++{
++    struct macdrv_live_control_params params = { HandleToUlong( hwnd ), MACDRV_LIVE_REMOVE };
++    unixlib_handle_t handle;
++
++    if (!maclook_live_wanted() || !(handle = maclook_driver( FALSE ))) return;
++    __wine_unix_call( handle, MACDRV_UNIX_LIVE_CONTROL, &params );
++}
++
++static inline BOOL maclook_live_control( HWND hwnd, HDC hdc, UINT kind, UINT state, int value, int min, int max,
++                                         UINT ticks, const WCHAR *title, UINT ctlcolor )
++{
++    struct macdrv_live_control_params params = { HandleToUlong( hwnd ), kind, state, value, min, max, ticks };
++    unixlib_handle_t handle;
++    HBRUSH brush = 0;
++    HWND parent;
++    RECT rect;
++
++    if (!maclook_live_wanted() || !(handle = maclook_driver( FALSE ))) return FALSE;
++
++    /* a subclassed control may be drawn on by the program */
++    if (GetWindowLongPtrW( hwnd, GWLP_WNDPROC ) != GetClassLongPtrW( hwnd, GCLP_WNDPROC ))
++    {
++        maclook_live_remove( hwnd );
++        return FALSE;
++    }
++
++    if (title) lstrcpynW( (WCHAR *)params.title, title, ARRAY_SIZE(params.title) );
++    /* in the appearance of the program's colours, not of the Mac's window around them */
++    if (maclook_is_dark()) params.state |= MACDRV_CONTROL_DARK;
++    if (__wine_unix_call( handle, MACDRV_UNIX_LIVE_CONTROL, &params )) return FALSE;
++
++    /* under the AppKit control: the parent's background, as around a Windows control */
++    GetClientRect( hwnd, &rect );
++    if ((parent = GetParent( hwnd )))
++        brush = (HBRUSH)SendMessageW( parent, ctlcolor, (WPARAM)hdc, (LPARAM)hwnd );
++    if (!brush) brush = GetSysColorBrush( COLOR_BTNFACE );
++    FillRect( hdc, &rect, brush );
++    return TRUE;
++}
++
+ #endif /* __WINE_MACDRV_MACLOOK_CLIENT_H */
+diff --git a/dlls/winemac.drv/unixlib.h b/dlls/winemac.drv/unixlib.h
+index 2072b05..fa27e06 100644
+--- a/dlls/winemac.drv/unixlib.h
++++ b/dlls/winemac.drv/unixlib.h
+@@ -33,6 +33,7 @@
+     unix_dock_progress,     /* FineWine 0108 */
+     unix_dock_overlay,
+     unix_picker_begin,      /* FineWine 0109 */
++    unix_live_control,      /* FineWine 0110 */
+     unix_funcs_count
+ };
+ 
+diff --git a/dlls/winemac.drv/window.c b/dlls/winemac.drv/window.c
+index ba3eb4c..60af554 100644
+--- a/dlls/winemac.drv/window.c
++++ b/dlls/winemac.drv/window.c
+@@ -1405,6 +1405,9 @@ void macdrv_DestroyWindow(HWND hwnd)
+ 
+     TRACE("%p\n", hwnd);
+ 
++    /* FineWine: its live control, or those in it (livecontrols.c) */
++    macdrv_live_controls_destroyed(hwnd);
++
+     if (!(data = get_win_data(hwnd))) return;
+ 
+     if (data->drag_event) NtSetEvent(data->drag_event, NULL);
+@@ -1783,7 +1786,12 @@ void macdrv_WindowPosChanged(HWND hwnd, HWND insert_after, HWND owner_hint, UINT
+     unsigned int new_style = NtUserGetWindowLongW(hwnd, GWL_STYLE);
+     struct window_rects old_rects;
+ 
+-    if (!(data = get_win_data(hwnd))) return;
++    if (!(data = get_win_data(hwnd)))
++    {
++        /* FineWine: a child window moved or was shown or hidden (livecontrols.c) */
++        macdrv_live_controls_window_changed(hwnd);
++        return;
++    }
+ 
+     thread_data = macdrv_thread_data();
+ 
+@@ -1843,6 +1851,8 @@ void macdrv_WindowPosChanged(HWND hwnd, HWND insert_after, HWND owner_hint, UINT
+ done:
+     release_win_data(data);
+     if (need_menu_bar) macdrv_menu_bar_changed(hwnd);
++    /* FineWine: live controls in the window follow it (livecontrols.c) */
++    macdrv_live_controls_window_changed(hwnd);
+ }
+ 
+ 

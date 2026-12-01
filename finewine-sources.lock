@@ -157,3 +157,12 @@ MESA_PYTHON_PACKAGES=Mako==1.4.3 MarkupSafe==3.0.4 PyYAML==6.0.4 packaging==26.4
 # Patches: patches/vkd3d-proton.
 VKD3D_PROTON_GIT=https://github.com/HansKristian-Work/vkd3d-proton.git
 VKD3D_PROTON_COMMIT=71cae091b06571e51446cf2a937f0b04c237c04d
+
+# Wine Mono, Wine's .NET Framework (scripts/build-wine-mono.sh), the release archive from
+# dl.winehq.org/wine/wine-mono, the version Wine 11.21 asks for (WINE_MONO_VERSION in
+# dlls/mscoree/mscoree_private.h). The arm64 archive holds the ARM64, x86_64 and x86 builds of
+# libmono, so ARM64, x64 (ARM64EC) and 32-bit programs all find theirs. Unpacked into the
+# runtime's share/wine/mono, where Wine looks before offering a download. MIT / LGPL; see the
+# archive's COPYING.
+WINE_MONO_VERSION=11.3.0
+WINE_MONO_SHA256=227cbeef943c71d9bbcbd9d00ea026decbc4ecfb758346f13d2a34a7fd8ecfcf

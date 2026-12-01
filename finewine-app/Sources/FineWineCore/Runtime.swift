@@ -47,6 +47,21 @@ public enum RuntimeCapability: String, CaseIterable, Codable, Sendable {
     case macIcons
     /// The Mac's open and save panels in place of Wine's file dialogs.
     case macFileDialogs
+    /// Push buttons, check boxes, progress bars, scroll bars and the like drawn by AppKit, in
+    /// light or dark (runtime patch 0103); goes with the "Match macOS" setting.
+    case macControls
+    /// Message boxes shown as Mac alerts (runtime patch 0103).
+    case macMessageBoxes
+    /// Pop-up menus as Mac menus and window menu bars in the Mac's menu bar (runtime patch 0107).
+    case macMenus
+    /// Taskbar progress and overlay icons on the Dock icon, balloon messages as notifications
+    /// (runtime patch 0108).
+    case macShell
+    /// The Mac's colour and font panels for ChooseColor and ChooseFont (runtime patch 0109).
+    case macPickers
+    /// Live AppKit controls over Win32 push buttons, check boxes, radio buttons, progress bars
+    /// and sliders (runtime patch 0110, experimental).
+    case liveControls
     /// The two start-up workarounds for Honkai: Star Rail (runtime patch 0057).
     case starRailWorkarounds
     /// Proton's compatibility switches (heap behaviour, processor limit, hidden Wine exports…;
@@ -258,6 +273,23 @@ public struct WineRuntime: Equatable, Identifiable, Sendable {
     /// The stand-in for the Steam client, if this runtime has it.
     public var steamStandIn: URL? {
         let url = root.appendingPathComponent(SteamStandIn.runtimePath)
+        return FileManager.default.fileExists(atPath: url.path) ? url : nil
+    }
+
+    /// Whether this runtime ships Wine Mono (scripts/build-wine-mono.sh), Wine's .NET, where Wine
+    /// looks for it: share/wine/mono/wine-mono-<version> with the ARM64 libmono.
+    public var hasWineMono: Bool {
+        let mono = root.appendingPathComponent("share/wine/mono")
+        guard let entries = try? FileManager.default.contentsOfDirectory(atPath: mono.path) else { return false }
+        return entries.contains { name in
+            name.hasPrefix("wine-mono-") && FileManager.default.fileExists(
+                atPath: mono.appendingPathComponent(name).appendingPathComponent("bin/libmono-2.0-arm64.dll").path)
+        }
+    }
+
+    /// The stand-in for Paradox's dowser.exe (`ParadoxDowser`), if this runtime has it.
+    public var paradoxDowserStandIn: URL? {
+        let url = root.appendingPathComponent(ParadoxDowser.runtimePath)
         return FileManager.default.fileExists(atPath: url.path) ? url : nil
     }
 

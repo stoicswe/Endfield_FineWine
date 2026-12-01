@@ -50,6 +50,16 @@
 #      over a window partly past the screen's edge
 #      (tests/runtime/shader-overlay.c, shader-overlay-driver.m, shader-activity-protocol.c); and with
 #      real compiles through DXMT, MoltenVK and KosmicKrisp (tests/runtime/shader-overlay-compile.c)
+#   6f. answers message boxes through Mac alerts and draws controls with AppKit, classic and themed
+#      (tests/runtime/mac-look.c)
+#   6g. answers pop-up menus through Mac menus and keeps menu bars out of windows
+#      (tests/runtime/native-menus.c)
+#   6h. shows taskbar progress on the Dock icon (and, with FINEWINE_TEST_NOTIFICATIONS=1, a balloon
+#      as a notification), and answers task dialogs, SHMessageBoxCheck, message boxes with Help and
+#      the colour and font dialogs through the Mac's alerts and panels (tests/runtime/mac-shell.c,
+#      mac-dialogs.c)
+#   6i. with FINEWINE_LIVE_CONTROLS=1, shows push buttons, check boxes, radio buttons and progress
+#      bars as live AppKit controls, and only then (tests/runtime/mac-look.c)
 #   7. boots a second prefix with MSync on
 # Wine writes .update-timestamp as soon as a prefix is set up; the registry files only appear
 # when its server exits, so they are not a usable marker. Some checks show a small window for a few
@@ -738,7 +748,9 @@ if [ ! -f "$ANSWERER" ]; then
 elif "$MINGW" -O1 -o "$WORK/dialog-answerer-test.exe" "$REPO/tests/runtime/dialog-answerer.c" -luser32 >"$WORK/dialog-build.log" 2>&1; then
   ( "$RT/bin/wine" "$ANSWERER" --wait 60 --grace 2 dialog-answerer-test.exe </dev/null >"$WORK/dialog-answers.txt" 2>/dev/null ) &
   apid=$!
-  out="$("$RT/bin/wine" "$WORK/dialog-answerer-test.exe" </dev/null 2>/dev/null | tr -d '\r' | tail -n 1)"
+  # Windows message boxes, as the app gives a game the answerer serves: a Mac alert (runtime 0103)
+  # has no box for it to click.
+  out="$(FINEWINE_NATIVE_MESSAGE_BOXES=0 "$RT/bin/wine" "$WORK/dialog-answerer-test.exe" </dev/null 2>/dev/null | tr -d '\r' | tail -n 1)"
   n=0; while kill -0 "$apid" 2>/dev/null && [ "$n" -lt 20 ]; do sleep 1; n=$((n+1)); done
   if kill -0 "$apid" 2>/dev/null; then kill "$apid" 2>/dev/null; stayed=" (the answerer did not end after the program)"; else stayed=""; fi
   answers="$(grep -c '^dialog-answerer: answered' "$WORK/dialog-answers.txt" || true)"
@@ -1662,6 +1674,141 @@ else
   else
     fail "could not build tests/runtime/file-dialogs.c"; tail -n 3 "$WORK/fd-build.log"
   fi
+fi
+
+# Wine's own windows drawn as a Mac's (runtime patch 0103). Message boxes: the alert's answer is
+# set from outside (FINEWINE_ALERT_ANSWER, the index of the button, the default one first), no
+# alert appears, and MessageBox must return the Windows id of that button. Controls: a window of
+# controls is shown for a moment, classic and themed (comctl32 6), and its default push button
+# must be in the accent colour; with FINEWINE_MAC_CONTROLS=0 it must not be.
+if [ ! -x "$FDM/x86_64-w64-mingw32-clang" ]; then
+  echo "  - Mac look checks skipped: no llvm-mingw in build/ (scripts/build-fex.sh toolchain)"
+else
+  ml_ok=1
+  for pair in "x86_64:ml-x64" "aarch64:ml-arm64" "i686:ml-32"; do
+    "$FDM/${pair%%:*}-w64-mingw32-clang" -O1 -municode -o "$WORK/${pair##*:}.exe" "$REPO/tests/runtime/mac-look.c" \
+      -lcomctl32 -lgdi32 -luser32 >>"$WORK/ml-build.log" 2>&1 || ml_ok=0
+  done
+  if [ "$ml_ok" = 1 ]; then
+    mlbox(){   # <answer index> <program> <type> <expected id>
+      FINEWINE_ALERT_ANSWER="$1" "$RT/bin/wine" "$WORK/$2.exe" msgbox "$3" "$4" </dev/null 2>/dev/null | tr -d '\r' | tail -n 1
+    }
+    for exe in ml-x64 ml-arm64 ml-32; do
+      [ -f "$RT/lib/wine/i386-windows/ntdll.dll" ] || [ "$exe" != ml-32 ] || continue
+      bad=""
+      [ "$(mlbox 0 $exe 0 1)" = "mac-look msgbox: ok" ] || bad="$bad ok"
+      [ "$(mlbox 0 $exe 260 7)" = "mac-look msgbox: ok" ] || bad="$bad yesno-default-no"
+      [ "$(mlbox 1 $exe 260 6)" = "mac-look msgbox: ok" ] || bad="$bad yesno-second"
+      [ "$(mlbox 2 $exe 3 2)" = "mac-look msgbox: ok" ] || bad="$bad yesnocancel"
+      [ "$(mlbox 1 $exe 2 4)" = "mac-look msgbox: ok" ] || bad="$bad abortretryignore"
+      if [ -z "$bad" ]; then pass "message boxes answer through Mac alerts, $exe"
+      else fail "message boxes through Mac alerts, $exe, wrong in:$bad"; fi
+    done
+    for exe in ml-arm64 ml-x64; do
+      one="$("$RT/bin/wine" "$WORK/$exe.exe" controls 'C:\ml-classic.bmp' </dev/null 2>/dev/null | tr -d '\r' | tail -n 1)"
+      two="$("$RT/bin/wine" "$WORK/$exe.exe" controls 'C:\ml-v6.bmp' v6 </dev/null 2>/dev/null | tr -d '\r' | tail -n 1)"
+      case "$one|$two" in "mac-look controls: ok|mac-look controls: ok") pass "controls drawn by AppKit, classic and themed, $exe" ;;
+        *) fail "controls drawn by AppKit, $exe (classic: '$one', themed: '$two')" ;; esac
+    done
+    one="$(FINEWINE_MAC_CONTROLS=0 "$RT/bin/wine" "$WORK/ml-arm64.exe" controls 'C:\ml-off.bmp' v6 </dev/null 2>/dev/null | tr -d '\r' | tail -n 1)"
+    case "$one" in "mac-look controls: the default button is not in the accent colour"*) pass "FINEWINE_MAC_CONTROLS=0 hands the controls back to Wine's theme" ;;
+      *) fail "the switch for AppKit controls ('$one')" ;; esac
+  else
+    fail "could not build tests/runtime/mac-look.c"; tail -n 3 "$WORK/ml-build.log"
+  fi
+fi
+
+# Windows menus as Mac menus (runtime patch 0107). Pop-up menus: the item a person would click
+# is set from outside (FINEWINE_MENU_ANSWER, its position, "/" into submenus), no menu appears,
+# and TrackPopupMenu must return its id or post its WM_COMMAND, after WM_INITMENUPOPUP for the
+# menu and its submenu. Menu bars: a window's bar is in the Mac's menu bar, so the window keeps
+# no room for one; with FINEWINE_MAC_MENU_BAR=0 it does again.
+if [ ! -x "$FDM/x86_64-w64-mingw32-clang" ]; then
+  echo "  - Mac menu checks skipped: no llvm-mingw in build/ (scripts/build-fex.sh toolchain)"
+else
+  nm_ok=1
+  for pair in "x86_64:nm-x64" "aarch64:nm-arm64" "i686:nm-32"; do
+    "$FDM/${pair%%:*}-w64-mingw32-clang" -O1 -municode -o "$WORK/${pair##*:}.exe" "$REPO/tests/runtime/native-menus.c" \
+      -luser32 >>"$WORK/nm-build.log" 2>&1 || nm_ok=0
+  done
+  if [ "$nm_ok" = 1 ]; then
+    nmrun(){   # <answer> <program> <mode> [expected id]
+      FINEWINE_MENU_ANSWER="$1" "$RT/bin/wine" "$WORK/$2.exe" "$3" ${4:+"$4"} </dev/null 2>/dev/null | tr -d '\r' | tail -n 1
+    }
+    for exe in nm-x64 nm-arm64 nm-32; do
+      [ -f "$RT/lib/wine/i386-windows/ntdll.dll" ] || [ "$exe" != nm-32 ] || continue
+      bad=""
+      [ "$(nmrun 0 $exe popup 101)" = "native-menus popup: ok" ] || bad="$bad item"
+      [ "$(nmrun 3/1 $exe popup 202)" = "native-menus popup: ok" ] || bad="$bad submenu-item"
+      [ "$(nmrun 4 $exe popup 0)" = "native-menus popup: ok" ] || bad="$bad disabled-item"
+      [ "$(nmrun cancel $exe popup 0)" = "native-menus popup: ok" ] || bad="$bad cancel"
+      [ "$(nmrun 2 $exe command 102)" = "native-menus command: ok" ] || bad="$bad wm-command"
+      [ "$(nmrun '' $exe menubar)" = "native-menus menubar: ok" ] || bad="$bad menu-bar"
+      [ "$(nmrun 2 $exe combo)" = "native-menus combo: ok" ] || bad="$bad combo-box"
+      if [ -z "$bad" ]; then pass "menus as Mac menus, $exe: pop-up menus, the menu bar and combo box lists"
+      else fail "menus as Mac menus, $exe, wrong in:$bad"; fi
+    done
+    one="$(FINEWINE_MAC_MENU_BAR=0 "$RT/bin/wine" "$WORK/nm-arm64.exe" menubar </dev/null 2>/dev/null | tr -d '\r' | tail -n 1)"
+    case "$one" in "native-menus menubar: AdjustWindowRect keeps room"*) pass "FINEWINE_MAC_MENU_BAR=0 keeps menu bars in their windows" ;;
+      *) fail "the switch for menu bars in the Mac's menu bar ('$one')" ;; esac
+  else
+    fail "could not build tests/runtime/native-menus.c"; tail -n 3 "$WORK/nm-build.log"
+  fi
+fi
+
+# Taskbar progress and balloons (runtime patch 0108), task dialogs, SHMessageBoxCheck, message
+# boxes with Help or their own icon, and the colour and font panels (runtime patch 0109).
+# Answers come from outside (FINEWINE_ALERT_ANSWER "button,radio,check box",
+# FINEWINE_PICKER_ANSWER), so no alert or panel appears. The balloon check makes macOS ask once
+# whether notifications may be shown, so it only runs with FINEWINE_TEST_NOTIFICATIONS=1.
+if [ ! -x "$FDM/x86_64-w64-mingw32-clang" ]; then
+  echo "  - Dock, notification and dialog checks skipped: no llvm-mingw in build/ (scripts/build-fex.sh toolchain)"
+else
+  md_ok=1
+  for pair in "x86_64:x64" "aarch64:arm64" "i686:32"; do
+    "$FDM/${pair%%:*}-w64-mingw32-clang" -O1 -municode -o "$WORK/ms-${pair##*:}.exe" "$REPO/tests/runtime/mac-shell.c" \
+      -lole32 -luuid -lshell32 -luser32 >>"$WORK/md-build.log" 2>&1 || md_ok=0
+    "$FDM/${pair%%:*}-w64-mingw32-clang" -O1 -municode -o "$WORK/md-${pair##*:}.exe" "$REPO/tests/runtime/mac-dialogs.c" \
+      -lcomctl32 -lcomdlg32 -lshlwapi -ladvapi32 -lgdi32 -luser32 >>"$WORK/md-build.log" 2>&1 || md_ok=0
+  done
+  if [ "$md_ok" = 1 ]; then
+    mdrun(){ "$RT/bin/wine" "$WORK/$1.exe" "${@:2}" </dev/null 2>/dev/null | tr -d '\r' | tail -n 1; }
+    for arch in x64 arm64 32; do
+      [ -f "$RT/lib/wine/i386-windows/ntdll.dll" ] || [ "$arch" != 32 ] || continue
+      bad=""
+      [ "$(mdrun ms-$arch progress)" = "mac-shell progress: ok" ] || bad="$bad dock-progress"
+      if [ "${FINEWINE_TEST_NOTIFICATIONS:-0}" = 1 ]; then
+        [ "$(mdrun ms-$arch balloon)" = "mac-shell balloon: ok" ] || bad="$bad balloon"
+      fi
+      [ "$(FINEWINE_ALERT_ANSWER=1,1,1 mdrun md-$arch taskdialog)" = "mac-dialogs taskdialog: ok" ] || bad="$bad taskdialog"
+      [ "$(FINEWINE_ALERT_ANSWER=1,0,1 mdrun md-$arch msgboxcheck)" = "mac-dialogs msgboxcheck: ok" ] || bad="$bad msgboxcheck"
+      [ "$(FINEWINE_ALERT_ANSWER=0 mdrun md-$arch msgboxhelp)" = "mac-dialogs msgboxhelp: ok" ] || bad="$bad msgbox-help-icon"
+      [ "$(FINEWINE_PICKER_ANSWER='#336699' mdrun md-$arch color 336699)" = "mac-dialogs color: ok" ] || bad="$bad color"
+      [ "$(FINEWINE_PICKER_ANSWER=cancel mdrun md-$arch cancel)" = "mac-dialogs cancel: ok" ] || bad="$bad color-cancel"
+      [ "$(FINEWINE_PICKER_ANSWER='Helvetica Neue,14' mdrun md-$arch font 'Helvetica Neue' 14)" = "mac-dialogs font: ok" ] || bad="$bad font"
+      if [ -z "$bad" ]; then pass "Dock progress, task dialogs, SHMessageBoxCheck and colour and font panels, $arch"
+      else fail "Dock progress and Mac dialogs, $arch, wrong in:$bad"; fi
+    done
+  else
+    fail "could not build tests/runtime/mac-shell.c or mac-dialogs.c"; tail -n 3 "$WORK/md-build.log"
+  fi
+fi
+
+# Live AppKit controls over Win32 controls (runtime patch 0110, experimental). The controls window
+# of tests/runtime/mac-look.c is shown with FINEWINE_LIVE_CONTROLS=1; the driver's trace must show
+# push buttons, check boxes, radio buttons and a progress bar going live (what they look like is
+# seen by eye with "mac-look.exe demo"), and none without the switch.
+if [ -x "$FDM/x86_64-w64-mingw32-clang" ] && [ -f "$WORK/ml-arm64.exe" ]; then
+  livekinds="$(FINEWINE_LIVE_CONTROLS=1 WINEDEBUG=-all,trace+macdrv "$RT/bin/wine" "$WORK/ml-arm64.exe" controls 'C:\ml-live.bmp' v6 </dev/null 2>&1 \
+    | tr -d '\r' | grep 'macdrv_live_control' | grep ': live$' | sed 's/.* kind \([0-9]*\) .*/\1/' | sort -u | tr -d '\n')"
+  offcount="$(WINEDEBUG=-all,trace+macdrv "$RT/bin/wine" "$WORK/ml-arm64.exe" controls 'C:\ml-nolive.bmp' v6 </dev/null 2>&1 \
+    | tr -d '\r' | grep -c ': live$')"
+  case "$livekinds|$offcount" in
+    *1*2*3*4*"|0") pass "live AppKit controls: push buttons, check boxes, radio buttons and a progress bar, only when switched on" ;;
+    *) fail "live AppKit controls (kinds live: '$livekinds', live without the switch: $offcount)" ;;
+  esac
+else
+  echo "  - live control check skipped: needs the Mac look check's programs (6f)"
 fi
 
 # KosmicKrisp, the runtime's second Vulkan driver (runtime patch 0095; macOS 26 and later), and

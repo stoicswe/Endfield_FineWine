@@ -299,11 +299,23 @@
 "config.appearance_card" = "外觀樣式";
 "config.appearance_footnote" = "適用於使用標準 Windows 控制項目的介面（包含 Wine 工具）。視窗邊框與標題列由 macOS 繪製。遊戲自繪介面不受影響。";
 "config.mac_appearance_title" = "符合 macOS 風格";
-"config.mac_appearance_desc" = "Windows 原生控制項目自動套用 macOS 的淺色或深色外觀、輔色與系統字體。";
+"config.mac_appearance_desc" = "Windows 原生控制項目自動套用 macOS 的淺色或深色外觀、輔色與系統字體，按鈕、核取方塊、進度列與捲軸也以 Mac 的方式繪製。";
 "config.mac_icons_title" = "Mac 風格的應用程式圖像";
 "config.mac_icons_desc" = "程式在 Dock 中以其最大尺寸的圖像顯示，並放在與 Mac 應用程式相同的圓角方形上。此後建立的捷徑應用程式也會一致。";
 "config.mac_file_dialogs_title" = "Mac 打開與儲存面板";
 "config.mac_file_dialogs_desc" = "程式要求選擇檔案或檔案夾時，顯示 Mac 內建的面板而非 Windows 對話框：可使用 Finder 側邊欄、外接磁碟、iCloud 和搜尋。程式加入自訂控制項的對話框仍使用 Windows 對話框。";
+"config.mac_message_boxes_title" = "以 Mac 提示框顯示訊息";
+"config.mac_message_boxes_desc" = "程式的訊息與問題（包括工作對話方塊）會以 Mac 提示框顯示，使用 Mac 的按鈕、「不再詢問」核取方塊以及 Return 與 Esc 鍵。";
+"config.mac_menus_title" = "Mac 選單";
+"config.mac_menus_desc" = "程式的右鍵選單、系統匣圖示選單與下拉式清單會以 Mac 選單顯示。程式自行繪製的選單或清單仍維持 Windows 樣式。";
+"config.mac_menu_bar_title" = "在 Mac 選單列中顯示選單";
+"config.mac_menu_bar_desc" = "視窗在最前方時，其選單列會顯示在 Mac 的選單列中，而不是視窗內。";
+"config.mac_pickers_title" = "Mac 顏色與字體面板";
+"config.mac_pickers_desc" = "程式要求選擇顏色或字體時，顯示 Mac 內建的面板。程式自訂過的對話方塊仍維持 Windows 樣式。";
+"config.mac_shell_title" = "Dock 進度與通知";
+"config.mac_shell_desc" = "程式在工作列上的進度與徽章會顯示在其 Dock 圖示上，通知區域的訊息會以 Mac 通知顯示。";
+"config.live_controls_title" = "即時 Mac 控制項目（實驗性）";
+"config.live_controls_desc" = "按鈕、核取方塊、進度列與滑桿會以帶有 Mac 動畫的真正 Mac 控制項目顯示在 Windows 控制項目上方，點按與按鍵仍由 Windows 控制項目接收。需要開啟「符合 macOS 風格」。";
 "config.keyboard_card" = "鍵盤與滑鼠";
 "config.left_opt_alt" = "左 Option 鍵作為 Alt";
 "config.right_opt_alt" = "右 Option 鍵作為 Alt";
@@ -705,6 +717,13 @@
 "steam.launch_options_problem" = "Steam 無法透過 FineWine 啟動這些遊戲：%@。它們的啟動選項以 NAME=value 形式的設定開頭，只有 NotProton 內建的工具能辨識（Steam 會顯示「OS Error 260」）。請在 Steam 中打開遊戲的「內容」，清除「啟動選項」。";
 "steam.hide_prefixes_title" = "隱藏 Steam 遊戲的前置環境";
 "steam.hide_prefixes_desc" = "從 Steam 啟動的每個遊戲都有自己的前置環境。開啟後：它們不會出現在 FineWine 的列表中；前置環境仍然保留，Steam 仍可啟動這些遊戲。";
+"steamsettings.status_on" = "設為 FineWine 的遊戲會在其 Steam 頁面（內容 > 相容性，NotProton 的「Developer」標題下）顯示 FineWine 設定（圖形、Vulkan 驅動程式、Direct3D 12、MSync、Metal HUD、MetalFX、算繪尺寸、DLSS、回報 NVIDIA GPU、全螢幕）。在那裡的選擇會在從 Steam 啟動時疊加在前置環境設定之上；「Default」保留前置環境自己的設定。";
+"steamsettings.status_off" = "FineWine 設定尚未出現在 Steam 的遊戲頁面上。重新安裝 Steam 工具即可新增。";
+"steamsettings.launch_options_hint" = "沒有 NotProton 時，可在 Steam 中遊戲的啟動選項裡輸入相同的設定，例如：env FINEWINE_HUD=1 FINEWINE_VULKAN=kosmickrisp %%command%%。名稱：%@。";
+"steamsettings.status_no_notproton" = "需要 NotProton：遊戲的 Steam 設定頁面由它提供。";
+"steamsettings.status_too_old" = "需要 NotProton 1.2.9 或更新版本（此 Mac 為 %@）：舊版本儲存設定的形式 Steam 無法啟動。";
+"steamsettings.err_no_notproton" = "未安裝 NotProton 1.2.9 或更新版本，因此沒有可新增 FineWine 設定的 Steam 設定頁面。";
+"steamsettings.whole_prefix_note" = "從 Steam 變更時，僅在遊戲的前置環境中沒有其他程式執行時生效。";
 
 /* Collecting logs for a bug report */
 "context.collect_logs" = "收集記錄檔…";

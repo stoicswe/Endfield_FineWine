@@ -299,11 +299,23 @@
 "config.appearance_card" = "Appearance";
 "config.appearance_footnote" = "Applies to anything in this prefix that uses standard Windows controls, including the Wine tools. Window frames and title bars are always drawn by macOS. Games that draw their own interface are not affected.";
 "config.mac_appearance_title" = "Match macOS";
-"config.mac_appearance_desc" = "Windows controls take the Mac's light or dark colours, its accent colour and a Mac font. It is refreshed when a Wine tool is opened after the Mac's appearance changes.";
+"config.mac_appearance_desc" = "Windows controls take the Mac's light or dark colours, its accent colour and a Mac font, and buttons, check boxes, progress bars and scroll bars are drawn as the Mac draws them. It is refreshed when a Wine tool is opened after the Mac's appearance changes.";
 "config.mac_icons_title" = "Mac-style app icons";
 "config.mac_icons_desc" = "Programs show in the Dock with their icon on a Mac app icon's rounded square, at the largest size the program has. Shortcut apps made from now on match.";
 "config.mac_file_dialogs_title" = "Mac open and save panels";
 "config.mac_file_dialogs_desc" = "When a program asks for a file or a folder, the Mac's own panel is shown instead of the Windows one: with the Finder's sidebar, external drives, iCloud and search. A dialog that a program has added controls of its own to stays the Windows one.";
+"config.mac_message_boxes_title" = "Mac alerts for messages";
+"config.mac_message_boxes_desc" = "A program's messages and questions, including task dialogs, are shown as Mac alerts, with the Mac's buttons, its “don’t ask again” check box and the Return and Escape keys.";
+"config.mac_menus_title" = "Mac menus";
+"config.mac_menus_desc" = "A program's right-click menus, tray icon menus and drop-down lists are shown as Mac menus. A menu or list that a program draws itself stays the Windows one.";
+"config.mac_menu_bar_title" = "Menus in the Mac menu bar";
+"config.mac_menu_bar_desc" = "A window's menu bar is shown in the Mac's menu bar while the window is in front, instead of inside the window.";
+"config.mac_pickers_title" = "Mac colour and font panels";
+"config.mac_pickers_desc" = "When a program asks for a colour or a font, the Mac's own panel is shown. A dialog that a program has customised stays the Windows one.";
+"config.mac_shell_title" = "Progress in the Dock and notifications";
+"config.mac_shell_desc" = "A program's taskbar progress and badge are shown on its Dock icon, and its notification area messages as Mac notifications.";
+"config.live_controls_title" = "Live Mac controls (experimental)";
+"config.live_controls_desc" = "Buttons, check boxes, progress bars and sliders are real Mac controls with the Mac's animations, placed over the Windows ones, which still take every click and key. Needs Match macOS.";
 "config.keyboard_card" = "Keyboard and mouse";
 "config.left_opt_alt" = "Left Option key acts as Alt";
 "config.right_opt_alt" = "Right Option key acts as Alt";
@@ -705,6 +717,13 @@
 "steam.launch_options_problem" = "Steam can't start these games with FineWine: %@. Their launch options begin with settings in the form NAME=value, which only NotProton's own tools understand; Steam reports “OS Error 260”. In Steam, open the game's Properties and clear Launch Options.";
 "steam.hide_prefixes_title" = "Hide the prefixes of Steam games";
 "steam.hide_prefixes_desc" = "Each game started from Steam has a prefix of its own. On: they are left out of FineWine's lists; they stay where they are and Steam still starts them.";
+"steamsettings.status_on" = "Each game set to FineWine has FineWine's settings on its Steam page: Properties > Compatibility, under NotProton's “Developer” heading (graphics, Vulkan driver, Direct3D 12, MSync, Metal HUD, MetalFX, render size, DLSS, NVIDIA GPU report, full screen). A choice there applies to that game's launches from Steam on top of its prefix's settings; “Default” keeps the prefix's own.";
+"steamsettings.status_off" = "FineWine's settings are not on Steam's game pages yet. Install the Steam tool again to add them.";
+"steamsettings.launch_options_hint" = "Without NotProton, type the same settings into the game's Launch Options in Steam, for example: env FINEWINE_HUD=1 FINEWINE_VULKAN=kosmickrisp %%command%%. Names: %@.";
+"steamsettings.status_no_notproton" = "Needs NotProton: Steam's settings page for a game comes from it.";
+"steamsettings.status_too_old" = "Needs NotProton 1.2.9 or later (this Mac has %@): older versions save the settings in a form Steam cannot start.";
+"steamsettings.err_no_notproton" = "NotProton 1.2.9 or later isn't installed, so there is no Steam settings page to add FineWine's settings to.";
+"steamsettings.whole_prefix_note" = "From Steam, this changes only when nothing else is running in the game's prefix.";
 
 /* Runtime Regeneration & Relocation */
 "runtime_regen.title" = "Regenerate Wine Runtime";

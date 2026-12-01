@@ -1,0 +1,2169 @@
+diff --git a/dlls/comctl32/progress.c b/dlls/comctl32/progress.c
+index 539dacf..ae25187 100644
+--- a/dlls/comctl32/progress.c
++++ b/dlls/comctl32/progress.c
+@@ -36,6 +36,8 @@
+ #include "commctrl.h"
+ #include "comctl32.h"
+ #include "wine/debug.h"
++#include "winternl.h"
++#include "../winemac.drv/maclook_client.h"
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(progress);
+ 
+@@ -310,8 +312,67 @@ static const ProgressDrawProc drawProcThemed[8] = {
+ };
+ #endif /* __WINE_COMCTL32_VERSION == 6 */
+ 
++/* FineWine: a progress bar that is not themed drawn as a Mac one, by AppKit
++ * (dlls/winemac.drv/cocoa_maclook.m), unless the program chose its colours. */
++static BOOL PROGRESS_IsMac (HWND hwnd)
++{
++    const PROGRESS_INFO *infoPtr = (const PROGRESS_INFO *)GetWindowLongPtrW (hwnd, 0);
++
++#if __WINE_COMCTL32_VERSION == 6
++    if (GetWindowTheme (hwnd)) return FALSE;
++#endif
++    return infoPtr && infoPtr->ColorBar == CLR_DEFAULT && infoPtr->ColorBk == CLR_DEFAULT &&
++           maclook_controls_enabled ();
++}
++
++static void draw_mac_bar_H (const ProgressDrawInfo* di, int start, int end)
++{
++    RECT r;
++    SetRect (&r, di->rect.left + start, di->rect.top, di->rect.left + end, di->rect.bottom);
++    if (!maclook_draw (di->hdc, &r, MACDRV_CONTROL_PROGRESS_FILL, 0)) FillRect (di->hdc, &r, di->hbrBar);
++}
++
++static void draw_mac_bar_V (const ProgressDrawInfo* di, int start, int end)
++{
++    RECT r;
++    SetRect (&r, di->rect.left, di->rect.bottom - end, di->rect.right, di->rect.bottom - start);
++    if (!maclook_draw (di->hdc, &r, MACDRV_CONTROL_PROGRESS_FILL, MACDRV_CONTROL_VERTICAL)) FillRect (di->hdc, &r, di->hbrBar);
++}
++
++/* the track is drawn whole with the background */
++static void draw_mac_bkg (const ProgressDrawInfo* di, int start, int end)
++{
++}
++
++static const ProgressDrawProc drawProcMac[8] = {
++    draw_mac_bar_H, draw_mac_bkg, draw_mac_bar_V, draw_mac_bkg,
++    draw_mac_bar_H, draw_mac_bkg, draw_mac_bar_V, draw_mac_bkg,
++};
++
++/* The parent's background under the bar, as a static control gets it, then the Mac track. */
++static BOOL PROGRESS_DrawMacBackground (const PROGRESS_INFO *infoPtr, HDC hdc, ProgressDrawInfo *pdi)
++{
++    HWND parent = GetParent (infoPtr->Self);
++    HBRUSH brush = 0;
++    DWORD style = GetWindowLongW (infoPtr->Self, GWL_STYLE);
++
++    if (!PROGRESS_IsMac (infoPtr->Self)) return FALSE;
++    if (parent) brush = (HBRUSH)SendMessageW (parent, WM_CTLCOLORSTATIC, (WPARAM)hdc, (LPARAM)infoPtr->Self);
++    if (!brush) brush = GetSysColorBrush (COLOR_3DFACE);
++    FillRect (hdc, &pdi->rect, brush);
++    if (!maclook_draw (hdc, &pdi->rect, MACDRV_CONTROL_PROGRESS_TRACK,
++                       (style & PBS_VERTICAL) ? MACDRV_CONTROL_VERTICAL : 0))
++    {
++        FrameRect (hdc, &pdi->rect, pdi->hbrBk);
++        InflateRect (&pdi->rect, -1, -1);
++    }
++    return TRUE;
++}
++
+ static void PROGRESS_DrawBackground (const PROGRESS_INFO *infoPtr, HDC hdc, ProgressDrawInfo *pdi)
+ {
++    if (PROGRESS_DrawMacBackground (infoPtr, hdc, pdi)) return;
++    {
+ #if __WINE_COMCTL32_VERSION == 6
+     HTHEME theme = GetWindowTheme (infoPtr->Self);
+ 
+@@ -335,10 +396,13 @@ static void PROGRESS_DrawBackground (const PROGRESS_INFO *infoPtr, HDC hdc, Prog
+ 
+     FrameRect (hdc, &pdi->rect, pdi->hbrBk);
+     InflateRect (&pdi->rect, -1, -1);
++    }
+ }
+ 
+ static BOOL PROGRESS_IsSmooth(HWND hwnd)
+ {
++    if (PROGRESS_IsMac (hwnd)) return TRUE;
++
+ #if __WINE_COMCTL32_VERSION == 6
+     if (GetWindowTheme(hwnd))
+         return FALSE;
+@@ -351,6 +415,8 @@ static const ProgressDrawProc *PROGRESS_GetDrawProcs(HWND hwnd, BOOL smooth, DWO
+ {
+     int proc_idx = (smooth ? 0 : 4) + ((style & PBS_VERTICAL) ? 2 : 0);
+ 
++    if (PROGRESS_IsMac (hwnd)) return &drawProcMac[proc_idx];
++
+ #if __WINE_COMCTL32_VERSION == 6
+     if (GetWindowTheme(hwnd))
+         return &drawProcThemed[proc_idx];
+diff --git a/dlls/user32/button.c b/dlls/user32/button.c
+index b6a6aff..7dc25c9 100644
+--- a/dlls/user32/button.c
++++ b/dlls/user32/button.c
+@@ -40,6 +40,7 @@
+ #define OEMRESOURCE
+ 
+ #include "user_private.h"
++#include "../winemac.drv/maclook_client.h"
+ #include "controls.h"
+ #include "wine/debug.h"
+ 
+@@ -690,6 +691,13 @@ static void BUTTON_DrawLabel(HWND hwnd, HDC hdc, UINT dtFlags, const RECT *rc)
+       flags |= DSS_MONO;
+    }
+ 
++   /* FineWine: a disabled label in the Mac's disabled text colour, not embossed */
++   if (flags == DSS_DISABLED && !(style & (BS_ICON|BS_BITMAP)) && maclook_controls_enabled())
++   {
++      flags = DSS_NORMAL;
++      SetTextColor( hdc, maclook_text_color( TRUE, FALSE ) );
++   }
++
+    switch (style & (BS_ICON|BS_BITMAP))
+    {
+       case BS_TEXT:
+@@ -736,6 +744,7 @@ static void PB_Paint( HWND hwnd, HDC hDC, UINT action )
+     BOOL pushedState = (state & BST_PUSHED);
+     HWND parent;
+     HRGN hrgn;
++    BOOL mac;
+ 
+     GetClientRect( hwnd, &rc );
+ 
+@@ -751,7 +760,9 @@ static void PB_Paint( HWND hwnd, HDC hDC, UINT action )
+     hOldBrush = SelectObject(hDC,GetSysColorBrush(COLOR_BTNFACE));
+     oldBkMode = SetBkMode(hDC, TRANSPARENT);
+ 
+-    if (get_button_type(style) == BS_DEFPUSHBUTTON)
++    /* FineWine: drawn as a Mac push button, with no black frame for the default one */
++    mac = !(style & BS_FLAT) && maclook_controls_enabled();
++    if (get_button_type(style) == BS_DEFPUSHBUTTON && !mac)
+     {
+         if (action != ODA_FOCUS)
+             Rectangle(hDC, rc.left, rc.top, rc.right, rc.bottom);
+@@ -776,7 +787,17 @@ static void PB_Paint( HWND hwnd, HDC hDC, UINT action )
+     if (state & (BST_CHECKED | BST_INDETERMINATE))
+         uState |= DFCS_CHECKED;
+ 
+-    DrawFrameControl( hDC, &rc, DFC_BUTTON, uState );
++    if (mac)
++    {
++        UINT mac_state = 0;
++
++        if (get_button_type(style) == BS_DEFPUSHBUTTON) mac_state |= MACDRV_CONTROL_DEFAULT;
++        if (pushedState) mac_state |= MACDRV_CONTROL_PRESSED;
++        if (style & WS_DISABLED) mac_state |= MACDRV_CONTROL_DISABLED;
++        FillRect( hDC, &rc, GetSysColorBrush( COLOR_BTNFACE ) );
++        if (!maclook_draw( hDC, &rc, MACDRV_CONTROL_PUSH_BUTTON, mac_state )) mac = FALSE;
++    }
++    if (!mac) DrawFrameControl( hDC, &rc, DFC_BUTTON, uState );
+ 
+     /* draw button label */
+     r = rc;
+@@ -785,10 +806,14 @@ static void PB_Paint( HWND hwnd, HDC hDC, UINT action )
+     if (dtFlags == (UINT)-1L)
+        goto cleanup;
+ 
+-    if (pushedState)
++    if (pushedState && !mac)
+        OffsetRect(&r, 1, 1);
+ 
+-    oldTxtColor = SetTextColor( hDC, GetSysColor(COLOR_BTNTEXT) );
++    if (mac)
++        oldTxtColor = SetTextColor( hDC, maclook_text_color( FALSE,
++                                    get_button_type(style) == BS_DEFPUSHBUTTON && !(style & WS_DISABLED) ) );
++    else
++        oldTxtColor = SetTextColor( hDC, GetSysColor(COLOR_BTNTEXT) );
+ 
+     BUTTON_DrawLabel(hwnd, hDC, dtFlags, &r);
+ 
+@@ -921,7 +946,13 @@ static void CB_Paint( HWND hwnd, HDC hDC, UINT action )
+ 	    }
+ 	}
+ 
+-	DrawFrameControl( hDC, &rbox, DFC_BUTTON, flags );
++	/* FineWine: drawn as a Mac check box or radio button */
++	if (!maclook_controls_enabled() || !maclook_draw( hDC, &rbox,
++	        (flags & DFCS_BUTTONRADIO) ? MACDRV_CONTROL_RADIO : MACDRV_CONTROL_CHECKBOX,
++	        ((state & BST_INDETERMINATE) ? MACDRV_CONTROL_MIXED : (state & BST_CHECKED) ? MACDRV_CONTROL_CHECKED : 0) |
++	        ((state & BST_PUSHED) ? MACDRV_CONTROL_PRESSED : 0) |
++	        ((style & WS_DISABLED) ? MACDRV_CONTROL_DISABLED : 0) ))
++	    DrawFrameControl( hDC, &rbox, DFC_BUTTON, flags );
+     }
+ 
+     if (dtFlags == (UINT)-1L) /* Noting to draw */
+diff --git a/dlls/user32/msgbox.c b/dlls/user32/msgbox.c
+index 009f385..8f30e7a 100644
+--- a/dlls/user32/msgbox.c
++++ b/dlls/user32/msgbox.c
+@@ -30,6 +30,7 @@
+ #include "user_private.h"
+ #include "resources.h"
+ #include "wine/debug.h"
++#include "../winemac.drv/maclook_client.h"
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(dialog);
+ WINE_DECLARE_DEBUG_CHANNEL(msgbox);
+@@ -512,6 +513,190 @@ INT WINAPI MessageBoxIndirectA( LPMSGBOXPARAMSA msgbox )
+     return ret;
+ }
+ 
++/*
++ * FineWine: a message box shown as a Mac alert (dlls/winemac.drv/cocoa_maclook.m).
++ *
++ * The buttons, the icon and the default button come from the message box's style; the alert
++ * lists the default button first, as a Mac alert does. Escape answers as it does in Windows:
++ * with Cancel, or with OK when OK is the only button. A message box with a Help button or an
++ * icon of the program's own stays Wine's, as do message boxes when FINEWINE_NATIVE_MESSAGE_BOXES
++ * is 0 or the driver is not the Mac one.
++ */
++
++/* How often the alert is asked whether it has closed, when no message arrives. */
++#define MAC_ALERT_POLL_INTERVAL 40
++
++static WCHAR *mac_alert_string( HINSTANCE instance, const WCHAR *str )
++{
++    const WCHAR *res;
++    WCHAR *ret;
++    UINT len;
++
++    if (!str) return NULL;
++    if (!IS_INTRESOURCE(str))
++    {
++        len = lstrlenW( str );
++        res = str;
++    }
++    else if (!(len = LoadStringW( instance, LOWORD(str), (WCHAR *)&res, 0 ))) return NULL;
++    if (!(ret = HeapAlloc( GetProcessHeap(), 0, (len + 1) * sizeof(WCHAR) ))) return NULL;
++    memcpy( ret, res, len * sizeof(WCHAR) );
++    ret[len] = 0;
++    return ret;
++}
++
++static unsigned int mac_alert_put( struct macdrv_alert_request *request, unsigned int *pos, const WCHAR *str, UINT len )
++{
++    unsigned int offset = *pos;
++
++    if (!str) return 0;
++    memcpy( (char *)request + offset, str, len * sizeof(WCHAR) );
++    ((WCHAR *)((char *)request + offset))[len] = 0;
++    *pos += (len + 1) * sizeof(WCHAR);
++    return offset;
++}
++
++/* -1 when no alert was shown, and Wine's message box is to be shown instead. */
++static int mac_message_box( const MSGBOXPARAMSW *msgbox )
++{
++    static const UINT label_ids[] = { 0, IDS_STRING_OK, IDS_STRING_CANCEL, IDS_STRING_ABORT, IDS_STRING_RETRY,
++                                      IDS_STRING_IGNORE, IDS_STRING_YES, IDS_STRING_NO, 0, 0,
++                                      IDS_STRING_TRYAGAIN, IDS_STRING_CONTINUE };
++    struct macdrv_alert_begin_params begin = { 0 };
++    struct macdrv_alert_poll_params poll = { 0 };
++    struct macdrv_alert_end_params end = { 0 };
++    struct macdrv_alert_request *request;
++    unixlib_handle_t handle;
++    int ids[MACDRV_ALERT_MAX_BUTTONS], order[MACDRV_ALERT_MAX_BUTTONS];
++    const WCHAR *labels[MACDRV_ALERT_MAX_BUTTONS];
++    UINT label_lens[MACDRV_ALERT_MAX_BUTTONS];
++    unsigned int count = 0, i, n, def, size, pos, cancel_id = 0;
++    WCHAR *title, *text;
++    HWND owner = NULL;
++    BOOL disabled = FALSE, quit = FALSE;
++    WPARAM quit_code = 0;
++    int ret = -1;
++
++    if (maclook_env_off( L"FINEWINE_NATIVE_MESSAGE_BOXES" )) return -1;
++    if (msgbox->dwStyle & (MB_HELP | MB_USERICON)) return -1;
++
++    switch (msgbox->dwStyle & MB_TYPEMASK)
++    {
++    case MB_OK:                ids[0] = IDOK; count = 1; cancel_id = IDOK; break;
++    case MB_OKCANCEL:          ids[0] = IDOK; ids[1] = IDCANCEL; count = 2; cancel_id = IDCANCEL; break;
++    case MB_ABORTRETRYIGNORE:  ids[0] = IDABORT; ids[1] = IDRETRY; ids[2] = IDIGNORE; count = 3; break;
++    case MB_YESNOCANCEL:       ids[0] = IDYES; ids[1] = IDNO; ids[2] = IDCANCEL; count = 3; cancel_id = IDCANCEL; break;
++    case MB_YESNO:             ids[0] = IDYES; ids[1] = IDNO; count = 2; break;
++    case MB_RETRYCANCEL:       ids[0] = IDRETRY; ids[1] = IDCANCEL; count = 2; cancel_id = IDCANCEL; break;
++    case MB_CANCELTRYCONTINUE: ids[0] = IDCANCEL; ids[1] = IDTRYAGAIN; ids[2] = IDCONTINUE; count = 3; cancel_id = IDCANCEL; break;
++    default: return -1;
++    }
++
++    if (!(handle = maclook_driver( TRUE ))) return -1;
++
++    /* the default button first, then the others in Windows' order */
++    def = (msgbox->dwStyle & MB_DEFMASK) >> 8;
++    if (def >= count) def = 0;
++    order[0] = ids[def];
++    for (i = 0, n = 1; i < count; i++) if (i != def) order[n++] = ids[i];
++
++    title = mac_alert_string( msgbox->hInstance, msgbox->lpszCaption );
++    if (!title) title = mac_alert_string( user32_module, MAKEINTRESOURCEW(IDS_ERROR) );
++    text = mac_alert_string( msgbox->hInstance, msgbox->lpszText );
++
++    size = sizeof(*request);
++    if (title) size += (lstrlenW( title ) + 1) * sizeof(WCHAR);
++    if (text) size += (lstrlenW( text ) + 1) * sizeof(WCHAR);
++    for (i = 0; i < count; i++)
++    {
++        label_lens[i] = LoadStringW( user32_module, label_ids[order[i]], (WCHAR *)&labels[i], 0 );
++        if (!label_lens[i]) labels[i] = NULL;
++        size += (label_lens[i] + 1) * sizeof(WCHAR);
++    }
++
++    if (!(request = HeapAlloc( GetProcessHeap(), HEAP_ZERO_MEMORY, size ))) goto done;
++    request->size = size;
++    request->owner = HandleToUlong( msgbox->hwndOwner );
++    switch (msgbox->dwStyle & MB_ICONMASK)
++    {
++    case MB_ICONHAND:        request->icon = MACDRV_ALERT_ICON_STOP; break;
++    case MB_ICONQUESTION:    request->icon = MACDRV_ALERT_ICON_QUESTION; break;
++    case MB_ICONEXCLAMATION: request->icon = MACDRV_ALERT_ICON_WARNING; break;
++    case MB_ICONASTERISK:    request->icon = MACDRV_ALERT_ICON_INFO; break;
++    default:                 request->icon = MACDRV_ALERT_ICON_NONE; break;
++    }
++    request->button_count = count;
++    request->cancel_button = ~0u;
++    pos = sizeof(*request);
++    request->title = mac_alert_put( request, &pos, title, title ? lstrlenW( title ) : 0 );
++    request->text = mac_alert_put( request, &pos, text, text ? lstrlenW( text ) : 0 );
++    for (i = 0; i < count; i++)
++    {
++        request->buttons[i] = mac_alert_put( request, &pos, labels[i], label_lens[i] );
++        if (order[i] == cancel_id) request->cancel_button = i;
++    }
++
++    begin.request = (ULONG_PTR)request;
++    if (__wine_unix_call( handle, MACDRV_UNIX_ALERT_BEGIN, &begin ) || !begin.handle)
++    {
++        TRACE_(msgbox)( "the driver shows no alert\n" );
++        HeapFree( GetProcessHeap(), 0, request );
++        goto done;
++    }
++    HeapFree( GetProcessHeap(), 0, request );
++    TRACE_(msgbox)( "alert %s: %s\n", wine_dbgstr_longlong(begin.handle), debugstr_w(text) );
++
++    /* as the dialog would: the window it belongs to takes no input while it is open */
++    if (msgbox->hwndOwner && (owner = NtUserGetAncestor( msgbox->hwndOwner, GA_ROOT )) && IsWindowEnabled( owner ))
++    {
++        NtUserEnableWindow( owner, FALSE );
++        disabled = TRUE;
++    }
++
++    poll.handle = begin.handle;
++    for (;;)
++    {
++        MSG msg;
++
++        if (__wine_unix_call( handle, MACDRV_UNIX_ALERT_POLL, &poll )) poll.status = MACDRV_ALERT_CLOSED;
++        if (poll.status != MACDRV_ALERT_PENDING) break;
++
++        NtUserMsgWaitForMultipleObjectsEx( 0, NULL, MAC_ALERT_POLL_INTERVAL, QS_ALLINPUT, MWMO_INPUTAVAILABLE );
++        while (PeekMessageW( &msg, NULL, 0, 0, PM_REMOVE ))
++        {
++            if (msg.message == WM_QUIT)
++            {
++                quit = TRUE;
++                quit_code = msg.wParam;
++                break;
++            }
++            TranslateMessage( &msg );
++            DispatchMessageW( &msg );
++        }
++        if (quit) break;
++    }
++
++    end.handle = begin.handle;
++    __wine_unix_call( handle, MACDRV_UNIX_ALERT_END, &end );
++
++    if (disabled) NtUserEnableWindow( owner, TRUE );
++    if (owner && !quit) NtUserSetForegroundWindow( owner );
++    if (quit) NtUserPostQuitMessage( quit_code );
++
++    if (poll.status == MACDRV_ALERT_ANSWERED && poll.button >= 0 && poll.button < (int)count)
++        ret = order[poll.button];
++    else if (cancel_id)
++        ret = cancel_id;
++    else
++        ret = order[0];
++    TRACE_(msgbox)( "-> %d\n", ret );
++
++done:
++    HeapFree( GetProcessHeap(), 0, title );
++    HeapFree( GetProcessHeap(), 0, text );
++    return ret;
++}
++
+ /**************************************************************************
+  *		MessageBoxIndirectW (USER32.@)
+  */
+@@ -540,9 +725,12 @@ INT WINAPI MessageBoxIndirectW( LPMSGBOXPARAMSW msgbox )
+         EnumThreadWindows(GetCurrentThreadId(), MSGBOX_EnumProc, (LPARAM)&threadWindows);
+     }
+ 
+-    NtUserModifyUserStartupInfoFlags( STARTF_USESHOWWINDOW, 0 );
+-    ret=DialogBoxIndirectParamW(msgbox->hInstance, tmplate,
+-                                msgbox->hwndOwner, MSGBOX_DlgProc, (LPARAM)msgbox);
++    if ((ret = mac_message_box( msgbox )) < 0)
++    {
++        NtUserModifyUserStartupInfoFlags( STARTF_USESHOWWINDOW, 0 );
++        ret=DialogBoxIndirectParamW(msgbox->hInstance, tmplate,
++                                    msgbox->hwndOwner, MSGBOX_DlgProc, (LPARAM)msgbox);
++    }
+ 
+     if ((msgbox->dwStyle & MB_TASKMODAL) && (msgbox->hwndOwner==NULL))
+     {
+diff --git a/dlls/uxtheme/Makefile.in b/dlls/uxtheme/Makefile.in
+index 9dee82f..7586343 100644
+--- a/dlls/uxtheme/Makefile.in
++++ b/dlls/uxtheme/Makefile.in
+@@ -10,6 +10,7 @@ SOURCES = \
+ 	buffer.c \
+ 	dialog.c \
+ 	draw.c \
++	macdraw.c \
+ 	main.c \
+ 	metric.c \
+ 	msstyles.c \
+diff --git a/dlls/uxtheme/draw.c b/dlls/uxtheme/draw.c
+index 2a1f023..6dbcbd3 100644
+--- a/dlls/uxtheme/draw.c
++++ b/dlls/uxtheme/draw.c
+@@ -1097,13 +1097,29 @@ HRESULT WINAPI DrawThemeBackgroundEx(HTHEME hTheme, HDC hdc, int iPartId,
+     if(!hTheme)
+         return E_HANDLE;
+ 
+-    GetThemeEnumValue(hTheme, iPartId, iStateId, TMT_BGTYPE, &bgtype);
+-    if (bgtype == BT_NONE) return S_OK;
+-
+     /* Ensure we have a DTBGOPTS structure available, simplifies some of the code */
+     opts = pOptions;
+     if(!opts) opts = &defaultOpts;
+ 
++    /* FineWine: the part drawn by AppKit (macdraw.c) */
++    if (!(opts->dwFlags & DTBG_CLIPRECT))
++    {
++        if (UXTHEME_MacDrawBackground(hTheme, hdc, iPartId, iStateId, pRect) == S_OK) return S_OK;
++    }
++    else
++    {
++        HRGN saved = CreateRectRgn(0, 0, 1, 1);
++        int had = GetClipRgn(hdc, saved);
++        IntersectClipRect(hdc, opts->rcClip.left, opts->rcClip.top, opts->rcClip.right, opts->rcClip.bottom);
++        hr = UXTHEME_MacDrawBackground(hTheme, hdc, iPartId, iStateId, pRect);
++        SelectClipRgn(hdc, had == 1 ? saved : NULL);
++        DeleteObject(saved);
++        if (hr == S_OK) return S_OK;
++    }
++
++    GetThemeEnumValue(hTheme, iPartId, iStateId, TMT_BGTYPE, &bgtype);
++    if (bgtype == BT_NONE) return S_OK;
++
+     if(opts->dwFlags & DTBG_CLIPRECT) {
+         clip = CreateRectRgn(0,0,1,1);
+         hasClip = GetClipRgn(hdc, clip);
+@@ -2245,6 +2261,8 @@ BOOL WINAPI IsThemeBackgroundPartiallyTransparent(HTHEME hTheme, int iPartId,
+     if(!hTheme)
+         return FALSE;
+ 
++    if (UXTHEME_MacPartiallyTransparent(hTheme, iPartId, iStateId, &hasAlpha)) return hasAlpha;
++
+     GetThemeEnumValue(hTheme, iPartId, iStateId, TMT_BGTYPE, &bgtype);
+ 
+     if (bgtype != BT_IMAGEFILE) return FALSE;
+diff --git a/dlls/uxtheme/macdraw.c b/dlls/uxtheme/macdraw.c
+new file mode 100644
+index 0000000..5f0448b
+--- /dev/null
++++ b/dlls/uxtheme/macdraw.c
+@@ -0,0 +1,385 @@
++/*
++ * FineWine: themed controls drawn by AppKit.
++ *
++ * The theme stays Wine's built-in one (aero.msstyles), which gives every control its sizes,
++ * margins and fonts. For the controls a Mac has, the pixels come from AppKit instead
++ * (dlls/winemac.drv/cocoa_maclook.m): push buttons, check boxes, radio buttons, group boxes,
++ * progress bars, scroll bars, sliders, text fields, combo boxes and up-down controls, in the
++ * light or dark appearance and the Mac's accent colour. Their text takes the Mac's label
++ * colours.
++ *
++ * The built-in theme has no dark version. In the dark appearance the classes drawn here are
++ * themed and the others are not: they draw the classic way, in the dark system colours FineWine
++ * gives the prefix. The theme is on whether or not the prefix's ThemeActive says so, since
++ * FineWine turned it off in the dark appearance before this existed.
++ *
++ * FINEWINE_MAC_CONTROLS=0 turns all of this off, and the theme is Wine's again.
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++#include <stdarg.h>
++
++#include "ntstatus.h"
++#define WIN32_NO_STATUS
++#include "windef.h"
++#include "winbase.h"
++#include "winternl.h"
++#include "wingdi.h"
++#include "winuser.h"
++#include "uxtheme.h"
++#include "vssym32.h"
++#include "wine/debug.h"
++
++#include "msstyles.h"
++#include "uxthemedll.h"
++#include "../winemac.drv/maclook_client.h"
++
++WINE_DEFAULT_DEBUG_CHANNEL(uxtheme);
++
++enum mac_class
++{
++    MAC_NONE,
++    MAC_BUTTON,
++    MAC_PROGRESS,
++    MAC_SCROLLBAR,
++    MAC_TRACKBAR,
++    MAC_COMBOBOX,
++    MAC_EDIT,
++    MAC_SPIN,
++};
++
++static const struct { const WCHAR *name; enum mac_class cls; } mac_classes[] =
++{
++    { L"Button",    MAC_BUTTON },
++    { L"Progress",  MAC_PROGRESS },
++    { L"ScrollBar", MAC_SCROLLBAR },
++    { L"TrackBar",  MAC_TRACKBAR },
++    { L"ComboBox",  MAC_COMBOBOX },
++    { L"Edit",      MAC_EDIT },
++    { L"Spin",      MAC_SPIN },
++};
++
++static enum mac_class mac_class_of_name( const WCHAR *name )
++{
++    unsigned int i;
++
++    if (!name) return MAC_NONE;
++    for (i = 0; i < ARRAY_SIZE(mac_classes); i++)
++        if (!wcsicmp( name, mac_classes[i].name )) return mac_classes[i].cls;
++    return MAC_NONE;
++}
++
++static enum mac_class mac_class_of( HTHEME theme )
++{
++    PTHEME_CLASS tc = (PTHEME_CLASS)theme;
++
++    if (!theme || !maclook_controls_enabled()) return MAC_NONE;
++    return mac_class_of_name( tc->szClassName );
++}
++
++/* Whether the theme is on even when the prefix says it is off. Only the switch is read:
++ * this runs while uxtheme loads, before any driver is. */
++BOOL UXTHEME_MacThemeForced(void)
++{
++    return maclook_controls_wanted();
++}
++
++/* Whether a theme class may be opened. In the dark appearance only the classes drawn here are
++ * themed; the built-in theme would draw the rest light. */
++BOOL UXTHEME_MacClassAllowed( const WCHAR *class_list )
++{
++    WCHAR name[MAX_THEME_CLASS_NAME];
++    const WCHAR *start, *end;
++
++    if (!maclook_controls_wanted() || !maclook_is_dark()) return TRUE;
++    if (!maclook_driver( FALSE )) return TRUE;
++
++    /* "Explorer::Button;Button": any of the classes, without the application name */
++    for (start = class_list; start && *start; start = *end ? end + 1 : end)
++    {
++        const WCHAR *colons;
++        size_t len;
++
++        for (end = start; *end && *end != ';'; end++) ;
++        len = end - start;
++        if (len >= ARRAY_SIZE(name)) continue;
++        memcpy( name, start, len * sizeof(WCHAR) );
++        name[len] = 0;
++        if ((colons = wcsstr( name, L"::" ))) memmove( name, colons + 2, (lstrlenW( colons + 2 ) + 1) * sizeof(WCHAR) );
++        if (mac_class_of_name( name ) != MAC_NONE) return TRUE;
++    }
++    TRACE( "%s left unthemed in the dark appearance\n", debugstr_w(class_list) );
++    return FALSE;
++}
++
++/* The common states of buttons and the like: 1 normal, 2 hot, 3 pressed, 4 disabled. */
++static UINT simple_state( int state )
++{
++    switch (state)
++    {
++    case 3: return MACDRV_CONTROL_PRESSED;
++    case 4: return MACDRV_CONTROL_DISABLED;
++    }
++    return 0;
++}
++
++/* The Mac part for a theme part and state: FALSE when it is the built-in theme's to draw.
++ * *kind is 0 for a part that is drawn as nothing. */
++static BOOL mac_part( enum mac_class cls, int part, int state, UINT *kind, UINT *flags )
++{
++    *kind = 0;
++    *flags = 0;
++
++    switch (cls)
++    {
++    case MAC_BUTTON:
++        switch (part)
++        {
++        case BP_PUSHBUTTON:
++            *kind = MACDRV_CONTROL_PUSH_BUTTON;
++            if (state == PBS_DEFAULTED || state == PBS_DEFAULTED_ANIMATING) *flags = MACDRV_CONTROL_DEFAULT;
++            else *flags = simple_state( state );
++            return TRUE;
++        case BP_RADIOBUTTON:
++        case BP_CHECKBOX:
++            if (state < 1 || state > 12) return FALSE;
++            *kind = part == BP_RADIOBUTTON ? MACDRV_CONTROL_RADIO : MACDRV_CONTROL_CHECKBOX;
++            *flags = simple_state( (state - 1) % 4 + 1 );
++            if ((state - 1) / 4 == 1) *flags |= MACDRV_CONTROL_CHECKED;
++            else if ((state - 1) / 4 == 2) *flags |= MACDRV_CONTROL_MIXED;
++            return TRUE;
++        case BP_GROUPBOX:
++            *kind = MACDRV_CONTROL_GROUP_BOX;
++            if (state == GBS_DISABLED) *flags = MACDRV_CONTROL_DISABLED;
++            return TRUE;
++        }
++        return FALSE;
++
++    case MAC_PROGRESS:
++        switch (part)
++        {
++        case PP_BAR:
++        case PP_TRANSPARENTBAR:
++            *kind = MACDRV_CONTROL_PROGRESS_TRACK;
++            return TRUE;
++        case PP_BARVERT:
++        case PP_TRANSPARENTBARVERT:
++            *kind = MACDRV_CONTROL_PROGRESS_TRACK;
++            *flags = MACDRV_CONTROL_VERTICAL;
++            return TRUE;
++        case PP_CHUNK:
++        case PP_FILL:
++            *kind = MACDRV_CONTROL_PROGRESS_FILL;
++            return TRUE;
++        case PP_CHUNKVERT:
++        case PP_FILLVERT:
++            *kind = MACDRV_CONTROL_PROGRESS_FILL;
++            *flags = MACDRV_CONTROL_VERTICAL;
++            return TRUE;
++        case PP_PULSEOVERLAY:
++        case PP_PULSEOVERLAYVERT:
++        case PP_MOVEOVERLAY:
++        case PP_MOVEOVERLAYVERT:
++            return TRUE;   /* no glow on a Mac progress bar */
++        }
++        return FALSE;
++
++    case MAC_SCROLLBAR:
++        switch (part)
++        {
++        case SBP_ARROWBTN:
++        {
++            static const UINT dirs[] = { MACDRV_CONTROL_DIR_UP, MACDRV_CONTROL_DIR_DOWN,
++                                         MACDRV_CONTROL_DIR_LEFT, MACDRV_CONTROL_DIR_RIGHT };
++            *kind = MACDRV_CONTROL_SCROLL_ARROW;
++            if (state >= 1 && state <= 16)
++            {
++                *flags = dirs[(state - 1) / 4] | simple_state( (state - 1) % 4 + 1 );
++                if ((state - 1) / 4 < 2) *flags |= MACDRV_CONTROL_VERTICAL;
++            }
++            else if (state >= ABS_UPHOVER && state <= ABS_RIGHTHOVER)
++            {
++                *flags = dirs[state - ABS_UPHOVER];
++                if (state - ABS_UPHOVER < 2) *flags |= MACDRV_CONTROL_VERTICAL;
++            }
++            else return FALSE;
++            return TRUE;
++        }
++        case SBP_THUMBBTNHORZ:
++        case SBP_THUMBBTNVERT:
++            *kind = MACDRV_CONTROL_SCROLL_THUMB;
++            *flags = simple_state( state ) | (part == SBP_THUMBBTNVERT ? MACDRV_CONTROL_VERTICAL : 0);
++            return TRUE;
++        case SBP_LOWERTRACKHORZ:
++        case SBP_UPPERTRACKHORZ:
++            *kind = MACDRV_CONTROL_SCROLL_TRACK;
++            return TRUE;
++        case SBP_LOWERTRACKVERT:
++        case SBP_UPPERTRACKVERT:
++            *kind = MACDRV_CONTROL_SCROLL_TRACK;
++            *flags = MACDRV_CONTROL_VERTICAL;
++            return TRUE;
++        case SBP_GRIPPERHORZ:
++        case SBP_GRIPPERVERT:
++            return TRUE;   /* a Mac scroller's thumb has no grip */
++        case SBP_SIZEBOX:
++        case SBP_SIZEBOXBKGND:
++            *kind = MACDRV_CONTROL_SIZE_GRIP;
++            return TRUE;
++        }
++        return FALSE;
++
++    case MAC_TRACKBAR:
++        switch (part)
++        {
++        case TKP_TRACK:
++            *kind = MACDRV_CONTROL_SLIDER_TRACK;
++            return TRUE;
++        case TKP_TRACKVERT:
++            *kind = MACDRV_CONTROL_SLIDER_TRACK;
++            *flags = MACDRV_CONTROL_VERTICAL;
++            return TRUE;
++        case TKP_THUMB:
++        case TKP_THUMBBOTTOM:
++        case TKP_THUMBTOP:
++        case TKP_THUMBVERT:
++        case TKP_THUMBLEFT:
++        case TKP_THUMBRIGHT:
++            *kind = MACDRV_CONTROL_SLIDER_THUMB;
++            if (state == TUS_PRESSED) *flags = MACDRV_CONTROL_PRESSED;
++            else if (state == TUS_DISABLED) *flags = MACDRV_CONTROL_DISABLED;
++            if (part >= TKP_THUMBVERT) *flags |= MACDRV_CONTROL_VERTICAL;
++            return TRUE;
++        }
++        return FALSE;   /* the tick marks */
++
++    case MAC_COMBOBOX:
++        switch (part)
++        {
++        case 0:
++        case CP_BORDER:
++        case CP_READONLY:
++            *kind = MACDRV_CONTROL_TEXT_FIELD;
++            if (state == 4) *flags = MACDRV_CONTROL_DISABLED;
++            return TRUE;
++        case CP_DROPDOWNBUTTON:
++        case CP_DROPDOWNBUTTONRIGHT:
++        case CP_DROPDOWNBUTTONLEFT:
++            *kind = MACDRV_CONTROL_COMBO_BUTTON;
++            *flags = simple_state( state );
++            return TRUE;
++        }
++        return FALSE;
++
++    case MAC_EDIT:
++        switch (part)
++        {
++        case EP_EDITTEXT:
++        case EP_BACKGROUNDWITHBORDER:
++        case EP_EDITBORDER_NOSCROLL:
++        case EP_EDITBORDER_HSCROLL:
++        case EP_EDITBORDER_VSCROLL:
++        case EP_EDITBORDER_HVSCROLL:
++            *kind = MACDRV_CONTROL_TEXT_FIELD;
++            if (part == EP_EDITTEXT && state == ETS_DISABLED) *flags = MACDRV_CONTROL_DISABLED;
++            return TRUE;
++        }
++        return FALSE;
++
++    case MAC_SPIN:
++        switch (part)
++        {
++        case SPNP_UP:
++        case SPNP_DOWN:
++            *kind = part == SPNP_UP ? MACDRV_CONTROL_STEPPER_UP : MACDRV_CONTROL_STEPPER_DOWN;
++            *flags = simple_state( state ) | MACDRV_CONTROL_VERTICAL;
++            return TRUE;
++        case SPNP_UPHORZ:
++        case SPNP_DOWNHORZ:
++            *kind = part == SPNP_UPHORZ ? MACDRV_CONTROL_STEPPER_UP : MACDRV_CONTROL_STEPPER_DOWN;
++            *flags = simple_state( state );
++            return TRUE;
++        }
++        return FALSE;
++
++    case MAC_NONE:
++        break;
++    }
++    return FALSE;
++}
++
++/* S_OK when the part was drawn here (or is drawn as nothing on a Mac); E_NOTIMPL when the
++ * built-in theme draws it. */
++HRESULT UXTHEME_MacDrawBackground( HTHEME theme, HDC hdc, int part, int state, const RECT *rect )
++{
++    enum mac_class cls = mac_class_of( theme );
++    UINT kind, flags;
++
++    if (cls == MAC_NONE || !mac_part( cls, part, state, &kind, &flags )) return E_NOTIMPL;
++    if (!kind) return S_OK;
++    return maclook_draw( hdc, rect, kind, flags ) ? S_OK : E_NOTIMPL;
++}
++
++/* A part drawn here leaves what is around its rounded shape to the parent's background. */
++BOOL UXTHEME_MacPartiallyTransparent( HTHEME theme, int part, int state, BOOL *transparent )
++{
++    enum mac_class cls = mac_class_of( theme );
++    UINT kind, flags;
++
++    if (cls == MAC_NONE || !mac_part( cls, part, state, &kind, &flags )) return FALSE;
++    *transparent = TRUE;
++    return TRUE;
++}
++
++/* Whether a scroll bar control's track is drawn here rather than with its parent's brush. */
++BOOL UXTHEME_MacDrawsScrollTrack( HTHEME theme )
++{
++    return mac_class_of( theme ) == MAC_SCROLLBAR;
++}
++
++/* The Mac's text colours for the classes drawn here. */
++BOOL UXTHEME_MacColor( HTHEME theme, int part, int state, int prop, COLORREF *color )
++{
++    enum mac_class cls = mac_class_of( theme );
++    BOOL disabled = FALSE, on_accent = FALSE;
++
++    if (cls == MAC_NONE || prop != TMT_TEXTCOLOR) return FALSE;
++    switch (cls)
++    {
++    case MAC_BUTTON:
++        if (part == BP_PUSHBUTTON)
++        {
++            disabled = state == PBS_DISABLED;
++            on_accent = state == PBS_DEFAULTED || state == PBS_DEFAULTED_ANIMATING;
++        }
++        else if (part == BP_RADIOBUTTON || part == BP_CHECKBOX)
++            disabled = state >= 1 && state <= 12 && (state - 1) % 4 == 3;
++        else if (part == BP_GROUPBOX)
++            disabled = state == GBS_DISABLED;
++        else return FALSE;
++        break;
++    case MAC_EDIT:
++        disabled = part == EP_EDITTEXT && state == ETS_DISABLED;
++        break;
++    case MAC_COMBOBOX:
++        disabled = state == 4;
++        break;
++    default:
++        return FALSE;
++    }
++    *color = maclook_text_color( disabled, on_accent );
++    return TRUE;
++}
+diff --git a/dlls/uxtheme/property.c b/dlls/uxtheme/property.c
+index 188f138..152312e 100644
+--- a/dlls/uxtheme/property.c
++++ b/dlls/uxtheme/property.c
+@@ -29,6 +29,7 @@
+ #include "vssym32.h"
+ 
+ #include "msstyles.h"
++#include "uxthemedll.h"
+ 
+ #include "wine/debug.h"
+ 
+@@ -63,6 +64,8 @@ HRESULT WINAPI GetThemeColor(HTHEME hTheme, int iPartId, int iStateId,
+     if(!hTheme)
+         return E_HANDLE;
+ 
++    if (UXTHEME_MacColor(hTheme, iPartId, iStateId, iPropId, pColor)) return S_OK;
++
+     if(!(tp = MSSTYLES_FindProperty(hTheme, iPartId, iStateId, TMT_COLOR, iPropId)))
+         return E_PROP_ID_UNSUPPORTED;
+     return MSSTYLES_GetPropertyColor(tp, pColor);
+diff --git a/dlls/uxtheme/scrollbar.c b/dlls/uxtheme/scrollbar.c
+index d5735c5..0dd016d 100644
+--- a/dlls/uxtheme/scrollbar.c
++++ b/dlls/uxtheme/scrollbar.c
+@@ -69,6 +69,8 @@ void WINAPI UXTHEME_ScrollBarDraw(HWND hwnd, HDC dc, INT bar, enum SCROLL_HITTES
+     } else {
+         int uppertrackstate, lowertrackstate, thumbstate;
+         HBRUSH track_brush = NULL;
++        /* FineWine: a Mac scroller's track, not the parent's brush (macdraw.c) */
++        BOOL mac_track = UXTHEME_MacDrawsScrollTrack(theme);
+         RECT partrect;
+         SIZE grippersize;
+ 
+@@ -148,7 +150,7 @@ void WINAPI UXTHEME_ScrollBarDraw(HWND hwnd, HDC dc, INT bar, enum SCROLL_HITTES
+                 partrect.top = rect->top + arrowsize;
+                 partrect.bottom = rect->top + thumbpos;
+ 
+-                if (bar == SB_CTL && track_brush)
++                if (bar == SB_CTL && track_brush && !mac_track)
+                     FillRect(dc, &partrect, track_brush);
+                 else
+                     DrawThemeBackground(theme, dc, SBP_UPPERTRACKVERT, uppertrackstate, &partrect, NULL);
+@@ -176,7 +178,7 @@ void WINAPI UXTHEME_ScrollBarDraw(HWND hwnd, HDC dc, INT bar, enum SCROLL_HITTES
+                 partrect.top = rect->top + arrowsize;
+             if (partrect.bottom > partrect.top)
+             {
+-                if (bar == SB_CTL && track_brush)
++                if (bar == SB_CTL && track_brush && !mac_track)
+                     FillRect(dc, &partrect, track_brush);
+                 else
+                     DrawThemeBackground(theme, dc, SBP_LOWERTRACKVERT, lowertrackstate, &partrect, NULL);
+@@ -220,7 +222,7 @@ void WINAPI UXTHEME_ScrollBarDraw(HWND hwnd, HDC dc, INT bar, enum SCROLL_HITTES
+                 partrect.left = rect->left + arrowsize;
+                 partrect.right = rect->left + thumbpos;
+ 
+-                if (bar == SB_CTL && track_brush)
++                if (bar == SB_CTL && track_brush && !mac_track)
+                     FillRect(dc, &partrect, track_brush);
+                 else
+                     DrawThemeBackground(theme, dc, SBP_UPPERTRACKHORZ, uppertrackstate, &partrect, NULL);
+@@ -248,7 +250,7 @@ void WINAPI UXTHEME_ScrollBarDraw(HWND hwnd, HDC dc, INT bar, enum SCROLL_HITTES
+                 partrect.left = rect->left + arrowsize;
+             if (partrect.right > partrect.left)
+             {
+-                if (bar == SB_CTL && track_brush)
++                if (bar == SB_CTL && track_brush && !mac_track)
+                     FillRect(dc, &partrect, track_brush);
+                 else
+                     DrawThemeBackground(theme, dc, SBP_LOWERTRACKHORZ, lowertrackstate, &partrect, NULL);
+diff --git a/dlls/uxtheme/system.c b/dlls/uxtheme/system.c
+index b5f659d..cf4c0f6 100644
+--- a/dlls/uxtheme/system.c
++++ b/dlls/uxtheme/system.c
+@@ -167,6 +167,21 @@ static void UXTHEME_LoadTheme(void)
+     else
+         TRACE("Failed to open theme registry key\n");
+ 
++    /* FineWine: with the controls drawn by AppKit the theme is always on (macdraw.c), and is
++     * Wine's built-in one when the prefix names none. */
++    if (!bThemeActive && UXTHEME_MacThemeForced())
++    {
++        bThemeActive = TRUE;
++        if (!szCurrentTheme[0])
++        {
++            GetWindowsDirectoryW(szCurrentTheme, ARRAY_SIZE(szCurrentTheme));
++            lstrcatW(szCurrentTheme, L"\\resources\\themes\\aero\\aero.msstyles");
++            szCurrentColor[0] = '\0';
++            szCurrentSize[0] = '\0';
++        }
++        TRACE("theme forced on for the Mac's look: %s\n", debugstr_w(szCurrentTheme));
++    }
++
+     if(bThemeActive) {
+         /* Make sure the theme requested is actually valid */
+         hr = MSSTYLES_OpenThemeFile(szCurrentTheme,
+@@ -639,7 +654,7 @@ static HTHEME open_theme_data(HWND hwnd, LPCWSTR pszClassList, DWORD flags, UINT
+         if(!pszUseClassList)
+             pszUseClassList = pszClassList;
+ 
+-        if (pszUseClassList)
++        if (pszUseClassList && UXTHEME_MacClassAllowed(pszUseClassList))
+             hTheme = MSSTYLES_OpenThemeClass(pszAppName, pszUseClassList, dpi);
+     }
+     if(IsWindow(hwnd))
+diff --git a/dlls/uxtheme/uxthemedll.h b/dlls/uxtheme/uxthemedll.h
+index aa073cb..432c453 100644
+--- a/dlls/uxtheme/uxthemedll.h
++++ b/dlls/uxtheme/uxthemedll.h
+@@ -123,4 +123,12 @@ LRESULT WINAPI UXTHEME_ScrollbarWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPAR
+ /* Full alpha blending */
+ #define ALPHABLEND_FULL             2
+ 
++/* FineWine: themed controls drawn by AppKit (macdraw.c) */
++extern BOOL UXTHEME_MacThemeForced(void);
++extern BOOL UXTHEME_MacClassAllowed(const WCHAR *class_list);
++extern HRESULT UXTHEME_MacDrawBackground(HTHEME theme, HDC hdc, int part, int state, const RECT *rect);
++extern BOOL UXTHEME_MacPartiallyTransparent(HTHEME theme, int part, int state, BOOL *transparent);
++extern BOOL UXTHEME_MacDrawsScrollTrack(HTHEME theme);
++extern BOOL UXTHEME_MacColor(HTHEME theme, int part, int state, int prop, COLORREF *color);
++
+ #endif /* __WINE_UXTHEMEDLL_H */
+diff --git a/dlls/winemac.drv/Makefile.in b/dlls/winemac.drv/Makefile.in
+index 04b5a35..6ed200b 100644
+--- a/dlls/winemac.drv/Makefile.in
++++ b/dlls/winemac.drv/Makefile.in
+@@ -24,6 +24,7 @@ SOURCES = \
+ 	cocoa_display.m \
+ 	cocoa_event.m \
+ 	cocoa_filepanel.m \
++	cocoa_maclook.m \
+ 	cocoa_main.m \
+ 	cocoa_opengl.m \
+ 	cocoa_shaderoverlay.m \
+diff --git a/dlls/winemac.drv/cocoa_maclook.m b/dlls/winemac.drv/cocoa_maclook.m
+new file mode 100644
+index 0000000..f1a6ef2
+--- /dev/null
++++ b/dlls/winemac.drv/cocoa_maclook.m
+@@ -0,0 +1,686 @@
++/*
++ * FineWine: Wine's own windows drawn the way a Mac draws them.
++ *
++ * Alerts. user32's MessageBox asks here first (dlls/user32/msgbox.c): the message is shown as
++ * an NSAlert, run modally on the main thread the way the file panels are (cocoa_filepanel.m),
++ * and the Windows thread asks for the answer while it keeps handling its window messages.
++ *
++ * Control parts. uxtheme, user32 and comctl32 ask here to have a part of a control drawn: a
++ * push button, a check box, the track and the bar of a progress bar, the parts of a scroll
++ * bar... Where AppKit has the control (NSButton, NSTextField, NSPopUpButton, NSBox) the real
++ * one is drawn, so it looks as the Mac's own do on whichever macOS this runs on; the parts
++ * AppKit only draws as part of a larger whole (a scroll bar's thumb, a slider's knob, half a
++ * stepper) are drawn here in the same colours. Everything is drawn into the caller's pixels,
++ * at the scale the caller says, in the light or dark appearance it says.
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++#ifndef MACLOOK_STANDALONE
++#import "config.h"
++#import "macdrv.h"
++#endif
++
++#import <Cocoa/Cocoa.h>
++
++#ifndef MACLOOK_STANDALONE
++#import "cocoa_app.h"
++#import "cocoa_event.h"
++#import "cocoa_window.h"
++#endif
++#import "maclook.h"
++
++#pragma GCC diagnostic ignored "-Wdeclaration-after-statement"
++
++
++/*
++ * ---------- control parts ----------
++ */
++
++/* The fill of a bezel drawn here, over the window's background. */
++static NSColor* bezel_color(BOOL dark, BOOL pressed)
++{
++    if (dark) return [NSColor colorWithWhite:1 alpha:pressed ? 0.20 : 0.11];
++    return [NSColor colorWithWhite:0 alpha:pressed ? 0.17 : 0.08];
++}
++
++static NSColor* track_color(BOOL dark)
++{
++    return dark ? [NSColor colorWithWhite:1 alpha:0.10] : [NSColor colorWithWhite:0 alpha:0.09];
++}
++
++/* An SF Symbol, in the colour of secondary text (or of disabled text), sized to fit. */
++static void draw_symbol(NSString* name, NSRect rect, CGFloat pointSize, BOOL disabled, NSColor* color)
++{
++    NSImage* image = [NSImage imageWithSystemSymbolName:name accessibilityDescription:nil];
++    NSImageSymbolConfiguration* config;
++    NSSize size;
++
++    if (!image) return;
++    if (!color) color = disabled ? [NSColor tertiaryLabelColor] : [NSColor secondaryLabelColor];
++    config = [NSImageSymbolConfiguration configurationWithPointSize:pointSize weight:NSFontWeightSemibold];
++    config = [config configurationByApplyingConfiguration:[NSImageSymbolConfiguration configurationWithHierarchicalColor:color]];
++    image = [image imageWithSymbolConfiguration:config];
++    size = [image size];
++    [image drawInRect:NSMakeRect(NSMidX(rect) - size.width / 2, NSMidY(rect) - size.height / 2, size.width, size.height)
++             fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1];
++}
++
++static NSControlSize control_size_for(CGFloat points, CGFloat mini_limit, CGFloat small_limit, CGFloat regular_limit)
++{
++    if (points < mini_limit) return NSControlSizeMini;
++    if (points < small_limit) return NSControlSizeSmall;
++    if (points < regular_limit) return NSControlSizeRegular;
++    return NSControlSizeLarge;
++}
++
++/* The real AppKit control for a part, or nil when the part is drawn by hand. */
++static NSView* control_view(unsigned int kind, unsigned int state, NSRect bounds)
++{
++    BOOL disabled = (state & MACDRV_CONTROL_DISABLED) != 0;
++    CGFloat height = bounds.size.height, side = MIN(bounds.size.width, bounds.size.height);
++
++    switch (kind)
++    {
++    case MACDRV_CONTROL_PUSH_BUTTON:
++    {
++        NSButton* button = [NSButton buttonWithTitle:@"" target:nil action:nil];
++        if (height <= 30)
++        {
++            button.bezelStyle = NSBezelStylePush;
++            button.controlSize = control_size_for(height, 17, 20, 27);
++        }
++        else
++            button.bezelStyle = NSBezelStyleFlexiblePush;
++        if (state & MACDRV_CONTROL_DEFAULT) button.bezelColor = [NSColor controlAccentColor];
++        button.enabled = !disabled;
++        button.frame = bounds;
++        if (state & MACDRV_CONTROL_PRESSED) [button highlight:YES];
++        return button;
++    }
++    case MACDRV_CONTROL_CHECKBOX:
++    case MACDRV_CONTROL_RADIO:
++    {
++        NSButton* button = kind == MACDRV_CONTROL_RADIO ? [NSButton radioButtonWithTitle:@"" target:nil action:nil]
++                                                        : [NSButton checkboxWithTitle:@"" target:nil action:nil];
++        button.controlSize = control_size_for(side, 11, 13.5, 100);
++        button.allowsMixedState = YES;
++        if (state & MACDRV_CONTROL_MIXED) button.state = NSControlStateValueMixed;
++        else if (state & MACDRV_CONTROL_CHECKED) button.state = NSControlStateValueOn;
++        else button.state = NSControlStateValueOff;
++        button.enabled = !disabled;
++        button.frame = bounds;
++        if (state & MACDRV_CONTROL_PRESSED) [button highlight:YES];
++        return button;
++    }
++    case MACDRV_CONTROL_GROUP_BOX:
++    {
++        NSBox* box = [[[NSBox alloc] initWithFrame:bounds] autorelease];
++        box.titlePosition = NSNoTitle;
++        box.boxType = NSBoxPrimary;
++        return box;
++    }
++    case MACDRV_CONTROL_TEXT_FIELD:
++    {
++        NSTextField* field = [NSTextField textFieldWithString:@""];
++        field.enabled = !disabled;
++        field.frame = bounds;
++        return field;
++    }
++    case MACDRV_CONTROL_POPUP_BUTTON:
++    {
++        NSPopUpButton* popup = [[[NSPopUpButton alloc] initWithFrame:bounds pullsDown:NO] autorelease];
++        popup.controlSize = control_size_for(height, 17, 20, 27);
++        popup.enabled = !disabled;
++        if (state & MACDRV_CONTROL_PRESSED) [popup highlight:YES];
++        return popup;
++    }
++    }
++    return nil;
++}
++
++/* The parts AppKit only draws as part of a larger whole. In points, y going up. */
++static BOOL draw_part_by_hand(unsigned int kind, unsigned int state, NSRect bounds)
++{
++    BOOL dark = (state & MACDRV_CONTROL_DARK) != 0;
++    BOOL disabled = (state & MACDRV_CONTROL_DISABLED) != 0;
++    BOOL pressed = (state & MACDRV_CONTROL_PRESSED) != 0;
++    BOOL vertical = (state & MACDRV_CONTROL_VERTICAL) != 0;
++    CGFloat w = bounds.size.width, h = bounds.size.height;
++    NSRect r;
++
++    switch (kind)
++    {
++    case MACDRV_CONTROL_PROGRESS_TRACK:
++    case MACDRV_CONTROL_PROGRESS_FILL:
++    {
++        /* A Mac progress bar is a thin capsule; the track and the bar have the same middle, so
++         * a bar drawn into the track's content rectangle sits on the track. */
++        CGFloat thickness = MIN(vertical ? w : h, 6);
++        if (vertical) r = NSMakeRect(NSMidX(bounds) - thickness / 2, 0, thickness, h);
++        else r = NSMakeRect(0, NSMidY(bounds) - thickness / 2, w, thickness);
++        if (kind == MACDRV_CONTROL_PROGRESS_TRACK) [track_color(dark) setFill];
++        else if (disabled) [[NSColor tertiaryLabelColor] setFill];
++        else [[NSColor controlAccentColor] setFill];
++        [[NSBezierPath bezierPathWithRoundedRect:r xRadius:thickness / 2 yRadius:thickness / 2] fill];
++        return YES;
++    }
++    case MACDRV_CONTROL_SCROLL_TRACK:
++    case MACDRV_CONTROL_SCROLL_ARROW:
++    case MACDRV_CONTROL_SIZE_GRIP:
++    {
++        /* The track of a legacy Mac scroller: a plain background with a line between it and
++         * what it scrolls. */
++        [(dark ? [NSColor colorWithWhite:0.16 alpha:1] : [NSColor colorWithWhite:0.98 alpha:1]) setFill];
++        NSRectFill(bounds);
++        [[NSColor separatorColor] setFill];
++        if (kind == MACDRV_CONTROL_SCROLL_TRACK && !vertical) NSRectFillUsingOperation(NSMakeRect(0, h - 1, w, 1), NSCompositingOperationSourceOver);
++        else if (kind == MACDRV_CONTROL_SCROLL_TRACK) NSRectFillUsingOperation(NSMakeRect(0, 0, 1, h), NSCompositingOperationSourceOver);
++        if (kind == MACDRV_CONTROL_SCROLL_ARROW)
++        {
++            NSString* name = @"chevron.down";
++            if (state & MACDRV_CONTROL_DIR_UP) name = @"chevron.up";
++            else if (state & MACDRV_CONTROL_DIR_LEFT) name = @"chevron.left";
++            else if (state & MACDRV_CONTROL_DIR_RIGHT) name = @"chevron.right";
++            if (state & (MACDRV_CONTROL_DIR_UP | MACDRV_CONTROL_DIR_DOWN))
++                NSRectFillUsingOperation(NSMakeRect(0, 0, 1, h), NSCompositingOperationSourceOver);
++            else
++                NSRectFillUsingOperation(NSMakeRect(0, h - 1, w, 1), NSCompositingOperationSourceOver);
++            draw_symbol(name, bounds, MAX(MIN(w, h) * 0.45, 5), disabled,
++                        pressed ? [NSColor labelColor] : nil);
++        }
++        return YES;
++    }
++    case MACDRV_CONTROL_SCROLL_THUMB:
++    {
++        CGFloat inset = 3, thickness;
++        if (vertical)
++        {
++            thickness = MAX(w - 2 * inset - 1, 3);
++            r = NSMakeRect(1 + (w - 1 - thickness) / 2, 1, thickness, MAX(h - 2, thickness));
++        }
++        else
++        {
++            thickness = MAX(h - 2 * inset - 1, 3);
++            r = NSMakeRect(1, (h - 1 - thickness) / 2, MAX(w - 2, thickness), thickness);
++        }
++        if (dark) [[NSColor colorWithWhite:1 alpha:pressed ? 0.55 : 0.36] setFill];
++        else [[NSColor colorWithWhite:0 alpha:pressed ? 0.48 : 0.32] setFill];
++        [[NSBezierPath bezierPathWithRoundedRect:r xRadius:thickness / 2 yRadius:thickness / 2] fill];
++        return YES;
++    }
++    case MACDRV_CONTROL_SLIDER_TRACK:
++    {
++        CGFloat thickness = MIN(vertical ? w : h, 4);
++        if (vertical) r = NSMakeRect(NSMidX(bounds) - thickness / 2, 0, thickness, h);
++        else r = NSMakeRect(0, NSMidY(bounds) - thickness / 2, w, thickness);
++        [track_color(dark) setFill];
++        [[NSBezierPath bezierPathWithRoundedRect:r xRadius:thickness / 2 yRadius:thickness / 2] fill];
++        return YES;
++    }
++    case MACDRV_CONTROL_SLIDER_THUMB:
++    {
++        /* The knob: a white pill with a soft shadow, as on a Mac slider. */
++        NSShadow* shadow = [[[NSShadow alloc] init] autorelease];
++        CGFloat side = MIN(w, h) - 2;
++        NSBezierPath* path;
++
++        if (vertical) r = NSMakeRect(NSMidX(bounds) - (w - 2) / 2, NSMidY(bounds) - side * 0.7 / 2, w - 2, side * 0.7);
++        else r = NSMakeRect(NSMidX(bounds) - side * 0.7 / 2, NSMidY(bounds) - (h - 2) / 2, side * 0.7, h - 2);
++        if (r.size.width < 4 || r.size.height < 4) r = NSInsetRect(bounds, 1, 1);
++        path = [NSBezierPath bezierPathWithRoundedRect:r xRadius:MIN(r.size.width, r.size.height) / 2
++                                               yRadius:MIN(r.size.width, r.size.height) / 2];
++        [NSGraphicsContext saveGraphicsState];
++        shadow.shadowColor = [NSColor colorWithWhite:0 alpha:dark ? 0.5 : 0.3];
++        shadow.shadowBlurRadius = 1.5;
++        shadow.shadowOffset = NSMakeSize(0, -0.5);
++        [shadow set];
++        [(disabled ? [NSColor colorWithWhite:dark ? 0.45 : 0.92 alpha:1] : pressed ? [NSColor colorWithWhite:0.94 alpha:1] : [NSColor whiteColor]) setFill];
++        [path fill];
++        [NSGraphicsContext restoreGraphicsState];
++        return YES;
++    }
++    case MACDRV_CONTROL_COMBO_BUTTON:
++    {
++        /* The button inside a Mac combo box: a rounded square with a chevron. */
++        r = NSInsetRect(bounds, MIN(2, w / 6), MIN(2, h / 6));
++        [bezel_color(dark, pressed) setFill];
++        [[NSBezierPath bezierPathWithRoundedRect:r xRadius:4 yRadius:4] fill];
++        draw_symbol(@"chevron.down", r, MAX(MIN(r.size.width, r.size.height) * 0.42, 6), disabled, nil);
++        return YES;
++    }
++    case MACDRV_CONTROL_STEPPER_UP:
++    case MACDRV_CONTROL_STEPPER_DOWN:
++    {
++        BOOL up = kind == MACDRV_CONTROL_STEPPER_UP;
++        NSString* name;
++        if (vertical) name = up ? @"chevron.up" : @"chevron.down";
++        else name = up ? @"chevron.right" : @"chevron.left";
++        r = NSInsetRect(bounds, 0.5, 0.5);
++        [bezel_color(dark, pressed) setFill];
++        [[NSBezierPath bezierPathWithRoundedRect:r xRadius:MIN(4, MIN(w, h) / 3) yRadius:MIN(4, MIN(w, h) / 3)] fill];
++        draw_symbol(name, r, MAX(MIN(w, h) * 0.5, 5), disabled, pressed ? [NSColor labelColor] : nil);
++        return YES;
++    }
++    }
++    return NO;
++}
++
++/* On the main thread: draws one part into the caller's pixels. */
++static BOOL draw_control_part(unsigned int kind, unsigned int state, unsigned int width, unsigned int height,
++                              CGFloat scale, void* bits)
++{
++    BOOL dark = (state & MACDRV_CONTROL_DARK) != 0;
++    NSAppearance* appearance = [NSAppearance appearanceNamed:dark ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
++    NSRect bounds = NSMakeRect(0, 0, width / scale, height / scale);
++    CGColorSpaceRef space;
++    CGContextRef context;
++    __block BOOL drawn = NO;
++
++    memset(bits, 0, (size_t)width * height * 4);
++    space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
++    context = CGBitmapContextCreate(bits, width, height, 8, width * 4, space,
++                                    kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little);
++    CGColorSpaceRelease(space);
++    if (!context) return NO;
++
++    CGContextScaleCTM(context, scale, scale);
++    NSGraphicsContext* graphics = [NSGraphicsContext graphicsContextWithCGContext:context flipped:NO];
++
++    [appearance performAsCurrentDrawingAppearance:^{
++        NSView* view = control_view(kind, state, bounds);
++
++        if (view)
++        {
++            NSBitmapImageRep* rep;
++
++            /* A rep of the caller's number of pixels, not of the screen's scale. */
++            view.appearance = appearance;
++            rep = [[[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:width pixelsHigh:height
++                                                        bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES isPlanar:NO
++                                                       colorSpaceName:NSDeviceRGBColorSpace bytesPerRow:0
++                                                         bitsPerPixel:32] autorelease];
++            if (rep)
++            {
++                [rep setSize:bounds.size];
++                [view cacheDisplayInRect:bounds toBitmapImageRep:rep];
++                CGImageRef image = [rep CGImage];
++                if (image)
++                {
++                    CGContextDrawImage(context, NSRectToCGRect(bounds), image);
++                    drawn = YES;
++                }
++            }
++            return;
++        }
++
++        [NSGraphicsContext saveGraphicsState];
++        [NSGraphicsContext setCurrentContext:graphics];
++        drawn = draw_part_by_hand(kind, state, bounds);
++        [NSGraphicsContext restoreGraphicsState];
++    }];
++
++    CGContextFlush(context);
++    CGContextRelease(context);
++    return drawn;
++}
++
++#ifdef MACLOOK_STANDALONE
++BOOL maclook_draw_control_standalone(unsigned int kind, unsigned int state, unsigned int width,
++                                     unsigned int height, CGFloat scale, void* bits)
++{
++    @autoreleasepool { return draw_control_part(kind, state, width, height, scale, bits); }
++}
++#else
++
++/***********************************************************************
++ *              macdrv_draw_control
++ *
++ * Draws a control part into bits (width * height pixels, BGRA, premultiplied, from the top).
++ * Returns 0 when it was not drawn.
++ */
++int macdrv_draw_control(unsigned int kind, unsigned int state, unsigned int width, unsigned int height,
++                        unsigned int scale, void* bits)
++{
++@autoreleasepool
++{
++    __block BOOL drawn = NO;
++    CGFloat points_scale = scale ? scale / 100.0 : 1.0;
++
++    if (!width || !height || width > MACDRV_CONTROL_MAX_SIZE || height > MACDRV_CONTROL_MAX_SIZE) return 0;
++    if (points_scale < 0.5) points_scale = 0.5;
++    OnMainThread(^{
++        drawn = draw_control_part(kind, state, width, height, points_scale, bits);
++    });
++    return drawn;
++}
++}
++
++
++/*
++ * ---------- alerts ----------
++ */
++
++@interface WineAlert : NSObject
++{
++    NSString* title;
++    NSString* text;
++    NSArray<NSString*>* buttons;
++    unsigned int icon;
++    NSUInteger cancelButton;
++    NSString* appName;
++
++    NSAlert* alert;
++    int forcedAnswer;                   /* what a test said the answer is, or -1 */
++
++    /* the result; read from other threads under @synchronized(self) */
++    int status;
++    int button;
++    BOOL ended;
++}
++
++    - (id) initWithRequest:(const struct macdrv_alert_request*)request;
++    - (BOOL) start;
++    - (void) end;
++    - (int) status:(int*)outButton;
++
++@end
++
++static NSMutableDictionary<NSNumber*, WineAlert*>* alerts;
++static unsigned long long next_alert = 1;
++
++static NSString* alert_string(const struct macdrv_alert_request* request, unsigned int offset)
++{
++    const unsigned short* str;
++    size_t len = 0;
++
++    if (!offset || offset >= request->size) return nil;
++    str = (const unsigned short*)((const char*)request + offset);
++    while (offset + (len + 1) * 2 <= request->size && str[len]) len++;
++    return [NSString stringWithCharacters:str length:len];
++}
++
++/* A Windows label as a Mac one: no "&" before the access key, "&&" as one "&". */
++static NSString* mac_label(NSString* label)
++{
++    NSMutableString* out = [NSMutableString string];
++    NSUInteger i;
++
++    for (i = 0; i < [label length]; i++)
++    {
++        unichar c = [label characterAtIndex:i];
++        if (c == '&')
++        {
++            if (i + 1 < [label length] && [label characterAtIndex:i + 1] == '&') i++;
++            else continue;
++        }
++        [out appendFormat:@"%C", c];
++    }
++    return out;
++}
++
++@implementation WineAlert
++
++    - (id) initWithRequest:(const struct macdrv_alert_request*)request
++    {
++        self = [super init];
++        if (self)
++        {
++            NSMutableArray<NSString*>* labels = [NSMutableArray array];
++            const char* answer = getenv("FINEWINE_ALERT_ANSWER");
++            unsigned int i;
++
++            title = [alert_string(request, request->title) copy];
++            text = [alert_string(request, request->text) copy];
++            for (i = 0; i < request->button_count && i < MACDRV_ALERT_MAX_BUTTONS; i++)
++            {
++                NSString* label = alert_string(request, request->buttons[i]);
++                [labels addObject:mac_label(label ? label : @"OK")];
++            }
++            if (![labels count]) [labels addObject:@"OK"];
++            buttons = [labels copy];
++            icon = request->icon;
++            cancelButton = request->cancel_button < [buttons count] ? request->cancel_button : NSNotFound;
++            forcedAnswer = (answer && *answer) ? atoi(answer) : -1;
++            if (forcedAnswer >= (int)[buttons count]) forcedAnswer = (int)[buttons count] - 1;
++        }
++        return self;
++    }
++
++    - (void) dealloc
++    {
++        [title release];
++        [text release];
++        [buttons release];
++        [alert release];
++        [super dealloc];
++    }
++
++    - (void) finishWithButton:(int)index
++    {
++        @synchronized(self)
++        {
++            if (status == MACDRV_ALERT_PENDING)
++            {
++                button = index;
++                status = index >= 0 ? MACDRV_ALERT_ANSWERED : MACDRV_ALERT_CLOSED;
++            }
++        }
++    }
++
++    - (void) createAlert
++    {
++        NSString* message = [title length] ? title : text;
++        NSString* information = [title length] ? text : nil;
++        NSUInteger i;
++
++        alert = [[NSAlert alloc] init];
++        alert.messageText = message ? message : @"";
++        if (information) alert.informativeText = information;
++        switch (icon)
++        {
++        case MACDRV_ALERT_ICON_STOP:
++            alert.alertStyle = NSAlertStyleCritical;
++            break;
++        case MACDRV_ALERT_ICON_WARNING:
++            alert.alertStyle = NSAlertStyleWarning;
++            alert.icon = [NSImage imageNamed:NSImageNameCaution];
++            break;
++        default:
++            alert.alertStyle = NSAlertStyleInformational;
++            break;
++        }
++
++        for (i = 0; i < [buttons count]; i++)
++        {
++            NSButton* b = [alert addButtonWithTitle:buttons[i]];
++            if (i == cancelButton && i != 0) b.keyEquivalent = @"\033";
++        }
++    }
++
++    /* As the file panels do: above every window of the program, even a full-screen one. */
++    - (void) raiseAboveWineWindows
++    {
++        NSWindow* window = [alert window];
++        NSInteger level = [window level];
++
++        if (!window) return;
++        for (NSWindow* other in [NSApp windows])
++        {
++            if ([other isKindOfClass:[WineWindow class]] && [other isVisible] && [other level] >= level)
++                level = [other level] + 1;
++        }
++        if (level != [window level]) [window setLevel:level];
++    }
++
++    - (void) applicationDidBecomeActive:(NSNotification*)notification
++    {
++        [self performSelector:@selector(raiseAboveWineWindows) withObject:nil afterDelay:0.1
++                      inModes:@[NSRunLoopCommonModes]];
++    }
++
++    /* On the main thread, from the run loop and not from one of the driver's requests. */
++    - (void) run
++    {
++        NSModalResponse response;
++        const char* delay = getenv("FINEWINE_ALERT_ANSWER_DELAY");
++        BOOL closed;
++        int index;
++
++        @synchronized(self) { closed = ended; }
++        if (closed)
++        {
++            [self finishWithButton:-1];
++            return;
++        }
++
++        [self createAlert];
++
++        if (forcedAnswer >= 0)
++        {
++            int64_t ms = delay ? atoll(delay) : 0;
++            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, ms * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
++                [NSApp stopModalWithCode:NSAlertFirstButtonReturn + forcedAnswer];
++            });
++        }
++
++        [[NSNotificationCenter defaultCenter] addObserver:self
++                                                 selector:@selector(applicationDidBecomeActive:)
++                                                     name:NSApplicationDidBecomeActiveNotification
++                                                   object:NSApp];
++        [alert layout];
++        [self raiseAboveWineWindows];
++        [self performSelector:@selector(raiseAboveWineWindows) withObject:nil afterDelay:0.1
++                      inModes:@[NSRunLoopCommonModes]];
++
++        [[WineApplicationController sharedController] tryToActivateIgnoringOtherApps:YES];
++        response = [alert runModal];
++
++        [[NSNotificationCenter defaultCenter] removeObserver:self
++                                                        name:NSApplicationDidBecomeActiveNotification
++                                                      object:NSApp];
++        [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(raiseAboveWineWindows) object:nil];
++
++        index = (int)(response - NSAlertFirstButtonReturn);
++        if (index < 0 || index >= (int)[buttons count]) index = -1;
++        [self finishWithButton:index];
++    }
++
++    /* On the main thread. NO when no alert can be shown now, and user32 shows Wine's box. */
++    - (BOOL) start
++    {
++        WineApplicationController* controller = [WineApplicationController sharedController];
++
++        /* A test's answer with no delay: no alert. */
++        if (forcedAnswer >= 0 && !getenv("FINEWINE_ALERT_ANSWER_DELAY"))
++        {
++            [self finishWithButton:forcedAnswer];
++            return YES;
++        }
++
++        /* A game that has taken the displays for itself draws over everything else. */
++        if ([controller areDisplaysCaptured]) return NO;
++
++        [controller transformProcessToForeground:YES];
++        [self performSelector:@selector(run) withObject:nil afterDelay:0 inModes:@[NSRunLoopCommonModes]];
++        return YES;
++    }
++
++    - (void) end
++    {
++        @synchronized(self) { ended = YES; }
++        OnMainThreadAsync(^{
++            if (alert && [[alert window] isVisible]) [NSApp abortModal];
++        });
++    }
++
++    - (int) status:(int*)outButton
++    {
++        @synchronized(self)
++        {
++            *outButton = button;
++            return status;
++        }
++    }
++
++@end
++
++
++/***********************************************************************
++ *              macdrv_alert_begin
++ *
++ * Shows the alert a request describes. Returns the number to ask for its answer with, or 0
++ * when no alert can be shown.
++ */
++unsigned long long macdrv_alert_begin(const struct macdrv_alert_request* request)
++{
++@autoreleasepool
++{
++    __block unsigned long long handle = 0;
++
++    if (request->size < sizeof(*request)) return 0;
++
++    OnMainThread(^{
++        WineAlert* wineAlert = [[WineAlert alloc] initWithRequest:request];
++
++        if (![wineAlert start])
++        {
++            [wineAlert release];
++            return;
++        }
++        @synchronized([WineAlert class])
++        {
++            if (!alerts) alerts = [[NSMutableDictionary alloc] init];
++            handle = next_alert++;
++            alerts[@(handle)] = wineAlert;
++        }
++        [wineAlert release];
++    });
++    return handle;
++}
++}
++
++int macdrv_alert_poll(unsigned long long handle, int* button)
++{
++@autoreleasepool
++{
++    WineAlert* wineAlert;
++
++    *button = -1;
++    @synchronized([WineAlert class])
++    {
++        wineAlert = [[alerts[@(handle)] retain] autorelease];
++    }
++    if (!wineAlert) return MACDRV_ALERT_CLOSED;
++    return [wineAlert status:button];
++}
++}
++
++void macdrv_alert_end(unsigned long long handle)
++{
++@autoreleasepool
++{
++    WineAlert* wineAlert;
++
++    @synchronized([WineAlert class])
++    {
++        wineAlert = [[alerts[@(handle)] retain] autorelease];
++        [alerts removeObjectForKey:@(handle)];
++    }
++    [wineAlert end];
++}
++}
++
++#endif /* MACLOOK_STANDALONE */
+diff --git a/dlls/winemac.drv/macdrv_cocoa.h b/dlls/winemac.drv/macdrv_cocoa.h
+index 4fb7142..b55540a 100644
+--- a/dlls/winemac.drv/macdrv_cocoa.h
++++ b/dlls/winemac.drv/macdrv_cocoa.h
+@@ -499,6 +499,14 @@ extern void macdrv_order_cocoa_window(WineWindow *window, WineWindow *prev,
+ extern int macdrv_file_panel_poll(unsigned long long handle, char *buffer, unsigned int size,
+                                   unsigned int *needed, unsigned int *count, unsigned int *filter);
+ extern void macdrv_file_panel_end(unsigned long long handle);
++
++/* the Mac's look for Wine's own windows (FineWine), see cocoa_maclook.m */
++struct macdrv_alert_request;
++extern unsigned long long macdrv_alert_begin(const struct macdrv_alert_request *request);
++extern int macdrv_alert_poll(unsigned long long handle, int *button);
++extern void macdrv_alert_end(unsigned long long handle);
++extern int macdrv_draw_control(unsigned int kind, unsigned int state, unsigned int width, unsigned int height,
++                               unsigned int scale, void *bits);
+ extern void macdrv_window_set_color_image(WineWindow *window, CGImageRef image, CGRect rect, CGRect dirty);
+ extern void macdrv_window_set_shape_image(WineWindow *window, CGImageRef image);
+ extern void macdrv_set_window_shape(WineWindow *window, const CGRect *rects, int count);
+diff --git a/dlls/winemac.drv/macdrv_main.c b/dlls/winemac.drv/macdrv_main.c
+index 5c6e1e4..a238467 100644
+--- a/dlls/winemac.drv/macdrv_main.c
++++ b/dlls/winemac.drv/macdrv_main.c
+@@ -27,6 +27,7 @@
+ #include "config.h"
+ #include "macdrv.h"
+ #include "filepanel.h"
++#include "maclook.h"
+ 
+ #include <Security/AuthSession.h>
+ #include <IOKit/pwr_mgt/IOPMLib.h>
+@@ -864,6 +865,54 @@ static NTSTATUS macdrv_unix_file_panel_end(void *arg)
+ }
+ 
+ 
++/* FineWine: alerts for user32's message boxes and control parts drawn by AppKit
++ * (cocoa_maclook.m). As for the file panels, the structs are the same for 32-bit and 64-bit
++ * programs, so one function serves both tables. */
++
++C_ASSERT( unix_alert_begin == MACDRV_UNIX_ALERT_BEGIN );
++C_ASSERT( unix_alert_poll == MACDRV_UNIX_ALERT_POLL );
++C_ASSERT( unix_alert_end == MACDRV_UNIX_ALERT_END );
++C_ASSERT( unix_draw_control == MACDRV_UNIX_DRAW_CONTROL );
++
++static NTSTATUS macdrv_unix_alert_begin(void *arg)
++{
++    struct macdrv_alert_begin_params *params = arg;
++    const struct macdrv_alert_request *request = param_ptr(params->request);
++
++    params->handle = 0;
++    if (!request) return STATUS_INVALID_PARAMETER;
++    params->handle = macdrv_alert_begin(request);
++    return params->handle ? STATUS_SUCCESS : STATUS_NOT_SUPPORTED;
++}
++
++static NTSTATUS macdrv_unix_alert_poll(void *arg)
++{
++    struct macdrv_alert_poll_params *params = arg;
++
++    params->status = macdrv_alert_poll(params->handle, &params->button);
++    return STATUS_SUCCESS;
++}
++
++static NTSTATUS macdrv_unix_alert_end(void *arg)
++{
++    struct macdrv_alert_end_params *params = arg;
++
++    macdrv_alert_end(params->handle);
++    return STATUS_SUCCESS;
++}
++
++static NTSTATUS macdrv_unix_draw_control(void *arg)
++{
++    struct macdrv_draw_control_params *params = arg;
++    void *bits = param_ptr(params->bits);
++
++    if (!bits) return STATUS_INVALID_PARAMETER;
++    if (!macdrv_draw_control(params->kind, params->state, params->width, params->height, params->scale, bits))
++        return STATUS_NOT_SUPPORTED;
++    return STATUS_SUCCESS;
++}
++
++
+ const unixlib_entry_t __wine_unix_call_funcs[] =
+ {
+     macdrv_init,
+@@ -871,6 +920,10 @@ const unixlib_entry_t __wine_unix_call_funcs[] =
+     macdrv_unix_file_panel_begin,
+     macdrv_unix_file_panel_poll,
+     macdrv_unix_file_panel_end,
++    macdrv_unix_alert_begin,
++    macdrv_unix_alert_poll,
++    macdrv_unix_alert_end,
++    macdrv_unix_draw_control,
+ };
+ 
+ C_ASSERT( ARRAYSIZE(__wine_unix_call_funcs) == unix_funcs_count );
+@@ -900,6 +953,10 @@ const unixlib_entry_t __wine_unix_call_wow64_funcs[] =
+     macdrv_unix_file_panel_begin,
+     macdrv_unix_file_panel_poll,
+     macdrv_unix_file_panel_end,
++    macdrv_unix_alert_begin,
++    macdrv_unix_alert_poll,
++    macdrv_unix_alert_end,
++    macdrv_unix_draw_control,
+ };
+ 
+ C_ASSERT( ARRAYSIZE(__wine_unix_call_wow64_funcs) == unix_funcs_count );
+diff --git a/dlls/winemac.drv/maclook.h b/dlls/winemac.drv/maclook.h
+new file mode 100644
+index 0000000..d7096d4
+--- /dev/null
++++ b/dlls/winemac.drv/maclook.h
+@@ -0,0 +1,140 @@
++/*
++ * FineWine: Wine's own windows drawn the way a Mac draws them.
++ *
++ * Two things the Windows side asks winemac.so for:
++ *
++ *  - an alert: user32's MessageBox shown as an NSAlert (cocoa_maclook.m);
++ *  - a control part: a push button, check box, progress bar, scroll bar part... drawn by
++ *    AppKit into a bitmap, which uxtheme, user32 and comctl32 then put where Windows would
++ *    have drawn its own.
++ *
++ * This header is shared by the Windows side (32-bit and 64-bit), the Unix side of the driver
++ * and its Objective-C part, so it uses nothing but plain C types, pointers travel as 64-bit
++ * integers, and every struct is laid out the same for all three.
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++#ifndef __WINE_MACDRV_MACLOOK_H
++#define __WINE_MACDRV_MACLOOK_H
++
++/* The numbers of the calls in winemac.so's table (enum macdrv_funcs in unixlib.h). */
++#define MACDRV_UNIX_ALERT_BEGIN    5
++#define MACDRV_UNIX_ALERT_POLL     6
++#define MACDRV_UNIX_ALERT_END      7
++#define MACDRV_UNIX_DRAW_CONTROL   8
++
++/* ---------- alerts ---------- */
++
++#define MACDRV_ALERT_MAX_BUTTONS 4
++
++/* macdrv_alert_request.icon */
++#define MACDRV_ALERT_ICON_NONE      0   /* the program's own icon, as every Mac alert has */
++#define MACDRV_ALERT_ICON_INFO      1
++#define MACDRV_ALERT_ICON_WARNING   2
++#define MACDRV_ALERT_ICON_STOP      3   /* a critical alert */
++#define MACDRV_ALERT_ICON_QUESTION  4
++
++/* macdrv_alert_poll_params.status */
++#define MACDRV_ALERT_PENDING   0
++#define MACDRV_ALERT_ANSWERED  1   /* button is the index of the button clicked */
++#define MACDRV_ALERT_CLOSED    2   /* closed without an answer */
++
++/* What to show. One block of memory: the strings follow the header, and each string member is
++ * the offset in bytes from the start of the block of a UTF-16 string that ends in a zero, or 0
++ * for none. The buttons are in the order a Mac alert lists them: the first is the default one,
++ * at the right. */
++struct macdrv_alert_request
++{
++    unsigned int size;              /* of the whole block */
++    unsigned int owner;             /* the HWND the message box belongs to, or 0 */
++    unsigned int icon;              /* MACDRV_ALERT_ICON_* */
++    unsigned int title;             /* the message box's caption: the alert's bold line */
++    unsigned int text;              /* the message: the alert's informative text */
++    unsigned int button_count;
++    unsigned int cancel_button;     /* the index Escape answers with, or ~0u for none */
++    unsigned int buttons[MACDRV_ALERT_MAX_BUTTONS];
++};
++
++struct macdrv_alert_begin_params
++{
++    unsigned long long request;     /* in: struct macdrv_alert_request * */
++    unsigned long long handle;      /* out: the alert, for the other two calls; 0 if none is shown */
++};
++
++struct macdrv_alert_poll_params
++{
++    unsigned long long handle;
++    int status;                     /* out: MACDRV_ALERT_* */
++    int button;                     /* out: with MACDRV_ALERT_ANSWERED */
++};
++
++struct macdrv_alert_end_params
++{
++    unsigned long long handle;      /* closes the alert if it is still open, and forgets it */
++};
++
++/* ---------- control parts ---------- */
++
++/* macdrv_draw_control_params.kind */
++#define MACDRV_CONTROL_PUSH_BUTTON      1
++#define MACDRV_CONTROL_CHECKBOX         2
++#define MACDRV_CONTROL_RADIO            3
++#define MACDRV_CONTROL_GROUP_BOX        4
++#define MACDRV_CONTROL_PROGRESS_TRACK   5
++#define MACDRV_CONTROL_PROGRESS_FILL    6
++#define MACDRV_CONTROL_SCROLL_TRACK     7
++#define MACDRV_CONTROL_SCROLL_THUMB     8
++#define MACDRV_CONTROL_SCROLL_ARROW     9   /* MACDRV_CONTROL_DIR_* in state */
++#define MACDRV_CONTROL_SLIDER_TRACK    10
++#define MACDRV_CONTROL_SLIDER_THUMB    11
++#define MACDRV_CONTROL_TEXT_FIELD      12
++#define MACDRV_CONTROL_POPUP_BUTTON    13   /* a whole drop-down list */
++#define MACDRV_CONTROL_COMBO_BUTTON    14   /* the button at the side of a combo box */
++#define MACDRV_CONTROL_STEPPER_UP      15   /* half of an up-down control */
++#define MACDRV_CONTROL_STEPPER_DOWN    16
++#define MACDRV_CONTROL_SIZE_GRIP       17
++
++/* macdrv_draw_control_params.state */
++#define MACDRV_CONTROL_DISABLED    0x0001
++#define MACDRV_CONTROL_PRESSED     0x0002
++#define MACDRV_CONTROL_HOT         0x0004
++#define MACDRV_CONTROL_DEFAULT     0x0008   /* the default push button: in the accent colour */
++#define MACDRV_CONTROL_CHECKED     0x0010
++#define MACDRV_CONTROL_MIXED       0x0020
++#define MACDRV_CONTROL_VERTICAL    0x0040
++#define MACDRV_CONTROL_DARK        0x0080   /* draw in the dark appearance */
++#define MACDRV_CONTROL_FOCUSED     0x0100
++#define MACDRV_CONTROL_DIR_UP      0x1000   /* the way a scroll arrow points */
++#define MACDRV_CONTROL_DIR_DOWN    0x2000
++#define MACDRV_CONTROL_DIR_LEFT    0x4000
++#define MACDRV_CONTROL_DIR_RIGHT   0x8000
++
++/* The largest part drawn, in pixels each way; a bigger one is left to Windows' drawing. */
++#define MACDRV_CONTROL_MAX_SIZE 4096
++
++struct macdrv_draw_control_params
++{
++    unsigned long long bits;    /* in: width * height 32-bit pixels, rows from the top, blue first,
++                                 * alpha premultiplied; cleared and drawn into */
++    unsigned int width;         /* in pixels */
++    unsigned int height;
++    unsigned int kind;          /* MACDRV_CONTROL_* */
++    unsigned int state;
++    unsigned int scale;         /* pixels per point, times 100 (the DPI / 96) */
++    unsigned int pad;
++};
++
++#endif /* __WINE_MACDRV_MACLOOK_H */
+diff --git a/dlls/winemac.drv/maclook_client.h b/dlls/winemac.drv/maclook_client.h
+new file mode 100644
+index 0000000..345c4ae
+--- /dev/null
++++ b/dlls/winemac.drv/maclook_client.h
+@@ -0,0 +1,200 @@
++/*
++ * FineWine: the Windows side of the Mac's look for Wine's own windows (see maclook.h).
++ *
++ * Included by the DLLs that draw controls (uxtheme, user32, comctl32). It finds winemac.drv's
++ * Unix library by the driver's module handle, as comdlg32 does for the file panels, so the
++ * driver needs no export for it, and it puts the parts AppKit draws onto a device context. A
++ * part, once drawn, is kept: a dialog draws the same few buttons and boxes over and over.
++ *
++ * Nothing here draws when the driver is another one, when FINEWINE_MAC_CONTROLS is 0, or when
++ * the driver cannot draw the part: the caller then draws as Windows does.
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++#ifndef __WINE_MACDRV_MACLOOK_CLIENT_H
++#define __WINE_MACDRV_MACLOOK_CLIENT_H
++
++#include "wine/unixlib.h"
++#include "maclook.h"
++
++/* How many drawn parts are kept per process. */
++#define MACLOOK_CACHE_SIZE 96
++
++static unixlib_handle_t maclook_handle;
++static int maclook_state;   /* 0 not looked yet, 1 the Mac driver is there, -1 it is not */
++
++/* Whether an environment variable is "0". */
++static inline BOOL maclook_env_off( const WCHAR *name )
++{
++    WCHAR value[8];
++    DWORD len = GetEnvironmentVariableW( name, value, ARRAY_SIZE(value) );
++    return len == 1 && value[0] == '0';
++}
++
++/* winemac.so's handle, or 0. With load, a program that has no window yet gets the driver
++ * through the desktop window first (as a message box can come before any window). */
++static inline unixlib_handle_t maclook_driver( BOOL load )
++{
++    HMODULE module;
++    unixlib_handle_t handle = 0;
++
++    if (maclook_state) return maclook_state > 0 ? maclook_handle : 0;
++    if (!(module = GetModuleHandleW( L"winemac.drv" )))
++    {
++        if (!load) return 0;   /* look again later: the driver comes with the first window */
++        GetDesktopWindow();
++        if (!(module = GetModuleHandleW( L"winemac.drv" )))
++        {
++            maclook_state = -1;
++            return 0;
++        }
++    }
++    if (!NtQueryVirtualMemory( GetCurrentProcess(), module, MemoryWineLoadUnixLib,
++                               &handle, sizeof(handle), NULL ) && handle)
++    {
++        maclook_handle = handle;
++        maclook_state = 1;
++    }
++    else maclook_state = -1;
++    return maclook_state > 0 ? maclook_handle : 0;
++}
++
++/* Whether controls are drawn as a Mac's: FINEWINE_MAC_CONTROLS is not 0. Read once. */
++static inline BOOL maclook_controls_wanted(void)
++{
++    static int wanted = -1;
++    if (wanted < 0) wanted = !maclook_env_off( L"FINEWINE_MAC_CONTROLS" );
++    return wanted;
++}
++
++static inline BOOL maclook_controls_enabled(void)
++{
++    return maclook_controls_wanted() && maclook_driver( FALSE );
++}
++
++/* Dark when the colour of controls is a dark one, which is how FineWine sets a prefix's
++ * colours for the Mac's dark appearance. */
++static inline BOOL maclook_is_dark(void)
++{
++    COLORREF face = GetSysColor( COLOR_BTNFACE );
++    return GetRValue( face ) * 299 + GetGValue( face ) * 587 + GetBValue( face ) * 114 < 128 * 1000;
++}
++
++/* The colour text is drawn in on a part: the Mac's label colours. */
++static inline COLORREF maclook_text_color( BOOL disabled, BOOL on_accent )
++{
++    BOOL dark = maclook_is_dark();
++    if (on_accent) return RGB( 255, 255, 255 );
++    if (disabled) return dark ? RGB( 112, 112, 112 ) : RGB( 160, 160, 160 );
++    return dark ? RGB( 223, 223, 223 ) : RGB( 38, 38, 38 );
++}
++
++struct maclook_cached_part
++{
++    UINT kind, state, width, height, scale;
++    HBITMAP bitmap;
++};
++
++static struct maclook_cached_part maclook_cache[MACLOOK_CACHE_SIZE];
++static unsigned int maclook_cache_next;
++static SRWLOCK maclook_cache_lock = SRWLOCK_INIT;
++
++/* The part drawn, from the cache or new; the cache lock is held. */
++static inline HBITMAP maclook_get_part( UINT kind, UINT state, UINT width, UINT height, UINT scale )
++{
++    struct macdrv_draw_control_params params;
++    struct maclook_cached_part *slot;
++    BITMAPINFO info;
++    HBITMAP bitmap;
++    void *bits;
++    unsigned int i;
++
++    for (i = 0; i < MACLOOK_CACHE_SIZE; i++)
++    {
++        slot = &maclook_cache[i];
++        if (slot->bitmap && slot->kind == kind && slot->state == state && slot->width == width &&
++            slot->height == height && slot->scale == scale)
++            return slot->bitmap;
++    }
++
++    memset( &info, 0, sizeof(info) );
++    info.bmiHeader.biSize = sizeof(info.bmiHeader);
++    info.bmiHeader.biWidth = width;
++    info.bmiHeader.biHeight = -(LONG)height;   /* rows from the top, as the driver draws them */
++    info.bmiHeader.biPlanes = 1;
++    info.bmiHeader.biBitCount = 32;
++    info.bmiHeader.biCompression = BI_RGB;
++    if (!(bitmap = CreateDIBSection( 0, &info, DIB_RGB_COLORS, &bits, NULL, 0 ))) return NULL;
++
++    params.bits = (ULONG_PTR)bits;
++    params.width = width;
++    params.height = height;
++    params.kind = kind;
++    params.state = state;
++    params.scale = scale;
++    params.pad = 0;
++    if (__wine_unix_call( maclook_handle, MACDRV_UNIX_DRAW_CONTROL, &params ))
++    {
++        DeleteObject( bitmap );
++        return NULL;
++    }
++    GdiFlush();
++
++    slot = &maclook_cache[maclook_cache_next];
++    maclook_cache_next = (maclook_cache_next + 1) % MACLOOK_CACHE_SIZE;
++    if (slot->bitmap) DeleteObject( slot->bitmap );
++    slot->kind = kind;
++    slot->state = state;
++    slot->width = width;
++    slot->height = height;
++    slot->scale = scale;
++    slot->bitmap = bitmap;
++    return bitmap;
++}
++
++/* Draws a part into rect as the Mac draws it. FALSE when it was not drawn, and the caller
++ * draws it its own way. MACDRV_CONTROL_DARK is added to state by itself. */
++static inline BOOL maclook_draw( HDC hdc, const RECT *rect, UINT kind, UINT state )
++{
++    BLENDFUNCTION blend = { AC_SRC_OVER, 0, 255, AC_SRC_ALPHA };
++    int width = rect->right - rect->left, height = rect->bottom - rect->top;
++    UINT scale;
++    HBITMAP bitmap;
++    HDC mem;
++    BOOL ret = FALSE;
++
++    if (!maclook_controls_enabled()) return FALSE;
++    if (width <= 0 || height <= 0 || width > MACDRV_CONTROL_MAX_SIZE || height > MACDRV_CONTROL_MAX_SIZE)
++        return FALSE;
++    if (GetObjectType( hdc ) == OBJ_METADC || GetObjectType( hdc ) == OBJ_ENHMETADC) return FALSE;
++
++    scale = MulDiv( GetDeviceCaps( hdc, LOGPIXELSY ), 100, 96 );
++    if (!scale) scale = 100;
++    if (maclook_is_dark()) state |= MACDRV_CONTROL_DARK;
++
++    AcquireSRWLockExclusive( &maclook_cache_lock );
++    if ((bitmap = maclook_get_part( kind, state, width, height, scale )) && (mem = CreateCompatibleDC( hdc )))
++    {
++        HGDIOBJ old = SelectObject( mem, bitmap );
++        ret = GdiAlphaBlend( hdc, rect->left, rect->top, width, height, mem, 0, 0, width, height, blend );
++        SelectObject( mem, old );
++        DeleteDC( mem );
++    }
++    ReleaseSRWLockExclusive( &maclook_cache_lock );
++    return ret;
++}
++
++#endif /* __WINE_MACDRV_MACLOOK_CLIENT_H */
+diff --git a/dlls/winemac.drv/unixlib.h b/dlls/winemac.drv/unixlib.h
+index e156802..0f8761e 100644
+--- a/dlls/winemac.drv/unixlib.h
++++ b/dlls/winemac.drv/unixlib.h
+@@ -26,6 +26,10 @@
+     unix_file_panel_begin,  /* FineWine; the numbers are in filepanel.h for comdlg32 */
+     unix_file_panel_poll,
+     unix_file_panel_end,
++    unix_alert_begin,       /* FineWine; the numbers are in maclook.h for user32, uxtheme, comctl32 */
++    unix_alert_poll,
++    unix_alert_end,
++    unix_draw_control,
+     unix_funcs_count
+ };
+ 

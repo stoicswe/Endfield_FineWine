@@ -99,6 +99,10 @@ More:
 - [docs/project-information/36-fixes-from-siliconium-and-macgamefix.md](docs/project-information/36-fixes-from-siliconium-and-macgamefix.md) — what was taken over from Siliconium and MacGameFix, the four new prefix settings, and what was left out.
 - [docs/project-information/34-proton-features.md](docs/project-information/34-proton-features.md) — what was taken over from Proton (compatibility switches, per-game fixes, the Steam helper), what cannot work on a Mac, and what is left.
 - [docs/project-information/33-rewritten-code-and-16k-pages.md](docs/project-information/33-rewritten-code-and-16k-pages.md) — programs that rewrite code they generated ran the old code on 16K pages (the HoYo launcher crash of issue 128), and the emulator fix.
+- [docs/project-information/44-live-mac-controls.md](docs/project-information/44-live-mac-controls.md) — experimental live AppKit controls over Windows controls.
+- [docs/project-information/43-dock-notifications-and-mac-dialogs.md](docs/project-information/43-dock-notifications-and-mac-dialogs.md) — taskbar progress on the Dock, notifications, task dialogs and colour and font panels as the Mac's.
+- [docs/project-information/42-mac-menus.md](docs/project-information/42-mac-menus.md) — Windows menus as Mac menus: pop-ups and the menu bar.
+- [docs/project-information/41-mac-look-for-wine-windows.md](docs/project-information/41-mac-look-for-wine-windows.md) — message boxes as Mac alerts and Wine's controls drawn by AppKit, light and dark.
 - [docs/project-information/32-mac-file-panels.md](docs/project-information/32-mac-file-panels.md) — the Mac's open and save panels in place of Wine's file dialogs.
 - [docs/project-information/31-direct3d-9-on-vulkan.md](docs/project-information/31-direct3d-9-on-vulkan.md) — Direct3D 9 on Vulkan (DXVK): what is built, what was fixed, and where it stopped.
 - [docs/project-information/22-performance.md](docs/project-information/22-performance.md) and [29-performance-analysis.md](docs/project-information/29-performance-analysis.md) — the FineWine runtime's measurements.

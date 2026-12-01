@@ -411,3 +411,214 @@ enum SHA256Hex {
         return ValveClientFiles.sha256(of: file) ?? ""
     }
 }
+
+extension SteamPlayTests {
+
+    // MARK: Settings chosen in Steam
+
+    func testSteamSettingsAreReadFromBothLaunchOptionForms() throws {
+        let env = ["SteamAppId": "5", "FINEWINE_HUD": "1", "FINEWINE_VULKAN": "kosmickrisp", "FINEWINE_HOME": "/sandbox"]
+        let run = try XCTUnwrap(SteamRun.parse(arguments: ["waitforexitandrun", "/g/Game.exe", "-windowed",
+                                                           "FINEWINE_VULKAN=moltenvk", "FINEWINE_TYPO=1", "-dx11"],
+                                               environment: env))
+        // FINEWINE_* words are never the game's, known or not
+        XCTAssertEqual(run.arguments, ["-windowed", "-dx11"])
+        // only known names are taken from the environment (FINEWINE_HOME is not a setting);
+        // a word after the program wins over the environment
+        let values = Dictionary(uniqueKeysWithValues: run.settingValues.map { ($0.name, $0.value) })
+        XCTAssertEqual(values, ["FINEWINE_HUD": "1", "FINEWINE_VULKAN": "moltenvk", "FINEWINE_TYPO": "1"])
+        // lower-case or malformed words stay the game's
+        XCTAssertNil(SteamGameSettings.assignment("finewine_hud=1"))
+        XCTAssertNil(SteamGameSettings.assignment("FINEWINE_=1"))
+        XCTAssertNil(SteamGameSettings.assignment("FINEWINE_HUD"))
+    }
+
+    func testSteamSettingsApplyOnTopOfThePrefixAndWaitForAnIdlePrefix() {
+        var stored = PrefixSettings()
+        stored.syncMode = .msync
+        stored.vulkanDriver = .moltenvk
+        let values: [(name: String, value: String)] = [
+            ("FINEWINE_HUD", "on"), ("FINEWINE_SYNC", "standard"), ("FINEWINE_VULKAN", "kk"),
+            ("FINEWINE_D3D12", "vkd3d-proton"), ("FINEWINE_RENDER_SCALE", "67%"), ("FINEWINE_GRAPHICS", "metal"),
+            ("FINEWINE_DLSS", ""), ("FINEWINE_NOPE", "1"), ("FINEWINE_FULLSCREEN", "space"),
+        ]
+        let idle = SteamGameSettings.apply(values, to: stored, prefixIsBusy: false)
+        XCTAssertTrue(idle.settings.metalHUD)
+        XCTAssertEqual(idle.settings.syncMode, .standard)
+        XCTAssertEqual(idle.settings.vulkanDriver, .kosmickrisp)
+        XCTAssertEqual(idle.settings.direct3D12Backend, .vkd3dProton)
+        XCTAssertEqual(idle.settings.effectiveRenderScale, 67)
+        XCTAssertEqual(idle.settings.graphicsBackend, stored.graphicsBackend, "an unknown value changes nothing")
+        XCTAssertEqual(idle.settings.dlssThroughMetalFX, stored.dlssThroughMetalFX, "an empty value is Default")
+        XCTAssertTrue(idle.log.contains { $0.hasPrefix("FINEWINE_GRAPHICS=metal: ignored") }, idle.log.joined(separator: "\n"))
+        XCTAssertTrue(idle.log.contains { $0.hasPrefix("FINEWINE_NOPE=1: ignored") })
+        XCTAssertTrue(idle.log.contains("FINEWINE_FULLSCREEN=space: the prefix has this already"))
+
+        // with something running, the whole-prefix settings stay; the rest still apply
+        let busy = SteamGameSettings.apply(values, to: stored, prefixIsBusy: true)
+        XCTAssertEqual(busy.settings.syncMode, .msync)
+        XCTAssertEqual(busy.settings.vulkanDriver, .moltenvk)
+        XCTAssertTrue(busy.settings.metalHUD)
+        XCTAssertEqual(busy.log.filter { $0.contains("still running") }.count, 2)
+
+        // switching a render size off, and MetalFX back on
+        var scaled = PrefixSettings()
+        scaled.metalFXUpscaling = false
+        scaled.renderSizeEnabled = true
+        let off = SteamGameSettings.apply([("FINEWINE_RENDER_SCALE", "off"), ("FINEWINE_METALFX", "1")], to: scaled, prefixIsBusy: false)
+        XCTAssertNil(off.settings.effectiveRenderScale)
+        XCTAssertTrue(off.settings.metalFXUpscaling)
+    }
+
+    func testASteamLaunchUsesItsSettingsWithoutChangingThePrefix() throws {
+        let sandbox = Sandbox()
+        let store = RuntimeStore(paths: sandbox.paths, bundledRoot: nil)
+        _ = try store.installManaged(from: bridgedRuntime(sandbox))
+        var service = PrefixService(paths: sandbox.paths, runner: EndingRunner(), runtimes: store)
+        let processes = LockedBox<[Int32]>([])
+        service.findProcesses = { _ in processes.get() }
+        let client = self.client(sandbox)
+        let game = client.root.appendingPathComponent("steamapps/common/Game/Game.exe")
+        sandbox.write("MZ", to: game)
+        let env = ["SteamAppId": "77", "STEAM_COMPAT_INSTALL_PATH": game.deletingLastPathComponent().path,
+                   "FINEWINE_HUD": "1", "FINEWINE_SYNC": "standard"]
+        // Steam's own arguments for the game (and the user's after %command%) reach it in order
+        let run = try XCTUnwrap(SteamRun.parse(arguments: ["waitforexitandrun", game.path, "-applaunch", "FINEWINE_DLSS=0",
+                                                           "-screen-width", "1920", "+connect", "a=b"], environment: env))
+        let (prefix, program) = try service.prepareSteamPrefix(for: run, client: client)
+        XCTAssertFalse(prefix.metadata.settings.metalHUD)
+        XCTAssertEqual(prefix.metadata.settings.syncMode, .msync)
+
+        let lines = LockedBox<[String]>([])
+        let launched = service.steamLaunchPrefix(prefix, values: run.settingValues) { line in lines.update { $0.append(line) } }
+        let plan = try service.steamLaunchPlan(for: run, program: program, in: launched)
+        XCTAssertEqual(plan.environment["FINEWINE_METAL_HUD"], "1")
+        XCTAssertNil(plan.environment["WINEMSYNC"], "MSync off for this launch")
+        XCTAssertEqual(Array(plan.arguments.suffix(5)), ["-applaunch", "-screen-width", "1920", "+connect", "a=b"])
+        XCTAssertEqual(lines.get().count, 3)
+        // nothing was saved
+        let reread = try XCTUnwrap(service.steamPrefix(appID: "77"))
+        XCTAssertFalse(reread.metadata.settings.metalHUD)
+        XCTAssertEqual(reread.metadata.settings.syncMode, .msync)
+
+        // something already running in the prefix: MSync stays as the prefix has it
+        processes.set([42])
+        let busy = service.steamLaunchPrefix(prefix, values: run.settingValues, log: nil)
+        XCTAssertEqual(busy.metadata.settings.syncMode, .msync)
+        XCTAssertTrue(busy.metadata.settings.metalHUD)
+    }
+
+    func testNotProtonGetsAPluginFileItAccepts() throws {
+        let sandbox = Sandbox()
+        let client = self.client(sandbox)
+        let page = NotProtonSettingsPage(client: client, fallbackLanguage: "en")
+        XCTAssertEqual(page.language, "en")
+        XCTAssertEqual(page.state, NotProtonSettingsPage.State.noNotProton)
+        XCTAssertThrowsError(try page.install())
+
+        let support = client.applicationSupport.appendingPathComponent("notproton")
+        sandbox.write("1.2.7\n", to: support.appendingPathComponent("dylib.version"))
+        XCTAssertEqual(page.state, NotProtonSettingsPage.State.notProtonTooOld("1.2.7"))
+        XCTAssertThrowsError(try page.install())
+        for (version, ok) in [("1.2.9", true), ("1.2.10", true), ("1.3", true), ("2.0.0", true), ("1.2.8", false), ("1.1.99", false)] {
+            XCTAssertEqual(NotProtonSettingsPage.isSupported(version), ok, version)
+        }
+
+        sandbox.write("1.2.9\n", to: support.appendingPathComponent("dylib.version"))
+        XCTAssertEqual(page.state, NotProtonSettingsPage.State.off)
+        try page.install()
+        XCTAssertEqual(page.state, NotProtonSettingsPage.State.on)
+        XCTAssertEqual(page.file.lastPathComponent, "50-finewine.conf")
+        XCTAssertEqual(page.file.deletingLastPathComponent().lastPathComponent, "plugins")
+
+        // The file keeps to NotProton's grammar (dylib/feats/conf.c and its filter for a tool
+        // that is not its own): ids NOTPROTON_ENV_ + [A-Z0-9_], lists of at most 16 values,
+        // at most 32 rows and 4 KB a row, one value per line.
+        let text = try String(contentsOf: page.file, encoding: .utf8)
+        XCTAssertTrue(text.hasPrefix(NotProtonSettingsPage.marker))
+        let sections = text.components(separatedBy: "\n[").dropFirst()
+        XCTAssertEqual(sections.count, SteamGameSettings.all.filter(\.onSteamPage).count)
+        XCTAssertLessThanOrEqual(sections.count, 12, "keep room for the user's own plugins")
+        for section in sections {
+            let id = String(section.prefix { $0 != "]" })
+            XCTAssertNotNil(id.range(of: "^NOTPROTON_ENV_FINEWINE_[A-Z0-9_]+$", options: .regularExpression), id)
+            XCTAssertLessThan(section.utf8.count, 4096, id)
+            let lines = section.split(separator: "\n").dropFirst()
+            XCTAssertTrue(lines.contains("tools       = finewine-proton"), id)
+            XCTAssertTrue(lines.contains("section     = dev"), id)
+            XCTAssertTrue(lines.contains("type        = choice"), id)
+            let choices = lines.filter { $0.hasPrefix("choice") }
+            XCTAssertTrue((1...16).contains(choices.count), id)
+            for line in lines where !line.hasPrefix("#") {
+                XCTAssertNotNil(line.range(of: "^[a-z_]+ += .+$", options: .regularExpression), "\(id): \(line)")
+            }
+            // every value offered is one FineWine accepts back
+            let setting = try XCTUnwrap(SteamGameSettings.setting(named: String(id.dropFirst("NOTPROTON_ENV_".count))))
+            for choice in choices {
+                let value = choice.components(separatedBy: " = ")[1]
+                XCTAssertEqual(SteamGameSettings.normalized(setting, value), value, id)
+            }
+        }
+
+        // refresh rewrites a stale file, and removes it when NotProton went back to an old version
+        try Data((NotProtonSettingsPage.marker + "\nstale").utf8).write(to: page.file)
+        page.refresh()
+        XCTAssertEqual(try String(contentsOf: page.file, encoding: .utf8), NotProtonSettingsPage.contents(language: "en"))
+        sandbox.write("1.2.8", to: support.appendingPathComponent("dylib.version"))
+        page.refresh()
+        XCTAssertFalse(page.isInstalled)
+
+        // a file of the same name that is not FineWine's is left alone
+        sandbox.write("[NOTPROTON_ENV_SOMEONE]\nlabel = x\n", to: page.file)
+        try page.remove()
+        XCTAssertTrue(page.isInstalled)
+    }
+
+    func testTheSteamPageIsWrittenInSteamsLanguageFromTheStringsFiles() throws {
+        let sandbox = Sandbox()
+        let client = self.client(sandbox)
+        let registry = client.root.appendingPathComponent("registry.vdf")
+        func steamLanguage(_ name: String) {
+            sandbox.write("\"Registry\"\n{\n\t\"HKCU\"\n\t{\n\t\t\"Software\"\n\t\t{\n\t\t\t\"Valve\"\n\t\t\t{\n\t\t\t\t\"Steam\"\n\t\t\t\t{\n\t\t\t\t\t\"language\"\t\t\"\(name)\"\n\t\t\t\t}\n\t\t\t}\n\t\t}\n\t}\n}\n", to: registry)
+        }
+        // no Steam language yet: FineWine's own
+        XCTAssertEqual(client.textLanguage(fallback: "ko"), "ko")
+        steamLanguage("japanese")
+        XCTAssertEqual(client.uiLanguage, "japanese")
+        XCTAssertEqual(NotProtonSettingsPage(client: client, fallbackLanguage: "en").language, "ja")
+        // a Steam language FineWine has no strings for falls back; a new .lproj would be found
+        steamLanguage("brazilian")
+        XCTAssertEqual(client.textLanguage(fallback: "en", hasStrings: { $0 == "zh-Hans" }), "en")
+        XCTAssertEqual(client.textLanguage(fallback: "en", hasStrings: { $0 == "pt" }), "pt")
+        XCTAssertEqual(client.textLanguage(fallback: "en", hasStrings: { ["pt", "pt-BR"].contains($0) }), "pt-BR")
+
+        // The text comes from the strings files of that language, not FineWine's own language.
+        let japanese = NotProtonSettingsPage.contents(language: "ja")
+        let english = NotProtonSettingsPage.contents(language: "en")
+        let jaHUD = LanguageManager.shared.tr("config.metal_hud_title", language: "ja")
+        XCTAssertNotEqual(jaHUD, "config.metal_hud_title")
+        XCTAssertTrue(japanese.contains("label       = " + jaHUD))
+        XCTAssertTrue(english.contains("label       = " + LanguageManager.shared.tr("config.metal_hud_title", language: "en")))
+        XCTAssertNotEqual(japanese, english)
+        XCTAssertTrue(japanese.contains(LanguageManager.shared.tr("steamsettings.whole_prefix_note", language: "ja")))
+        XCTAssertTrue(japanese.contains(PrefixSettings.reportedGPUName), "the GPU name is filled in")
+        XCTAssertFalse(japanese.contains("%@"))
+    }
+
+    /// Every language FineWine has strings for has every text the Steam page uses, so that a
+    /// gamer reads all of it in their language (a missing one would show in English).
+    func testEveryLanguageHasTheSteamPagesTexts() throws {
+        let resources = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../Sources/FineWineCore/Resources").standardizedFileURL
+        let folders = try FileManager.default.contentsOfDirectory(atPath: resources.path).filter { $0.hasSuffix(".lproj") }
+        XCTAssertGreaterThanOrEqual(folders.count, 6)
+        let keys = SteamGameSettings.stringKeys
+        XCTAssertGreaterThan(keys.count, 20)
+        for folder in folders {
+            let data = try Data(contentsOf: resources.appendingPathComponent(folder).appendingPathComponent("Localizable.strings"))
+            let table = try XCTUnwrap(PropertyListSerialization.propertyList(from: data, format: nil) as? [String: String], folder)
+            let missing = keys.filter { (table[$0] ?? "").isEmpty }.sorted()
+            XCTAssertEqual(missing, [], "\(folder) lacks texts shown on Steam's page")
+        }
+    }
+}
