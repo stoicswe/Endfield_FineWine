@@ -502,6 +502,10 @@ public struct PrefixSettings: Codable, Equatable, Sendable {
     /// Show the Mac's colour and font panels when a program asks for a colour or a font
     /// (runtime patch 0109). A dialog a program has customised stays Wine's. On by default.
     public var macColorFontPanels: Bool = true
+    /// Show push buttons, check boxes, radio buttons, progress bars and sliders as live AppKit
+    /// controls placed over the Windows ones, with the Mac's animations (runtime patch 0110).
+    /// Experimental: off by default. Clicks and keys still go to the Windows controls.
+    public var liveMacControls: Bool = false
     /// Honkai: Star Rail's first connection is refused and its first signature-catalogue
     /// lookup answered with success, without which it does not start (runtime patch 0057).
     public var starRailWorkarounds: Bool = true
@@ -651,6 +655,7 @@ public struct PrefixSettings: Codable, Equatable, Sendable {
         macMenuBar = try c.decodeIfPresent(Bool.self, forKey: .macMenuBar) ?? d.macMenuBar
         macDockAndNotifications = try c.decodeIfPresent(Bool.self, forKey: .macDockAndNotifications) ?? d.macDockAndNotifications
         macColorFontPanels = try c.decodeIfPresent(Bool.self, forKey: .macColorFontPanels) ?? d.macColorFontPanels
+        liveMacControls = try c.decodeIfPresent(Bool.self, forKey: .liveMacControls) ?? d.liveMacControls
         starRailWorkarounds = try c.decodeIfPresent(Bool.self, forKey: .starRailWorkarounds) ?? d.starRailWorkarounds
         gameFixes = try c.decodeIfPresent(Bool.self, forKey: .gameFixes) ?? d.gameFixes
         startWineAhead = try c.decodeIfPresent(Bool.self, forKey: .startWineAhead) ?? d.startWineAhead
@@ -839,6 +844,8 @@ public struct PrefixSettings: Codable, Equatable, Sendable {
         }
         if has(.macShell), !macDockAndNotifications { out.append(("FINEWINE_MAC_SHELL", "0")) }
         if has(.macPickers), !macColorFontPanels { out.append(("FINEWINE_NATIVE_PICKERS", "0")) }
+        // Live controls draw over the controls that "Match macOS" draws, so they need it on.
+        if has(.liveControls), liveMacControls, macAppearance { out.append(("FINEWINE_LIVE_CONTROLS", "1")) }
         if has(.starRailWorkarounds), !starRailWorkarounds { out.append(("FINEWINE_STARRAIL_WORKAROUNDS", "0")) }
         if has(.compatSwitches), hideWineExports { out.append(("FINEWINE_HIDE_WINE_EXPORTS", "1")) }
         if has(.emulator), hideHypervisor { out.append(("FEX_HIDEHYPERVISORBIT", "1")) }

@@ -21,6 +21,12 @@
  *                                            window with no menu; the window stays up for a few
  *                                            seconds so its menus can be looked at
  *
+ * Combo boxes (runtime patch 0112): a drop-down list opens as a Mac menu, answered the same way:
+ *
+ *   native-menus.exe combo                   a list with First, Second and Third, opened with
+ *                                            CB_SHOWDROPDOWN; with FINEWINE_MENU_ANSWER=2 the
+ *                                            selection must become Third, with CBN_SELCHANGE
+ *
  * By hand:
  *
  *   native-menus.exe demo                    a window whose File and Edit menus are in the Mac's
@@ -38,7 +44,7 @@
 #include <windows.h>
 #include <stdio.h>
 
-static int initmenupopup_count, command_id = -1;
+static int initmenupopup_count, command_id = -1, selchange_count;
 static BOOL demo_mode;
 static HMENU make_popup(void);
 
@@ -48,6 +54,7 @@ static LRESULT CALLBACK proc( HWND hwnd, UINT msg, WPARAM wp, LPARAM lp )
     {
     case WM_INITMENUPOPUP: initmenupopup_count++; break;
     case WM_COMMAND:
+        if (lp && HIWORD(wp) == CBN_SELCHANGE) selchange_count++;
         if (!lp) command_id = LOWORD(wp);
         if (demo_mode && !lp)
         {
@@ -222,8 +229,35 @@ static int demo(void)
     return 0;
 }
 
+static int combo(void)
+{
+    HWND hwnd = make_window( WS_OVERLAPPEDWINDOW, 0 ), box;
+    int sel;
+
+    box = CreateWindowExW( 0, L"COMBOBOX", L"", WS_CHILD | WS_VISIBLE | CBS_DROPDOWNLIST, 20, 20, 200, 200,
+                           hwnd, (HMENU)50, GetModuleHandleW( NULL ), NULL );
+    SendMessageW( box, CB_ADDSTRING, 0, (LPARAM)L"First" );
+    SendMessageW( box, CB_ADDSTRING, 0, (LPARAM)L"Second" );
+    SendMessageW( box, CB_ADDSTRING, 0, (LPARAM)L"Third" );
+    SendMessageW( box, CB_SETCURSEL, 0, 0 );
+    ShowWindow( hwnd, SW_SHOWNOACTIVATE );
+    pump( 300 );
+    SendMessageW( box, CB_SHOWDROPDOWN, TRUE, 0 );
+    pump( 300 );
+    sel = SendMessageW( box, CB_GETCURSEL, 0, 0 );
+    DestroyWindow( hwnd );
+    if (sel != 2 || !selchange_count)
+    {
+        printf( "native-menus combo: selection %d, %d CBN_SELCHANGE\n", sel, selchange_count );
+        return 1;
+    }
+    printf( "native-menus combo: ok\n" );
+    return 0;
+}
+
 int wmain( int argc, WCHAR **argv )
 {
+    if (argc >= 2 && !wcscmp( argv[1], L"combo" )) return combo();
     if (argc >= 2 && !wcscmp( argv[1], L"demo" )) return demo();
     if (argc >= 3 && !wcscmp( argv[1], L"popup" )) return popup( _wtoi( argv[2] ), TRUE );
     if (argc >= 3 && !wcscmp( argv[1], L"command" )) return popup( _wtoi( argv[2] ), FALSE );

@@ -314,6 +314,8 @@
 "config.mac_pickers_desc" = "程式要求選擇顏色或字體時，顯示 Mac 內建的面板。程式自訂過的對話方塊仍維持 Windows 樣式。";
 "config.mac_shell_title" = "Dock 進度與通知";
 "config.mac_shell_desc" = "程式在工作列上的進度與徽章會顯示在其 Dock 圖示上，通知區域的訊息會以 Mac 通知顯示。";
+"config.live_controls_title" = "即時 Mac 控制項目（實驗性）";
+"config.live_controls_desc" = "按鈕、核取方塊、進度列與滑桿會以帶有 Mac 動畫的真正 Mac 控制項目顯示在 Windows 控制項目上方，點按與按鍵仍由 Windows 控制項目接收。需要開啟「符合 macOS 風格」。";
 "config.keyboard_card" = "鍵盤與滑鼠";
 "config.left_opt_alt" = "左 Option 鍵作為 Alt";
 "config.right_opt_alt" = "右 Option 鍵作為 Alt";

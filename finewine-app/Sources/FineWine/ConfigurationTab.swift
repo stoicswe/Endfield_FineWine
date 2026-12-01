@@ -391,6 +391,12 @@ struct ConfigurationTab: View {
                     Text(l10n.tr("config.mac_shell_desc"))
                 }
                 .disabled(lacks(.macShell))
+                Divider()
+                Toggle(isOn: $draft.liveMacControls) {
+                    Text(l10n.tr("config.live_controls_title"))
+                    Text(l10n.tr("config.live_controls_desc"))
+                }
+                .disabled(lacks(.liveControls) || !draft.macAppearance)
             }
 
             Card(title: l10n.tr("config.keyboard_card"), symbol: "keyboard") {

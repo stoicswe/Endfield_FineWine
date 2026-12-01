@@ -313,6 +313,8 @@
 "config.mac_pickers_desc" = "عندما يطلب برنامج لونًا أو خطًا، تُعرض لوحة Mac. يبقى مربع الحوار الذي خصّصه البرنامج كما هو في Windows.";
 "config.mac_shell_title" = "التقدم في Dock والإشعارات";
 "config.mac_shell_desc" = "يُعرض تقدم البرنامج وشارته في شريط المهام على أيقونته في Dock، وتُعرض رسائل منطقة الإشعارات كإشعارات Mac.";
+"config.live_controls_title" = "عناصر تحكم Mac حية (تجريبي)";
+"config.live_controls_desc" = "تصبح الأزرار ومربعات الاختيار وأشرطة التقدم والمنزلقات عناصر تحكم Mac حقيقية بحركات Mac، فوق عناصر Windows التي تظل تتلقى كل نقرة ومفتاح. يتطلب «مطابقة macOS».";
 "config.keyboard_card" = "لوحة المفاتيح والفأرة";
 "config.left_opt_alt" = "مفتاح Option الأيسر يعمل كـ Alt";
 "config.right_opt_alt" = "مفتاح Option الأيمن يعمل كـ Alt";

@@ -58,6 +58,8 @@
 #      as a notification), and answers task dialogs, SHMessageBoxCheck, message boxes with Help and
 #      the colour and font dialogs through the Mac's alerts and panels (tests/runtime/mac-shell.c,
 #      mac-dialogs.c)
+#   6i. with FINEWINE_LIVE_CONTROLS=1, shows push buttons, check boxes, radio buttons and progress
+#      bars as live AppKit controls, and only then (tests/runtime/mac-look.c)
 #   7. boots a second prefix with MSync on
 # Wine writes .update-timestamp as soon as a prefix is set up; the registry files only appear
 # when its server exits, so they are not a usable marker. Some checks show a small window for a few
@@ -1789,6 +1791,23 @@ else
   else
     fail "could not build tests/runtime/mac-shell.c or mac-dialogs.c"; tail -n 3 "$WORK/md-build.log"
   fi
+fi
+
+# Live AppKit controls over Win32 controls (runtime patch 0110, experimental). The controls window
+# of tests/runtime/mac-look.c is shown with FINEWINE_LIVE_CONTROLS=1; the driver's trace must show
+# push buttons, check boxes, radio buttons and a progress bar going live (what they look like is
+# seen by eye with "mac-look.exe demo"), and none without the switch.
+if [ -x "$FDM/x86_64-w64-mingw32-clang" ] && [ -f "$WORK/ml-arm64.exe" ]; then
+  livekinds="$(FINEWINE_LIVE_CONTROLS=1 WINEDEBUG=-all,trace+macdrv "$RT/bin/wine" "$WORK/ml-arm64.exe" controls 'C:\ml-live.bmp' v6 </dev/null 2>&1 \
+    | tr -d '\r' | grep 'macdrv_live_control' | grep ': live$' | sed 's/.* kind \([0-9]*\) .*/\1/' | sort -u | tr -d '\n')"
+  offcount="$(WINEDEBUG=-all,trace+macdrv "$RT/bin/wine" "$WORK/ml-arm64.exe" controls 'C:\ml-nolive.bmp' v6 </dev/null 2>&1 \
+    | tr -d '\r' | grep -c ': live$')"
+  case "$livekinds|$offcount" in
+    *1*2*3*4*"|0") pass "live AppKit controls: push buttons, check boxes, radio buttons and a progress bar, only when switched on" ;;
+    *) fail "live AppKit controls (kinds live: '$livekinds', live without the switch: $offcount)" ;;
+  esac
+else
+  echo "  - live control check skipped: needs the Mac look check's programs (6f)"
 fi
 
 # KosmicKrisp, the runtime's second Vulkan driver (runtime patch 0095; macOS 26 and later), and

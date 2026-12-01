@@ -314,6 +314,8 @@
 "config.mac_pickers_desc" = "程序请求选择颜色或字体时，显示 Mac 自带的面板。程序自定义过的对话框仍保持 Windows 样式。";
 "config.mac_shell_title" = "Dock 进度与通知";
 "config.mac_shell_desc" = "程序在任务栏上的进度和徽章显示在其 Dock 图标上，通知区域的消息以 Mac 通知显示。";
+"config.live_controls_title" = "实时 Mac 控件（实验性）";
+"config.live_controls_desc" = "按钮、复选框、进度条和滑块以带有 Mac 动画的真正 Mac 控件显示在 Windows 控件之上，点按和按键仍由 Windows 控件接收。需要开启“匹配 macOS 风格”。";
 "config.keyboard_card" = "键盘与鼠标";
 "config.left_opt_alt" = "左 Option 键映射为 Alt";
 "config.right_opt_alt" = "右 Option 键映射为 Alt";

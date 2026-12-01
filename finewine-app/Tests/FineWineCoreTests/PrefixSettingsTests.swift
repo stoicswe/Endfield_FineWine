@@ -544,6 +544,20 @@ final class PrefixSettingsTests: XCTestCase {
         XCTAssertTrue(old.macDockAndNotifications && old.macColorFontPanels, "a prefix saved before the settings existed")
     }
 
+    func testLiveControlsAreOffAndNeedMatchMacOS() throws {
+        var settings = PrefixSettings()
+        XCTAssertFalse(settings.liveMacControls, "experimental: off by default")
+        XCTAssertFalse(settings.environmentVariables().contains { $0.0 == "FINEWINE_LIVE_CONTROLS" })
+        settings.liveMacControls = true
+        XCTAssertTrue(settings.environmentVariables().contains { $0.0 == "FINEWINE_LIVE_CONTROLS" && $0.1 == "1" })
+        settings.macAppearance = false
+        XCTAssertFalse(settings.environmentVariables().contains { $0.0 == "FINEWINE_LIVE_CONTROLS" },
+                       "live controls go with Match macOS")
+        settings.macAppearance = true
+        XCTAssertFalse(settings.environmentVariables(supporting: [.msync]).contains { $0.0 == "FINEWINE_LIVE_CONTROLS" })
+        XCTAssertFalse(try JSONDecoder().decode(PrefixSettings.self, from: Data("{}".utf8)).liveMacControls)
+    }
+
     func testMacControlsFollowMatchMacOS() {
         var settings = PrefixSettings()
         XCTAssertFalse(settings.environmentVariables().contains { $0.0 == "FINEWINE_MAC_CONTROLS" })

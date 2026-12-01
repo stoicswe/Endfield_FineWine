@@ -314,6 +314,8 @@
 "config.mac_pickers_desc" = "When a program asks for a colour or a font, the Mac's own panel is shown. A dialog that a program has customised stays the Windows one.";
 "config.mac_shell_title" = "Progress in the Dock and notifications";
 "config.mac_shell_desc" = "A program's taskbar progress and badge are shown on its Dock icon, and its notification area messages as Mac notifications.";
+"config.live_controls_title" = "Live Mac controls (experimental)";
+"config.live_controls_desc" = "Buttons, check boxes, progress bars and sliders are real Mac controls with the Mac's animations, placed over the Windows ones, which still take every click and key. Needs Match macOS.";
 "config.keyboard_card" = "Keyboard and mouse";
 "config.left_opt_alt" = "Left Option key acts as Alt";
 "config.right_opt_alt" = "Right Option key acts as Alt";

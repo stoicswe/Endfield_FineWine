@@ -314,6 +314,8 @@
 "config.mac_pickers_desc" = "プログラムが色やフォントを尋ねるとき、Mac のパネルを表示します。プログラムが独自に変更したダイアログは Windows のままです。";
 "config.mac_shell_title" = "Dock の進行状況と通知";
 "config.mac_shell_desc" = "プログラムのタスクバーの進行状況とバッジを Dock アイコンに表示し、通知領域のメッセージを Mac の通知として表示します。";
+"config.live_controls_title" = "ライブ Mac コントロール（実験的）";
+"config.live_controls_desc" = "ボタン、チェックボックス、プログレスバー、スライダーを Mac のアニメーション付きの本物の Mac コントロールとして Windows のコントロールの上に表示します。クリックやキー入力は引き続き Windows のコントロールが受け取ります。「macOS に合わせる」が必要です。";
 "config.keyboard_card" = "キーボードとマウス";
 "config.left_opt_alt" = "左 Option キーを Alt として扱う";
 "config.right_opt_alt" = "右 Option キーを Alt として扱う";

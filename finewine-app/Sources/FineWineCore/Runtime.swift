@@ -59,6 +59,9 @@ public enum RuntimeCapability: String, CaseIterable, Codable, Sendable {
     case macShell
     /// The Mac's colour and font panels for ChooseColor and ChooseFont (runtime patch 0109).
     case macPickers
+    /// Live AppKit controls over Win32 push buttons, check boxes, radio buttons, progress bars
+    /// and sliders (runtime patch 0110, experimental).
+    case liveControls
     /// The two start-up workarounds for Honkai: Star Rail (runtime patch 0057).
     case starRailWorkarounds
     /// Proton's compatibility switches (heap behaviour, processor limit, hidden Wine exports…;

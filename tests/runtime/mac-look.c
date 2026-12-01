@@ -15,6 +15,12 @@
  *
  *   mac-look.exe controls <out.bmp> [v6]
  *
+ * By hand (with FINEWINE_LIVE_CONTROLS=1, runtime patch 0110, the controls are live AppKit ones):
+ *
+ *   mac-look.exe demo        the same controls, themed, in a window that stays open, with a
+ *                            progress bar that fills over and over and a marquee bar; click,
+ *                            tab and drag them. Closing the window ends it
+ *
  * Prints "mac-look <mode>: ok", or what was wrong.
  *
  * Build: <llvm-mingw>/bin/x86_64-w64-mingw32-clang -O1 -municode -o mac-look.exe mac-look.c \
@@ -187,8 +193,150 @@ static int controls( const WCHAR *out, BOOL v6 )
     return 0;
 }
 
+static HWND demo_progress, demo_pages[2], demo_moving, demo_tab;
+
+static LRESULT CALLBACK demo_proc( HWND hwnd, UINT msg, WPARAM wp, LPARAM lp )
+{
+    switch (msg)
+    {
+    case WM_TIMER:
+    {
+        int pos = SendMessageW( demo_progress, PBM_GETPOS, 0, 0 );
+        SendMessageW( demo_progress, PBM_SETPOS, pos >= 100 ? 0 : pos + 2, 0 );
+        return 0;
+    }
+    case WM_COMMAND:
+        if (LOWORD(wp) == IDCANCEL || LOWORD(wp) == IDOK) DestroyWindow( hwnd );
+        if (LOWORD(wp) == 120)
+        {
+            /* move the other button along, and back to the start at the end */
+            RECT r;
+            GetWindowRect( demo_moving, &r );
+            MapWindowPoints( NULL, hwnd, (POINT *)&r, 2 );
+            SetWindowPos( demo_moving, NULL, r.left >= 380 ? 140 : r.left + 60, r.top, 0, 0,
+                          SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE );
+        }
+        return 0;
+    case WM_NOTIFY:
+        if (((NMHDR *)lp)->hwndFrom == demo_tab && ((NMHDR *)lp)->code == TCN_SELCHANGE)
+        {
+            int page = SendMessageW( demo_tab, TCM_GETCURSEL, 0, 0 );
+            ShowWindow( demo_pages[0], page == 0 ? SW_SHOW : SW_HIDE );
+            ShowWindow( demo_pages[1], page == 1 ? SW_SHOW : SW_HIDE );
+        }
+        return 0;
+    case WM_HSCROLL:
+        printf( "mac-look demo: slider at %d\n", (int)SendMessageW( (HWND)lp, TBM_GETPOS, 0, 0 ) );
+        fflush( stdout );
+        return 0;
+    case WM_DESTROY:
+        PostQuitMessage( 0 );
+        return 0;
+    }
+    return DefDlgProcW( hwnd, msg, wp, lp );
+}
+
+static int demo(void)
+{
+    INITCOMMONCONTROLSEX icc = { sizeof(icc), ICC_PROGRESS_CLASS | ICC_BAR_CLASSES | ICC_STANDARD_CLASSES };
+    WNDCLASSW wc = { 0, demo_proc, 0, DLGWINDOWEXTRA, GetModuleHandleW( NULL ), 0, LoadCursorW( 0, (LPCWSTR)IDC_ARROW ),
+                     (HBRUSH)(COLOR_BTNFACE + 1), 0, L"mac-look-demo" };
+    NONCLIENTMETRICSW ncm = { sizeof(ncm) };
+    HINSTANCE inst = wc.hInstance;
+    HWND main, w;
+    HFONT font;
+    MSG msg;
+
+    activate_v6( &(ULONG_PTR){0} );
+    InitCommonControlsEx( &icc );
+    RegisterClassW( &wc );
+    SystemParametersInfoW( SPI_GETNONCLIENTMETRICS, sizeof(ncm), &ncm, 0 );
+    font = CreateFontIndirectW( &ncm.lfMessageFont );
+
+    main = CreateWindowExW( WS_EX_CONTROLPARENT, L"mac-look-demo", L"Live controls", WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU,
+                            160, 60, 520, 760, NULL, NULL, inst, NULL );
+#define CHILD(cls, text, style, id, x, y, cx, cy) \
+    (w = CreateWindowExW( 0, cls, text, WS_CHILD | WS_VISIBLE | WS_TABSTOP | (style), x, y, cx, cy, main, (HMENU)(id), inst, NULL ), \
+     SendMessageW( w, WM_SETFONT, (WPARAM)font, 0 ), w)
+    CHILD( L"BUTTON", L"Cancel", BS_PUSHBUTTON, IDCANCEL, 300, 286, 90, 28 );
+    CHILD( L"BUTTON", L"Done", BS_DEFPUSHBUTTON, IDOK, 400, 286, 90, 28 );
+    CHILD( L"BUTTON", L"Disabled", BS_PUSHBUTTON | WS_DISABLED, 100, 20, 286, 120, 28 );
+    w = CHILD( L"BUTTON", L"Start at login", BS_AUTOCHECKBOX, 101, 20, 20, 200, 22 );
+    SendMessageW( w, BM_SETCHECK, BST_CHECKED, 0 );
+    CHILD( L"BUTTON", L"Check for updates", BS_AUTOCHECKBOX, 102, 20, 46, 200, 22 );
+    w = CHILD( L"BUTTON", L"Some of these", BS_AUTO3STATE, 103, 20, 72, 200, 22 );
+    SendMessageW( w, BM_SETCHECK, BST_INDETERMINATE, 0 );
+    w = CHILD( L"BUTTON", L"Light", BS_AUTORADIOBUTTON | WS_GROUP, 104, 260, 20, 200, 22 );
+    SendMessageW( w, BM_SETCHECK, BST_CHECKED, 0 );
+    CHILD( L"BUTTON", L"Dark", BS_AUTORADIOBUTTON, 105, 260, 46, 200, 22 );
+    CHILD( L"BUTTON", L"Automatic", BS_AUTORADIOBUTTON, 106, 260, 72, 200, 22 );
+    demo_progress = CHILD( PROGRESS_CLASSW, L"", 0, 107, 20, 120, 470, 20 );
+    CHILD( PROGRESS_CLASSW, L"", PBS_MARQUEE, 108, 20, 156, 470, 20 );
+    SendMessageW( w, PBM_SETMARQUEE, TRUE, 30 );
+    w = CHILD( TRACKBAR_CLASSW, L"", TBS_AUTOTICKS, 109, 20, 196, 470, 36 );
+    SendMessageW( w, TBM_SETRANGE, TRUE, MAKELPARAM( 0, 10 ) );
+    SendMessageW( w, TBM_SETPOS, TRUE, 4 );
+    w = CHILD( TRACKBAR_CLASSW, L"", TBS_NOTICKS, 110, 20, 246, 470, 30 );
+    SendMessageW( w, TBM_SETPOS, TRUE, 70 );
+    /* a control that moves when the button beside it is clicked */
+    CHILD( L"BUTTON", L"Move it", BS_PUSHBUTTON, 120, 20, 330, 110, 28 );
+    demo_moving = CHILD( L"BUTTON", L"Moving", BS_PUSHBUTTON, 121, 140, 330, 110, 28 );
+    /* tab pages: the hidden page's live controls must go away, and come back */
+    {
+        TCITEMW item = { TCIF_TEXT };
+        HWND page;
+        int i;
+
+        demo_tab = CHILD( WC_TABCONTROLW, L"", 0, 122, 20, 376, 470, 200 );
+        item.pszText = (WCHAR *)L"General";
+        SendMessageW( demo_tab, TCM_INSERTITEMW, 0, (LPARAM)&item );
+        item.pszText = (WCHAR *)L"Advanced";
+        SendMessageW( demo_tab, TCM_INSERTITEMW, 1, (LPARAM)&item );
+        for (i = 0; i < 2; i++)
+        {
+            page = demo_pages[i] = CreateWindowExW( WS_EX_CONTROLPARENT, L"mac-look-demo", L"", WS_CHILD | (i ? 0 : WS_VISIBLE),
+                                                    30, 410, 450, 150, main, NULL, inst, NULL );
+#define PAGE(cls, text, style, id, x, y, cx, cy) \
+    (w = CreateWindowExW( 0, cls, text, WS_CHILD | WS_VISIBLE | WS_TABSTOP | (style), x, y, cx, cy, page, (HMENU)(id), inst, NULL ), \
+     SendMessageW( w, WM_SETFONT, (WPARAM)font, 0 ), w)
+            if (!i)
+            {
+                w = PAGE( L"BUTTON", L"On the first page", BS_AUTOCHECKBOX, 130, 10, 10, 220, 22 );
+                SendMessageW( w, BM_SETCHECK, BST_CHECKED, 0 );
+                w = PAGE( TRACKBAR_CLASSW, L"", TBS_NOTICKS, 131, 10, 50, 420, 30 );
+                SendMessageW( w, TBM_SETPOS, TRUE, 25 );
+            }
+            else
+            {
+                w = PAGE( L"BUTTON", L"On the second page", BS_AUTORADIOBUTTON | WS_GROUP, 132, 10, 10, 220, 22 );
+                SendMessageW( w, BM_SETCHECK, BST_CHECKED, 0 );
+                PAGE( L"BUTTON", L"Second choice", BS_AUTORADIOBUTTON, 133, 10, 36, 220, 22 );
+                w = PAGE( PROGRESS_CLASSW, L"", 0, 134, 10, 74, 420, 20 );
+                SendMessageW( w, PBM_SETPOS, 60, 0 );
+                PAGE( L"BUTTON", L"A page button", BS_PUSHBUTTON, 135, 10, 106, 140, 28 );
+            }
+#undef PAGE
+        }
+        SetWindowPos( demo_pages[0], HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE );
+        SetWindowPos( demo_pages[1], HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE );
+    }
+#undef CHILD
+    SetTimer( main, 1, 150, NULL );
+    ShowWindow( main, SW_SHOW );
+    SetForegroundWindow( main );
+    while (GetMessageW( &msg, NULL, 0, 0 ))
+    {
+        if (IsDialogMessageW( main, &msg )) continue;
+        TranslateMessage( &msg );
+        DispatchMessageW( &msg );
+    }
+    printf( "mac-look demo: closed\n" );
+    return 0;
+}
+
 int wmain( int argc, WCHAR **argv )
 {
+    if (argc >= 2 && !wcscmp( argv[1], L"demo" )) return demo();
     if (argc >= 4 && !wcscmp( argv[1], L"msgbox" )) return msgbox( wcstoul( argv[2], NULL, 10 ), _wtoi( argv[3] ) );
     if (argc >= 3 && !wcscmp( argv[1], L"controls" )) return controls( argv[2], argc >= 4 && !wcscmp( argv[3], L"v6" ) );
     printf( "usage: mac-look.exe msgbox <type> <id> | controls <out.bmp> [v6]\n" );
