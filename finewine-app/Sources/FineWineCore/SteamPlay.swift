@@ -430,6 +430,14 @@ public struct SteamRun: Equatable, Sendable {
     public var arguments: [String]
     public var installPath: URL?
     public var environment: [String: String]
+    /// FineWine settings Steam passed for this launch (`SteamGameSettings`), by name.
+    public var settingValues: [(name: String, value: String)] = []
+
+    public static func == (a: SteamRun, b: SteamRun) -> Bool {
+        a.verb == b.verb && a.appID == b.appID && a.executable == b.executable && a.arguments == b.arguments
+            && a.installPath == b.installPath && a.environment == b.environment
+            && a.settingValues.map { "\($0.name)=\($0.value)" } == b.settingValues.map { "\($0.name)=\($0.value)" }
+    }
 
     /// The switch the loader looks for before it sends Steam's client library to the bridge.
     public static let bridgeVariable = "FINEWINE_STEAM_BRIDGE"
@@ -446,10 +454,13 @@ public struct SteamRun: Equatable, Sendable {
             .compactMap({ $0 }).first(where: { !$0.isEmpty && $0.allSatisfy(\.isNumber) }) else {
             throw FineWineError(tr("steam.err_no_app_id"))
         }
+        // FINEWINE_* settings, from `env NAME=value %command%` or after `%command%`; those
+        // words are not the game's.
+        let settings = SteamGameSettings.collect(environment: environment, arguments: Array(arguments.dropFirst(2)))
         return SteamRun(verb: verb, appID: appID, executable: URL(fileURLWithPath: arguments[1]),
-                        arguments: Array(arguments.dropFirst(2)),
+                        arguments: settings.arguments,
                         installPath: environment["STEAM_COMPAT_INSTALL_PATH"].map { URL(fileURLWithPath: $0, isDirectory: true) },
-                        environment: environment)
+                        environment: environment, settingValues: settings.values)
     }
 
     /// The variables Steam sets for a game that have to reach it: who and what is running,
@@ -585,6 +596,21 @@ extension PrefixService {
         return plan
     }
 
+    /// The prefix as this launch uses it: its stored settings with the values Steam passed
+    /// (`SteamGameSettings`) on top. Never saved.
+    func steamLaunchPrefix(_ prefix: Prefix, values: [(name: String, value: String)],
+                           log: (@Sendable (String) -> Void)?) -> Prefix {
+        guard !values.isEmpty else { return prefix }
+        let busy = SteamGameSettings.all.contains { setting in
+            setting.wholePrefix && values.contains { $0.name == setting.name }
+        } && !findProcesses(prefix.directory).isEmpty
+        let outcome = SteamGameSettings.apply(values, to: prefix.metadata.settings, prefixIsBusy: busy)
+        for line in outcome.log { log?("Steam setting \(line)") }
+        var launched = prefix
+        launched.metadata.settings = outcome.settings
+        return launched
+    }
+
     /// Holds the watcher that shuts a prefix down when this process dies.
     final class StopWatcher: @unchecked Sendable {
         let process: Process
@@ -621,7 +647,9 @@ extension PrefixService {
     public func runForSteam(_ run: SteamRun, client: SteamClient = .standard(),
                             log: (@Sendable (String) -> Void)? = nil) throws -> Int32 {
         log?("app \(run.appID): \(run.executable.path)")
-        let (prefix, program) = try prepareSteamPrefix(for: run, client: client) { log?($0) }
+        let (stored, program) = try prepareSteamPrefix(for: run, client: client) { log?($0) }
+        // Settings chosen in Steam apply to this launch only: the prefix keeps its own.
+        let prefix = steamLaunchPrefix(stored, values: run.settingValues, log: log)
         let runtime = try self.runtime(for: prefix)
         guard runtime.steamBridge != nil else { throw FineWineError(tr("steam.err_no_runtime")) }
         log?("prefix “\(prefix.name)”, runtime \(runtime.name)")

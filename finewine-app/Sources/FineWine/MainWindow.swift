@@ -794,6 +794,45 @@ struct DrivesCard: View {
 }
 
 
+/// FineWine's settings on a game's Steam page (NotProton's Compatibility page), and the same
+/// settings as launch options.
+struct SteamSettingsPageRow: View {
+    @EnvironmentObject private var model: AppModel
+    @ObservedObject private var l10n = LanguageManager.shared
+
+    var body: some View {
+        let _ = model.steamRevision
+        let page = model.steamSettingsPage
+        let state = page.state
+        VStack(alignment: .leading, spacing: 6) {
+            switch state {
+            case .on:
+                Text(l10n.tr("steamsettings.status_on")).font(.callout)
+            case .off:
+                // The tool was installed before this existed, or the file was removed.
+                Text(l10n.tr("steamsettings.status_off")).font(.callout).foregroundStyle(.secondary)
+            case .noNotProton:
+                Text(l10n.tr("steamsettings.status_no_notproton")).font(.callout).foregroundStyle(.secondary)
+            case .notProtonTooOld(let version):
+                Text(l10n.tr("steamsettings.status_too_old", version)).font(.callout).foregroundStyle(.secondary)
+            }
+            Text(l10n.tr("steamsettings.launch_options_hint",
+                         SteamGameSettings.all.map(\.name).joined(separator: ", ")))
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        // Written with the tool; brought up to date (or written, for a tool installed before
+        // this existed) whenever the card is shown.
+        .onAppear {
+            let before = page.state
+            page.refresh()
+            if page.state != before { model.steamRevision += 1 }
+        }
+    }
+}
+
 /// Steam: FineWine as a compatibility tool in the Mac Steam client.
 struct SteamCard: View {
     @EnvironmentObject private var model: AppModel
@@ -827,6 +866,10 @@ struct SteamCard: View {
             Toggle(isOn: Binding(get: { model.hidesSteamPrefixes }, set: { model.hidesSteamPrefixes = $0 })) {
                 Text(l10n.tr("steam.hide_prefixes_title"))
                 Text(l10n.tr("steam.hide_prefixes_desc"))
+            }
+            if installed {
+                Divider()
+                SteamSettingsPageRow()
             }
             // Games set to FineWine that Steam cannot start because of their launch options.
             let problems = installed ? model.steamClient.launchOptionProblems(forTool: SteamTool.name) : []

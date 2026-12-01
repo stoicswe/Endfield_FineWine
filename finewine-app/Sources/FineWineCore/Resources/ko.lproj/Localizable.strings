@@ -705,6 +705,13 @@
 "steam.launch_options_problem" = "다음 게임은 FineWine으로 Steam에서 시작할 수 없습니다: %@. 실행 옵션이 NAME=value 형식의 설정으로 시작하는데, 이는 NotProton 자체 도구에서만 동작합니다(Steam은 “OS Error 260”을 표시합니다). Steam에서 게임의 속성을 열고 실행 옵션을 지우십시오.";
 "steam.hide_prefixes_title" = "Steam 게임의 프리픽스 숨기기";
 "steam.hide_prefixes_desc" = "Steam에서 시작한 게임마다 전용 프리픽스가 있습니다. 켬: FineWine 목록에 표시하지 않습니다. 프리픽스는 그대로 남고 Steam에서 계속 시작할 수 있습니다.";
+"steamsettings.status_on" = "FineWine으로 설정한 게임은 Steam 게임 페이지(속성 > 호환성, NotProton의 'Developer' 제목 아래)에 FineWine 설정이 표시됩니다(그래픽, Vulkan 드라이버, Direct3D 12, MSync, Metal HUD, MetalFX, 렌더링 크기, DLSS, NVIDIA GPU 보고, 전체 화면). 그곳의 선택은 Steam에서 시작할 때 프리픽스 설정 위에 적용되며, 'Default'는 프리픽스 자체 설정을 유지합니다.";
+"steamsettings.status_off" = "FineWine 설정이 아직 Steam 게임 페이지에 없습니다. Steam 도구를 다시 설치하면 추가됩니다.";
+"steamsettings.launch_options_hint" = "NotProton이 없으면 Steam에서 게임의 실행 옵션에 같은 설정을 입력하세요. 예: env FINEWINE_HUD=1 FINEWINE_VULKAN=kosmickrisp %%command%%. 이름: %@.";
+"steamsettings.status_no_notproton" = "NotProton이 필요합니다: 게임의 Steam 설정 페이지는 NotProton이 제공합니다.";
+"steamsettings.status_too_old" = "NotProton 1.2.9 이상이 필요합니다(이 Mac: %@). 이전 버전은 Steam이 시작할 수 없는 형식으로 설정을 저장합니다.";
+"steamsettings.err_no_notproton" = "NotProton 1.2.9 이상이 설치되어 있지 않아 FineWine 설정을 추가할 Steam 설정 페이지가 없습니다.";
+"steamsettings.whole_prefix_note" = "Steam에서는 게임의 프리픽스에서 다른 것이 실행 중이지 않을 때만 바뀝니다.";
 
 /* Collecting logs for a bug report */
 "context.collect_logs" = "로그 수집…";

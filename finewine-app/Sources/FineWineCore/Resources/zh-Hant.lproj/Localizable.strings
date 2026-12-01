@@ -705,6 +705,13 @@
 "steam.launch_options_problem" = "Steam 無法透過 FineWine 啟動這些遊戲：%@。它們的啟動選項以 NAME=value 形式的設定開頭，只有 NotProton 內建的工具能辨識（Steam 會顯示「OS Error 260」）。請在 Steam 中打開遊戲的「內容」，清除「啟動選項」。";
 "steam.hide_prefixes_title" = "隱藏 Steam 遊戲的前置環境";
 "steam.hide_prefixes_desc" = "從 Steam 啟動的每個遊戲都有自己的前置環境。開啟後：它們不會出現在 FineWine 的列表中；前置環境仍然保留，Steam 仍可啟動這些遊戲。";
+"steamsettings.status_on" = "設為 FineWine 的遊戲會在其 Steam 頁面（內容 > 相容性，NotProton 的「Developer」標題下）顯示 FineWine 設定（圖形、Vulkan 驅動程式、Direct3D 12、MSync、Metal HUD、MetalFX、算繪尺寸、DLSS、回報 NVIDIA GPU、全螢幕）。在那裡的選擇會在從 Steam 啟動時疊加在前置環境設定之上；「Default」保留前置環境自己的設定。";
+"steamsettings.status_off" = "FineWine 設定尚未出現在 Steam 的遊戲頁面上。重新安裝 Steam 工具即可新增。";
+"steamsettings.launch_options_hint" = "沒有 NotProton 時，可在 Steam 中遊戲的啟動選項裡輸入相同的設定，例如：env FINEWINE_HUD=1 FINEWINE_VULKAN=kosmickrisp %%command%%。名稱：%@。";
+"steamsettings.status_no_notproton" = "需要 NotProton：遊戲的 Steam 設定頁面由它提供。";
+"steamsettings.status_too_old" = "需要 NotProton 1.2.9 或更新版本（此 Mac 為 %@）：舊版本儲存設定的形式 Steam 無法啟動。";
+"steamsettings.err_no_notproton" = "未安裝 NotProton 1.2.9 或更新版本，因此沒有可新增 FineWine 設定的 Steam 設定頁面。";
+"steamsettings.whole_prefix_note" = "從 Steam 變更時，僅在遊戲的前置環境中沒有其他程式執行時生效。";
 
 /* Collecting logs for a bug report */
 "context.collect_logs" = "收集記錄檔…";

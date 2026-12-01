@@ -512,6 +512,15 @@ public struct LaunchPlanner {
         return SteamStandIn.appID(forWindowsPath: program.windowsPath)
     }
 
+    /// The runtime's stand-in to start in place of the program, when the program is Paradox's
+    /// dowser.exe, which cannot load on a Mac (`ParadoxDowser`), and the runtime has the stand-in.
+    public func paradoxDowserStandIn(for program: Program) -> URL? {
+        guard let standIn = runtime.paradoxDowserStandIn,
+              let exe = WindowsPath.macURL(for: program.windowsPath, inPrefix: prefix.directory),
+              ParadoxDowser.needsStandIn(at: exe) else { return nil }
+        return standIn
+    }
+
     /// The Steam app id of a program: the prefix's when Steam made it, else what the game's
     /// own files say (`SteamAppIDFinder`).
     public func realSteamAppID(for program: Program) -> String? {
@@ -626,6 +635,10 @@ public struct LaunchPlanner {
             notes.append("FineWine: OpenGL through Direct3D 9 (GLDirect) with DXVK")
         } else if program.openGLThroughDirect3D9 {
             notes.append("FineWine: OpenGL through Direct3D 9 is on, but not offered for this program with this runtime; Wine's OpenGL is used")
+        }
+        if let standIn = paradoxDowserStandIn(for: program) {
+            arguments.insert(WindowsPath.windowsPath(for: standIn, inPrefix: prefix.directory), at: 0)
+            notes.append(ParadoxDowser.note)
         }
         if let steamID = steamAppID(for: program) {
             arguments.insert(SteamStandIn.windowsPath, at: 0)

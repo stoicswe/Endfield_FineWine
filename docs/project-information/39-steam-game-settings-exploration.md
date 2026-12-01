@@ -1,8 +1,24 @@
 # Steam-controlled settings for FineWine games (exploration)
 
-**Status (2026-11-30): exploration only. Nothing is built, nothing on the Mac was changed, and
-this does not block the FineWine build for Control Resonant testing. The user decides later
-whether and when to do any of it.**
+**Status (2026-12-01): options A and B are built** (`finewine-app/Sources/FineWineCore/SteamGameSettings.swift`,
+`SteamRun.settingValues`, `PrefixService.steamLaunchPrefix`, Settings > Steam status line; the
+plugin file comes with the Steam tool). Not yet checked by hand in Steam; the "to be checked by hand"
+list at the end still applies. Decisions taken while building:
+
+- Names: `FINEWINE_GRAPHICS`, `_VULKAN`, `_D3D12`, `_SYNC`, `_HUD`, `_METALFX`, `_RENDER_SCALE`,
+  `_DLSS`, `_NVIDIA`, `_FULLSCREEN` (all 10 on NotProton's page, every row a list whose
+  "Default" keeps the prefix's setting), plus `_GAME_MODE` and `_RAW_MOUSE` (launch options only).
+- A busy prefix keeps its sync mode and Vulkan driver (the override is logged as ignored); it is
+  never stopped.
+- The plugin file `notproton/plugins/50-finewine.conf` is written when the Steam tool is installed (user decision 2026-12-01; no separate switch), and again when Settings > Steam is shown while the tool is installed. It needs NotProton ≥ 1.2.9 (the
+  first that saves `env NAME=value`), is rewritten when stale and removed when NotProton is older
+  or the Steam tool is removed. Only a file starting with FineWine's marker line is ever removed.
+- Steam's arguments to the game are kept, in order. Only `FINEWINE_NAME=value` words (upper case)
+  are taken out, known or not; a game argument of exactly that form would be lost.
+- Values arrive through the environment only for known names (so `FINEWINE_HOME` etc. are not
+  read as settings); a word after `%command%` wins over the environment. Everything is logged in
+  `Logs/steam-tool.log` as "Steam setting …".
+
 
 ## The question
 

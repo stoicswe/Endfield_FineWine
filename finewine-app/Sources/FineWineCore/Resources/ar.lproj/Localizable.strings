@@ -700,6 +700,13 @@
 "steam.launch_options_problem" = "لا يستطيع Steam تشغيل هذه الألعاب عبر FineWine: %@. خيارات التشغيل فيها تبدأ بإعدادات بالصيغة NAME=value، وهي صيغة لا تفهمها إلا أدوات NotProton نفسها (يعرض Steam «OS Error 260»). في Steam، افتح خصائص اللعبة وامسح خيارات التشغيل.";
 "steam.hide_prefixes_title" = "إخفاء حاويات ألعاب Steam";
 "steam.hide_prefixes_desc" = "لكل لعبة تُشغَّل من Steam حاوية خاصة بها. عند التفعيل: لا تظهر في قوائم FineWine؛ تبقى في مكانها ويستمر Steam في تشغيلها.";
+"steamsettings.status_on" = "تظهر إعدادات FineWine في صفحة كل لعبة مضبوطة على FineWine في Steam: الخصائص > التوافق، تحت عنوان «Developer» الخاص بـ NotProton (الرسوميات، مشغّل Vulkan، Direct3D 12، MSync، Metal HUD، MetalFX، حجم العرض، DLSS، الإبلاغ عن معالج NVIDIA، ملء الشاشة). يُطبَّق الاختيار هناك عند التشغيل من Steam فوق إعدادات الحاوية؛ ويُبقي «Default» إعداد الحاوية نفسه.";
+"steamsettings.status_off" = "إعدادات FineWine ليست في صفحات الألعاب على Steam بعد. أعد تثبيت أداة Steam لإضافتها.";
+"steamsettings.launch_options_hint" = "بدون NotProton، اكتب الإعدادات نفسها في خيارات التشغيل للعبة في Steam، مثلًا: env FINEWINE_HUD=1 FINEWINE_VULKAN=kosmickrisp %%command%%. الأسماء: %@.";
+"steamsettings.status_no_notproton" = "يتطلب NotProton: صفحة إعدادات اللعبة في Steam تأتي منه.";
+"steamsettings.status_too_old" = "يتطلب NotProton 1.2.9 أو أحدث (على هذا الـ Mac الإصدار %@): الإصدارات الأقدم تحفظ الإعدادات بصيغة لا يستطيع Steam تشغيلها.";
+"steamsettings.err_no_notproton" = "NotProton 1.2.9 أو أحدث غير مثبّت، لذا لا توجد صفحة إعدادات في Steam لإضافة إعدادات FineWine إليها.";
+"steamsettings.whole_prefix_note" = "من Steam، لا يتغيّر هذا إلا عندما لا يعمل شيء آخر في حاوية اللعبة.";
 
 /* Collecting logs for a bug report */
 "context.collect_logs" = "جمع السجلات…";

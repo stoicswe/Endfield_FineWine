@@ -261,6 +261,12 @@ public struct WineRuntime: Equatable, Identifiable, Sendable {
         return FileManager.default.fileExists(atPath: url.path) ? url : nil
     }
 
+    /// The stand-in for Paradox's dowser.exe (`ParadoxDowser`), if this runtime has it.
+    public var paradoxDowserStandIn: URL? {
+        let url = root.appendingPathComponent(ParadoxDowser.runtimePath)
+        return FileManager.default.fileExists(atPath: url.path) ? url : nil
+    }
+
     /// Where the dialog answerer is in a runtime, for each kind of Windows program, the one the
     /// app prefers first: the ARM64 one runs without the x64 emulator.
     public static let dialogAnswererPaths = [
