@@ -117,9 +117,14 @@ final class StartupDialogTests: XCTestCase {
         XCTAssertEqual(f.runner.started[0].plan.arguments.first, #"C:\Games\BO3\BlackOps3.exe"#)
         XCTAssertEqual(f.runner.started[1].plan.arguments.last, "BlackOps3.exe")
         XCTAssertTrue(f.runner.started[1].logFile?.lastPathComponent.hasSuffix(" Game (start-up questions).log") == true)
+        // the game keeps Windows message boxes: a Mac alert has no box for the answerer to click
+        XCTAssertEqual(f.runner.started[0].plan.environment[LaunchPlanner.nativeMessageBoxesVariable], "0")
+        let notListed = try f.prefix(withGameAt: #"C:\Games\Other\Other.exe"#, steamAppID: "553850", name: "Other")
+        XCTAssertNil(try f.service.planner(for: notListed).plan(for: notListed.metadata.programs[0])
+            .environment[LaunchPlanner.nativeMessageBoxesVariable])
 
         // another game: nothing beside it
-        let other = try f.prefix(withGameAt: #"C:\Games\Other\Other.exe"#, steamAppID: "553850", name: "Other")
+        let notListed = try f.prefix(withGameAt: #"C:\Games\Other\Other.exe"#, steamAppID: "553850", name: "Other")
         XCTAssertNil(try f.service.planner(for: other).dialogAnswererPlan(for: other.metadata.programs[0]))
     }
 

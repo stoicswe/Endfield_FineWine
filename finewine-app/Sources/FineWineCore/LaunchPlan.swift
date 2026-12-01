@@ -491,6 +491,9 @@ public struct LaunchPlanner {
     /// high DPI scaling behaviour: Application"). See `dpiAwareEnvironment`.
     public static let dpiAwareVariable = "FINEWINE_DPI_AWARE"
 
+    /// The variable that turns the Mac alerts in place of Windows message boxes off (runtime 0103).
+    public static let nativeMessageBoxesVariable = "FINEWINE_NATIVE_MESSAGE_BOXES"
+
     /// A game is run as DPI aware whether it says so or not. One that does not, in a prefix
     /// with a high DPI (a Retina prefix has 192), is told a screen half the size of the display
     /// modes it is offered and sizes its full-screen window by the mode, so the window comes
@@ -648,6 +651,13 @@ public struct LaunchPlanner {
         // variables keep the last word; a DLL the user has an override for is left alone.
         let fixes = gameFixes(for: program)
         for (name, value) in fixes.environment where env[name] == nil { env[name] = value }
+        // The dialog answerer clicks the game's Windows message boxes. Shown as Mac alerts
+        // (runtime 0103, the macMessageBoxes setting) there is no Windows box for it to find,
+        // so a game it answers for keeps Windows ones.
+        if !fixes.startupDialogExecutables.isEmpty, runtime.dialogAnswerer != nil,
+           env[Self.nativeMessageBoxesVariable] == nil {
+            env[Self.nativeMessageBoxesVariable] = "0"
+        }
         if !fixes.dllOverrides.isEmpty {
             let existing = env["WINEDLLOVERRIDES"] ?? ""
             let named = Self.overrideNames(existing)

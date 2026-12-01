@@ -406,6 +406,8 @@ JSON
   "$REPO/scripts/lib/build-steam-helper.sh" "$OUT" || die "could not build the Steam helper"
   # The program that lets Discord find a Windows game by its file name (runtime patch 0039).
   "$REPO/scripts/lib/build-presence-helper.sh" "$OUT" "$MACOS_MIN" || die "could not build the presence helper"
+  # The app that posts programs' balloon messages as macOS notifications (runtime patch 0108).
+  "$REPO/scripts/lib/build-notification-helper.sh" "$OUT" "$MACOS_MIN" || die "could not build the notification helper"
   # The program that answers Call of Duty's start-up questions (runtime-extras/dialog-answerer).
   "$REPO/scripts/build-dialog-answerer.sh" "$OUT" || die "could not build the dialog answerer"
   # The stand-in for Paradox's dowser.exe, which cannot load on macOS ARM64 (runtime-extras/paradox-dowser).

@@ -221,18 +221,10 @@ index c5715e6..19d506a 100644
  }
  
 diff --git a/dlls/winemac.drv/Makefile.in b/dlls/winemac.drv/Makefile.in
-index 09d1055..6bbc5ff 100644
+index 09d1055..e038612 100644
 --- a/dlls/winemac.drv/Makefile.in
 +++ b/dlls/winemac.drv/Makefile.in
-@@ -13,6 +13,7 @@ UNIX_LIBS    = \
- 	-framework QuartzCore \
- 	-framework Security \
- 	-framework UniformTypeIdentifiers \
-+	-framework UserNotifications \
- 
- VER_FILEDESCRIPTION_STR = "Wine Mac driver"
- 
-@@ -28,6 +29,7 @@ SOURCES = \
+@@ -28,6 +28,7 @@ SOURCES = \
  	cocoa_nativemenu.m \
  	cocoa_main.m \
  	cocoa_opengl.m \
@@ -242,10 +234,10 @@ index 09d1055..6bbc5ff 100644
  	cocoa_window.m \
 diff --git a/dlls/winemac.drv/cocoa_shell.m b/dlls/winemac.drv/cocoa_shell.m
 new file mode 100644
-index 0000000..23adc66
+index 0000000..a345988
 --- /dev/null
 +++ b/dlls/winemac.drv/cocoa_shell.m
-@@ -0,0 +1,357 @@
+@@ -0,0 +1,346 @@
 +/*
 + * FineWine: what a Windows program shows on the taskbar and in the notification area, shown
 + * where a Mac shows it.
@@ -257,8 +249,8 @@ index 0000000..23adc66
 + * explorerframe asks for both through the driver's Unix calls (macdrv_main.c).
 + *
 + * Notification Center. A balloon message of a notification area icon (NIF_INFO) is shown as a
-+ * notification (systray.c). Clicking it tells the icon's owner, as clicking a balloon does.
-+ * macOS asks the user once whether FineWine programs may show notifications.
++ * notification (systray.c), posted by the runtime's helper app. Clicking it tells the icon's
++ * owner, as clicking a balloon does. macOS asks the user once whether "FineWine" may show them.
 + *
 + * FINEWINE_MAC_SHELL=0 turns both off.
 + *
@@ -281,7 +273,6 @@ index 0000000..23adc66
 +#import "macdrv.h"
 +
 +#import <Cocoa/Cocoa.h>
-+#import <UserNotifications/UserNotifications.h>
 +
 +#import "cocoa_app.h"
 +#import "cocoa_event.h"
@@ -486,82 +477,64 @@ index 0000000..23adc66
 +
 +/*
 + * ---------- Notification Center ----------
++ *
++ * macOS only lets a signed app with a bundle identifier post notifications, which Wine's
++ * processes are not (explorer.exe, which owns the notification area icons, runs from the plain
++ * loader). The runtime's "FineWine Notifications.app" (runtime-extras/notification-helper),
++ * beside the loader, posts them: started with the first notification in its arguments, sent
++ * the next ones by distributed notification while it runs. A click comes back the same way,
++ * with the notification's id.
 + */
 +
-+@interface WineNotificationDelegate : NSObject <UNUserNotificationCenterDelegate>
-+@end
++static NSString* const PostName = @"org.finewine.notifications.post";
++static NSString* const ClickedName = @"org.finewine.notifications.clicked";
++static NSString* const HelperIdentifier = @"org.finewine.notifications";
 +
 +static NSMapTable<NSString*, WineStatusItem*>* notification_items;  /* weak: an item may go away */
 +static unsigned long long next_notification = 1;
-+static BOOL notifications_authorized;
 +
-+@implementation WineNotificationDelegate
++@interface WineNotificationClicks : NSObject
++@end
 +
-+    /* shown even while the program is the frontmost app, as a balloon is */
-+    - (void) userNotificationCenter:(UNUserNotificationCenter*)center
-+            willPresentNotification:(UNNotification*)notification
-+              withCompletionHandler:(void (^)(UNNotificationPresentationOptions))completionHandler
++@implementation WineNotificationClicks
++
++    - (void) clicked:(NSNotification*)note
 +    {
-+        completionHandler(UNNotificationPresentationOptionBanner | UNNotificationPresentationOptionList |
-+                          UNNotificationPresentationOptionSound);
-+    }
++        NSString* identifier = note.userInfo[@"id"];
++        WineStatusItem* item = identifier ? [notification_items objectForKey:identifier] : nil;
++        macdrv_event* event;
 +
-+    - (void) userNotificationCenter:(UNUserNotificationCenter*)center
-+     didReceiveNotificationResponse:(UNNotificationResponse*)response
-+              withCompletionHandler:(void (^)(void))completionHandler
-+    {
-+        NSString* identifier = response.notification.request.identifier;
-+        WineStatusItem* item = [notification_items objectForKey:identifier];
-+
-+        if (item && [response.actionIdentifier isEqualToString:UNNotificationDefaultActionIdentifier])
-+        {
-+            macdrv_event* event = macdrv_create_event(STATUS_ITEM_BALLOON_CLICK, nil);
-+            event->status_item_balloon_click.item = item;
-+            /* WineStatusItem is declared in cocoa_status_item.m; its queue is a property */
-+            [(WineEventQueue*)[(id)item queue] postEvent:event];
-+            macdrv_release_event(event);
-+        }
-+        completionHandler();
++        if (!item) return;
++        event = macdrv_create_event(STATUS_ITEM_BALLOON_CLICK, nil);
++        event->status_item_balloon_click.item = item;
++        /* WineStatusItem is declared in cocoa_status_item.m; its queue is a property */
++        [(WineEventQueue*)[(id)item queue] postEvent:event];
++        macdrv_release_event(event);
 +    }
 +
 +@end
 +
-+/* The notification center, or nil when this process cannot post notifications (no bundle). */
-+static UNUserNotificationCenter* notification_center(void)
++/* The helper app beside the loader this process runs (a program's bundle links to it). */
++static NSURL* helper_url(void)
 +{
-+    static WineNotificationDelegate* delegate;
-+    UNUserNotificationCenter* center = nil;
++    static NSURL* url;
 +
-+    if (![[NSBundle mainBundle] bundleIdentifier]) return nil;
-+    @try
++    if (!url)
 +    {
-+        center = [UNUserNotificationCenter currentNotificationCenter];
-+    }
-+    @catch (NSException* e)
-+    {
-+        return nil;
-+    }
-+    if (!delegate)
-+    {
-+        delegate = [[WineNotificationDelegate alloc] init];
-+        center.delegate = delegate;
-+        notification_items = [[NSMapTable strongToWeakObjectsMapTable] retain];
-+    }
-+    return center;
-+}
++        NSString* loader = [[[NSBundle mainBundle] executablePath] stringByResolvingSymlinksInPath];
++        NSString* path = [[loader stringByDeletingLastPathComponent] stringByAppendingPathComponent:@"FineWine Notifications.app"];
 +
-+static void post_notification(UNUserNotificationCenter* center, UNNotificationRequest* request)
-+{
-+    [center addNotificationRequest:request withCompletionHandler:^(NSError* error) {
-+        if (error) NSLog(@"FineWine: notification not shown: %@", error);
-+    }];
++        if (![[NSFileManager defaultManager] fileExistsAtPath:path]) return nil;
++        url = [[NSURL fileURLWithPath:path] retain];
++    }
++    return url;
 +}
 +
 +/***********************************************************************
 + *              macdrv_show_notification
 + *
-+ * Shows a tray icon's balloon message as a notification. Returns whether it was handed to
-+ * Notification Center (it may still not be shown, if the user turned notifications off).
++ * Shows a tray icon's balloon message as a notification. Returns whether it was handed to the
++ * helper (it may still not be shown, if the user does not allow notifications).
 + */
 +int macdrv_show_notification(WineStatusItem* item, CFStringRef title, CFStringRef subtitle,
 +                             CFStringRef body, int kind, int sound)
@@ -570,33 +543,41 @@ index 0000000..23adc66
 +
 +    if (!shell_enabled()) return 0;
 +    OnMainThread(^{
-+        UNUserNotificationCenter* center = notification_center();
-+        UNMutableNotificationContent* content;
-+        UNNotificationRequest* request;
++        static WineNotificationClicks* clicks;
++        NSURL* url = helper_url();
 +        NSString* identifier;
++        NSDictionary* info;
 +
-+        if (!center) return;
-+        content = [[[UNMutableNotificationContent alloc] init] autorelease];
-+        content.title = [(NSString*)title length] ? (NSString*)title : ((NSString*)subtitle ?: @"");
-+        if ([(NSString*)title length] && [(NSString*)subtitle length]) content.subtitle = (NSString*)subtitle;
-+        content.body = (NSString*)body ?: @"";
-+        if (sound) content.sound = [UNNotificationSound defaultSound];
++        if (!url) return;
++        if (!clicks)
++        {
++            clicks = [[WineNotificationClicks alloc] init];
++            notification_items = [[NSMapTable strongToWeakObjectsMapTable] retain];
++            [[NSDistributedNotificationCenter defaultCenter] addObserver:clicks selector:@selector(clicked:)
++                                                                    name:ClickedName object:nil
++                                                      suspensionBehavior:NSNotificationSuspensionBehaviorDeliverImmediately];
++        }
 +
-+        identifier = [NSString stringWithFormat:@"wine-balloon-%llu", next_notification++];
++        identifier = [NSString stringWithFormat:@"wine-balloon-%d-%llu", getpid(), next_notification++];
 +        [notification_items setObject:item forKey:identifier];
-+        request = [UNNotificationRequest requestWithIdentifier:identifier content:content trigger:nil];
++        info = @{ @"id": identifier, @"title": (NSString*)title ?: @"", @"subtitle": (NSString*)subtitle ?: @"",
++                  @"body": (NSString*)body ?: @"", @"sound": @(sound != 0) };
 +
-+        if (notifications_authorized)
-+            post_notification(center, request);
++        if ([[NSRunningApplication runningApplicationsWithBundleIdentifier:HelperIdentifier] count])
++            [[NSDistributedNotificationCenter defaultCenter] postNotificationName:PostName object:nil
++                                                                         userInfo:info deliverImmediately:YES];
 +        else
 +        {
-+            /* the first time: macOS asks the user, then the notification is posted */
-+            [request retain];
-+            [center requestAuthorizationWithOptions:UNAuthorizationOptionAlert | UNAuthorizationOptionSound
-+                                  completionHandler:^(BOOL granted, NSError* error) {
-+                notifications_authorized = granted;
-+                if (granted) post_notification(center, request);
-+                [request release];
++            NSWorkspaceOpenConfiguration* config = [NSWorkspaceOpenConfiguration configuration];
++            NSMutableArray<NSString*>* args = [NSMutableArray arrayWithObjects:@"--id", info[@"id"], @"--title", info[@"title"],
++                                               @"--subtitle", info[@"subtitle"], @"--body", info[@"body"], nil];
++            if (sound) [args addObject:@"--sound"];
++            config.arguments = args;
++            config.activates = NO;
++            config.addsToRecentItems = NO;
++            [[NSWorkspace sharedWorkspace] openApplicationAtURL:url configuration:config
++                                              completionHandler:^(NSRunningApplication* app, NSError* error) {
++                if (error) NSLog(@"FineWine: the notification helper did not start: %@", error);
 +            }];
 +        }
 +        ret = 1;
