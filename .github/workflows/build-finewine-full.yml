@@ -360,6 +360,7 @@ jobs:
           0031|FW_KK_DGC_ICB_BUDGET_MB
           0032|FW_KK_ALLOCATOR_KEEP_MB
           0033|FW_KK_DGC_PRE_MAX
+          0034|FW_KK_DGC_SEQ_BUDGET
           MARKERS
             # Which load test the driver passed (scripts/build-kosmickrisp.sh, KK_LOADTEST).
             result="build/kosmickrisp-script-build/loadtest-result"

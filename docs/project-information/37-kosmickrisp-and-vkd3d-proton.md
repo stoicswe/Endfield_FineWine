@@ -965,6 +965,115 @@ gives base 0: an out-of-range vertex index still reads past the buffer. Unchange
 unroll copied index values as they were); the fix is to clamp the element and base before the
 load.
 
+## Patch 0034: generated commands sized by what their calls used (2026-11-30)
+
+**Why.** Control Resonant (release build 22:23, KosmicKrisp 0001-0033, debug logging on) lost
+the device a moment after DLSS was switched to Ultra Performance. Its KosmicKrisp log
+(`Logs/CONTROL-Resonant-63234b5a/2026-11-30 22.38.34 CONTROL Resonant debug/kosmickrisp-*.log`):
+- one command buffer of 5188 ms GPU time with 466 encoders, 1,709,919 draws and 16
+  generated-command calls ("FineWine dgc:" lines) of maxSequenceCount 106,319 or 114,917 with
+  0-4,833 sequences used; the slowest spans (180-190 ms, 1295 ms around encoder #96) held the
+  encoders "draws 106319 ... generated commands" without "(indirect command buffer)";
+- earlier, once: "generated commands would need another indirect command buffer of 118784
+  commands (83 MB) beyond the 768 MB budget ... such calls run one by one";
+- the failure: MTL4 command queue error 1 with `kIOGPUCommandBufferCallbackErrorOutOfMemory`
+  underneath (KosmicKrisp names it `MTL_COMMAND_QUEUE_ERROR_TIMEOUT`), then
+  `VK_ERROR_DEVICE_LOST`.
+
+What happened, from the code: 0031 makes each ICB for maxSequenceCount (about 720 bytes a
+command, 77 MB for 106,319); a command buffer keeps two per kind and the ones it outgrew, so a
+few command buffers in flight fill the 768 MB budget. A call that finds no room runs one by
+one: `libkk_dgc_process` + `libkk_dgc_unroll` (index buffer token) + `write_u32` (the
+`[dgc_process,dgc_unroll,write_u32]` encoders), then one Metal draw per sequence up to the
+maximum. The other calls ran through the one-kernel path at execution (a one-dispatch compute
+encoder with no libkk kernel before each ICB encoder), not preprocessed: the 106,319/114,917
+calls are above `FW_KK_DGC_PRE_MAX` (65,536), and the others ask for an arena of
+maxSequenceCount commands each and run into the preprocessing budget (3/4 of 768 MB, counting
+every live ICB). The token rule for 8-bit indices did not play a part: vkd3d-proton's tokens
+are D3D12 mode (`index_mode_is_dx`), and those calls took the application's indices.
+vkd3d-proton also preprocesses only batches of two or more calls, or calls it can hoist into an
+earlier command buffer (`d3d12_command_list_execute_indirect_state_template_dgc`); a lone call
+runs as `PREPROCESS_AND_EXECUTE` and KosmicKrisp never sees a preprocess for it. Ultra
+Performance renders at a third of the size (1008x633 to 3024x1898 in the log); why the game
+used more or larger calls then is not known.
+
+**What** (`patches/kosmickrisp/0034-kk-generated-commands-are-sized-by-what-their-calls-used.patch`,
+`kk_dgc_icb.c` "sizing by demand", `kk_dgc.cl`, the fused MSL):
+- Demand record: a 16 KB shared buffer per device, made on first use. Words 0-3 are the
+  overflow record (calls over their limit, the last one's count and limit); every call key
+  (layout id + the power of two of maxSequenceCount, a CPU hash table, one word each, shared
+  when all 4092 are taken) has a high-water word that thread 0 of the processing kernel raises
+  with an atomic max to the count it read before any limit. A key seen for the first time starts
+  from the highest word of its layout's other keys (vkd3d-proton passes ExecuteIndirect's
+  MaxCommandCount as maxSequenceCount, and an application may change it on every call).
+- ICB size: next power of two of 2 x the high water, at least `FW_KK_DGC_CAP_MIN` (4096), at
+  most maxSequenceCount and `FW_KK_DGC_ICB_MAX` (131,072, now the ICB limit). No count buffer:
+  maxSequenceCount. The slot's real capacity (sizes are multiples of 4096) is the limit the
+  GPU gets. Preprocessing reserves the same number of commands; `FW_KK_DGC_PRE_MAX` compares
+  against it.
+- GPU limit: the fused kernel runs one thread per command it may write and clamps the count;
+  `libkk_dgc_process` clamps its count (`seq_cap`) so the ICB range, unroll grid and fill grid
+  follow. Over the limit: first sequences only, one overflow counted. The CPU reads the
+  overflow record when a call is recorded and when a submission completes; the first overflow
+  is logged as a warning, later ones with debug logging or `FW_KK_DGC_ICB_LOG=1` (50 lines).
+- One by one (GS, tessellation, transform feedback, adjacency, fans/flat shading without
+  indices, multiview, ICB off or no budget): 1.5 x the high water rounded to 1024, at least
+  1024, at most `FW_KK_DGC_SEQ_MAX` (16,384), and `FW_KK_DGC_SEQ_BUDGET` (65,536) such draws
+  per command buffer (later calls get what is left, at least 64; one warning). About 2.7 us of
+  GPU time per mostly empty draw on the M3, so about 0.2 s at most per command buffer. A
+  sequence with a geometry shader, tessellation or transform feedback runs its own compute work
+  and restarts the render pass: 0.18-0.25 ms each on the M3 (`kkdgc` bench with
+  `KKDGC_BENCH_GEOM=1`, 16x16 and two 2560x1440 targets), so it counts as 128 draws (512 per
+  command buffer), its size is 1.5 x the high water in steps of 16 (at least 16), and later
+  calls get at least 4.
+- `FW_KK_DGC_DEMAND=0`: everything by maxSequenceCount, as 0031-0033.
+
+**Checked** (Apple M3, macOS 27.3, drivers loaded directly; each new GPU program first under
+`MTL_DEBUG_LAYER=1` without an error; no GPU work longer than about 0.2 s, pauses between
+frames; Control was not running):
+
+| Check | Result |
+|---|---|
+| Series | 0001-0034 apply to a fresh 681b4df (`git archive` of `build/kk-release/mesa`) in `build/kk-release/verify34/mesa`, the tree equals `build/kk-release/mesa`, it builds, and its driver passes the new cases |
+| `kkdgc` new cases (`demand-grow`, `-pre`, `-hoist`: 16 calls per command buffer, D3D12 index buffer token + DRAW_INDEXED, maxSequenceCount 120,000, count 50 -> 5000 over 9 frames; `demand-jump`, `-pre`: 50, then 20,000 twice) | an occlusion query per call: every frame draws every sequence, except the first 20,000 frame (16 x 4096, overflow logged once), and the next draws all; slowest frame 50 ms (164 ms with `FW_KK_DGC_FUSED=0` under the debug layer) |
+| Review cases (`demand-vary`, `-pre`: count 5000, another maxSequenceCount every frame, the last two below 65,536; `demand-geom`: 16 geometry-shader calls of count 50, one by one) | `demand-vary`: only the first frame draws fewer (16 x 4096), the others all (the first version of 0034 gave every new maxSequenceCount a fresh 4096 and dropped sequences every frame); `demand-geom`: image right, about 100 ms a frame (the first version sized such calls at least 1024 per call: 16 x 1024 render pass restarts, about 3 s at 0.18 ms each; not run) |
+| All 78 `kkdgc` checks (versions before: `kkdgc-before-0034.c`, `kkdgc-before-review.c`) | pass by default, under `MTL_DEBUG_LAYER=1`, with `FW_KK_DGC_FUSED=0` (also under the debug layer), `FW_KK_DGC_PRE=0`, `FW_KK_DGC_PRE_MAX=100`, `FW_KK_DGC_ICB_POOL_MB=1`, `FINEWINE_KK_LOG=1`, hang diagnostics on (`FW_KK_HANG_TS=watchdog`, also with `FW_KK_DGC_DIAG=1`); `KKDGC_NO_U8=1`: 76 pass; `FW_KK_DGC_DEMAND=0`: 77 (`demand-geom` skips itself there and with `KKDGC_OLD_DRIVER`: 16 x 120,000 render pass restarts) |
+| `FW_KK_DGC_ICB=0`, `FW_KK_DGC_ICB_MAX=100`, `FW_KK_DGC_ICB_BUDGET_MB=4` or `8` | the 70 older checks pass (`KKDGC_NO_DEMAND=1` skips the new ones); the new ones drop sequences as designed (16 x 5000 one-by-one draws are above the command-buffer limit), frames under 260 ms |
+| `kkprobe`, `kkheap`, `kkheap heap`, `kkalloc` (20,000 draws, 6 frames, 2 pools), `kkdgc_dgcdiag` | pass; `FW_KK_DGC_DIAG=1 FW_KK_HANG_MS=0.001`: the same 22 "FineWine dgc:" lines |
+
+Measured (`KKDGC_ONLY=demand-steady`, 16 calls of maxSequenceCount 120,000 per command buffer,
+submit and wait, medians of 20 frames, two runs each; noisy, the GPU clocks down in the pauses):
+
+| Case | 0001-0033 (`libvulkan_kosmickrisp-perf2.dylib`) | 0034 |
+|---|---|---|
+| ICB memory in use (`FW_KK_DGC_ICB_LOG`) | 173 MB (two slots of 86 MB) | 5-23 MB |
+| 300 used per call, batched preprocessing | 5.7-7.9 ms (left to execution: above `FW_KK_DGC_PRE_MAX`) | 2.3-2.8 ms (preprocessed) |
+| 300 used, not preprocessed | 6.1-6.9 ms | 5.8-7.4 ms |
+| 5000 used | 11-43 ms | 11-32 ms (drawing 80,000 quads dominates) |
+
+The 0001-0033 driver's one-by-one case was not run natively: 16 x 120,000 draws in one command
+buffer is several seconds of GPU work.
+
+Driver for the game: `build/kk-release/libvulkan_kosmickrisp-demand.dylib` (0001-0034, signed ad
+hoc). The Control prefix was not changed.
+
+**Found on the way, not fixed:**
+- An occlusion query that spans a render pass that compute work splits (any call not
+  preprocessed, unroll, GS) counts only the last Metal render encoder, before and after 0034
+  (`kkdgc` with one query around 16 calls counted one call). Games that read such queries get
+  low counts.
+- The preprocess buffer size still grows with maxSequenceCount: root tables of about 2.2 KB per
+  sequence for layouts with push constants or vertex buffers, so about 230 MB per call at
+  Control's maximum, which vkd3d-proton allocates from its scratch memory per call. It may have
+  added to the out-of-memory error. Moving the root tables out of the preprocess buffer (sized
+  by the demand, in the preprocessing command buffer's memory) would make the requirement small.
+- Lone ExecuteIndirect calls are not preprocessed by vkd3d-proton (see above), so they still
+  split the render pass.
+
+**Not checked:** Control Resonant. With `FW_KK_DGC_ICB_LOG=1`, "preprocess ... (N used
+before): commands" lines show calls that are now preprocessed; "asked for more sequences" warnings
+should stop after the first frames; there should be no "one by one" lines.
+
 ## CI: KosmicKrisp required in release builds (2026-11-30)
 
 **Why.** `build-finewine-full.yml` ran with `KOSMICKRISP=try`, because a virtual machine may not

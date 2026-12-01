@@ -1264,6 +1264,32 @@ Each patch says how it was checked; all four are FineWine's own.
   0.05 ms (100 small calls, batched), 0.41-0.51 -> 0.07-0.11 ms (with a few 13,000-sequence
   calls). Driver `build/kk-release/libvulkan_kosmickrisp-perf2.dylib` (0001-0033). Not checked
   in the game.
+- `0034-kk-generated-commands-are-sized-by-what-their-calls-used.patch`: FineWine's own fix for
+  Control Resonant losing the device when DLSS was switched to Ultra Performance. 0031 made every
+  indirect command buffer (ICB) for maxSequenceCount (Control: 106,319 and 114,917, with 0-4,833
+  used; about 720 bytes a command, 77 MB each), so a few command buffers in flight filled the
+  768 MB budget, and the calls that did not fit ran one by one: 16 calls of 106,319 Metal draws,
+  1.7 million draws and 5.2 s of GPU time in one command buffer, then an out-of-memory command
+  buffer error and VK_ERROR_DEVICE_LOST. The same sizes kept 0033's preprocessing from being
+  used (above `FW_KK_DGC_PRE_MAX`, or over the preprocessing budget). Now each call key
+  (indirect commands layout + the power of two of maxSequenceCount; a new key starts from what
+  its layout used) has a word in a small shared buffer that the processing kernel raises to the
+  count it read; later calls of the key get an ICB of the next
+  power of two of twice the most used (at least `FW_KK_DGC_CAP_MIN`, 4096; at most
+  maxSequenceCount and `FW_KK_DGC_ICB_MAX`), preprocessing reserves that many commands, and the
+  GPU runs at most that many sequences. A call above its limit draws its first sequences once,
+  is counted in an overflow record (read at completion and at recording; the first one is
+  logged) and the next recording is large enough. Calls without a count buffer are sized for
+  maxSequenceCount. The one-by-one path draws one and a half times the most used (1024 to
+  `FW_KK_DGC_SEQ_MAX`, 16,384) and at most `FW_KK_DGC_SEQ_BUDGET` (65,536, about 0.2 s of GPU
+  time) per command buffer; a geometry shader, tessellation or transform feedback sequence
+  restarts the render pass and counts as 128 draws (sized in steps of 16). `FW_KK_DGC_DEMAND=0`
+  sizes by maxSequenceCount again. `kkdgc` has eight new cases (16 calls per command buffer,
+  maxSequenceCount 120,000, count 50 -> 5000; a jump to 20,000: one frame draws 4096 per call,
+  the next all; a new maxSequenceCount every frame; geometry-shader calls); all 78 checks pass in
+  every switch setting and under `MTL_DEBUG_LAYER=1`, the slowest plain frame 50 ms. ICB memory in that
+  case 173 MB -> 5-23 MB; 300 used per call, batched: 5.7-7.9 -> 2.3-2.8 ms per frame. Driver
+  `build/kk-release/libvulkan_kosmickrisp-demand.dylib` (0001-0034). Not checked in the game.
 
 ## `vkd3d-proton/` — vkd3d-proton, Direct3D 12 on KosmicKrisp
 

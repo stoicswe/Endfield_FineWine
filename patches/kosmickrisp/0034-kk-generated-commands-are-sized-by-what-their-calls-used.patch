@@ -1,0 +1,837 @@
+kk: generated commands are sized by what their calls used, not by maxSequenceCount
+
+FineWine's own fix, for Control Resonant losing the device when DLSS was switched to Ultra
+Performance (release build 2026-11-30 22:23 with 0001-0033, debug logging on). The failed command
+buffer had 16 generated-command calls with maxSequenceCount 106,319 or 114,917 and 0-4,833
+sequences used. 0031 made every indirect command buffer (ICB) for maxSequenceCount (about 720
+bytes a command, 77 MB for 106,319), each command buffer kept two per kind plus the ones it
+outgrew, and a few command buffers in flight filled the 768 MB budget. Calls that did not fit
+went one by one: 106,319 Metal draws each, 1.7 million in the buffer, spans of 180-190 ms per
+call, 5.2 s of GPU time, then MTL4 error 1 with kIOGPUCommandBufferCallbackErrorOutOfMemory
+underneath (KosmicKrisp reports it as a timeout) and VK_ERROR_DEVICE_LOST. The same sizes also
+kept 0033's preprocessing from being used: calls above FW_KK_DGC_PRE_MAX (65,536) and calls
+that would take preprocessing ICBs past 3/4 of the budget are left to execution. The
+"FineWine dgc:" lines and the encoder list show it: [dgc_process, dgc_unroll, write_u32] before
+each 106,319-draw encoder (the one-by-one path), and a one-dispatch compute encoder before every
+other call's ICB (the one-kernel path at execution, not preprocessed). The index buffer tokens
+are D3D12 mode, so the 8-bit index rule did not block anything.
+
+What changes:
+- Each call key (indirect commands layout and the power of two of maxSequenceCount: vkd3d-proton
+  passes ExecuteIndirect's MaxCommandCount, which an application may change from call to call)
+  gets a word in a small shared buffer the device makes on first use (4096 words; when all are
+  taken, keys share one, which can only make sizes larger). A key seen for the first time starts
+  from the most any key of its layout used. The kernel that reads the count (libkk_dgc_process,
+  or 0033's one-kernel path) raises the word to the count before any limit (atomic max, thread
+  0). The CPU reads it when it records the next call of the key.
+- ICBs are made for the next power of two of twice the most used, at least FW_KK_DGC_CAP_MIN
+  (default 4096), at most maxSequenceCount and FW_KK_DGC_ICB_MAX (now the largest ICB, default
+  131072; before, calls with a larger maxSequenceCount went one by one). Calls without a count
+  buffer use all their sequences and are sized for maxSequenceCount. Preprocessing reserves the
+  same number of commands, so FW_KK_DGC_PRE_MAX and the preprocessing budget compare against
+  that. The budget counts the ICBs' real sizes, as before.
+- The GPU runs at most that many sequences (the ICB range, the unroll grid and the fill grid
+  are clamped; the one-kernel path runs one thread per command, not per maxSequenceCount). A
+  call whose count is above its limit draws its first sequences only, adds one to the overflow
+  record and writes its count and limit there; the key's word already holds the larger count,
+  so the next recording is large enough. The overflow record is read when a submission
+  completes and when a call is recorded; the first overflow is always logged ("asked for more
+  sequences than they were recorded for"), later ones with debug logging or
+  FW_KK_DGC_ICB_LOG=1 (at most 50 lines).
+- The one-by-one path (geometry shaders, tessellation, transform feedback, adjacency, fans and
+  flat shading without indices, multiview, FW_KK_DGC_ICB=0, ICB budget used up) records one
+  and a half times the most used (at least 1024, at most FW_KK_DGC_SEQ_MAX, default 16,384)
+  instead of maxSequenceCount, and at most FW_KK_DGC_SEQ_BUDGET (default 65,536) of those draws
+  per command buffer: later calls in it get what is left (at least 64), with one warning. At
+  about 2.7 us of GPU time per mostly empty draw on an M3, that is about 0.2 s, far from the
+  GPU watchdog. A sequence with geometry shaders, tessellation or transform feedback runs
+  compute work of its own and restarts the render pass (0.18-0.25 ms each, measured with
+  kkdgc's bench and KKDGC_BENCH_GEOM, at 16x16 and with two 2560x1440 targets): it counts as
+  128 draws, the size is one and a half times the most used in steps of 16 (at least 16), and
+  later calls get at least 4. Sequences past those limits are not drawn.
+- FW_KK_DGC_DEMAND=0 sizes everything by maxSequenceCount again (as 0031-0033). With
+  FW_KK_DGC_ICB_LOG=1 the preprocessing and one-by-one lines also give the count used before.
+
+Not changed: vkd3d-proton preprocesses only batches of two or more calls, or calls it can hoist
+into an earlier command buffer; a lone ExecuteIndirect still runs its kernel at execution and
+splits the render pass. The preprocess buffer size still grows with maxSequenceCount (root
+tables of about 2.2 KB per sequence for layouts with push constants or vertex buffers, so about
+230 MB per call at Control's maximum), which vkd3d-proton allocates per call.
+
+How it was checked (Apple M3, macOS 27.3, driver loaded directly, each new GPU program first
+under MTL_DEBUG_LAYER=1 with no error, no GPU work above about 0.2 s, pauses between frames):
+build/kk-final/dgctest/kkdgc has eight new cases (demand-grow, -pre, -hoist: 16 calls per
+command buffer, layout with a D3D12 index buffer token, maxSequenceCount 120,000, count 50 to
+5000 over nine frames; demand-jump, -pre: count 50, then 20,000 twice; demand-vary, -pre:
+count 5000 with another maxSequenceCount every frame, the last two below 65,536: only the first
+frame may draw fewer; demand-geom: 16 geometry-shader calls of count 50, image and time only,
+about 100 ms a frame). An occlusion query per
+call counts the sequences drawn: every frame draws all of them, except the first 20,000 frame
+(16 x 4096 drawn, the overflow logged), and the frame after it draws all 20,000 per call. The
+slowest frame of the plain cases took 50 ms. All 78
+checks pass by default, under MTL_DEBUG_LAYER=1, with FW_KK_DGC_FUSED=0 (also under the debug
+layer), FW_KK_DGC_PRE=0, FW_KK_DGC_PRE_MAX=100,
+FW_KK_DGC_ICB_POOL_MB=1, FW_KK_DGC_DEMAND=0, FINEWINE_KK_LOG=1 and with hang diagnostics on
+(FW_KK_HANG_TS=watchdog, with and without FW_KK_DGC_DIAG=1); KKDGC_NO_U8=1 passes its 76,
+FW_KK_DGC_DEMAND=0 its 77 (demand-geom is skipped there: 16 x 120,000 render pass restarts).
+With FW_KK_DGC_ICB=0, FW_KK_DGC_ICB_MAX=100 or FW_KK_DGC_ICB_BUDGET_MB=4 the 70 cases before
+pass; the new ones then drop sequences as designed (16 x 5000 one-by-one draws are above the
+command-buffer limit) and their frames stay under 260 ms. kkprobe, kkheap, kkheap heap, kkalloc
+and kkdgc_dgcdiag pass; kkdgc_dgcdiag with FW_KK_DGC_DIAG=1 and FW_KK_HANG_MS=0.001 gives the
+same 22 "FineWine dgc:" lines.
+Measured (kkdgc demand-steady, 16 calls of maxSequenceCount 120,000, submit and wait, medians
+of 20 frames, noisy; 0001-0033 driver against this one): ICB memory in use 173 MB -> 5-23 MB;
+300 used per call, preprocessed in a batch: 5.7-7.9 ms -> 2.3-2.8 ms (the 0033 driver left
+these calls to execution, maxSequenceCount being above FW_KK_DGC_PRE_MAX); 300 used, not
+preprocessed: 6.1-6.9 -> 5.8-7.4 ms; 5000 used: 11-43 ms on both (drawing 80,000 quads with
+per-call occlusion queries dominates). Not checked in the game.
+
+Found on the way, not changed: an occlusion query that spans a render pass that compute work
+splits counts only the last Metal render encoder, with this patch and before it (kkdgc's new
+cases use one query per call for that reason).
+
+Generated-by: LLM
+---
+diff --git a/src/kosmickrisp/libkk/kk_dgc.cl b/src/kosmickrisp/libkk/kk_dgc.cl
+index 9b500e2..edc0cb3 100644
+--- a/src/kosmickrisp/libkk/kk_dgc.cl
++++ b/src/kosmickrisp/libkk/kk_dgc.cl
+@@ -121,6 +121,22 @@ libkk_dgc_process(constant struct libkk_dgc_params *p)
+          count = 0;
+    }
+ 
++   /* FineWine (patch 0034): what the call asked for goes to the demand
++    * record; only seq_cap sequences run (the kernels after this one, the
++    * indirect command buffer and the per-sequence draws were made for that
++    * many). No subgroup operation precedes these atomics. */
++   if (i == 0 && p->demand) {
++      atomic_fetch_max((volatile atomic_uint *)p->demand, count);
++      if (p->seq_cap && count > p->seq_cap) {
++         atomic_fetch_add(
++            (volatile atomic_uint *)&p->overflow[LIBKK_DGC_OVF_CALLS], 1u);
++         p->overflow[LIBKK_DGC_OVF_COUNT] = count;
++         p->overflow[LIBKK_DGC_OVF_CAP] = p->seq_cap;
++      }
++   }
++   if (p->seq_cap)
++      count = min(count, p->seq_cap);
++
+    bool active = i < count;
+    global uint32_t *seq = p->stream + (uint64_t)i * p->stream_stride_dw;
+    global uint32_t *cmd = p->draws + (uint64_t)i * p->cmd_stride_dw;
+diff --git a/src/kosmickrisp/libkk/kk_dgc.h b/src/kosmickrisp/libkk/kk_dgc.h
+index 78ff322..cb14d27 100644
+--- a/src/kosmickrisp/libkk/kk_dgc.h
++++ b/src/kosmickrisp/libkk/kk_dgc.h
+@@ -115,6 +115,22 @@ struct libkk_dgc_params {
+    DEVICE(uint32_t) fw_diag;
+    uint32_t fw_snap_n;
+    uint32_t fw_clamp_inst; /* FW_KK_DGC_CLAMP */
++
++   /* FineWine (patch 0034): at most seq_cap sequences run (0 = no limit),
++    * the size the indirect command buffer or the per-sequence draws were
++    * made for. Thread 0 raises *demand to the count before that limit and,
++    * when the count is above it, counts the call in overflow[0] and writes
++    * {count, seq_cap} to overflow[1..2] (LIBKK_DGC_OVF_*). */
++   DEVICE(uint32_t) demand;
++   DEVICE(uint32_t) overflow;
++   uint32_t seq_cap;
++   uint32_t pad_;
+ };
+ 
++/* FineWine (patch 0034): the words of the device's overflow record */
++#define LIBKK_DGC_OVF_CALLS 0 /* calls whose count was above their limit */
++#define LIBKK_DGC_OVF_COUNT 1 /* the last such call's count */
++#define LIBKK_DGC_OVF_CAP   2 /* and its limit */
++#define LIBKK_DGC_OVF_DW    4
++
+ #endif /* KK_DGC_H */
+diff --git a/src/kosmickrisp/vulkan/kk_cmd_buffer.h b/src/kosmickrisp/vulkan/kk_cmd_buffer.h
+index 449f876..befd51d 100644
+--- a/src/kosmickrisp/vulkan/kk_cmd_buffer.h
++++ b/src/kosmickrisp/vulkan/kk_cmd_buffer.h
+@@ -341,6 +341,9 @@ struct kk_cmd_buffer {
+        * a barrier before it ends makes their commands visible to later
+        * encoders (also of later command buffers) */
+       bool pre_barrier;
++      /* FineWine (patch 0034): per-sequence generated draws and dispatches
++       * recorded since the last reset (FW_KK_DGC_SEQ_BUDGET) */
++      uint32_t seq_draws;
+    } dgc_icb;
+    /* Set at vkBeginCommandBuffer. One-time-submit buffers skip command
+     * enqueueing in the trampolines since they can never be replayed. */
+diff --git a/src/kosmickrisp/vulkan/kk_cmd_dgc.c b/src/kosmickrisp/vulkan/kk_cmd_dgc.c
+index 43de52b..27d212f 100644
+--- a/src/kosmickrisp/vulkan/kk_cmd_dgc.c
++++ b/src/kosmickrisp/vulkan/kk_cmd_dgc.c
+@@ -93,6 +93,7 @@ kk_CreateIndirectCommandsLayoutEXT(
+       &dev->vk, pCreateInfo, pAllocator, sizeof(*layout));
+    if (!layout)
+       return vk_error(dev, VK_ERROR_OUT_OF_HOST_MEMORY);
++   layout->fw_id = kk_dgc_layout_id(dev);
+ 
+    *pIndirectCommandsLayout = kk_indirect_commands_layout_to_handle(layout);
+    return VK_SUCCESS;
+@@ -268,6 +269,10 @@ kk_dgc_fused_from(const struct libkk_dgc_params *lp,
+       .pc_count = lp->pc_count,
+       .vb_count = lp->vb_count,
+       .attrib_count = lp->attrib_count,
++      /* FineWine (patch 0034) */
++      .demand = lp->demand,
++      .overflow = lp->overflow,
++      .cap = lp->seq_cap,
+    };
+    for (uint32_t k = 0; k < lp->pc_count; k++) {
+       p->pc_dst_dw[k] = lp->push_dw + lp->pc_dst_dw[k];
+@@ -494,7 +499,10 @@ kk_dgc_process(struct kk_cmd_buffer *cmd,
+    if (unlikely(!gpu.gpu))
+       return;
+ 
+-   libkk_dgc_process(cmd, kk_grid_1d(params->max_seq), true, gpu.gpu);
++   /* FineWine (patch 0034): no sequence past seq_cap is used */
++   uint32_t n = params->seq_cap ? MIN2(params->seq_cap, params->max_seq)
++                                : params->max_seq;
++   libkk_dgc_process(cmd, kk_grid_1d(n), true, gpu.gpu);
+    kk_dgc_barrier(cmd);
+ }
+ 
+diff --git a/src/kosmickrisp/vulkan/kk_cmd_dgc.h b/src/kosmickrisp/vulkan/kk_cmd_dgc.h
+index 296fea9..5345262 100644
+--- a/src/kosmickrisp/vulkan/kk_cmd_dgc.h
++++ b/src/kosmickrisp/vulkan/kk_cmd_dgc.h
+@@ -18,6 +18,8 @@ struct kk_descriptor_state;
+ 
+ struct kk_indirect_commands_layout {
+    struct vk_indirect_command_layout vk;
++   /* FineWine (patch 0034): the layout's part of the demand key, from 1 */
++   uint32_t fw_id;
+ };
+ 
+ VK_DEFINE_NONDISP_HANDLE_CASTS(kk_indirect_commands_layout, vk.base,
+@@ -104,12 +106,18 @@ struct kk_dgc_fused_params {
+    uint64_t sampler_table;
+    uint64_t per_draw; /* 0: none */
+    uint64_t ib_addr;  /* the bound index buffer (no index buffer token) */
++   /* FineWine (patch 0034): as libkk_dgc_params.demand / overflow (0: none) */
++   uint64_t demand;
++   uint64_t overflow;
+ 
+    uint32_t ib_range_el; /* bound index buffer: indices it holds */
+    uint32_t ib_el_B;     /* bound index buffer: 2 or 4 */
+    uint32_t icb_base;    /* command of sequence 0 */
+    uint32_t predicate_inverted;
+    uint32_t max_seq;
++   /* FineWine (patch 0034): commands the ICB has for this call (from
++    * icb_base); at most this many sequences run, and as many threads */
++   uint32_t cap;
+    uint32_t stream_stride_dw;
+    uint32_t root_stride_dw;
+    uint32_t cmd_src_dw;
+@@ -161,6 +169,34 @@ struct kk_dgc_pre_entry {
+ void kk_dgc_pre_refuse(struct kk_cmd_buffer *state_cmd,
+                        const VkGeneratedCommandsInfoEXT *info);
+ 
++/* FineWine (patch 0034): sizing generated commands by what calls of the same
++ * key (layout, maxSequenceCount's power of two) used (kk_dgc_icb.c). on is
++ * false when the demand record is off (FW_KK_DGC_DEMAND=0) or could not be
++ * made: calls are sized by maxSequenceCount then, as before. */
++struct kk_dgc_demand {
++   bool on;
++   uint32_t used;     /* the most sequences a call of the key asked for */
++   uint64_t demand;   /* GPU address of the key's word */
++   uint64_t overflow; /* GPU address of the overflow record */
++};
++
++uint32_t kk_dgc_layout_id(struct kk_device *dev);
++void kk_dgc_demand_get(struct kk_cmd_buffer *cmd,
++                       const struct kk_indirect_commands_layout *layout,
++                       const VkGeneratedCommandsInfoEXT *info,
++                       struct kk_dgc_demand *out);
++/* Commands of an ICB for the call */
++uint32_t kk_dgc_icb_cap(struct kk_device *dev,
++                        const struct kk_dgc_demand *dem, uint32_t max_seq);
++/* Sequences the call draws one by one; counted against the command
++ * buffer's FW_KK_DGC_SEQ_BUDGET (split: each sequence runs compute work that
++ * restarts the render pass, and counts as many draws) */
++uint32_t kk_dgc_seq_cap(struct kk_cmd_buffer *cmd,
++                        const struct kk_dgc_demand *dem, uint32_t max_seq,
++                        bool split);
++/* Logs calls the GPU found above their limit since the last check */
++void kk_dgc_icb_check_overflow(struct kk_device *dev);
++
+ void kk_dgc_icb_device_init(struct kk_device *dev);
+ void kk_dgc_icb_device_finish(struct kk_device *dev);
+ void kk_dgc_icb_cmd_release(struct kk_cmd_buffer *cmd);
+diff --git a/src/kosmickrisp/vulkan/kk_cmd_dispatch.c b/src/kosmickrisp/vulkan/kk_cmd_dispatch.c
+index 92b2775..837397c 100644
+--- a/src/kosmickrisp/vulkan/kk_cmd_dispatch.c
++++ b/src/kosmickrisp/vulkan/kk_cmd_dispatch.c
+@@ -192,16 +192,30 @@ kk_cmd_dispatch_generated(struct kk_cmd_buffer *cmd,
+ 
+    /* FineWine: through an indirect command buffer when it can (compute
+     * shaders with per-draw data would need a third buffer per command) */
++   /* FineWine (patch 0034): sized by what calls of this key used */
++   struct kk_device *dev = kk_cmd_buffer_device(cmd);
++   struct kk_dgc_demand dem;
++   kk_dgc_demand_get(cmd, layout, info, &dem);
++   params.demand = dem.demand;
++   params.overflow = dem.overflow;
++
+    const char *no_icb = cs->info.uses_per_draw_data ? "per-draw data" : NULL;
+    struct kk_dgc_icb_slot *icb =
+       no_icb ? NULL
+-             : kk_dgc_icb_begin(cmd, KK_DGC_ICB_COMPUTE, info->maxSequenceCount);
++             : kk_dgc_icb_begin(cmd, KK_DGC_ICB_COMPUTE,
++                                kk_dgc_icb_cap(dev, &dem,
++                                               info->maxSequenceCount));
+    kk_dgc_icb_log(cmd, KK_DGC_ICB_COMPUTE, info->maxSequenceCount, icb, no_icb);
+    params.icb = icb != NULL;
++   if (icb && dem.on)
++      params.seq_cap = MIN2(icb->icb.cap, info->maxSequenceCount);
++   else if (!icb && dem.on)
++      params.seq_cap =
++         kk_dgc_seq_cap(cmd, &dem, info->maxSequenceCount, false);
++   uint32_t seqs = params.seq_cap ? params.seq_cap : info->maxSequenceCount;
+ 
+    /* FineWine (patch 0033): processing and encoding in one kernel */
+-   if (icb && kk_dgc_icb_fused_on(kk_cmd_buffer_device(cmd),
+-                                  KK_DGC_ICB_COMPUTE)) {
++   if (icb && kk_dgc_icb_fused_on(dev, KK_DGC_ICB_COMPUTE)) {
+       struct kk_dgc_fused_params p;
+       kk_dgc_fused_from(&params, layout, desc, &p);
+       p.local_size[0] = local_size.x;
+@@ -258,7 +272,7 @@ kk_cmd_dispatch_generated(struct kk_cmd_buffer *cmd,
+    kk_flush_compute_state(cmd);
+    mtl_compute_encoder *encoder = cs_get_compute(cmd);
+ 
+-   for (uint32_t i = 0; i < info->maxSequenceCount; i++) {
++   for (uint32_t i = 0; i < seqs; i++) {
+       if (bufs.roots)
+          kk_cmd_bind_root_to_argument_table(
+             cmd, bufs.roots + (uint64_t)i * bufs.root_stride_B);
+diff --git a/src/kosmickrisp/vulkan/kk_cmd_draw.c b/src/kosmickrisp/vulkan/kk_cmd_draw.c
+index cf46def..bbcbc9e 100644
+--- a/src/kosmickrisp/vulkan/kk_cmd_draw.c
++++ b/src/kosmickrisp/vulkan/kk_cmd_draw.c
+@@ -3698,8 +3698,16 @@ kk_cmd_preprocess_draw_generated(
+       no = "off";
+    else if (state_cmd->state.cond_render.enabled)
+       no = "conditional rendering";
+-   else if (info->maxSequenceCount > dev->dgc_icb.pre_max)
+-      no = "above FW_KK_DGC_PRE_MAX";
++
++   /* FineWine (patch 0034): commands for what calls of this key used */
++   struct kk_dgc_demand dem = {0};
++   uint32_t cap = 0;
++   if (!no) {
++      kk_dgc_demand_get(state_cmd, layout, info, &dem);
++      cap = kk_dgc_icb_cap(dev, &dem, info->maxSequenceCount);
++      if (cap > dev->dgc_icb.pre_max)
++         no = "above FW_KK_DGC_PRE_MAX";
++   }
+ 
+    struct kk_dgc_buffers bufs = {0};
+    struct kk_draw_command data = {0};
+@@ -3715,6 +3723,9 @@ kk_cmd_preprocess_draw_generated(
+    if (!no && !kk_dgc_prepare(state_cmd, layout, info, &params, &bufs))
+       no = "no preprocess buffer or memory";
+    if (!no) {
++      params.demand = dem.demand;
++      params.overflow = dem.overflow;
++      params.seq_cap = cap;
+       /* With per-sequence root tables only the preprocessing kernel reads
+        * the template: in that command buffer's memory then (and the state
+        * words in the preprocess buffer), so the state command buffer may be
+@@ -3732,8 +3743,7 @@ kk_cmd_preprocess_draw_generated(
+    void *icb = NULL;
+    uint64_t icb_id = 0;
+    uint32_t base = 0;
+-   if (!no && !kk_dgc_icb_reserve(state_cmd, cmd, info->maxSequenceCount,
+-                                  &icb, &icb_id, &base))
++   if (!no && !kk_dgc_icb_reserve(state_cmd, cmd, cap, &icb, &icb_id, &base))
+       no = "no indirect command buffer within the budget";
+ 
+    if (!no) {
+@@ -3769,10 +3779,10 @@ kk_cmd_preprocess_draw_generated(
+                            .layout = layout,
+                            .max_seq = info->maxSequenceCount,
+                         }));
+-   kk_dgc_icb_log_line("FineWine dgc icb: preprocess, maxSequenceCount %u: "
+-                       "commands %u-%u of an indirect command buffer of %u%s",
+-                       info->maxSequenceCount, base,
+-                       base + info->maxSequenceCount - 1,
++   kk_dgc_icb_log_line("FineWine dgc icb: preprocess, maxSequenceCount %u "
++                       "(%u used before): commands %u-%u of an indirect "
++                       "command buffer of %u%s",
++                       info->maxSequenceCount, dem.used, base, base + cap - 1,
+                        state_cmd->dgc_icb.arena.cap,
+                        cmd == state_cmd ? "" : " (another command buffer)");
+    return true;
+@@ -3846,13 +3856,35 @@ kk_cmd_draw_generated(struct kk_cmd_buffer *cmd,
+ 
+    struct kk_draw_command data = kk_dgc_draw_command(cmd, vk, info, &bufs);
+ 
++   /* FineWine (patch 0034): sized by what calls of this key used */
++   struct kk_dgc_demand dem;
++   kk_dgc_demand_get(cmd, layout, info, &dem);
++   params.demand = dem.demand;
++   params.overflow = dem.overflow;
++
+    /* FineWine: through an indirect command buffer when it can */
+    const char *no_icb = kk_dgc_icb_draw_no(cmd, &data);
+    struct kk_dgc_icb_slot *icb =
+       no_icb ? NULL
+-             : kk_dgc_icb_begin(cmd, KK_DGC_ICB_RENDER, info->maxSequenceCount);
++             : kk_dgc_icb_begin(cmd, KK_DGC_ICB_RENDER,
++                                kk_dgc_icb_cap(dev, &dem,
++                                               info->maxSequenceCount));
+    kk_dgc_icb_log(cmd, KK_DGC_ICB_RENDER, info->maxSequenceCount, icb, no_icb);
+    params.icb = icb != NULL;
++   if (icb && dem.on)
++      params.seq_cap = MIN2(icb->icb.cap, info->maxSequenceCount);
++   else if (!icb && dem.on) {
++      /* One by one: a bounded number of draws. Emulated stages run compute
++       * work per sequence, which restarts the render pass each time. */
++      bool split = cmd->state.shaders[MESA_SHADER_TESS_EVAL] ||
++                   kk_gs_info(cmd) || kk_gs_is_passthrough(cmd);
++      params.seq_cap =
++         kk_dgc_seq_cap(cmd, &dem, info->maxSequenceCount, split);
++      data.draw_count = params.seq_cap;
++      kk_dgc_icb_log_line("FineWine dgc icb: one by one, %u of %u sequences "
++                          "(%u used before)",
++                          params.seq_cap, info->maxSequenceCount, dem.used);
++   }
+ 
+    /* FineWine (patch 0033): one kernel, the application's indices */
+    bool fused = icb && kk_dgc_icb_fused_on(dev, KK_DGC_ICB_RENDER);
+diff --git a/src/kosmickrisp/vulkan/kk_device.h b/src/kosmickrisp/vulkan/kk_device.h
+index 16e07db..d925e99 100644
+--- a/src/kosmickrisp/vulkan/kk_device.h
++++ b/src/kosmickrisp/vulkan/kk_device.h
+@@ -109,6 +109,22 @@ struct kk_dgc_icb_device {
+    uint64_t live_B, idle_B;
+    /* allocatedSize per command of the last ICB made, by kind (0 = none yet) */
+    uint64_t per_cmd_B[2];
++   /* FineWine (patch 0034): ICBs and per-sequence draws are sized by what
++    * the calls used, not by maxSequenceCount. demand_bo (shared, made on first
++    * use) holds the overflow record (LIBKK_DGC_OVF_*) and one high-water word
++    * per call key (layout, maxSequenceCount's power of two) in demand_keys
++    * (slot + 1); demand_on is FW_KK_DGC_DEMAND. cap_min (FW_KK_DGC_CAP_MIN) is the least
++    * an ICB is made for, seq_max (FW_KK_DGC_SEQ_MAX) the most sequences a
++    * per-sequence call draws and seq_budget (FW_KK_DGC_SEQ_BUDGET) the most
++    * per-sequence draws of one command buffer. Under lock. */
++   bool demand_on, demand_tried;
++   struct kk_bo *demand_bo;
++   struct hash_table_u64 *demand_keys;
++   uint32_t demand_next;
++   uint32_t cap_min, seq_max, seq_budget;
++   uint32_t ovf_seen, ovf_logged;
++   bool seq_budget_warned;
++   uint32_t next_layout_id;
+ };
+ 
+ struct kk_device {
+diff --git a/src/kosmickrisp/vulkan/kk_dgc_icb.c b/src/kosmickrisp/vulkan/kk_dgc_icb.c
+index 39868cd..9f9c287 100644
+--- a/src/kosmickrisp/vulkan/kk_dgc_icb.c
++++ b/src/kosmickrisp/vulkan/kk_dgc_icb.c
+@@ -53,6 +53,7 @@
+ 
+ #include "kosmickrisp/bridge/mtl_bridge.h"
+ 
++#include "util/hash_table.h"
+ #include "util/log.h"
+ #include "util/u_atomic.h"
+ #include "util/u_math.h"
+@@ -155,8 +156,8 @@ static const char kk_dgc_icb_msl[] =
+    "struct kk_dgc_fused_params {\n"
+    "   command_buffer icb;\n"
+    "   ulong stream, count, predicate, state, roots, template_root, sampler_table;\n"
+-   "   ulong per_draw, ib_addr;\n"
+-   "   uint ib_range_el, ib_el_B, icb_base, predicate_inverted, max_seq;\n"
++   "   ulong per_draw, ib_addr, demand, overflow;\n"
++   "   uint ib_range_el, ib_el_B, icb_base, predicate_inverted, max_seq, cap;\n"
+    "   uint stream_stride_dw, root_stride_dw, cmd_src_dw, prim, indexed;\n"
+    "   uint has_ib, ib_src_dw, ib_dx, has_si, si_dst_dw;\n"
+    "   uint local_size[3];\n"
+@@ -189,6 +190,25 @@ static const char kk_dgc_icb_msl[] =
+    "   return count;\n"
+    "}\n"
+    "\n"
++   /* FineWine (patch 0034): the sequences that run, at most cap (the commands
++    * the ICB has for the call); thread 0 records what the call asked for */
++   "static uint\n"
++   "kk_fused_limit(device const kk_dgc_fused_params &p, uint i)\n"
++   "{\n"
++   "   uint count = kk_fused_count(p);\n"
++   "   if (i == 0u && p.demand != 0ul) {\n"
++   "      atomic_fetch_max_explicit((device atomic_uint *)p.demand, count,\n"
++   "                                memory_order_relaxed);\n"
++   "      if (count > p.cap) {\n"
++   "         device uint *o = (device uint *)p.overflow;\n"
++   "         atomic_fetch_add_explicit((device atomic_uint *)o, 1u, memory_order_relaxed);\n"
++   "         o[1] = count;\n"
++   "         o[2] = p.cap;\n"
++   "      }\n"
++   "   }\n"
++   "   return min(count, p.cap);\n"
++   "}\n"
++   "\n"
+    /* Sequence i's root table: the live parts of the template, then the push
+     * constants, sequence index and vertex buffers of its tokens (as
+     * libkk_dgc_process does) */
+@@ -250,9 +270,9 @@ static const char kk_dgc_icb_msl[] =
+    "kk_dgc_icb_process_fill_draw(device const kk_dgc_fused_params &p [[buffer(0)]],\n"
+    "                             uint i [[thread_position_in_grid]])\n"
+    "{\n"
+-   "   if (i >= p.max_seq)\n"
++   "   if (i >= p.cap)\n"
+    "      return;\n"
+-   "   uint count = kk_fused_count(p);\n"
++   "   uint count = kk_fused_limit(p, i);\n"
+    "   if (i == 0u) {\n"
+    "      device uint *s = (device uint *)p.state;\n"
+    "      s[0] = p.icb_base;\n"
+@@ -314,9 +334,9 @@ static const char kk_dgc_icb_msl[] =
+    "kk_dgc_icb_process_fill_dispatch(device const kk_dgc_fused_params &p [[buffer(0)]],\n"
+    "                                 uint i [[thread_position_in_grid]])\n"
+    "{\n"
+-   "   if (i >= p.max_seq)\n"
++   "   if (i >= p.cap)\n"
+    "      return;\n"
+-   "   uint count = kk_fused_count(p);\n"
++   "   uint count = kk_fused_limit(p, i);\n"
+    "   if (i == 0u) {\n"
+    "      device uint *s = (device uint *)p.state;\n"
+    "      s[0] = p.icb_base;\n"
+@@ -345,10 +365,10 @@ static const char *const kk_dgc_icb_fused_entry[2] = {
+ 
+ /* The MSL struct above has these fields in this order: 64-bit ones first and
+  * no padding, so both layouts agree. */
+-static_assert(offsetof(struct kk_dgc_fused_params, ib_range_el) == 10 * 8,
++static_assert(offsetof(struct kk_dgc_fused_params, ib_range_el) == 12 * 8,
+               "64-bit fields first");
+ static_assert(offsetof(struct kk_dgc_fused_params, attribs) ==
+-                 10 * 8 + 4 * (22 + 2 * KK_DGC_FUSED_MAX_RANGES + 1 +
++                 12 * 8 + 4 * (23 + 2 * KK_DGC_FUSED_MAX_RANGES + 1 +
+                                2 * LIBKK_DGC_MAX_PC_DWORDS + 1 +
+                                2 * LIBKK_DGC_MAX_VBS + 1),
+               "no padding between the 32-bit fields");
+@@ -389,6 +409,13 @@ kk_dgc_icb_device_init(struct kk_device *dev)
+    d->pre_on = d->fused_on && kk_dgc_icb_env_u32("FW_KK_DGC_PRE", 1) != 0;
+    d->pre_max = kk_dgc_icb_env_u32("FW_KK_DGC_PRE_MAX", 65536u);
+    d->pre_budget_B = d->budget_B / 4u * 3u;
++
++   /* FineWine (patch 0034) */
++   d->demand_on = kk_dgc_icb_env_u32("FW_KK_DGC_DEMAND", 1) != 0;
++   d->cap_min = MAX2(kk_dgc_icb_env_u32("FW_KK_DGC_CAP_MIN", 4096u), 1u);
++   d->seq_max = MAX2(kk_dgc_icb_env_u32("FW_KK_DGC_SEQ_MAX", 16384u), 1u);
++   d->seq_budget =
++      MAX2(kk_dgc_icb_env_u32("FW_KK_DGC_SEQ_BUDGET", 65536u), 1u);
+ }
+ 
+ static void
+@@ -413,6 +440,10 @@ kk_dgc_icb_device_finish(struct kk_device *dev)
+       if (d->fused[k])
+          mtl_release(d->fused[k]);
+    }
++   if (d->demand_bo)
++      kk_destroy_bo(dev, d->demand_bo);
++   if (d->demand_keys)
++      _mesa_hash_table_u64_destroy(d->demand_keys);
+    simple_mtx_destroy(&d->lock);
+ }
+ 
+@@ -737,6 +768,7 @@ kk_dgc_icb_cmd_release(struct kk_cmd_buffer *cmd)
+    util_dynarray_clear(&cmd->dgc_icb.held);
+    util_dynarray_clear(&cmd->dgc_icb.pre);
+    cmd->dgc_icb.pre_barrier = false;
++   cmd->dgc_icb.seq_draws = 0;
+ }
+ 
+ void
+@@ -887,6 +919,13 @@ kk_dgc_icb_fused(struct kk_cmd_buffer *cmd, struct kk_dgc_icb_slot *slot,
+    struct kk_device *dev = kk_cmd_buffer_device(cmd);
+    mtl_compute_encoder *enc = cs_get_compute(cmd);
+ 
++   /* FineWine (patch 0034): never past the commands the ICB has */
++   if (!p->cap)
++      p->cap = p->max_seq;
++   if (slot)
++      p->cap = MIN2(p->cap, slot->icb.cap);
++   p->cap = MAX2(MIN2(p->cap, p->max_seq), 1u);
++
+    if (slot) {
+       /* As in kk_dgc_icb_fill */
+       uint32_t gen = cmd->dgc_icb.compute_gen;
+@@ -907,9 +946,10 @@ kk_dgc_icb_fused(struct kk_cmd_buffer *cmd, struct kk_dgc_icb_slot *slot,
+    mtl_set_address(cmd->argument_table, gpu.gpu, 0u);
+    mtl_compute_set_pipeline_state(enc, dev->dgc_icb.fused[kind]);
+    kk_fw_hang_note_dispatch(cmd, NULL, KK_FW_BIND_COMPUTE, false);
+-   /* One thread per sequence up to the maximum; those past the count return
+-    * at once (an indirect grid from the count was not faster) */
+-   mtl_dispatch_threads(enc, (struct mtl_size){p->max_seq, 1u, 1u},
++   /* One thread per sequence up to the limit (patch 0034: not the maximum);
++    * those past the count return at once (an indirect grid from the count
++    * was not faster) */
++   mtl_dispatch_threads(enc, (struct mtl_size){p->cap, 1u, 1u},
+                         (struct mtl_size){LIBKK_DGC_FILL_WIDTH, 1u, 1u});
+    kk_cmd_barrier_chain_clear_stage(cmd, MTL_STAGE_DISPATCH);
+    mtl_set_address(cmd->argument_table, cmd->state.root_addr, 0u);
+@@ -993,3 +1033,226 @@ kk_dgc_icb_executed(struct kk_cmd_buffer *cmd, struct kk_dgc_icb_slot *slot,
+    slot->fenced = true;
+    slot->fence_gen = gen;
+ }
++
++/* FineWine (patch 0034): sizing by demand.
++ *
++ * vkd3d-proton passes a command signature's MaxCommandCount as
++ * maxSequenceCount (Control Resonant: 106,319 and 114,917, with 0-4,833
++ * sequences used). ICBs made for maxSequenceCount (about 720 bytes a command)
++ * filled the ICB budget, and the calls that did not fit then recorded one
++ * Metal draw per sequence up to the maximum: 1.7 million draws, 5.2 s on the
++ * GPU and a device loss. Here each call key (indirect commands layout and
++ * maxSequenceCount's power of two) has a word the GPU raises to the count it read (before
++ * any limit), and the CPU sizes later calls of the key from it: ICBs for the
++ * next power of two of twice the most used (at least FW_KK_DGC_CAP_MIN,
++ * at most maxSequenceCount and FW_KK_DGC_ICB_MAX), per-sequence draws for
++ * one and a half times the most used (at least 1024, at most
++ * FW_KK_DGC_SEQ_MAX, and FW_KK_DGC_SEQ_BUDGET per command buffer). The GPU
++ * runs at most that many sequences; a call that asked for more is counted in
++ * the overflow record and runs its first ones only, once: its key's word now
++ * holds the larger count. The words are in shared memory and read at
++ * recording; the overflow record is read at recording and at completion. */
++#define KK_DGC_DEMAND_WORDS 4096u
++#define KK_DGC_SEQ_MIN      1024u
++#define KK_DGC_SEQ_FLOOR    64u
++/* Sequences that split the render pass (kk_dgc_seq_cap): 0.18-0.25 ms each
++ * on an M3 (kkdgc bench with KKDGC_BENCH_GEOM, 16x16 and two 2560x1440
++ * targets), as much as 64-90 plain draws; counted as 128 for larger targets,
++ * so the default budget is 512 of them per command buffer */
++#define KK_DGC_SEQ_SPLIT_WEIGHT 128u
++#define KK_DGC_SEQ_MIN_SPLIT    16u
++#define KK_DGC_SEQ_FLOOR_SPLIT  4u
++
++uint32_t
++kk_dgc_layout_id(struct kk_device *dev)
++{
++   return p_atomic_inc_return(&dev->dgc_icb.next_layout_id);
++}
++
++/* Under lock: the demand buffer, made on first use */
++static bool
++kk_dgc_demand_bo_locked(struct kk_device *dev)
++{
++   struct kk_dgc_icb_device *d = &dev->dgc_icb;
++   if (d->demand_bo || d->demand_tried)
++      return d->demand_bo != NULL;
++   d->demand_tried = true;
++
++   struct kk_bo *bo = NULL;
++   if (kk_alloc_bo(dev, &dev->vk.base, KK_DGC_DEMAND_WORDS * 4u, 16u, &bo) !=
++          VK_SUCCESS ||
++       !bo->cpu) {
++      if (bo)
++         kk_destroy_bo(dev, bo);
++      mesa_logw("FineWine: no memory for the generated-commands demand "
++                "record; generated commands are sized by maxSequenceCount");
++      return false;
++   }
++   memset(bo->cpu, 0, KK_DGC_DEMAND_WORDS * 4u);
++   d->demand_keys = _mesa_hash_table_u64_create(NULL);
++   if (!d->demand_keys) {
++      kk_destroy_bo(dev, bo);
++      return false;
++   }
++   d->demand_next = LIBKK_DGC_OVF_DW;
++   d->demand_bo = bo;
++   return true;
++}
++
++void
++kk_dgc_demand_get(struct kk_cmd_buffer *cmd,
++                  const struct kk_indirect_commands_layout *layout,
++                  const VkGeneratedCommandsInfoEXT *info,
++                  struct kk_dgc_demand *out)
++{
++   uint32_t max_seq = info->maxSequenceCount;
++   struct kk_device *dev = kk_cmd_buffer_device(cmd);
++   struct kk_dgc_icb_device *d = &dev->dgc_icb;
++
++   *out = (struct kk_dgc_demand){0};
++   if (!d->demand_on)
++      return;
++
++   /* The key is the layout and maxSequenceCount's power of two: vkd3d-proton
++    * passes ExecuteIndirect's MaxCommandCount, which an application may
++    * change on every call. A key seen for the first time starts from the
++    * most any key of its layout used. */
++   uint64_t key = ((uint64_t)layout->fw_id << 32) |
++                  (util_logbase2_ceil(MAX2(max_seq, 1u)) + 1u);
++   uint32_t slot;
++
++   simple_mtx_lock(&d->lock);
++   if (!kk_dgc_demand_bo_locked(dev)) {
++      simple_mtx_unlock(&d->lock);
++      return;
++   }
++   uint32_t *words = (uint32_t *)d->demand_bo->cpu;
++   uintptr_t found =
++      (uintptr_t)_mesa_hash_table_u64_search(d->demand_keys, key);
++   if (found) {
++      slot = (uint32_t)found - 1u;
++   } else if (d->demand_next < KK_DGC_DEMAND_WORDS) {
++      uint32_t seed = 0;
++      hash_table_u64_foreach(d->demand_keys, e) {
++         if ((e.key >> 32) == layout->fw_id)
++            seed = MAX2(seed, p_atomic_read(
++                                 &words[(uint32_t)(uintptr_t)e.data - 1u]));
++      }
++      slot = d->demand_next++;
++      /* No GPU work has its address yet */
++      p_atomic_set(&words[slot], seed);
++      _mesa_hash_table_u64_insert(d->demand_keys, key,
++                                  (void *)(uintptr_t)(slot + 1u));
++   } else {
++      /* All words taken: keys share one. A shared word only makes ICBs
++       * larger than needed, never smaller. */
++      uint64_t h = key * 0x9e3779b97f4a7c15ull;
++      slot = LIBKK_DGC_OVF_DW +
++             (uint32_t)((h >> 32) % (KK_DGC_DEMAND_WORDS - LIBKK_DGC_OVF_DW));
++   }
++   uint32_t used = p_atomic_read(&words[slot]);
++   struct kk_bo *bo = d->demand_bo;
++   simple_mtx_unlock(&d->lock);
++
++   out->on = true;
++   out->demand = bo->gpu + (uint64_t)slot * 4u;
++   out->overflow = bo->gpu;
++   out->used = used;
++   /* Without a count buffer every sequence is used (a predicate can only
++    * make it none) */
++   if (!info->sequenceCountAddress)
++      out->used = max_seq;
++
++   kk_dgc_icb_check_overflow(dev);
++}
++
++uint32_t
++kk_dgc_icb_cap(struct kk_device *dev, const struct kk_dgc_demand *dem,
++               uint32_t max_seq)
++{
++   struct kk_dgc_icb_device *d = &dev->dgc_icb;
++   if (!dem->on)
++      return max_seq;
++
++   uint32_t used = MIN2(dem->used, max_seq);
++   uint32_t want = d->cap_min;
++   if (used) {
++      uint64_t twice = 2ull * used;
++      want = MAX2(want, twice >= (1u << 31)
++                           ? UINT32_MAX
++                           : util_next_power_of_two((uint32_t)twice));
++   }
++   return MAX2(MIN3(want, max_seq, d->max_seq), 1u);
++}
++
++uint32_t
++kk_dgc_seq_cap(struct kk_cmd_buffer *cmd, const struct kk_dgc_demand *dem,
++               uint32_t max_seq, bool split)
++{
++   struct kk_device *dev = kk_cmd_buffer_device(cmd);
++   struct kk_dgc_icb_device *d = &dev->dgc_icb;
++   if (!dem->on)
++      return max_seq;
++
++   /* A sequence that runs a compute pass of its own (geometry shaders,
++    * tessellation, transform feedback) ends and restarts the render pass,
++    * which stores and loads every attachment, empty or not: it counts as
++    * KK_DGC_SEQ_SPLIT_WEIGHT draws, and the smallest size and the least
++    * left per call are smaller too. Counted as one draw, 65,536 of them
++    * would be 12-16 s of GPU time. */
++   uint32_t weight = split ? KK_DGC_SEQ_SPLIT_WEIGHT : 1u;
++   uint32_t min_ = split ? KK_DGC_SEQ_MIN_SPLIT : KK_DGC_SEQ_MIN;
++   uint32_t floor_ = split ? KK_DGC_SEQ_FLOOR_SPLIT : KK_DGC_SEQ_FLOOR;
++
++   uint32_t used = MIN2(dem->used, max_seq);
++   uint32_t want = MAX2(min_, align(used + used / 2u, min_));
++   uint32_t cap = MIN3(want, max_seq, d->seq_max);
++
++   /* What one command buffer records one by one stays bounded: about
++    * 2.7 us of GPU time per (mostly empty) draw on an M3, so the default
++    * 65,536 is about 0.2 s. */
++   uint32_t spent = cmd->dgc_icb.seq_draws;
++   uint32_t left =
++      (spent < d->seq_budget ? d->seq_budget - spent : 0u) / weight;
++   if (cap > left) {
++      cap = MIN2(MAX2(left, floor_), max_seq);
++      if (!p_atomic_xchg(&d->seq_budget_warned, true))
++         mesa_logw("FineWine: generated commands that run one by one reached "
++                   "%u draws in one command buffer (FW_KK_DGC_SEQ_BUDGET); "
++                   "later calls of it run at most %u sequences each",
++                   d->seq_budget, cap);
++   }
++   cap = MAX2(cap, 1u);
++   uint64_t total = (uint64_t)spent + (uint64_t)cap * weight;
++   cmd->dgc_icb.seq_draws = (uint32_t)MIN2(total, UINT32_MAX);
++   return cap;
++}
++
++void
++kk_dgc_icb_check_overflow(struct kk_device *dev)
++{
++   struct kk_dgc_icb_device *d = &dev->dgc_icb;
++   struct kk_bo *bo = p_atomic_read(&d->demand_bo);
++   if (!bo)
++      return;
++
++   uint32_t *words = (uint32_t *)bo->cpu;
++   uint32_t calls = p_atomic_read(&words[LIBKK_DGC_OVF_CALLS]);
++   uint32_t seen = p_atomic_read(&d->ovf_seen);
++   if (calls == seen || p_atomic_cmpxchg(&d->ovf_seen, seen, calls) != seen)
++      return;
++
++   /* The first time always, later ones with debug logging or
++    * FW_KK_DGC_ICB_LOG (at most 50 lines) */
++   bool first = seen == 0;
++   if (!first && !kk_log_failures && !kk_dgc_icb_log_on())
++      return;
++   if (!first && p_atomic_inc_return(&d->ovf_logged) > 50)
++      return;
++   mesa_logw("FineWine: %u generated-command call(s) so far asked for more "
++             "sequences than they were recorded for (the last: %u of %u); "
++             "those ran their first sequences only, later recordings are "
++             "made larger",
++             calls, p_atomic_read(&words[LIBKK_DGC_OVF_COUNT]),
++             p_atomic_read(&words[LIBKK_DGC_OVF_CAP]));
++}
+diff --git a/src/kosmickrisp/vulkan/kk_queue.c b/src/kosmickrisp/vulkan/kk_queue.c
+index 7299146..7bc3ceb 100644
+--- a/src/kosmickrisp/vulkan/kk_queue.c
++++ b/src/kosmickrisp/vulkan/kk_queue.c
+@@ -8,6 +8,7 @@
+ #include "kk_queue.h"
+ #include "kk_buffer.h"
+ #include "kk_cmd_buffer.h"
++#include "kk_cmd_dgc.h"
+ #include "kk_device.h"
+ #include "kk_entrypoints.h"
+ #include "kk_physical_device.h"
+@@ -99,6 +100,8 @@ commit_callback(struct mtl_feedback_data *data)
+    struct kk_device *dev = (struct kk_device *)data->user_data;
+    check_device_lost(dev, data);
+    kk_heap_check_demand(dev);
++   /* FineWine (patch 0034) */
++   kk_dgc_icb_check_overflow(dev);
+ 
+    mtx_lock(&dev->queue.mutex);
+    kk_queue_work_done_locked(&dev->queue);
+@@ -114,6 +117,8 @@ rerecord_commit_callback(struct mtl_feedback_data *data)
+ 
+    check_device_lost(dev, data);
+    kk_heap_check_demand(dev);
++   /* FineWine (patch 0034) */
++   kk_dgc_icb_check_overflow(dev);
+ 
+    /* Completion callbacks are called from multiple threads, so we need to
+     * ensure the access to queue resources is safe. */
