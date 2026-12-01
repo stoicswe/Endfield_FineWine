@@ -307,7 +307,7 @@
 "config.mac_message_boxes_title" = "メッセージを Mac のアラートで表示";
 "config.mac_message_boxes_desc" = "タスクダイアログを含むプログラムのメッセージや質問を Mac のアラートとして表示し、Mac のボタン、「今後確認しない」チェックボックス、Return キー・Esc キーを使えます。";
 "config.mac_menus_title" = "Mac のメニュー";
-"config.mac_menus_desc" = "プログラムの右クリックメニューやトレイアイコンのメニューを Mac のメニューとして表示します。プログラムが自分で描画するメニューは Windows のままです。";
+"config.mac_menus_desc" = "プログラムの右クリックメニュー、トレイアイコンのメニュー、ドロップダウンリストを Mac のメニューとして表示します。プログラムが自分で描画するメニューやリストは Windows のままです。";
 "config.mac_menu_bar_title" = "メニューを Mac のメニューバーに表示";
 "config.mac_menu_bar_desc" = "ウインドウが最前面にあるとき、そのメニューバーをウインドウ内ではなく Mac のメニューバーに表示します。";
 "config.mac_pickers_title" = "Mac のカラー／フォントパネル";

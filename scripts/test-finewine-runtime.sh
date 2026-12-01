@@ -1744,7 +1744,8 @@ else
       [ "$(nmrun cancel $exe popup 0)" = "native-menus popup: ok" ] || bad="$bad cancel"
       [ "$(nmrun 2 $exe command 102)" = "native-menus command: ok" ] || bad="$bad wm-command"
       [ "$(nmrun '' $exe menubar)" = "native-menus menubar: ok" ] || bad="$bad menu-bar"
-      if [ -z "$bad" ]; then pass "menus as Mac menus, $exe: pop-up menus and the menu bar"
+      [ "$(nmrun 2 $exe combo)" = "native-menus combo: ok" ] || bad="$bad combo-box"
+      if [ -z "$bad" ]; then pass "menus as Mac menus, $exe: pop-up menus, the menu bar and combo box lists"
       else fail "menus as Mac menus, $exe, wrong in:$bad"; fi
     done
     one="$(FINEWINE_MAC_MENU_BAR=0 "$RT/bin/wine" "$WORK/nm-arm64.exe" menubar </dev/null 2>/dev/null | tr -d '\r' | tail -n 1)"

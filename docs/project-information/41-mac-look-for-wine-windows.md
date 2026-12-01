@@ -31,6 +31,18 @@ Wine's title bars are already macOS's own. What was inside them was Windows: gre
 
 **comctl32**: a progress bar that is not themed and keeps the default colours gets the parent's background (`WM_CTLCOLORSTATIC`), a Mac track and a smooth Mac bar (no blocks). A program that set its own bar or background colour keeps them.
 
+## Tab controls (runtime patch 0111)
+
+Tab controls were added later to the classes drawn here, with class `Tab`:
+
+- **Tabs:** a Mac segmented control. That is a grey track rounded at the ends of each row, with the selected tab raised as a pill (`MACDRV_CONTROL_TAB_ITEM` with `_FIRST` and `_LAST`).
+- **Pane:** a plain rounded border (`_TAB_PANE`).
+- **Page bodies:** the window colour (`_TAB_BODY`).
+- **Tab labels:** the Mac's label colour. This also fixes a Wine bug: with a theme, the tab control never set a text colour, so its labels took whatever colour the DC last had (black on dark).
+- **Hover:** tabs are drawn over the window colour, because Wine redraws a hovered tab on its own without clearing under it, and the translucent shapes piled up.
+
+Before this patch, in the dark appearance, tab controls fell back to classic dark 3D frames.
+
 ## Switches
 
 | Variable | Effect | Set by FineWine when |

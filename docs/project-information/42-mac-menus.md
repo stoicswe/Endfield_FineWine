@@ -8,6 +8,24 @@ Before this patch, Wine drew its own menus: grey Windows-style pop-ups, and menu
 - **Menu bars**: a top-level window's menu bar moves into the Mac's menu bar while that window, or a window it owns, is the key window. Its menus go between the application menu and the Window menu, and the window no longer keeps room for a bar of its own.
 - **Merged menus**: a program menu with the same name as one of FineWine's own (View) takes its place. FineWine's menu is hidden, and its items (Show Metal HUD, MetalFX Upscaling) are added at the bottom of the program's menu, after a separator. Their shortcuts still work: the program's menu answers them, because macOS ignores shortcuts in a hidden menu. The Mac Window menu is never merged, since it holds macOS's window list.
 
+## Combo box lists (runtime patch 0112)
+
+A drop-down list (a combo box's list, in `user32` and in `comctl32` 6) opens as a Mac menu:
+
+- It goes through `TrackPopupMenuEx`, so with the Mac menus on it is an `NSMenu`.
+- It is at least as wide as the combo box, which is passed as `TPMPARAMS.rcExclude`. The native-menu driver call gained that rectangle (`native_menu_popup_params.exclude`).
+- It opens **over** the box with the ticked item where the box's text is, as a Mac pop-up button's menu does.
+- The choice goes through the list's `LBN_SELCHANGE`, as a click in Wine's list does, so the box updates and its parent gets `CBN_SELCHANGE`, `CBN_SELENDOK` and `CBN_CLOSEUP`. Escape or a click elsewhere rolls it up with `CBN_SELENDCANCEL`.
+- **Kept as Wine's list:** owner-drawn lists without strings, and lists of more than 1000 items.
+- **Switches:** it goes with "Mac menus" (`FINEWINE_MAC_MENUS`); `FINEWINE_MAC_DROPDOWNS=0` turns off only this.
+
+Two things made it close straight away, both now fixed:
+
+- **The mouse-up of the opening click.** A drop-down opens on mouse-down, and macOS took the release, on the box rather than on the menu, as a dismissal. So the menu now opens over the box, and a release from before the menu opened is discarded.
+- **The combo box's mouse capture.** Losing it ended the menu, as `WM_CANCELMODE` does. The combo box now lets go of the mouse before the menu opens, as a Windows menu takes it.
+
+`tests/runtime/native-menus.c combo` checks that answering the menu with its third item selects it, with `CBN_SELCHANGE`. The user checked it by hand in winecfg (Windows Version): it opens, stays open, the choice sets, and Escape cancels.
+
 ## What the program sees
 
 The program gets the same messages as with Wine's menus:

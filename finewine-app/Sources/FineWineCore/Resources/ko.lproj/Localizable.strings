@@ -307,7 +307,7 @@
 "config.mac_message_boxes_title" = "메시지용 Mac 알림";
 "config.mac_message_boxes_desc" = "작업 대화 상자를 포함한 프로그램의 메시지와 질문을 Mac 알림으로 표시하며, Mac 버튼과 ‘다시 묻지 않음’ 체크박스, Return 및 Esc 키를 사용합니다.";
 "config.mac_menus_title" = "Mac 메뉴";
-"config.mac_menus_desc" = "프로그램의 오른쪽 클릭 메뉴와 트레이 아이콘 메뉴를 Mac 메뉴로 표시합니다. 프로그램이 직접 그리는 메뉴는 Windows 방식 그대로 표시됩니다.";
+"config.mac_menus_desc" = "프로그램의 오른쪽 클릭 메뉴, 트레이 아이콘 메뉴와 드롭다운 목록을 Mac 메뉴로 표시합니다. 프로그램이 직접 그리는 메뉴나 목록은 Windows 방식 그대로 표시됩니다.";
 "config.mac_menu_bar_title" = "Mac 메뉴 막대의 메뉴";
 "config.mac_menu_bar_desc" = "창이 앞에 있을 때 창의 메뉴 막대를 창 안이 아니라 Mac 메뉴 막대에 표시합니다.";
 "config.mac_pickers_title" = "Mac 색상 및 서체 패널";

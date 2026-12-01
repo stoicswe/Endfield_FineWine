@@ -41,12 +41,16 @@ A control keeps the drawn look of doc 41 when any of these is true:
 - The focus ring followed Tab.
 - Clicking a three-state check box moved it on, with the live box following.
 
+## Checked by hand afterwards (2026-12-01)
+
+- **Moving, hiding and dragging:** in the demo, a control moved by `SetWindowPos` followed (18 updates), the controls of a hidden tab page went away and came back (8 hidden), and slider drags were followed (82 updates).
+- **Dark colours:** the live controls took the dark appearance. This also showed that tab controls looked out of place, which led to runtime patch 0111.
+- **Retina mode:** Wine's window was exactly twice the pixels (1040 × 1520 for 520 × 760), and every live control sat on its control.
+- **winecfg:** live buttons sat beside drawn lists and combo boxes. This led to patch 0112 (combo box lists as Mac menus).
+- **Test runtimes:** a `win32u.so` or `winemac.so` copied in from the build folder lacks the `@loader_path/../..` search path that packaging adds, and Wine then finds no FreeType. Add it, and re-sign, when testing by hand.
+
 ## Not verified
 
-- **Dark mode programs:** a prefix with dark colours.
-- **Retina mode:** the view placement uses the driver's scaling, but this has not been seen.
-- **Moving and hiding:** dragging the window, hiding a tab page that holds live controls, closing a dialog.
-- **Slider drags:** dragging a slider (it should follow from Wine's repaints).
 - **Speed:** many controls at once.
 - **Real programs.**
 - **Known limit:** anything a program draws over its own controls is hidden under the AppKit control. Subclassed controls are excluded for this reason, but a program can still paint over a control from its parent window.

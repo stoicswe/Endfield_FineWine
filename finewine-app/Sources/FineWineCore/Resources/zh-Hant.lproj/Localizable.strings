@@ -307,7 +307,7 @@
 "config.mac_message_boxes_title" = "以 Mac 提示框顯示訊息";
 "config.mac_message_boxes_desc" = "程式的訊息與問題（包括工作對話方塊）會以 Mac 提示框顯示，使用 Mac 的按鈕、「不再詢問」核取方塊以及 Return 與 Esc 鍵。";
 "config.mac_menus_title" = "Mac 選單";
-"config.mac_menus_desc" = "程式的右鍵選單與系統匣圖示選單會以 Mac 選單顯示。程式自行繪製的選單仍維持 Windows 樣式。";
+"config.mac_menus_desc" = "程式的右鍵選單、系統匣圖示選單與下拉式清單會以 Mac 選單顯示。程式自行繪製的選單或清單仍維持 Windows 樣式。";
 "config.mac_menu_bar_title" = "在 Mac 選單列中顯示選單";
 "config.mac_menu_bar_desc" = "視窗在最前方時，其選單列會顯示在 Mac 的選單列中，而不是視窗內。";
 "config.mac_pickers_title" = "Mac 顏色與字體面板";

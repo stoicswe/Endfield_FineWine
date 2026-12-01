@@ -307,7 +307,7 @@
 "config.mac_message_boxes_title" = "Mac alerts for messages";
 "config.mac_message_boxes_desc" = "A program's messages and questions, including task dialogs, are shown as Mac alerts, with the Mac's buttons, its “don’t ask again” check box and the Return and Escape keys.";
 "config.mac_menus_title" = "Mac menus";
-"config.mac_menus_desc" = "A program's right-click and tray icon menus are shown as Mac menus. A menu that a program draws itself stays the Windows one.";
+"config.mac_menus_desc" = "A program's right-click menus, tray icon menus and drop-down lists are shown as Mac menus. A menu or list that a program draws itself stays the Windows one.";
 "config.mac_menu_bar_title" = "Menus in the Mac menu bar";
 "config.mac_menu_bar_desc" = "A window's menu bar is shown in the Mac's menu bar while the window is in front, instead of inside the window.";
 "config.mac_pickers_title" = "Mac colour and font panels";
