@@ -17,6 +17,16 @@ mkdir -p "$APP/Contents/MacOS"
   -o "$APP/Contents/MacOS/finewine-notifications" "$REPO/runtime-extras/notification-helper/notifier.m" \
   -framework AppKit -framework UserNotifications
 strip -x "$APP/Contents/MacOS/finewine-notifications"
+# FineWine's own icon (the dark appearance, as the app has), so notifications show it
+ICON_EXPORTS="$REPO/finewine-app/Resources/FW_Icon/Icon Exports"
+ICON_PLIST=""
+if [ -d "$ICON_EXPORTS" ] && mkdir -p "$APP/Contents/Resources" &&
+   swift "$REPO/finewine-app/scripts/make-icns.swift" "$ICON_EXPORTS" Dark "$APP/Contents/Resources/AppIcon.icns" >/dev/null 2>&1; then
+  ICON_PLIST="    <key>CFBundleIconFile</key>
+    <string>AppIcon</string>"
+else
+  echo "  ! no icon for the notification helper; notifications show a plain one" >&2
+fi
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -44,6 +54,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
     <string>$MIN</string>
     <key>LSUIElement</key>
     <true/>
+$ICON_PLIST
 </dict>
 </plist>
 PLIST

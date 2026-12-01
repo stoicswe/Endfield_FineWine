@@ -25,13 +25,21 @@ A new value switches a stopped or indeterminate bar back to normal, as on Window
 
 **Balloons → notifications.** A notification area icon's balloon message (`NIF_INFO`) becomes a macOS notification. The balloon title is the notification title, and the icon's tooltip (most often the program's name) is the subtitle. Sound follows `NIIF_NOSOUND`. The icon's owner gets `NIN_BALLOONSHOW`, and `NIN_BALLOONUSERCLICK` when the notification is clicked (through the new `STATUS_ITEM_BALLOON_CLICK` event).
 
-macOS asks once whether notifications may be shown. FineWine programs share the bundle ID `org.finewine.program` (runtime patch 0024), so the answer covers all of them. Balloon icons (`NIIF_USER`) are not shown.
+**Notifications come from a helper app.** macOS only lets a signed app with a bundle ID post notifications. Wine's processes don't qualify: `explorer.exe`, which owns the notification area icons, runs from the plain loader. FineWine's per-program bundles don't qualify either, because they only link to the loader, whose signature says `org.winehq.wine`. So the runtime ships `lib/wine/aarch64-unix/FineWine Notifications.app` (bundle ID `org.finewine.notifications`, display name "FineWine", FineWine's dark icon).
+
+- It is built and signed by `scripts/lib/build-notification-helper.sh` during `package`, from `runtime-extras/notification-helper/notifier.m`.
+- The driver starts it with the first notification in its arguments, and sends later ones by the distributed notification `org.finewine.notifications.post`.
+- A click comes back as `org.finewine.notifications.clicked` with the notification's ID.
+- The helper quits after a minute with nothing to do. Clicking an old notification starts it again.
+- macOS asks once whether "FineWine" may show notifications.
+- **Location matters:** macOS refuses to register the helper from `/private/tmp` ("Notifications are not allowed for this application", with no prompt). From a normal folder it works.
+
+Balloon icons (`NIIF_USER`) are not shown.
 
 **How it works:**
-- `cocoa_shell.m` draws a `WineDockTileView` as `NSApp.dockTile.contentView`, and posts notifications through `UNUserNotificationCenter`. Banners are shown even while the program is frontmost.
+- `cocoa_shell.m` draws a `WineDockTileView` as `NSApp.dockTile.contentView`, and hands notifications to the helper. The helper uses `UNUserNotificationCenter` and shows banners even while a Windows program is frontmost.
 - Two new driver calls carry the Dock changes: 9 (`DOCK_PROGRESS`, value out of 10000) and 10 (`DOCK_OVERLAY`, premultiplied pixels up to 256×256).
 - `systray.c` turns balloons into notifications.
-- The driver now links `UserNotifications.framework`.
 
 **Switch:** `FINEWINE_MAC_SHELL=0`, set by the app setting "Progress in the Dock and notifications" (capability `macShell`).
 
@@ -78,9 +86,13 @@ macOS asks once whether notifications may be shown. FineWine programs share the 
 
 Checked 2026-12-01 in a separate test runtime, on ARM64, x64 and 32-bit: every dialog check passes, the progress calls pass, and progress reaches the driver in every state (traced).
 
+The user saw a balloon arrive in Notification Center: "Download finished" under FineWine, with the tooltip as subtitle. The trace shows the balloon reaching the driver and the program receiving `NIN_BALLOONSHOW`.
+
 ## Not verified
 
-- **Seen on screen:** the Dock progress bar and badge, a notification and its click, the alerts with radio buttons, check box and Help, and the colour and font panels. `mac-shell.exe demo` shows the Dock and notification ones.
+- **Seen on screen:** the Dock progress bar and badge, the alerts with radio buttons, check box and Help, and the colour and font panels. `mac-shell.exe demo` shows the Dock part.
+- **Clicking a notification:** whether the click gets back to the program (`NIN_BALLOONUSERCLICK`).
+- **The icon:** the notification helper's FineWine icon, added after the user's check.
 - **The notification permission prompt,** and notifications from a program whose tray icon lives in explorer.exe (they come from explorer's bundle).
 - **Real programs:** installers with taskbar progress, tray programs with balloons, and programs using task dialogs, font or colour dialogs.
 - **Fonts:** whether every Mac font family the panel offers can be used in Windows under that name.

@@ -746,7 +746,9 @@ if [ ! -f "$ANSWERER" ]; then
 elif "$MINGW" -O1 -o "$WORK/dialog-answerer-test.exe" "$REPO/tests/runtime/dialog-answerer.c" -luser32 >"$WORK/dialog-build.log" 2>&1; then
   ( "$RT/bin/wine" "$ANSWERER" --wait 60 --grace 2 dialog-answerer-test.exe </dev/null >"$WORK/dialog-answers.txt" 2>/dev/null ) &
   apid=$!
-  out="$("$RT/bin/wine" "$WORK/dialog-answerer-test.exe" </dev/null 2>/dev/null | tr -d '\r' | tail -n 1)"
+  # Windows message boxes, as the app gives a game the answerer serves: a Mac alert (runtime 0103)
+  # has no box for it to click.
+  out="$(FINEWINE_NATIVE_MESSAGE_BOXES=0 "$RT/bin/wine" "$WORK/dialog-answerer-test.exe" </dev/null 2>/dev/null | tr -d '\r' | tail -n 1)"
   n=0; while kill -0 "$apid" 2>/dev/null && [ "$n" -lt 20 ]; do sleep 1; n=$((n+1)); done
   if kill -0 "$apid" 2>/dev/null; then kill "$apid" 2>/dev/null; stayed=" (the answerer did not end after the program)"; else stayed=""; fi
   answers="$(grep -c '^dialog-answerer: answered' "$WORK/dialog-answers.txt" || true)"
