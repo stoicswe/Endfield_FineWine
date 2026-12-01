@@ -1300,7 +1300,7 @@ KosmicKrisp: `d3d12.dll` and `d3d12core.dll` in the runtime's `lib/vkd3d-proton`
 that folder comes first on `WINEDLLPATH`. Wine's DXGI presents its swap chains (runtime patch
 0096). Patches 0001 to 0008 are the eight commits of Mach9's vkd3d-proton
 (github.com/athei/vkd3d-proton, branch `macos-patched`, by Alexander Theißen; LGPL 2.1 or
-later, as vkd3d-proton), applied with no change to the code; 0009 is FineWine's.
+later, as vkd3d-proton), applied with no change to the code; 0009 and 0010 are FineWine's.
 
 - `0001-vkd3d-null-descriptors-are-written-with-a-type-each-mutable-set-can-hold.patch`: a
   null descriptor was written with the type asked for into every bindless set, also into sets
@@ -1350,3 +1350,11 @@ later, as vkd3d-proton), applied with no change to the code; 0009 is FineWine's.
   checks ran (the bug runtime patch 0097 fixes). The first query now chains only the list; a
   second one asks for the Vulkan properties when the layer below is Vulkan. Kept so that
   vkd3d-proton does not depend on the runtime's fix.
+
+- `0010-vkd3d-preprocess-buffers-on-kosmickrisp-come-from-a-pool-of-32-mb-blocks.patch`:
+  FineWine's. An ExecuteIndirect's preprocess buffer is several MB on KosmicKrisp (it grows with
+  maxSequenceCount), above the 1 MB blocks of vkd3d-proton's scratch pool, so nearly every call
+  allocated memory of its own: a Metal heap made, made resident and freed per call (Control
+  Resonant: 63,216 "larger than limit" lines in 3.5 minutes, about 1.7 GB a second). On
+  KosmicKrisp the pool now has 32 MB blocks, at most 32 kept. `FW_VKD3D_KK_PREPROCESS_POOL=0`
+  turns it off.

@@ -1074,6 +1074,62 @@ hoc). The Control prefix was not changed.
 before): commands" lines show calls that are now preprocessed; "asked for more sequences" warnings
 should stop after the first frames; there should be no "one by one" lines.
 
+## Control's vertex cost and vkd3d-proton patch 0010 (2026-12-01)
+
+After 0034 the profile of Control Resonant (debug run of 2026-11-30 23.32) had about 83% of
+each slow command buffer in render passes of generated draws, mostly four vertex shaders that
+fetch their own vertices from SSBOs (`4c761a411bbd2853` and others: 52 device loads, each in its
+own `if (in bounds)`, 53 branches, 26 constant loads; KosmicKrisp scalarizes bounded loads and
+vkd3d-proton adds its SSBO offset buffer because `minStorageBufferOffsetAlignment` is 16).
+
+**Measured before changing the compiler.** A Metal-only benchmark compiled the dumped MSL of
+`4c761a411bbd2853` and variants of it (MSL 4.0, fast math, the empty fragment shader), with
+synthetic in-bounds data, 512k vertices per pass, all variants interleaved in one command
+buffer with stage timestamps (M3, macOS 27.3). Vertex-stage time against today's code:
+
+| Variant | Large draws | Small draws |
+|---|---|---|
+| branch-free loads from a zero address when out of bounds (K1) | +14% | +8% |
+| K1 plus vector loads, one check per vector (K2) | +4% | +9% |
+| no SSBO offset buffer (K3: alignment 16 -> 4) | +18% | +33% |
+| K2 + K3, or `constant` for draw-uniform loads (K4) | +7% to +12% | +15% to +20% |
+| no bounds checks at all (upper bound) | -5% | -1% |
+| trivial vertex shader | -59% | -69% |
+
+Today's code is the fastest robust form; Apple's compiler handles `if (ok) load else 0` well,
+and removing every check gains at most 8%. K1 to K4, K6 (no fragment function: noise) were not
+built. The existing `load_global_constant_bounded` (`offset < bound`) is right for the scalar
+loads it gets, within the 64-byte uniform-buffer robustness granularity, so it was left too.
+Most of the time is fixed per vertex and per draw; fewer vertices and sequences (game settings)
+is the lever there. Harness and results: the session's scratchpad `vbench/` (not kept).
+
+**What was built: vkd3d-proton 0010.** vkd3d-proton took each ExecuteIndirect's preprocess buffer
+(several MB on KosmicKrisp) from a pool of 1 MB blocks, so nearly every call allocated and
+freed memory of its own (63,216 "larger than limit" lines in the run). On KosmicKrisp the pool
+now has 32 MB blocks (at most 32 kept, so up to 1 GB can sit idle in the pool, against 128 MB
+before). `FW_VKD3D_KK_PREPROCESS_POOL=0` turns it off. A native
+measurement of what KosmicKrisp does per such allocation (Metal heap, residency set add, commit,
+request, remove, commit, free): 105 us of CPU at 4 MB, 750 us at 32 MB.
+
+**Looked at and dropped: committing the residency set only when it changed.** Metal already
+makes `commit` + `requestResidency` on an unchanged set nearly free: 0.2-0.3 us with 200 to
+10,000 heaps in the set, against about 100 us after a change. A dirty flag in
+`kk_device_make_resources_resident` saved nothing measurable (`kkresid`: submit to idle
+119-165 us with it, 161-181 us without, within the noise), so no KosmicKrisp patch was made.
+
+| Test | Result |
+|---|---|
+| `kkrobust` (new: bounded loads read past each buffer's bound inside a 64 KB allocation: scalar, vec2, scalar-layout vec3, vec4, 64-bit, uniform buffers incl. 64-bit and one component, null descriptor, dynamic SSBO, a loop with subgroup adds, atomics) | 0 unexpected words; identical results with the driver before and after, also under `MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1` |
+| `kkresid` (new: memory made and freed between submits, host-visible and device-local, checked word by word; submit timing) | pass, before and after |
+| `kkprobe`, `kkheap`, `kkheap heap`, `kkdgc` (`FW_KK_DGC_ICB=1`; `=0` with `KKDGC_NO_DEMAND=1`), `kkalloc` | pass under `MTL_DEBUG_LAYER=1` and without; output the same as before |
+| `d3d12-execute-indirect` copy with 20 calls of MaxCommandCount 8192 (18.9 MB preprocess buffers), vkd3d-proton on KosmicKrisp | 20 "larger than limit" lines before, 0 after, 20 with the switch at 0; all checks pass |
+| Suite section 6d with a trial runtime holding the new vkd3d-proton | all 14 KosmicKrisp and vkd3d-proton checks pass |
+
+`kkrobust`, `kkresid` and the two Metal cost probes (`rscost.m`, `heapcost.m`) are in
+`build/kk-robust/` (`build.sh`).
+
+**Not checked:** Control itself (count of "larger than limit" lines, encoder gaps, fps).
+
 ## CI: KosmicKrisp required in release builds (2026-11-30)
 
 **Why.** `build-finewine-full.yml` ran with `KOSMICKRISP=try`, because a virtual machine may not
