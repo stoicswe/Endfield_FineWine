@@ -247,8 +247,20 @@
 "config.dlss_metalfx_general_desc" = "支持 DLSS 的 Direct3D 12 和 Vulkan 游戏将桥接至 MetalFX。Direct3D 11 游戏需以 DXMT 作为 Direct3D 层。FSR 不受影响。";
 "config.report_nvidia_title" = "伪装报告为 NVIDIA GPU";
 "config.report_nvidia_desc" = "向 Windows 程序汇报 GPU 为 %@（名称与硬件 ID）。多数游戏仅在检测到 NVIDIA 显卡时才开放 DLSS 选项。";
+"config.trust_finewine_nvngx_title" = "允许 Streamline 加载 FineWine 的 DLSS（签名例外）";
+"config.trust_finewine_nvngx_desc" = "部分游戏（如 Control Resonant）通过 NVIDIA 的 Streamline 使用 DLSS，而它只加载已签名的 nvngx.dll。开启此项后，本容器的 Windows 签名检查将接受 FineWine 自带的 nvngx.dll—仅限这一个文件，且仅当它确实是 FineWine 自带的文件时。其余所有文件仍照常检查。除非 Streamline 游戏需要，否则保持关闭。";
 "config.d3d9_label" = "Direct3D 9 及更早版本";
 "config.d3d9_note" = "“%@” 不包含 %@，在切换到包含它的运行时之前，Direct3D 9 游戏将使用 WineD3D。";
+"config.vulkan_driver_label" = "Vulkan 驱动";
+"config.vulkan_driver_detail" = "Vulkan 和 Direct3D 12 程序绘制画面所用的驱动。同一容器中的所有程序必须使用相同的驱动，修改此项前请先关闭运行中的程序。";
+"config.kosmickrisp_needs_macos" = "KosmicKrisp 需要 macOS %@ 或更高版本，因此在这台 Mac 上程序将使用 MoltenVK。";
+"config.kosmickrisp_runtime_lacks" = "“%@” 不包含 KosmicKrisp，在切换到包含它的运行时之前，程序将使用 MoltenVK。";
+"config.kosmickrisp_pinned_game" = "%@ 保持使用 MoltenVK，而同一容器中的所有程序使用相同的驱动，因此此容器使用 MoltenVK。";
+"config.kosmickrisp_limits" = "使用 KosmicKrisp 时，以下功能暂不适用于 Vulkan 和 Direct3D 12 程序：通过 MetalFX 桥接 DLSS、MetalFX 放大、FineWine 的光线追踪，以及“伪装报告为 NVIDIA GPU”。通过 DXMT 运行的 Direct3D 10/11 程序不受影响。";
+"config.kosmickrisp_limits_with_dlss" = "使用 KosmicKrisp 时，以下功能暂不适用于 Vulkan 和 Direct3D 12 程序：MetalFX 放大，以及 FineWine 的光线追踪。通过 MetalFX 桥接 DLSS 与“伪装报告为 NVIDIA GPU”可在此运行时的 KosmicKrisp 上使用。通过 DXMT 运行的 Direct3D 10/11 程序不受影响。";
+"config.d3d12_label" = "Direct3D 12";
+"config.vkd3d_proton_needs_kosmickrisp" = "vkd3d-proton 只能在 Vulkan 驱动为 KosmicKrisp 时工作，因此在使用 KosmicKrisp 之前，Direct3D 12 程序将使用 Wine 自带的 vkd3d。";
+"config.vkd3d_proton_runtime_lacks" = "“%@” 不包含 vkd3d-proton，在切换到包含它的运行时之前，Direct3D 12 程序将使用 Wine 自带的 vkd3d。";
 "config.fullscreen_label" = "全屏模式";
 "config.fullscreen_detail" = "全屏呈现方式。“独立 Space 空间”模式可在顶部边缘调出菜单栏、轻扫切回桌面，且通知横幅可正常显示。";
 "config.native_display_mode_title" = "以显示器原生分辨率全屏";
@@ -308,6 +320,8 @@
 "config.debug_footnote" = "Wine 调试输出通道 (WINEDEBUG)。“-all”完全静默且速度最快；“err+all”记录错误信息。";
 "config.streamline_log_title" = "记录 DLSS 层（NVIDIA Streamline）日志";
 "config.streamline_log_desc" = "游戏通过 NVIDIA 的 Streamline 使用 DLSS 和帧生成。Streamline 可以记录它所做的每一项检查以及哪一项失败。开启后，使用它的游戏会在此前缀 C: 盘的根目录写入“%@”。用于查明游戏为何不提供 DLSS；平时请保持关闭。";
+"config.debug_logging_title" = "调试日志";
+"config.debug_logging_desc" = "用于查明游戏为何失败。Wine、图形层、Vulkan 驱动和模拟器会把错误以及当时在做的事情，写入每次启动各自的日志文件夹（位于启动日志旁边）。“收集日志用于问题反馈”会加入这些日志，以及上次会话中 macOS 的 GPU 消息。游戏的加载或运行可能会稍慢一些，查完后请关闭。你在上方填写的 Wine 调试通道会保留。";
 "config.msync_note" = "MSync 需要支持此特性的运行时编译版（FineWine 官方运行时已内置）。修改此项前请先关闭运行中的程序。";
 "config.graphics_note" = "“%@” 不包含 %@，在切换到包含它的运行时之前，程序将自动回退使用 WineD3D。";
 "config.changes_running" = "改动将在随后启动的程序中生效。当前运行中的程序保持原有设置。";
@@ -420,7 +434,15 @@
 "d3d9backend.wined3d_desc" = "Wine 自带的 Direct3D，基于 OpenGL。默认选项。";
 "d3d9backend.dxvk_desc" = "让较旧的 Direct3D 游戏经由 DXVK 和 Vulkan 在 Metal 上运行，而不是 OpenGL。可能更快，并且这些游戏可以使用 Metal HUD 和 MetalFX 放大。实验性功能：如果游戏画面异常或无法启动，请改选其他方式。";
 "d3d9backend.mtld3d_desc" = "直接用 Metal 绘制 Direct3D 9 游戏，通常比另外两种快得多：Siliconium 在经典《使命召唤》中测得 150 至 160 fps。这是新方式，如果游戏画面异常，请改选其他方式。";
-"backend.scope_note" = "选择 Direct3D 9、10 和 11 的渲染后端。Direct3D 12 与 Vulkan 始终通过 MoltenVK 原生可用。";
+"vulkandriver.moltenvk" = "MoltenVK";
+"vulkandriver.kosmickrisp" = "KosmicKrisp";
+"vulkandriver.moltenvk_desc" = "MoltenVK：基于 Metal 的 Vulkan，FineWine 一直使用的方式。macOS 15 上的默认选项，也是 KosmicKrisp 成为默认之前创建的前缀的默认选项。";
+"vulkandriver.kosmickrisp_desc" = "KosmicKrisp：Mesa 较新的 Metal 版 Vulkan 驱动，具备 MoltenVK 没有的 Vulkan 功能；vkd3d-proton 需要它。这是新方式，如果游戏画面异常或无法启动，请改选 MoltenVK。在 macOS 26 及更高版本上，新前缀会使用它。";
+"d3d12backend.vkd3d" = "vkd3d (内置)";
+"d3d12backend.vkd3d_proton" = "vkd3d-proton";
+"d3d12backend.vkd3d_desc" = "Wine 自带的 Direct3D 12。使用 MoltenVK 时的默认选项。";
+"d3d12backend.vkd3d_proton_desc" = "Proton 的 Direct3D 12，适用于 Wine 自带的 vkd3d 无法启动的较新游戏（游戏可能提示 GPU 不支持 Shader Model 6.5 或 resource binding tier 3）。仅用于 64 位程序；32 位程序仍使用 Wine 自带的 vkd3d。这是新方式，如果游戏画面异常或无法启动，请改选另一种。";
+"backend.scope_note" = "选择 Direct3D 9、10 和 11 的渲染后端。Direct3D 12 与 Vulkan 始终可用，经由下方所选的 Vulkan 驱动。";
 
 /* Full Screen Modes */
 "fullscreen.space" = "Mac 原生全屏 (独立 Space 空间)";
@@ -687,7 +709,7 @@
 /* Collecting logs for a bug report */
 "context.collect_logs" = "收集日志…";
 "tools.collect_logs_label" = "收集日志用于问题反馈";
-"tools.collect_logs_detail" = "将 FineWine 日志、程序自身的日志和崩溃报告打包为一个 zip 文件，便于附加到 Issue。路径中的账户名会被移除。游戏自身的日志可能包含你的游戏账号信息，发布前请先检查文件内容。";
+"tools.collect_logs_detail" = "将 FineWine 日志、程序自身的日志和崩溃报告打包为一个 zip 文件，便于附加到 Issue。开启调试日志时，还会加入各图形层的日志和 macOS 的 GPU 消息。路径中的账户名会被移除。游戏自身的日志可能包含你的游戏账号信息，发布前请先检查文件内容。";
 "tools.collect_logs_btn" = "收集日志…";
 "splash.collecting_logs" = "正在收集日志…";
 "dialog.err_collect_logs" = "无法收集日志";
@@ -724,6 +746,7 @@
 "config.ds_rumble_improved_title" = "改进的振动";
 "config.ds_rumble_improved_desc" = "将游戏的旧式振动按新游戏的要求，作为手柄的改进振动发送。默认开启。";
 "validation.env_prefix_only" = "“%@” 只能针对整个容器设置（在容器的“配置”中）：手柄驱动和游戏在不同的程序中读取它，两者必须看到相同的值。";
+"validation.env_prefix_only_vulkan" = "“%@” 只能针对整个容器设置（在容器的“配置”中）：容器中的所有程序必须使用同一个 Vulkan 驱动。";
 
 /* OpenGL through Direct3D 9 (GLDirect), per program */
 "editor.graphics_card" = "图形";
@@ -734,3 +757,62 @@
 "dialog.err_gldirect" = "无法更新 GLDirect 的文件";
 "gldirect.err_foreign_dll" = "“%@” 中已经有一个不是 FineWine 放置的 opengl32.dll，因此无法把 GLDirect 放在程序旁边。FineWine 不会替换它。请将它移走，或为此程序关闭“通过 Direct3D 9 运行 OpenGL”。";
 "gldirect.err_runtime_files" = "运行时的 GLDirect 缺少 %@。请选择包含 GLDirect 的运行时，或为此程序关闭“通过 Direct3D 9 运行 OpenGL”。";
+
+/* Sidebar groups (Steam, Other, one per tag) and the user's tags */
+"sidebar.group_steam" = "Steam";
+"sidebar.group_other" = "其他";
+"sidebar.group_a11y" = "%@ 组，%lld 个前缀";
+"sidebar.row_group_hint" = "在“%@”组中";
+"sidebar.groups_menu" = "分组";
+"sidebar.show_groups" = "显示分组";
+"sidebar.show_all" = "显示所有分组";
+"sidebar.expand_all" = "全部展开";
+"sidebar.collapse_all" = "全部折叠";
+"sidebar.hide_group" = "隐藏分组";
+"sidebar.steam_hidden_in_settings" = "Steam 前缀已在“设置 › Steam”中隐藏。";
+"sidebar.tag_group_empty" = "没有前缀带有此标签。可从前缀的菜单中添加。";
+"sidebar.all_hidden_title" = "前缀都在已隐藏的分组中";
+"sidebar.all_hidden_msg" = "%lld 个前缀在你隐藏的分组中。";
+"sidebar.all_hidden_msg_single" = "1 个前缀在你隐藏的分组中。";
+"tags.menu" = "标签";
+"tags.manage" = "管理标签…";
+"tags.manager_title" = "标签";
+"tags.new_and_assign" = "新建标签…";
+"tags.new_title" = "新建标签";
+"tags.new_placeholder" = "标签名称";
+"tags.add" = "添加";
+"tags.done" = "完成";
+"tags.none_yet" = "还没有标签。添加一个标签，按你的方式整理前缀。";
+"tags.used_by" = "%lld 个前缀";
+"tags.used_by_single" = "1 个前缀";
+"tags.rename" = "重命名标签…";
+"tags.color" = "标签颜色";
+"tags.delete" = "删除标签…";
+"tags.delete_title" = "删除标签“%@”？";
+"tags.delete_msg" = "将从 %lld 个前缀中移除此标签。前缀本身不会改变。";
+"tags.delete_msg_single" = "将从 1 个前缀中移除此标签。前缀本身不会改变。";
+"tags.delete_action" = "删除标签";
+"tags.move_up" = "上移";
+"tags.move_down" = "下移";
+"tags.edit" = "编辑标签";
+"tags.edit_help" = "为此前缀添加或移除标签";
+"tags.more" = "+%lld";
+"tags.help_list" = "标签：%@";
+"tags.a11y_list" = "标签：%@";
+"tags.a11y_tag" = "标签 %@";
+"tags.err_empty" = "标签需要一个名称。";
+"tags.err_too_long" = "标签名称过长（最多 32 个字符）。";
+"tags.err_taken" = "已存在名为“%@”的标签。";
+"tags.err_save" = "无法保存“%@”的标签。";
+"tag_color.red" = "红色";
+"tag_color.orange" = "橙色";
+"tag_color.yellow" = "黄色";
+"tag_color.green" = "绿色";
+"tag_color.mint" = "薄荷绿";
+"tag_color.teal" = "青色";
+"tag_color.blue" = "蓝色";
+"tag_color.indigo" = "靛蓝";
+"tag_color.purple" = "紫色";
+"tag_color.pink" = "粉色";
+"tag_color.brown" = "棕色";
+"tag_color.gray" = "灰色";

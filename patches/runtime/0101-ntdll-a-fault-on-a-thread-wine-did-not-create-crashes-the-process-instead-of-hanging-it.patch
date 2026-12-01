@@ -1,0 +1,166 @@
+ntdll: a fault on a thread Wine did not create crashes the process instead of hanging it
+
+Wine's fault handlers (SIGSEGV, SIGBUS, SIGILL, SIGTRAP, SIGFPE, SIGABRT) turn a fault into a
+Windows exception on the faulting thread, which needs that thread's TEB. Threads Wine did not
+create have none: the Cocoa main thread has thread data without a TEB, and the threads macOS
+starts for GCD, Metal and Core Audio have no thread data at all. On such a thread,
+setup_raise_exception faulted again reading data->teb->ChpeV2CpuAreaInfo. The handlers run with
+their signal blocked (no SA_NODEFER), so macOS ran the faulting load again and again: the
+process hung at full CPU, with no crash report, instead of crashing. This is how Control
+Resonant hung when an OpenGL context was released once too often on the main thread (runtime
+patch 0100). Upstream only checks for a missing TEB in the SIGUSR1 handler.
+
+Now, on a thread without a TEB:
+
+  - SIGSEGV/SIGBUS still get what needs no TEB: reads of the shared data page at 0x7ffe0000
+    (runtime 0004) and the memory Wine protects for its own reasons (write watches, pages
+    flipped between writable and executable), through virtual_handle_fault with an empty
+    thread data when the thread has none;
+  - SIGILL still emulates "mrs xN, CurrentEL";
+  - anything else writes one line to stderr ("wine: signal 11 (code 2) at pc ..., address ...,
+    on thread ... that is not a Windows thread; letting the process crash"), puts the signal
+    back to its default action, unblocks it and returns. The faulting instruction runs again
+    and the process dies by that signal with a normal crash report that shows the real
+    faulting instruction. A signal that was sent (abort(), kill()) is sent again, since it does
+    not come back by itself.
+
+Threads with a TEB are handled as before.
+
+Test: tests/runtime/native-thread-fault.c, a library put into a console program with
+DYLD_INSERT_LIBRARIES that writes to address 16 after 3 s on a pthread of its own, then on the
+main thread (wired into scripts/test-finewine-runtime.sh, 20 s limit). Before: still running at
+the limit both times. Now: ended by SIGSEGV after the fault, with the line above and a crash
+report naming the library's function.
+
+diff --git a/dlls/ntdll/unix/signal_arm64.c b/dlls/ntdll/unix/signal_arm64.c
+--- a/dlls/ntdll/unix/signal_arm64.c
++++ b/dlls/ntdll/unix/signal_arm64.c
+@@ -1362,6 +1362,50 @@
+     return TRUE;
+ }
+ #endif  /* __APPLE__ */
++
++
++/***********************************************************************
++ *           crash_thread_without_teb
++ *
++ * FineWine: the fault handlers below turn a fault into a Windows exception on the faulting
++ * thread, which needs that thread's TEB. Threads Wine did not create have none: the Cocoa main
++ * thread (its thread data has no TEB), and the threads macOS starts for GCD, Metal and Core Audio
++ * (no thread data at all). Reading the TEB there faulted again inside the handler, with the
++ * signal blocked, and macOS ran the faulting load again and again: the process hung at full CPU
++ * instead of crashing. A fault on such a thread is a bug in native code that no Windows handler
++ * can deal with, so the signal goes back to its default action and the process crashes, with a
++ * crash report that shows the real faulting instruction.
++ */
++static BOOL thread_has_teb( struct thread_data *data )
++{
++    return data && data->teb;
++}
++
++static void crash_thread_without_teb( int signal, siginfo_t *siginfo, ucontext_t *sigcontext )
++{
++    struct sigaction sig_act;
++    sigset_t set;
++    char buf[256];
++    int len;
++
++    len = snprintf( buf, sizeof(buf), "wine: signal %d (code %d) at pc %p, address %p, on thread %p "
++                    "that is not a Windows thread; letting the process crash\n", signal,
++                    siginfo->si_code, (void *)PC_sig(sigcontext), siginfo->si_addr, (void *)pthread_self() );
++    if (len > 0) write( 2, buf, min( len, sizeof(buf) - 1 ));
++
++    memset( &sig_act, 0, sizeof(sig_act) );
++    sig_act.sa_handler = SIG_DFL;
++    sigemptyset( &sig_act.sa_mask );
++    sigaction( signal, &sig_act, NULL );
++    sigemptyset( &set );
++    sigaddset( &set, signal );
++    pthread_sigmask( SIG_UNBLOCK, &set, NULL );
++
++    /* A fault comes back when the instruction runs again, after the handler returns. A signal
++     * that was sent (abort(), kill()) does not, so it is sent again. */
++    if (signal == SIGABRT || siginfo->si_code == SI_USER || siginfo->si_code == SI_QUEUE)
++        raise( signal );
++}
+ 
+ 
+ /**********************************************************************
+@@ -1389,6 +1433,11 @@
+         if (ESR_ELx_ISS_DFSC(esr) == ESR_ELx_ISS_DFSC_ALIGN_FAULT)
+         {
+             rec.ExceptionCode = EXCEPTION_DATATYPE_MISALIGNMENT;
++            if (!thread_has_teb( data ))
++            {
++                crash_thread_without_teb( signal, siginfo, sigcontext );
++                return;
++            }
+             save_context( &context, sigcontext );
+             setup_raise_exception( data, sigcontext, &rec, &context );
+             return;
+@@ -1413,6 +1462,17 @@
+         fixup_teb_access( sigcontext, siginfo->si_addr, data )) return;
+ #endif
+ 
++    if (!thread_has_teb( data ))
++    {
++        /* FineWine: memory Wine protects for its own reasons (write watches, pages flipped
++         * between writable and executable) is still handled; anything else crashes. */
++        static struct thread_data no_thread_data;
++
++        if (!virtual_handle_fault( data ? data : &no_thread_data, &rec, (void *)SP_sig(sigcontext) )) return;
++        crash_thread_without_teb( signal, siginfo, sigcontext );
++        return;
++    }
++
+     if (!virtual_handle_fault( data, &rec, (void *)SP_sig(sigcontext) )) return;
+     if (handle_syscall_fault( data, sigcontext, &rec )) return;
+ 
+@@ -1448,6 +1508,11 @@
+         }
+     }
+ 
++    if (!thread_has_teb( data ))
++    {
++        crash_thread_without_teb( signal, siginfo, sigcontext );
++        return;
++    }
+     save_context( &context, sigcontext );
+     setup_raise_exception( data, sigcontext, &rec, &context );
+ }
+@@ -1467,6 +1532,11 @@
+                              .ExceptionAddress = (void *)PC_sig(sigcontext) };
+     DWORD64 esr = 0;
+ 
++    if (!thread_has_teb( data ))
++    {
++        crash_thread_without_teb( signal, siginfo, sigcontext );
++        return;
++    }
+     save_context( &context, sigcontext );
+ 
+ #ifdef linux
+@@ -1576,6 +1646,11 @@
+         rec.ExceptionCode = EXCEPTION_FLT_INVALID_OPERATION;
+         break;
+     }
++    if (!thread_has_teb( data ))
++    {
++        crash_thread_without_teb( signal, siginfo, sigcontext );
++        return;
++    }
+     save_context( &context, sigcontext );
+     setup_raise_exception( data, sigcontext, &rec, &context );
+ }
+@@ -1611,6 +1686,11 @@
+                              .ExceptionFlags = EXCEPTION_NONCONTINUABLE,
+                              .ExceptionAddress = (void *)PC_sig(sigcontext) };
+ 
++    if (!thread_has_teb( data ))
++    {
++        crash_thread_without_teb( signal, siginfo, sigcontext );
++        return;
++    }
+     save_context( &context, sigcontext );
+     setup_raise_exception( data, sigcontext, &rec, &context );
+ }

@@ -306,6 +306,101 @@ final class SteamPlayTests: XCTestCase {
         XCTAssertEqual(withShim.environment[SteamRun.overlayShimVariable],
                        runtimeRoot.appendingPathComponent("lib/steam-bridge/overlay-shim.dylib").path)
     }
+
+    func testAGameStartedBySteamKeepsVkd3dProtonFirstOnTheDLLPath() throws {
+        let sandbox = Sandbox()
+        let store = RuntimeStore(paths: sandbox.paths, bundledRoot: nil)
+        // the bridged runtime, with DXMT, KosmicKrisp and vkd3d-proton as well
+        let source = sandbox.makeRuntime(manifest: RuntimeManifest(
+            id: "bridged", name: "Bridged", version: "1", wineVersion: "11.21",
+            graphics: ["dxmt": GraphicsBackendSpec(dllPath: "lib/dxmt", overrides: [:]),
+                       WineRuntime.kosmicKrispKey: GraphicsBackendSpec(dllPath: "lib/kosmickrisp", overrides: [:]),
+                       WineRuntime.vkd3dProtonKey: GraphicsBackendSpec(dllPath: "lib/vkd3d-proton", overrides: [:])]))
+        for file in ["wine/lsteamclient.dll", "wine/lsteamclient.so", "steam/steam.exe", "steam/lsteamclient.dll"] {
+            sandbox.write(file, to: source.appendingPathComponent("lib/steam-bridge/\(file)"))
+        }
+        sandbox.write("dylib", to: source.appendingPathComponent("lib/kosmickrisp/libvulkan_kosmickrisp.dylib"))
+        for dll in WineRuntime.vkd3dProtonFiles { sandbox.write("MZ", to: source.appendingPathComponent("lib/vkd3d-proton/\(dll)")) }
+        let runtime = try store.installManaged(from: source)
+        try XCTSkipIf(!runtime.offers(.kosmickrisp), "this Mac runs a macOS older than 26")
+        var service = PrefixService(paths: sandbox.paths, runner: EndingRunner(), runtimes: store)
+        // the prefix made as on macOS 15, on MoltenVK (on 26 a new prefix is made on KosmicKrisp)
+        service.macOSMajorVersion = 15
+
+        let client = client(sandbox)
+        let game = client.root.appendingPathComponent("steamapps/common/Game/Game.exe")
+        sandbox.write("MZ", to: game)
+        let env = ["SteamAppId": "50748879", "STEAM_COMPAT_INSTALL_PATH": game.deletingLastPathComponent().path,
+                   "STEAM_COMPAT_CLIENT_INSTALL_PATH": "/steam/client", "FINEWINE_VULKAN_DRIVER": "moltenvk"]
+        let run = try XCTUnwrap(SteamRun.parse(arguments: ["waitforexitandrun", game.path], environment: env))
+        var (prefix, program) = try service.prepareSteamPrefix(for: run, client: client)
+        let lib = { (name: String) in runtime.root.appendingPathComponent("lib/\(name)").path }
+
+        // as the prefix is made: MoltenVK and Wine's vkd3d, the bridge after DXMT as before
+        var plan = try service.steamLaunchPlan(for: run, program: program, in: prefix)
+        XCTAssertEqual(plan.environment["WINEDLLPATH"], lib("dxmt") + ":" + lib("steam-bridge/wine"))
+        XCTAssertNil(plan.environment["FINEWINE_VULKAN_DRIVER"], "only Steam's own variables are passed on")
+        XCTAssertEqual(plan.environment["FINEWINE_DLSS"], "1")
+
+        prefix.metadata.settings.vulkanDriver = .kosmickrisp
+        prefix.metadata.settings.direct3D12Backend = .vkd3dProton
+        plan = try service.steamLaunchPlan(for: run, program: program, in: prefix)
+        XCTAssertEqual(plan.environment["WINEDLLPATH"],
+                       [lib("vkd3d-proton"), lib("dxmt"), lib("steam-bridge/wine")].joined(separator: ":"))
+        XCTAssertEqual(plan.environment["FINEWINE_VULKAN_DRIVER"], "kosmickrisp")
+        XCTAssertNil(plan.environment["FINEWINE_DLSS"])
+        XCTAssertEqual(plan.environment["VKD3D_SHADER_CACHE_PATH"],
+                       WindowsPath.windowsPath(for: ShaderCaches.vkd3dProtonDirectory(inPrefix: prefix.directory), inPrefix: prefix.directory))
+        XCTAssertTrue(plan.notes.contains("FineWine: Vulkan driver: KosmicKrisp. Direct3D 12: vkd3d-proton."), "\(plan.notes)")
+
+        // what Steam starts has the cache's folder made for it
+        XCTAssertFalse(FileManager.default.fileExists(atPath: ShaderCaches.vkd3dProtonDirectory(inPrefix: prefix.directory).path))
+        _ = try service.steamStartPlan(for: run, program: program, in: prefix)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: ShaderCaches.vkd3dProtonDirectory(inPrefix: prefix.directory).path))
+    }
+
+    /// A prefix Steam makes is a new prefix: on macOS 26 it is made on KosmicKrisp. With Debug
+    /// logging on, the game's plan carries the launch's folder.
+    func testASteamPrefixIsNewAndCarriesTheDebugLogFolder() throws {
+        let sandbox = Sandbox()
+        let store = RuntimeStore(paths: sandbox.paths, bundledRoot: nil)
+        let source = sandbox.makeRuntime(manifest: RuntimeManifest(
+            id: "bridged", name: "Bridged", version: "1", wineVersion: "11.21",
+            graphics: ["dxmt": GraphicsBackendSpec(dllPath: "lib/dxmt", overrides: [:]),
+                       WineRuntime.kosmicKrispKey: GraphicsBackendSpec(dllPath: "lib/kosmickrisp", overrides: [:]),
+                       WineRuntime.vkd3dProtonKey: GraphicsBackendSpec(dllPath: "lib/vkd3d-proton", overrides: [:])]))
+        for file in ["wine/lsteamclient.dll", "wine/lsteamclient.so", "steam/steam.exe", "steam/lsteamclient.dll"] {
+            sandbox.write(file, to: source.appendingPathComponent("lib/steam-bridge/\(file)"))
+        }
+        sandbox.write("x\u{0}FineWine log files %n %p\u{0}", to: source.appendingPathComponent("lib/kosmickrisp/libvulkan_kosmickrisp.dylib"))
+        for dll in WineRuntime.vkd3dProtonFiles { sandbox.write("MZ", to: source.appendingPathComponent("lib/vkd3d-proton/\(dll)")) }
+        _ = try store.installManaged(from: source)
+        var service = PrefixService(paths: sandbox.paths, runner: EndingRunner(), runtimes: store)
+        service.macOSMajorVersion = 26
+
+        let client = client(sandbox)
+        let game = client.root.appendingPathComponent("steamapps/common/Game/Game.exe")
+        sandbox.write("MZ", to: game)
+        let env = ["SteamAppId": "50748880", "STEAM_COMPAT_INSTALL_PATH": game.deletingLastPathComponent().path,
+                   "STEAM_COMPAT_CLIENT_INSTALL_PATH": "/steam/client"]
+        let run = try XCTUnwrap(SteamRun.parse(arguments: ["waitforexitandrun", game.path], environment: env))
+        var (prefix, program) = try service.prepareSteamPrefix(for: run, client: client)
+        XCTAssertEqual(prefix.metadata.settings.vulkanDriver, .kosmickrisp)
+        XCTAssertEqual(prefix.metadata.settings.direct3D12Backend, .vkd3dProton)
+        try XCTSkipIf(ProcessInfo.processInfo.operatingSystemVersion.majorVersion < VulkanDriver.kosmicKrispMinimumMacOS,
+                      "this Mac runs a macOS older than 26")
+
+        prefix.metadata.settings.debugLogging = true
+        let folder = sandbox.root.appendingPathComponent("Logs/x/2026-11-30 10.00.00 Game debug")
+        var plan = try service.steamLaunchPlan(for: run, program: program, in: prefix)
+        XCTAssertNil(plan.environment["DXMT_LOG_PATH"])
+        plan = try service.steamStartPlan(for: run, program: program, in: prefix, debugLogFolder: folder)
+        XCTAssertEqual(plan.environment["DXMT_LOG_PATH"], WindowsPath.windowsPath(for: folder, inPrefix: prefix.directory))
+        XCTAssertEqual(plan.environment["VKD3D_LOG_FILE"], WindowsPath.windowsPath(for: folder.appendingPathComponent("vkd3d-proton.log"), inPrefix: prefix.directory))
+        XCTAssertEqual(plan.environment["MESA_LOG_FILE"], folder.path + "/kosmickrisp-%n-%p.log")
+        XCTAssertEqual(plan.environment[SteamRun.bridgeVariable], "1")
+        XCTAssertTrue(plan.notes.contains("FineWine: debug logging is on; layer logs: \(folder.path)"), "\(plan.notes)")
+    }
 }
 
 enum SHA256Hex {

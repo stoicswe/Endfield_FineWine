@@ -3,19 +3,28 @@ import XCTest
 
 final class ShaderCachesTests: XCTestCase {
     func testOnlyAChangeOfWhatDrawsDirect3DClearsThem() {
+        let sandbox = Sandbox()
+        let runtime = WineRuntime(manifest: RuntimeManifest(id: "r", name: "R", version: "1", wineVersion: "11.21"),
+                                  root: sandbox.makeRuntime(), kind: .managed)
+        let planner = LaunchPlanner(runtime: runtime, prefix: Prefix(metadata: PrefixMetadata(name: "P", runtimeID: "r"),
+                                                                     directory: sandbox.root.appendingPathComponent("pfx")),
+                                    baseEnvironment: [:], macOSMajorVersion: 26)
+        func rendererChanged(from old: PrefixSettings?, to new: PrefixSettings) -> Bool {
+            ShaderCaches.rendererChanged(from: old, to: new, planner: planner)
+        }
         var old = PrefixSettings(), new = PrefixSettings()
-        XCTAssertFalse(ShaderCaches.rendererChanged(from: old, to: new))
-        XCTAssertFalse(ShaderCaches.rendererChanged(from: nil, to: new), "a prefix that was never applied has nothing cached")
+        XCTAssertFalse(rendererChanged(from: old, to: new))
+        XCTAssertFalse(rendererChanged(from: nil, to: new), "a prefix that was never applied has nothing cached")
         new.metalHUD = true
-        XCTAssertFalse(ShaderCaches.rendererChanged(from: old, to: new), "another setting")
+        XCTAssertFalse(rendererChanged(from: old, to: new), "another setting")
         new.direct3D9Backend = .dxvk
-        XCTAssertTrue(ShaderCaches.rendererChanged(from: old, to: new), "Direct3D 9 to Vulkan")
-        XCTAssertTrue(ShaderCaches.rendererChanged(from: new, to: old), "and back")
+        XCTAssertTrue(rendererChanged(from: old, to: new), "Direct3D 9 to Vulkan")
+        XCTAssertTrue(rendererChanged(from: new, to: old), "and back")
         old.direct3D9Backend = .mtld3d
-        XCTAssertTrue(ShaderCaches.rendererChanged(from: old, to: new), "Direct3D 9 from Metal to Vulkan")
+        XCTAssertTrue(rendererChanged(from: old, to: new), "Direct3D 9 from Metal to Vulkan")
         old = PrefixSettings()
         old = PrefixSettings(); new = PrefixSettings(); new.graphicsBackend = .wined3d
-        XCTAssertTrue(ShaderCaches.rendererChanged(from: old, to: new), "another backend for Direct3D 10 and 11")
+        XCTAssertTrue(rendererChanged(from: old, to: new), "another backend for Direct3D 10 and 11")
     }
 
     func testClearingRemovesTheCachesOfThePrefixsProgramsAndMetals() throws {

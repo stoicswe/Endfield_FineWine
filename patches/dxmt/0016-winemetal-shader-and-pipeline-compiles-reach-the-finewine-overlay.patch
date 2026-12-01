@@ -1,0 +1,391 @@
+winemetal, dxmt: shader and pipeline compiles reach the FineWine overlay
+
+While a game compiles Metal shaders the Mac driver shows a small "Compiling shaders… N" capsule
+over its window (Wine runtime patch 0098). The runtime's win32u.so exports a block of counters,
+finewine_shader_activity; each graphics layer counts its own compiles into it through
+finewine_shader_activity.h (ABI version 1), which is copied here unchanged. The block is found
+once with dlsym; in a Wine without it (an older runtime) nothing is counted and nothing else
+happens. A compile costs two atomic adds and one atomic load: no lock, no allocation.
+
+- counted on any thread: each DXBC-to-AIR translation, in the Mac side of the five airconv
+  calls (SM50Compile, the two tessellation and the two geometry pipeline stages), in both the
+  64-bit and the 32-bit (wow64) thunks. A translation is skipped when DXMT's shader cache has
+  the result, so cache hits do not count.
+- counted only on Direct3D 11's pipeline workers: each pipeline state made (render, mesh render
+  and compute). DXMT makes its own pipelines (clears, depth copies, the presenter's blits,
+  MetalFX helpers) on the application, encode and present threads; they stay out. The workers
+  are the threads of task_scheduler, whose worker_func is the only place pipeline tasks run
+  (GetPipeline waits for them), so each worker calls the new WMTSetShaderCompileThread once at
+  its start, workers added later included. It sets a thread-local flag in winemetal.so: the
+  unix call runs on the same host thread for ARM64 programs, x64 programs under FEX and 32-bit
+  programs alike.
+- WMTSetShaderCompileThread is unix call 146, appended to both call tables, and an export of
+  winemetal.dll (64-bit and 32-bit builds).
+- library loads (newLibraryWithData of the translated AIR, newFunction) are not counted: the
+  work Metal does for them happens when the pipeline state is made. Direct3D 12 is not DXMT's
+  here and is not touched.
+
+diff --git a/src/dxmt/dxmt_tasks.hpp b/src/dxmt/dxmt_tasks.hpp
+index 6762d47..7c366f3 100644
+--- a/src/dxmt/dxmt_tasks.hpp
++++ b/src/dxmt/dxmt_tasks.hpp
+@@ -2,6 +2,7 @@
+ 
+ #include "thread.hpp"
+ #include "util_win32_compat.h"
++#include "winemetal.h"
+ #include <atomic>
+ #include <queue>
+ #include <unordered_map>
+@@ -72,6 +73,9 @@ void
+ task_scheduler<Task>::worker_func() {
+   struct task_trait<Task> task_trait;
+   std::vector<Task> continuation_buffer;
++  // FineWine: the pipelines this thread makes are the game's, and count toward the overlay
++  // shown while shaders compile.
++  WMTSetShaderCompileThread();
+   SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
+   while (!destroyed.load()) {
+     Task task;
+diff --git a/src/winemetal/unix/finewine_shader_activity.h b/src/winemetal/unix/finewine_shader_activity.h
+new file mode 100644
+index 0000000..1f069c5
+--- /dev/null
++++ b/src/winemetal/unix/finewine_shader_activity.h
+@@ -0,0 +1,65 @@
++/* finewine_shader_activity.h - FineWine shader-compile activity, ABI version 1.
++ * The block is defined and exported by Wine's win32u.so; winemac.drv draws an overlay from it.
++ * Graphics layers (DXMT, mtld3d, MoltenVK, KosmicKrisp) copy this file verbatim.
++ * Per compile: two atomic adds and one atomic load. No locks, no allocation, no syscalls.
++ * One dlsym per translation unit, retried at most once every 256 calls while the symbol is missing. */
++#ifndef FINEWINE_SHADER_ACTIVITY_H
++#define FINEWINE_SHADER_ACTIVITY_H
++#include <stdint.h>
++#include <stddef.h>
++#include <dlfcn.h>
++#define FINEWINE_SHADER_ACTIVITY_SYMBOL  "finewine_shader_activity"
++#define FINEWINE_SHADER_ACTIVITY_VERSION 1
++#ifdef __cplusplus
++extern "C" {
++#endif
++struct finewine_shader_activity
++{
++    uint32_t version;      /* FINEWINE_SHADER_ACTIVITY_VERSION */
++    uint32_t size;         /* sizeof(struct finewine_shader_activity) */
++    uint64_t started;      /* atomic: Metal compiles begun in this process */
++    uint64_t finished;     /* atomic: Metal compiles ended (success or failure) */
++    int64_t  queued;       /* atomic: known pending work not yet started (optional) */
++    uint32_t sleeping;     /* atomic: 1 = overlay idle, the next begin must call wake() */
++    uint32_t reserved;     /* 0 */
++    void   (*wake)(void);  /* atomic: set by winemac once Cocoa runs, NULL before.
++                              Only signals a CFRunLoopSource: thread-safe, no allocation, never blocks. */
++};
++static inline struct finewine_shader_activity *finewine_shader_activity_get(void)
++{
++    static struct finewine_shader_activity *cached;
++    static uint32_t misses;
++    struct finewine_shader_activity *a = __atomic_load_n(&cached, __ATOMIC_ACQUIRE);
++    if (a) return a;
++    if (__atomic_load_n(&misses, __ATOMIC_RELAXED) && (__atomic_fetch_add(&misses, 1, __ATOMIC_RELAXED) & 255)) return NULL;
++    a = (struct finewine_shader_activity *)dlsym(RTLD_DEFAULT, FINEWINE_SHADER_ACTIVITY_SYMBOL);
++    if (!a || a->version != FINEWINE_SHADER_ACTIVITY_VERSION || a->size < sizeof(*a)) { __atomic_store_n(&misses, 1, __ATOMIC_RELAXED); return NULL; }
++    __atomic_store_n(&cached, a, __ATOMIC_RELEASE);
++    return a;
++}
++static inline struct finewine_shader_activity *finewine_shader_compile_begin(void)
++{
++    struct finewine_shader_activity *a = finewine_shader_activity_get();
++    if (!a) return NULL;
++    __atomic_fetch_add(&a->started, 1, __ATOMIC_SEQ_CST);
++    if (__atomic_load_n(&a->sleeping, __ATOMIC_SEQ_CST) &&
++        __atomic_exchange_n(&a->sleeping, 0, __ATOMIC_SEQ_CST))
++    {
++        void (*wake)(void) = __atomic_load_n(&a->wake, __ATOMIC_ACQUIRE);
++        if (wake) wake();
++    }
++    return a;
++}
++static inline void finewine_shader_compile_end(struct finewine_shader_activity *a)
++{
++    if (a) __atomic_fetch_add(&a->finished, 1, __ATOMIC_RELEASE);
++}
++static inline void finewine_shader_queue_add(int64_t delta)
++{
++    struct finewine_shader_activity *a = finewine_shader_activity_get();
++    if (a) __atomic_fetch_add(&a->queued, delta, __ATOMIC_RELAXED);
++}
++#ifdef __cplusplus
++}
++#endif
++#endif
+diff --git a/src/winemetal/unix/winemetal_unix.c b/src/winemetal/unix/winemetal_unix.c
+index fd355b8..0f6d0ed 100644
+--- a/src/winemetal/unix/winemetal_unix.c
++++ b/src/winemetal/unix/winemetal_unix.c
+@@ -47,6 +47,29 @@ finewine_upscaling_wanted(void) {
+ #include "../airconv_thunks.h"
+ 
+ #include "finewine_window.h"
++#include "finewine_shader_activity.h"
++
++/* FineWine: the overlay while shaders compile (Wine runtime patch 0098). Every DXBC-to-AIR
++ * translation counts, on whatever thread it runs. A pipeline state counts only when it is made
++ * on one of the Direct3D 11 pipeline workers, which mark themselves with
++ * WMTSetShaderCompileThread: DXMT's own pipelines (clears, blits, presenter) are made on the
++ * application, encode and present threads and stay out of the count. */
++static __thread int fw_game_compile_thread;
++
++#define FW_COMPILE(expr)                                                                       \
++  do {                                                                                         \
++    struct finewine_shader_activity *fw_t = finewine_shader_compile_begin();                   \
++    expr;                                                                                      \
++    finewine_shader_compile_end(fw_t);                                                         \
++  } while (0)
++
++#define FW_GAME_COMPILE(expr)                                                                  \
++  do {                                                                                         \
++    struct finewine_shader_activity *fw_t =                                                    \
++        fw_game_compile_thread ? finewine_shader_compile_begin() : NULL;                       \
++    expr;                                                                                      \
++    finewine_shader_compile_end(fw_t);                                                         \
++  } while (0)
+ 
+ typedef int NTSTATUS;
+ #define STATUS_SUCCESS 0
+@@ -438,8 +461,10 @@ _MTLDevice_newComputePipelineState(void *obj) {
+                                                     count:info->num_binary_archives_for_lookup];
+   MTLPipelineOption options =
+       info->fail_on_binary_archive_miss ? MTLPipelineOptionFailOnBinaryArchiveMiss : MTLPipelineOptionNone;
+-  params->ret_pso =
+-      (obj_handle_t)[device newComputePipelineStateWithDescriptor:descriptor options:options reflection:nil error:&err];
++  FW_GAME_COMPILE(params->ret_pso = (obj_handle_t)[device newComputePipelineStateWithDescriptor:descriptor
++                                                                                       options:options
++                                                                                    reflection:nil
++                                                                                         error:&err]);
+   params->ret_error = (obj_handle_t)[err retain];
+   if (!err && info->binary_archive_for_serialization) {
+     [(id<MTLBinaryArchive>)info->binary_archive_for_serialization addComputePipelineFunctionsWithDescriptor:descriptor
+@@ -621,10 +646,11 @@ _MTLDevice_newRenderPipelineState(void *obj) {
+   NSError *err = NULL;
+   MTLPipelineOption options =
+       info->fail_on_binary_archive_miss ? MTLPipelineOptionFailOnBinaryArchiveMiss : MTLPipelineOptionNone;
+-  params->ret_pso = (obj_handle_t)[(id<MTLDevice>)params->device newRenderPipelineStateWithDescriptor:descriptor
+-                                                                                              options:options
+-                                                                                           reflection:nil
+-                                                                                                error:&err];
++  FW_GAME_COMPILE(params->ret_pso = (obj_handle_t)[(id<MTLDevice>)params->device
++                                                       newRenderPipelineStateWithDescriptor:descriptor
++                                                                                    options:options
++                                                                                 reflection:nil
++                                                                                      error:&err]);
+   params->ret_error = (obj_handle_t)[err retain];
+   if (!err && info->binary_archive_for_serialization) {
+     [(id<MTLBinaryArchive>)info->binary_archive_for_serialization addRenderPipelineFunctionsWithDescriptor:descriptor
+@@ -692,10 +718,11 @@ _MTLDevice_newMeshRenderPipelineState(void *obj) {
+   }
+ #endif
+   NSError *err = NULL;
+-  params->ret_pso = (obj_handle_t)[(id<MTLDevice>)params->device newRenderPipelineStateWithMeshDescriptor:descriptor
+-                                                                                                  options:options
+-                                                                                               reflection:nil
+-                                                                                                    error:&err];
++  FW_GAME_COMPILE(params->ret_pso = (obj_handle_t)[(id<MTLDevice>)params->device
++                                                       newRenderPipelineStateWithMeshDescriptor:descriptor
++                                                                                        options:options
++                                                                                     reflection:nil
++                                                                                          error:&err]);
+   params->ret_error = (obj_handle_t)[err retain];
+ #if __MAC_OS_X_VERSION_MAX_ALLOWED >= 150000
+   if (@available(macOS 15, *)) {
+@@ -1830,7 +1857,7 @@ static NTSTATUS
+ thunk_SM50Compile(void *args) {
+   struct sm50_compile_params *params = args;
+ 
+-  params->ret = SM50Compile(params->shader, params->args, params->func_name, params->bitcode, params->error);
++  FW_COMPILE(params->ret = SM50Compile(params->shader, params->args, params->func_name, params->bitcode, params->error));
+ 
+   return STATUS_SUCCESS;
+ }
+@@ -1875,9 +1902,9 @@ static NTSTATUS
+ thunk_SM50CompileTessellationPipelineHull(void *args) {
+   struct sm50_compile_tessellation_pipeline_hull_params *params = args;
+ 
+-  params->ret = SM50CompileTessellationPipelineHull(
+-      params->vertex, params->hull, params->hull_args, params->func_name, params->bitcode, params->error
+-  );
++  FW_COMPILE(params->ret = SM50CompileTessellationPipelineHull(
++                 params->vertex, params->hull, params->hull_args, params->func_name, params->bitcode, params->error
++             ));
+ 
+   return STATUS_SUCCESS;
+ }
+@@ -1886,9 +1913,9 @@ static NTSTATUS
+ thunk_SM50CompileTessellationPipelineDomain(void *args) {
+   struct sm50_compile_tessellation_pipeline_domain_params *params = args;
+ 
+-  params->ret = SM50CompileTessellationPipelineDomain(
+-      params->hull, params->domain, params->domain_args, params->func_name, params->bitcode, params->error
+-  );
++  FW_COMPILE(params->ret = SM50CompileTessellationPipelineDomain(
++                 params->hull, params->domain, params->domain_args, params->func_name, params->bitcode, params->error
++             ));
+ 
+   return STATUS_SUCCESS;
+ }
+@@ -1897,9 +1924,9 @@ static NTSTATUS
+ thunk_SM50CompileGeometryPipelineVertex(void *args) {
+   struct sm50_compile_geometry_pipeline_vertex_params *params = args;
+ 
+-  params->ret = SM50CompileGeometryPipelineVertex(
+-      params->vertex, params->geometry, params->vertex_args, params->func_name, params->bitcode, params->error
+-  );
++  FW_COMPILE(params->ret = SM50CompileGeometryPipelineVertex(
++                 params->vertex, params->geometry, params->vertex_args, params->func_name, params->bitcode, params->error
++             ));
+ 
+   return STATUS_SUCCESS;
+ }
+@@ -1908,9 +1935,9 @@ static NTSTATUS
+ thunk_SM50CompileGeometryPipelineGeometry(void *args) {
+   struct sm50_compile_geometry_pipeline_geometry_params *params = args;
+ 
+-  params->ret = SM50CompileGeometryPipelineGeometry(
+-      params->vertex, params->geometry, params->geometry_args, params->func_name, params->bitcode, params->error
+-  );
++  FW_COMPILE(params->ret = SM50CompileGeometryPipelineGeometry(
++                 params->vertex, params->geometry, params->geometry_args, params->func_name, params->bitcode, params->error
++             ));
+ 
+   return STATUS_SUCCESS;
+ }
+@@ -2159,10 +2186,10 @@ thunk32_SM50Compile(void *args) {
+   struct SM50_SHADER_COMPILATION_ARGUMENT_DATA32 *args32 = UInt32ToPtr(params->args);
+   sm50_compilation_argument32_convert(&first_arg, args32);
+ 
+-  params->ret = SM50Compile(
+-      params->shader, &first_arg, UInt32ToPtr(params->func_name), UInt32ToPtr(params->bitcode),
+-      UInt32ToPtr(params->error)
+-  );
++  FW_COMPILE(params->ret = SM50Compile(
++                 params->shader, &first_arg, UInt32ToPtr(params->func_name), UInt32ToPtr(params->bitcode),
++                 UInt32ToPtr(params->error)
++             ));
+ 
+   sm50_compilation_argument32_free(&first_arg);
+ 
+@@ -2194,10 +2221,10 @@ thunk32_SM50CompileTessellationPipelineHull(void *args) {
+   struct SM50_SHADER_COMPILATION_ARGUMENT_DATA32 *args32 = UInt32ToPtr(params->hull_args);
+   sm50_compilation_argument32_convert(&first_arg, args32);
+ 
+-  params->ret = SM50CompileTessellationPipelineHull(
+-      params->vertex, params->hull, &first_arg, UInt32ToPtr(params->func_name), UInt32ToPtr(params->bitcode),
+-      UInt32ToPtr(params->error)
+-  );
++  FW_COMPILE(params->ret = SM50CompileTessellationPipelineHull(
++                 params->vertex, params->hull, &first_arg, UInt32ToPtr(params->func_name),
++                 UInt32ToPtr(params->bitcode), UInt32ToPtr(params->error)
++             ));
+ 
+   sm50_compilation_argument32_free(&first_arg);
+ 
+@@ -2211,10 +2238,10 @@ thunk32_SM50CompileTessellationPipelineDomain(void *args) {
+   struct SM50_SHADER_COMPILATION_ARGUMENT_DATA32 *args32 = UInt32ToPtr(params->domain_args);
+   sm50_compilation_argument32_convert(&first_arg, args32);
+ 
+-  params->ret = SM50CompileTessellationPipelineDomain(
+-      params->hull, params->domain, &first_arg, UInt32ToPtr(params->func_name), UInt32ToPtr(params->bitcode),
+-      UInt32ToPtr(params->error)
+-  );
++  FW_COMPILE(params->ret = SM50CompileTessellationPipelineDomain(
++                 params->hull, params->domain, &first_arg, UInt32ToPtr(params->func_name),
++                 UInt32ToPtr(params->bitcode), UInt32ToPtr(params->error)
++             ));
+ 
+   sm50_compilation_argument32_free(&first_arg);
+ 
+@@ -2228,10 +2255,10 @@ thunk32_SM50CompileGeometryPipelineVertex(void *args) {
+   struct SM50_SHADER_COMPILATION_ARGUMENT_DATA32 *args32 = UInt32ToPtr(params->vertex_args);
+   sm50_compilation_argument32_convert(&first_arg, args32);
+ 
+-  params->ret = SM50CompileGeometryPipelineVertex(
+-      params->vertex, params->geometry, &first_arg, UInt32ToPtr(params->func_name), UInt32ToPtr(params->bitcode),
+-      UInt32ToPtr(params->error)
+-  );
++  FW_COMPILE(params->ret = SM50CompileGeometryPipelineVertex(
++                 params->vertex, params->geometry, &first_arg, UInt32ToPtr(params->func_name),
++                 UInt32ToPtr(params->bitcode), UInt32ToPtr(params->error)
++             ));
+ 
+   sm50_compilation_argument32_free(&first_arg);
+ 
+@@ -2245,10 +2272,10 @@ thunk32_SM50CompileGeometryPipelineGeometry(void *args) {
+   struct SM50_SHADER_COMPILATION_ARGUMENT_DATA32 *args32 = UInt32ToPtr(params->geometry_args);
+   sm50_compilation_argument32_convert(&first_arg, args32);
+ 
+-  params->ret = SM50CompileGeometryPipelineGeometry(
+-      params->vertex, params->geometry, &first_arg, UInt32ToPtr(params->func_name), UInt32ToPtr(params->bitcode),
+-      UInt32ToPtr(params->error)
+-  );
++  FW_COMPILE(params->ret = SM50CompileGeometryPipelineGeometry(
++                 params->vertex, params->geometry, &first_arg, UInt32ToPtr(params->func_name),
++                 UInt32ToPtr(params->bitcode), UInt32ToPtr(params->error)
++             ));
+ 
+   sm50_compilation_argument32_free(&first_arg);
+ 
+@@ -3251,6 +3278,13 @@ NTSTATUS _CacheWriter_alloc_init(void *obj);
+ NTSTATUS _CacheWriter_set(void *obj);
+ NTSTATUS _WMTSetMetalShaderCachePath(void *obj);
+ 
++static NTSTATUS
++_WMTSetShaderCompileThread(void *obj) {
++  (void)obj;
++  fw_game_compile_thread = 1;
++  return STATUS_SUCCESS;
++}
++
+ const void *__wine_unix_call_funcs[] = {
+     &_NSObject_retain,
+     &_NSObject_release,
+@@ -3398,6 +3432,7 @@ const void *__wine_unix_call_funcs[] = {
+     &_MTLDevice_newIndirectCommandBuffer,
+     &_MTLDevice_newLibraryWithSource,
+     &_MTLTexture_getBytes,
++    &_WMTSetShaderCompileThread,
+ };
+ 
+ #ifndef DXMT_NATIVE
+@@ -3548,5 +3583,6 @@ const void *__wine_unix_call_wow64_funcs[] = {
+     &_MTLDevice_newIndirectCommandBuffer,
+     &_MTLDevice_newLibraryWithSource,
+     &_MTLTexture_getBytes,
++    &_WMTSetShaderCompileThread,
+ };
+ #endif
+diff --git a/src/winemetal/winemetal.h b/src/winemetal/winemetal.h
+index bff4d53..b4f2000 100644
+--- a/src/winemetal/winemetal.h
++++ b/src/winemetal/winemetal.h
+@@ -2151,4 +2151,8 @@ WINEMETAL_API void MTLTexture_getBytes(
+     struct WMTMemoryPointer data, uint64_t bytes_per_row, uint64_t bytes_per_image
+ );
+ 
++/* FineWine: marks the calling thread as one that compiles the game's pipelines, so that the
++ * pipeline states it makes count toward the overlay shown while shaders compile. */
++WINEMETAL_API void WMTSetShaderCompileThread(void);
++
+ #endif
+\ No newline at end of file
+diff --git a/src/winemetal/winemetal_thunks.c b/src/winemetal/winemetal_thunks.c
+index 42286c9..8c5e58e 100644
+--- a/src/winemetal/winemetal_thunks.c
++++ b/src/winemetal/winemetal_thunks.c
+@@ -1331,3 +1331,8 @@ MTLTexture_getBytes(
+   params.bytes_per_image = bytes_per_image;
+   UNIX_CALL(145, &params);
+ }
++
++WINEMETAL_API void
++WMTSetShaderCompileThread(void) {
++  UNIX_CALL(146, NULL);
++}

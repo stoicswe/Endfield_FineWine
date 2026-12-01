@@ -1,0 +1,143 @@
+kk: transform feedback counter copies run in order
+
+FineWine's own fix on top of patch 0001. With that patch alone, stopping transform feedback
+into a counter buffer and starting again from it lost the position, and
+vkCmdDrawIndirectByteCountEXT drew a wrong number of vertices. FineWine's native test
+(capture 3 points, stop, resume, capture 3 more) got the second batch nowhere in the buffer and
+0xAAAAAAAA + 48 in the counter buffer, that is the test's fill pattern plus the second batch:
+the resume had read the counter before the stop wrote it. The byte-count draw asked for
+178956970 vertices (the same pattern divided by the stride). Direct3D stream output appends
+this way, so vkd3d-proton would have misbehaved while the driver claimed the feature.
+
+The counter copies and the byte-count kernel are compute dispatches, and Metal 4 runs the
+dispatches of one encoder in no fixed order unless a barrier separates them. This Mesa places
+those barriers by hand around its other helper kernels (see kk_launch_tess); the ported code
+had none. Now a barrier comes before and after the copies in
+vkCmdBeginTransformFeedbackEXT/vkCmdEndTransformFeedbackEXT (the one after also reaches the
+stages that follow the encoder), around the byte-count kernel so the draw reads the command it
+wrote, and between the geometry count kernel and its prefix sum.
+
+With this the test passes every case, 30 runs out of 30 with rasterization discarded and 20 out
+of 20 with it on.
+
+diff --git a/src/kosmickrisp/vulkan/kk_cmd_draw.c b/src/kosmickrisp/vulkan/kk_cmd_draw.c
+index b974c08..945172f 100644
+--- a/src/kosmickrisp/vulkan/kk_cmd_draw.c
++++ b/src/kosmickrisp/vulkan/kk_cmd_draw.c
+@@ -2444,6 +2444,10 @@ kk_launch_gs_prerast(struct kk_cmd_buffer *cmd,
+       mtl_compute_set_pipeline_state(enc, vs->pipeline.gfx.gs_count);
+       kk_dispatch_compute(enc, grid_gs, local_size);
+ 
++      /* The prefix sum reads the counts the kernel above wrote */
++      mtl_barrier_after_encoder_stages(enc, MTL_STAGE_DISPATCH,
++                                       MTL_STAGE_DISPATCH,
++                                       MTL_VISIBILITY_OPTION_RESOURCE_ALIAS);
+       libkk_prefix_sum_geom(cmd, kk_grid_1d(1024u * gs->count_words), true,
+                             geometry_params);
+    }
+@@ -2869,10 +2873,20 @@ kk_CmdDrawIndirectByteCountEXT(VkCommandBuffer commandBuffer,
+    if (unlikely(!draw.gpu))
+       return;
+ 
++   /* The kernel reads a counter an earlier compute pass may have written, and
++    * the draw reads the command the kernel writes. */
++   mtl_compute_encoder *enc = cs_get_compute(cmd);
++   mtl_barrier_after_encoder_stages(enc, MTL_STAGE_DISPATCH, MTL_STAGE_DISPATCH,
++                                    MTL_VISIBILITY_OPTION_RESOURCE_ALIAS);
+    libkk_draw_byte_count(cmd, kk_grid_1d(1), true, draw.gpu,
+                          vk_buffer_address(&counter->vk, counterBufferOffset),
+                          counterOffset, vertexStride, instanceCount,
+                          firstInstance);
++   mtl_barrier_after_stages(enc, MTL_STAGE_DISPATCH,
++                            MTL_STAGE_VERTEX | MTL_STAGE_DISPATCH,
++                            MTL_VISIBILITY_OPTION_RESOURCE_ALIAS);
++   mtl_barrier_after_encoder_stages(enc, MTL_STAGE_DISPATCH, MTL_STAGE_DISPATCH,
++                                    MTL_VISIBILITY_OPTION_RESOURCE_ALIAS);
+ 
+    const struct vk_dynamic_graphics_state *dyn =
+       &cmd->vk.dynamic_graphics_state;
+diff --git a/src/kosmickrisp/vulkan/kk_cmd_xfb.c b/src/kosmickrisp/vulkan/kk_cmd_xfb.c
+index b90b1e2..1eb596d 100644
+--- a/src/kosmickrisp/vulkan/kk_cmd_xfb.c
++++ b/src/kosmickrisp/vulkan/kk_cmd_xfb.c
+@@ -5,10 +5,36 @@
+ 
+ #include "kk_buffer.h"
+ #include "kk_cmd_buffer.h"
++#include "kk_device.h"
+ #include "kk_entrypoints.h"
+ 
++#include "kosmickrisp/bridge/mtl_bridge.h"
+ #include "kosmickrisp/libkk/kk_query.h"
+ 
++/* The counter copies are compute dispatches. Metal runs the dispatches of an
++ * encoder in no particular order unless a barrier separates them, and a copy
++ * reads what a geometry pass or an earlier copy wrote. */
++static void
++kk_xfb_barrier_before_copies(struct kk_cmd_buffer *cmd)
++{
++   mtl_compute_encoder *enc = cs_get_compute(cmd);
++   mtl_barrier_after_encoder_stages(enc, MTL_STAGE_DISPATCH, MTL_STAGE_DISPATCH,
++                                    MTL_VISIBILITY_OPTION_RESOURCE_ALIAS);
++}
++
++/* Makes the copies visible to the rest of this encoder and to every stage
++ * that follows it. */
++static void
++kk_xfb_barrier_after_copies(struct kk_cmd_buffer *cmd)
++{
++   struct kk_device *dev = kk_cmd_buffer_device(cmd);
++   mtl_compute_encoder *enc = cs_get_compute(cmd);
++   mtl_barrier_after_encoder_stages(enc, MTL_STAGE_DISPATCH, MTL_STAGE_DISPATCH,
++                                    MTL_VISIBILITY_OPTION_RESOURCE_ALIAS);
++   mtl_barrier_after_stages(enc, MTL_STAGE_DISPATCH, kk_enabled_stages(dev),
++                            MTL_VISIBILITY_OPTION_RESOURCE_ALIAS);
++}
++
+ VKAPI_ATTR void VKAPI_CALL
+ kk_CmdBindTransformFeedbackBuffersEXT(VkCommandBuffer commandBuffer,
+                                       uint32_t firstBinding,
+@@ -66,15 +92,21 @@ kk_CmdBeginTransformFeedbackEXT(VkCommandBuffer commandBuffer,
+ 
+    memset(offsets.cpu, 0, sizeof(uint32_t) * KK_MAX_XFB_BUFFERS);
+ 
++   bool copied = false;
+    for (uint32_t i = 0; i < KK_MAX_XFB_BUFFERS; i++) {
+       uint64_t counter =
+          kk_xfb_counter_addr(i, firstCounterBuffer, counterBufferCount,
+                              pCounterBuffers, pCounterBufferOffsets);
+       if (counter) {
++         if (!copied)
++            kk_xfb_barrier_before_copies(cmd);
++         copied = true;
+          libkk_copy_u32(cmd, kk_grid_1d(1), true,
+                         offsets.gpu + i * sizeof(uint32_t), counter);
+       }
+    }
++   if (copied)
++      kk_xfb_barrier_after_copies(cmd);
+ 
+    gfx->xfb.offsets = offsets.gpu;
+ }
+@@ -92,15 +124,21 @@ kk_CmdEndTransformFeedbackEXT(VkCommandBuffer commandBuffer,
+    if (!gfx->xfb.offsets)
+       return;
+ 
++   bool copied = false;
+    for (uint32_t i = 0; i < KK_MAX_XFB_BUFFERS; i++) {
+       uint64_t counter =
+          kk_xfb_counter_addr(i, firstCounterBuffer, counterBufferCount,
+                              pCounterBuffers, pCounterBufferOffsets);
+       if (counter) {
++         if (!copied)
++            kk_xfb_barrier_before_copies(cmd);
++         copied = true;
+          libkk_copy_u32(cmd, kk_grid_1d(1), true, counter,
+                         gfx->xfb.offsets + i * sizeof(uint32_t));
+       }
+    }
++   if (copied)
++      kk_xfb_barrier_after_copies(cmd);
+ 
+    gfx->xfb.offsets = 0;
+ }

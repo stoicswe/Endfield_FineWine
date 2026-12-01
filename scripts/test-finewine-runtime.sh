@@ -27,19 +27,41 @@
 #   5b. renders with Direct3D 11 through DXMT, from ARM64 and from x64 (tests/runtime/d3d11-clear.c),
 #      if DXMT is installed
 #   6. repairs TEB accesses made through x18 (tests/runtime/arm64-x18.c)
+#      and lets a fault on a thread Wine did not create crash the process instead of hanging it
+#      (tests/runtime/native-thread-fault.c)
 #   6a. draws Chinese, Japanese and Korean text, and uses each language's code page when asked
 #      (tests/runtime/cjk.c)
 #   6b. gives the Dock a program's largest icon, drawn as a Mac app icon (tests/runtime/app-icon.c)
 #   6c. with FINEWINE_TEST_ACTIVATE=1 (it switches apps three times): switching to a program does
 #      not make Wine read the displays again when they have not changed (tests/runtime/idle-window.c)
+#   6d. with KosmicKrisp in the runtime and on macOS 26 or later: a Vulkan device and a window
+#      through KosmicKrisp, the fall back to MoltenVK, Direct3D 12 through Wine's vkd3d on it, and,
+#      with vkd3d-proton in the runtime, what that offers, renders and presents on KosmicKrisp, and
+#      whether its minimum and maximum filtering samplers reduce and ExecuteIndirect changes state
+#      per command; with a KosmicKrisp that takes FineWine's MetalFX request, the window's MetalFX
+#      upscale and DLSS for Vulkan, Wine's vkd3d and vkd3d-proton, and Streamline's DLSS checks
+#      with and without the prefix trusting FineWine's nvngx.dll, and swap chains, OpenGL contexts and
+#      windows made and destroyed over and over (tests/runtime/vulkan-layered-api.c, d3d12-caps.c,
+#      d3d12-dxil-draw.c, d3d12-minmax.c, d3d12-execute-indirect.c, streamline-gates.c,
+#      swapchain-churn.c and the tests of 5)
+#   6e. shows an overlay while shaders compile: the counter's protocol; what MoltenVK and
+#      KosmicKrisp count (tests/moltenvk/shader-activity.c); the overlay over ARM64, x64 and 32-bit
+#      windows with injected compiles, its macOS 15 material, none for a console program, on screen
+#      over a window partly past the screen's edge
+#      (tests/runtime/shader-overlay.c, shader-overlay-driver.m, shader-activity-protocol.c); and with
+#      real compiles through DXMT, MoltenVK and KosmicKrisp (tests/runtime/shader-overlay-compile.c)
 #   7. boots a second prefix with MSync on
 # Wine writes .update-timestamp as soon as a prefix is set up; the registry files only appear
-# when its server exits, so they are not a usable marker. No windows or dialogs are shown. Exit status is 0 only if every check passes.
+# when its server exits, so they are not a usable marker. Some checks show a small window for a few
+# seconds (it never takes the focus); no dialogs are shown. Exit status is 0 only if every check passes.
 #
 # Usage:  scripts/test-finewine-runtime.sh [runtime folder]   (default: build/finewine-runtime)
 set -uo pipefail
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 RT="${1:-$REPO/build/finewine-runtime}"
+# A full path: the folders put on WINEDLLPATH below are named from it, and Wine does not find
+# libraries through a path that starts at the current folder.
+[ -d "$RT" ] && RT="$(cd "$RT" && pwd)"
 SRC="$REPO/build/finewine-runtime-src"
 OBJ="$REPO/build/finewine-runtime-build"
 WORK="$(mktemp -d)"
@@ -82,6 +104,29 @@ if [ -d "$SRC/include" ] && "$RT/bin/winegcc" -b aarch64-windows -I"$SRC/include
     *) fail "x18 repair:"; echo "$out" | grep -v ': ok$' | tail -n 5 ;; esac
 else
   fail "could not build tests/runtime/arm64-x18.c"; tail -n 3 "$WORK/x18-build.log"
+fi
+
+# A fault on a thread Wine did not create (the Cocoa main thread; the threads macOS starts for
+# GCD, Metal and Core Audio) crashes the process with a crash report instead of leaving it
+# spinning at full CPU (runtime patch 0101). A library put into a console program writes to
+# address 16 after 3 s on a thread of its own, then on the main thread. No GPU work.
+if /usr/bin/clang -O1 -dynamiclib -o "$WORK/native-thread-fault.dylib" "$REPO/tests/runtime/native-thread-fault.c" \
+     >"$WORK/ntf-build.log" 2>&1; then
+  bad=""
+  for on in thread main; do
+    # DYLD_INSERT_LIBRARIES is set inside perl: macOS drops DYLD_ variables on the way into the
+    # system's perl. 139: ended by SIGSEGV; 142: still running at the time limit.
+    NATIVEFAULT="ping" NATIVEFAULT_ON="$on" perl -e '$ENV{DYLD_INSERT_LIBRARIES}=shift; alarm 20; exec @ARGV' \
+      "$WORK/native-thread-fault.dylib" "$RT/bin/wine" ping -n 30 127.0.0.1 </dev/null >"$WORK/ntf-$on.log" 2>&1
+    st=$?
+    pkill -9 -f "ping -n 30 127.0.0.1" 2>/dev/null
+    if [ "$st" != 139 ]; then bad="$bad $on(exit status $st)"
+    elif ! grep -aq 'not a Windows thread' "$WORK/ntf-$on.log"; then bad="$bad $on(crashed before Wine's handler saw it)"; fi
+  done
+  if [ -z "$bad" ]; then pass "a fault on a thread Wine did not create crashes the process, not hangs it (native thread, main thread)"
+  else fail "a fault on a thread Wine did not create:$bad"; fi
+else
+  fail "could not build tests/runtime/native-thread-fault.c"; tail -n 3 "$WORK/ntf-build.log"
 fi
 
 # x64 programs, translated by FEX. Needs FEX in the runtime (scripts/build-fex.sh) and the
@@ -939,6 +984,38 @@ else
   fi
 fi
 
+# The "Let Streamline load FineWine's DLSS" setting (runtime patch 0099): the signature that
+# scripts/build-dxmt.sh puts on nvngx.dll is seen (by CryptQueryObject and WinVerifyTrust, the
+# way Streamline's NGX loader checks it) only for C:\windows\system32\nvngx.dll and only when the
+# prefix opted in (FINEWINE_TRUST_FINEWINE_NVNGX=1); other paths, a handle to another file, a
+# changed file and files that are not Wine built-ins behave as before. No GPU work.
+NVNGX="$RT/lib/wine/aarch64-windows/nvngx.dll"
+if [ ! -f "$NVNGX" ]; then
+  echo "  - Streamline signature check skipped: no nvngx.dll in this runtime (scripts/build-dxmt.sh all)"
+else
+  export WINEPREFIX="$WORK/pfx1"
+  # The prefix's own system32 nvngx.dll (which Wine put there) is kept aside and put back
+  # after, since the DLSS checks for Direct3D 11 below load it.
+  sys_nvngx="$WINEPREFIX/drive_c/windows/system32/nvngx.dll"
+  rm -f "$WORK/nvngx-kept.dll"; [ -f "$sys_nvngx" ] && cp -p "$sys_nvngx" "$WORK/nvngx-kept.dll"
+  cp "$NVNGX" "$sys_nvngx"
+  mkdir -p "$WINEPREFIX/drive_c/wtn"
+  if build_arm64 "$WORK/wtn.exe" "$REPO/tests/runtime/wintrust-finewine-nvngx.c" -lwintrust -lcrypt32 -limagehlp; then
+    off="$("$RT/bin/wine" "$WORK/wtn.exe" 'C:\wtn' </dev/null 2>/dev/null | tr -d '\r' | tail -n 1)"
+    on="$(FINEWINE_TRUST_FINEWINE_NVNGX=1 "$RT/bin/wine" "$WORK/wtn.exe" 'C:\wtn' </dev/null 2>/dev/null | tr -d '\r' | tail -n 1)"
+    case "$off|$on" in
+      "wintrust-finewine-nvngx: ok|wintrust-finewine-nvngx: ok")
+        pass "Streamline signature: FineWine's signed nvngx.dll counts only at system32 and only when the prefix opts in; other paths, handles, changed and non-built-in files unchanged" ;;
+      *"skipped"*) echo "  - Streamline signature check skipped: this runtime's nvngx.dll is not signed (scripts/build-dxmt.sh install signs it)" ;;
+      *) fail "Streamline signature gate is not narrow (off: '$off', on: '$on')" ;;
+    esac
+  else
+    fail "could not build tests/runtime/wintrust-finewine-nvngx.c"
+  fi
+  if [ -f "$WORK/nvngx-kept.dll" ]; then mv -f "$WORK/nvngx-kept.dll" "$sys_nvngx"; else rm -f "$sys_nvngx"; fi
+fi
+"$RT/bin/wineserver" -k 2>/dev/null
+
 # The GPU a prefix can ask to be reported: an NVIDIA GeForce RTX 5080, by name and by its ids
 # (10de:2c02). Set the way FineWine sets them, they must reach Vulkan, Direct3D 12 and Direct3D
 # 11; left unset, with DLSS on, every layer must still say Apple (106b).
@@ -1586,6 +1663,562 @@ else
     fail "could not build tests/runtime/file-dialogs.c"; tail -n 3 "$WORK/fd-build.log"
   fi
 fi
+
+# KosmicKrisp, the runtime's second Vulkan driver (runtime patch 0095; macOS 26 and later), and
+# vkd3d-proton, the second Direct3D 12, which needs it (runtime patches 0096 and 0097,
+# docs/project-information/37-kosmickrisp-and-vkd3d-proton.md). A prefix uses one Vulkan driver
+# for all its programs (Wine's server keeps the GPU's ids from the first one), so everything on
+# KosmicKrisp runs in a prefix of its own, and what must give MoltenVK runs in the first prefix.
+# FINEWINE_DLSS is set only for the DLSS checks, and only when runtime.json says the driver takes
+# FineWine's MetalFX request ("metalfx": true, patches/kosmickrisp/0019); a driver without it
+# would misread the request. A small window appears three times for two seconds.
+KK_LIB="$RT/lib/kosmickrisp/libvulkan_kosmickrisp.dylib"
+KK_MACOS="$(sw_vers -productVersion 2>/dev/null)"
+if [ ! -f "$KK_LIB" ]; then
+  echo "  - KosmicKrisp checks skipped: this runtime has no lib/kosmickrisp (scripts/build-kosmickrisp.sh all)"
+elif ! [ "${KK_MACOS%%.*}" -ge 26 ] 2>/dev/null; then
+  echo "  - KosmicKrisp checks skipped: the driver needs macOS 26 or later, and this Mac has macOS ${KK_MACOS:-of an unknown version}"
+else
+  kk_archs="ARM64"; kk_count=1
+  [ "$have_x64" = 1 ] && { kk_archs="ARM64 and x64"; kk_count=2; }
+  kk_programs(){ # test [libs...] -> the test's programs, built now if an earlier check did not
+    local t="$1" list=""; shift
+    [ -f "$WORK/$t-arm64.exe" ] || build_arm64 "$WORK/$t-arm64.exe" "$REPO/tests/runtime/$t.c" "$@"
+    [ -f "$WORK/$t-arm64.exe" ] && list="$WORK/$t-arm64.exe"
+    if [ "$have_x64" = 1 ]; then
+      [ -f "$WORK/$t-x64.exe" ] || "$MINGW" -O1 -o "$WORK/$t-x64.exe" "$REPO/tests/runtime/$t.c" "$@" >>"$WORK/gfx-build.log" 2>&1
+      [ -f "$WORK/$t-x64.exe" ] && list="$list $WORK/$t-x64.exe"
+    fi
+    echo "$list"
+  }
+  # program [variable=value...] -> the program's output and what Wine and the Direct3D layer say
+  # Written to a file, not a pipe: a prefix's background programs inherit a pipe and can keep
+  # it open for some seconds after the program has ended, and the check would wait for them.
+  # With a time limit (perl's alarm stands in for `timeout`, which macOS does not have): an x64
+  # program here has been seen to spin for many minutes. A program stopped at the limit leaves
+  # a mark that kk_late finds, so that the check fails and says why.
+  kk_limit=120
+  mkdir -p "$WORK/kk-late"
+  kk_run(){
+    local exe="$1" name; shift
+    name="$(basename "$exe")"; rm -f "$WORK/kk-late/$name"
+    env "$@" perl -e "alarm $kk_limit; exec @ARGV" "$RT/bin/wine" "$exe" </dev/null >"$WORK/kk-run.log" 2>&1
+    # 142: ended by the alarm's signal
+    [ $? = 142 ] && { : >"$WORK/kk-late/$name"; pkill -f "$name" 2>/dev/null; }
+    tr -d '\r' <"$WORK/kk-run.log"
+  }
+  kk_late(){ [ -f "$WORK/kk-late/$(basename "$1")" ]; }   # program -> stopped at the time limit?
+  kk_built(){ # source file, programs... -> fails the check unless every program was built
+    local src="$1"; shift
+    [ $# = "$kk_count" ] && return 0
+    fail "could not build tests/runtime/$src"; tail -n 3 "$WORK/gfx-build.log"; return 1
+  }
+  D3D12_LIBS="-ld3d12 -ldxgi -ldxguid -luuid"
+  # Whether runtime.json says this KosmicKrisp takes FineWine's MetalFX request (DLSS, and the
+  # swap chain upscale that comes with it), as the app reads it.
+  kk_metalfx="$(python3 -c 'import json,sys; e=json.load(open(sys.argv[1])).get("graphics",{}).get("vulkan-kosmickrisp",{}); print(1 if e.get("metalfx") is True else 0)' "$RT/runtime.json" 2>/dev/null || echo 0)"
+  kk_device="$(kk_programs vulkan-device)"
+  kk_layered="$(kk_programs vulkan-layered-api)"
+  # shellcheck disable=SC2086
+  kk_clear="$(kk_programs d3d12-clear $D3D12_LIBS)"
+  # shellcheck disable=SC2086
+  kk_built vulkan-device.c $kk_device || kk_device=""
+  # shellcheck disable=SC2086
+  kk_built vulkan-layered-api.c $kk_layered || kk_layered=""
+  # shellcheck disable=SC2086
+  kk_built d3d12-clear.c $kk_clear || kk_clear=""
+
+  # In the first prefix, which is on MoltenVK: a driver that cannot be loaded leaves the
+  # program on MoltenVK with one line that says so, and the question vkd3d-proton asks a driver
+  # about what it is layered on (runtime patch 0097) is answered there too.
+  export WINEPREFIX="$WORK/pfx1"
+  unset WINEDLLPATH FINEWINE_VULKAN_DRIVER
+  bad=""
+  for exe in $kk_device; do
+    out="$(kk_run "$exe" WINEDEBUG=fixme-all FINEWINE_VULKAN_DRIVER=kosmickrisp FINEWINE_VULKAN_DRIVER_PATH=/nonexistent/libvulkan_kosmickrisp.dylib \
+           | grep -a 'finewine: \|using MoltenVK\|^gpu: \|^vulkan-device: ')"
+    was="$bad"
+    kk_late "$exe" && bad="$bad $(basename "$exe" .exe)(timed out after $kk_limit s)"
+    case "$out" in *"vulkan-device: ok"*) ;; *) bad="$bad $(basename "$exe" .exe)" ;; esac
+    case "$out" in *"finewine: Vulkan driver: MoltenVK"*) ;; *) bad="$bad $(basename "$exe" .exe)(MoltenVK not named)" ;; esac
+    case "$out" in *"Failed to load KosmicKrisp"*"using MoltenVK"*) ;; *) bad="$bad $(basename "$exe" .exe)(no error line)" ;; esac
+    case "$out" in *"Vulkan driver: KosmicKrisp"*) bad="$bad $(basename "$exe" .exe)(KosmicKrisp named)" ;; esac
+    [ "$was" = "$bad" ] || echo "$out" | tail -n 4 | cut -c1-200
+  done
+  if [ -n "$kk_device" ] && [ -z "$bad" ]; then pass "a KosmicKrisp library that cannot be loaded leaves the program on MoltenVK, with a line that says so: $kk_archs"
+  elif [ -n "$kk_device" ]; then fail "falling back from KosmicKrisp to MoltenVK:$bad"; fi
+  bad=""
+  for exe in $kk_layered; do
+    out="$(kk_run "$exe" | grep -a '^gpu: \|^layered APIs\|^  [0-9]*: \|^vulkan-layered-api: ')"
+    kk_late "$exe" && bad="$bad $(basename "$exe" .exe)/MoltenVK(timed out after $kk_limit s)"
+    case "$out" in *"vulkan-layered-api: ok"*) ;; *) bad="$bad $(basename "$exe" .exe)/MoltenVK"; echo "$out" | tail -n 2 ;; esac
+  done
+
+  # Everything else in a prefix that is on KosmicKrisp from its first program on.
+  export WINEPREFIX="$WORK/pfxkk" FINEWINE_VULKAN_DRIVER=kosmickrisp
+  if "$RT/bin/wine" wineboot --init </dev/null >"$WORK/kk-boot.log" 2>&1 && [ -f "$WINEPREFIX/.update-timestamp" ]; then
+    for exe in $kk_layered; do
+      out="$(kk_run "$exe" | grep -a 'finewine: \|^gpu: \|^layered APIs\|^  [0-9]*: \|^vulkan-layered-api: ')"
+      kk_late "$exe" && bad="$bad $(basename "$exe" .exe)/KosmicKrisp(timed out after $kk_limit s)"
+      case "$out" in *"Vulkan driver: KosmicKrisp"*"vulkan-layered-api: ok"*) ;; *) bad="$bad $(basename "$exe" .exe)/KosmicKrisp"; echo "$out" | tail -n 2 ;; esac
+    done
+    if [ -n "$kk_layered" ] && [ -z "$bad" ]; then pass "a Vulkan driver asked what it is layered on, the way vkd3d-proton asks, answers on MoltenVK and on KosmicKrisp: $kk_archs"
+    elif [ -n "$kk_layered" ]; then fail "asking a Vulkan driver what it is layered on failed for:$bad"; fi
+
+    bad=""; kk_gpu=""
+    for exe in $kk_device; do
+      out="$(kk_run "$exe" | grep -a 'finewine: \|^gpu: \|^vulkan-device: ')"
+      kk_late "$exe" && bad="$bad $(basename "$exe" .exe)(timed out after $kk_limit s)"
+      case "$out" in *"finewine: Vulkan driver: KosmicKrisp"*"vulkan-device: ok"*) kk_gpu="$(echo "$out" | sed -n 's/^gpu: //p' | tail -n 1)" ;;
+        *) bad="$bad $(basename "$exe" .exe)"; echo "$out" | tail -n 3 ;; esac
+    done
+    if [ -n "$kk_device" ] && [ -z "$bad" ]; then pass "Vulkan device through KosmicKrisp when the prefix asks for it ($kk_gpu): $kk_archs"
+    elif [ -n "$kk_device" ]; then fail "Vulkan device through KosmicKrisp failed for:$bad"; fi
+
+    # A window presented to for two seconds, then the same with a smaller render size (runtime
+    # patch 0040), where the screen programs see shrinks and the picture is stretched to the
+    # window (patches/kosmickrisp/0005). The program ends with an error when acquiring or
+    # presenting fails; it does not tell whether the driver called a swap chain suboptimal.
+    if [ ! -x "$MINGW" ] || [ ! -f "$UPVKH/vulkan/vulkan_core.h" ]; then
+      echo "  - presenting to a window through KosmicKrisp not checked: no llvm-mingw, or no Vulkan headers from the MoltenVK build"
+    elif [ ! -f "$WORK/vulkan-upscale.exe" ] \
+         && ! "$MINGW" -O1 -I"$UPVKH" -o "$WORK/vulkan-upscale.exe" "$REPO/tests/runtime/vulkan-upscale.c" -luser32 -lgdi32 >"$WORK/kk-upscale-build.log" 2>&1; then
+      fail "could not build tests/runtime/vulkan-upscale.c"; tail -n 3 "$WORK/kk-upscale-build.log"
+    else
+      # Each run with a time limit, as for kk_run: the program presents for 2 seconds.
+      up_limit=60; up_late=""
+      env FINEWINE_GAME_PRESENCE=0 perl -e "alarm $up_limit; exec @ARGV" "$RT/bin/wine" "$WORK/vulkan-upscale.exe" 2 >"$WORK/kk-up.log" 2>&1 </dev/null
+      [ $? = 142 ] && { up_late="$up_late timed-out(after $up_limit s)"; pkill -f vulkan-upscale.exe 2>/dev/null; }
+      # MetalFX's upscale in place of the present blit (patches/kosmickrisp/0020), switched off
+      env FINEWINE_GAME_PRESENCE=0 FINEWINE_METALFX_AUTO=0 perl -e "alarm $up_limit; exec @ARGV" "$RT/bin/wine" "$WORK/vulkan-upscale.exe" 2 >"$WORK/kk-up-off.log" 2>&1 </dev/null
+      [ $? = 142 ] && { up_late="$up_late timed-out-with-upscaling-off(after $up_limit s)"; pkill -f vulkan-upscale.exe 2>/dev/null; }
+      # a render size: the display's modes are set up when Wine's server starts
+      "$RT/bin/wineserver" -k 2>/dev/null; "$RT/bin/wineserver" -w 2>/dev/null
+      env FINEWINE_GAME_PRESENCE=0 FINEWINE_RENDER_SCALE=75 perl -e "alarm $up_limit; exec @ARGV" "$RT/bin/wine" "$WORK/vulkan-upscale.exe" 2 >"$WORK/kk-up-size.log" 2>&1 </dev/null
+      [ $? = 142 ] && { up_late="$up_late timed-out-at-render-size(after $up_limit s)"; pkill -f vulkan-upscale.exe 2>/dev/null; }
+      "$RT/bin/wineserver" -k 2>/dev/null; "$RT/bin/wineserver" -w 2>/dev/null
+      kk_line='s/.*vulkan-upscale: ok frames \([0-9]*\) extent \([0-9]*x[0-9]*\) screen \([0-9]*\)x\([0-9]*\).*/\1 \2 \3 \4/p'
+      base="$(tr -d '\r' <"$WORK/kk-up.log" | sed -n "$kk_line")"
+      sized="$(tr -d '\r' <"$WORK/kk-up-size.log" | sed -n "$kk_line")"
+      bad="$up_late"
+      grep -aq 'finewine: Vulkan driver: KosmicKrisp' "$WORK/kk-up.log" || bad="$bad not-KosmicKrisp"
+      grep -aq 'finewine: Vulkan driver: KosmicKrisp' "$WORK/kk-up-size.log" || bad="$bad not-KosmicKrisp(render size)"
+      grep -aq 'vulkan-upscale: ok' "$WORK/kk-up-off.log" || bad="$bad program(upscaling off)"
+      # As in the MoltenVK check: the test prefix has Wine's Retina mode off, so on a display
+      # with two pixels to the point the 480x300 swap chain is half its window.
+      kk_upscaled=""
+      if [ "$kk_metalfx" = 1 ]; then
+        if system_profiler SPDisplaysDataType 2>/dev/null | grep -q Retina; then
+          grep -aq "MetalFX upscales the swapchain's 480 x 300 picture to 960 x 600" "$WORK/kk-up.log" || bad="$bad not-upscaled"
+          grep -aq "MetalFX upscales" "$WORK/kk-up-off.log" && bad="$bad upscaled-when-off"
+          kk_upscaled=", upscaled by MetalFX and not when switched off"
+        fi
+      fi
+      if [ -n "$base" ] && [ -n "$sized" ]; then
+        # shellcheck disable=SC2086
+        set -- $base $sized   # frames, picture size, screen width, screen height; twice
+        # At least 20 frames a second: a swap chain made again for every frame does not get there.
+        [ "$1" -ge 40 ] || bad="$bad slow($1 frames in 2 s)"
+        [ "$5" -ge 40 ] || bad="$bad slow-at-render-size($5 frames in 2 s)"
+        # 75% of the screen in each direction, to within a few pixels of rounding
+        [ $(( $7 * 100 - $3 * 75 )) -gt -1700 ] && [ $(( $7 * 100 - $3 * 75 )) -lt 1700 ] \
+          && [ $(( $8 * 100 - $4 * 75 )) -gt -1700 ] && [ $(( $8 * 100 - $4 * 75 )) -lt 1700 ] || bad="$bad render-size($7x$8 of $3x$4)"
+        if [ -z "$bad" ]; then pass "a window is presented to through KosmicKrisp ($1 frames in 2 s, picture $2$kk_upscaled), and with a render size of 75% ($5 frames, picture $6, screen $7x$8 of $3x$4)"
+        else fail "presenting to a window through KosmicKrisp:$bad"; fi
+      else
+        fail "presenting to a window through KosmicKrisp:$bad the program did not finish (normal: '${base:-no result}', render size: '${sized:-no result}')"
+        grep -ah 'finewine: \|FineWine: \|vulkan-upscale' "$WORK/kk-up.log" "$WORK/kk-up-off.log" "$WORK/kk-up-size.log" | tail -n 8
+      fi
+    fi
+
+    # Direct3D 12 with Wine's own vkd3d, as in every prefix, but on KosmicKrisp.
+    bad=""
+    for exe in $kk_clear; do
+      out="$(kk_run "$exe" | grep -a 'finewine: \|^adapter\|^d3d12-clear: ')"
+      kk_late "$exe" && bad="$bad $(basename "$exe" .exe)(timed out after $kk_limit s)"
+      case "$out" in *"Vulkan driver: KosmicKrisp"*"d3d12-clear: ok"*) ;; *) bad="$bad $(basename "$exe" .exe)"; echo "$out" | tail -n 2 ;; esac
+      case "$out" in *"adapter: Apple "*"vendor 106b"*) ;; *) bad="$bad $(basename "$exe" .exe)(adapter)" ;; esac
+    done
+    if [ -n "$kk_clear" ] && [ -z "$bad" ]; then pass "Direct3D 12 (Apple GPU reported, render, read back, swap chains, present) through Wine's vkd3d on KosmicKrisp: $kk_archs"
+    elif [ -n "$kk_clear" ]; then fail "Direct3D 12 through Wine's vkd3d on KosmicKrisp failed for:$bad"; fi
+
+    # DLSS as MetalFX on KosmicKrisp (patches/kosmickrisp/0019, patches/dxmt/0015): the same
+    # programs as in the DLSS checks above, with FINEWINE_DLSS=1, for Vulkan through nvngx.dll
+    # and for Direct3D 12 through Wine's vkd3d. nvngx.dll asks the driver before it sends a
+    # request and says so in a line of its own.
+    kk_dlss_ok=0
+    if [ "$kk_metalfx" != 1 ]; then
+      echo "  - DLSS on KosmicKrisp not checked: runtime.json does not say this KosmicKrisp takes FineWine's MetalFX request"
+    elif [ ! -f "$RT/lib/wine/aarch64-windows/nvngx.dll" ]; then
+      echo "  - DLSS on KosmicKrisp not checked: no nvngx.dll in this runtime (scripts/build-dxmt.sh all)"
+    else
+      kk_dlss_ok=1
+      # shellcheck disable=SC2086
+      kk_dlss="$(kk_programs dlss-d3d12 $D3D12_LIBS)"
+      # shellcheck disable=SC2086
+      kk_built dlss-d3d12.c $kk_dlss || kk_dlss=""
+      kk_ngxvk=""
+      for exe in "$WORK/dlss-vulkan-arm64.exe" "$WORK/dlss-vulkan-x64.exe"; do [ -f "$exe" ] && kk_ngxvk="$kk_ngxvk $exe"; done
+      bad=""; kk_dlss_said=""
+      for exe in $kk_ngxvk; do
+        out="$(kk_run "$exe" FINEWINE_DLSS=1 | grep -a 'finewine: \|NGX: \|requests go through\|^metalfx: ')"
+        kk_late "$exe" && bad="$bad $(basename "$exe" .exe)(timed out after $kk_limit s)"
+        case "$out" in *"Vulkan driver: KosmicKrisp"*"requests go through nvngx.dll"*"metalfx: ok"*) ;; *) bad="$bad $(basename "$exe" .exe)"; echo "$out" | tail -n 2 | cut -c1-200 ;; esac
+        case "$out" in *"takes FineWine's MetalFX request"*) ;; *) bad="$bad $(basename "$exe" .exe)(driver not asked)" ;; esac
+      done
+      [ -n "$kk_ngxvk" ] && kk_dlss_said="Vulkan"
+      for exe in $kk_dlss; do
+        out="$(kk_run "$exe" FINEWINE_DLSS=1 | grep -a 'finewine: \|NGX: \|^super resolution\|^dlss-d3d12: ')"
+        kk_late "$exe" && bad="$bad $(basename "$exe" .exe)/vkd3d(timed out after $kk_limit s)"
+        case "$out" in *"Vulkan driver: KosmicKrisp"*"dlss-d3d12: ok"*) ;; *) bad="$bad $(basename "$exe" .exe)/vkd3d"; echo "$out" | tail -n 2 | cut -c1-200 ;; esac
+      done
+      [ -n "$kk_dlss" ] && kk_dlss_said="${kk_dlss_said:+$kk_dlss_said, }Direct3D 12 on Wine's vkd3d"
+      if [ -n "$kk_dlss_said" ] && [ -z "$bad" ]; then pass "DLSS as MetalFX (super resolution, frame generation) on KosmicKrisp: $kk_dlss_said, $kk_archs"
+      elif [ -n "$kk_dlss_said" ]; then fail "DLSS as MetalFX on KosmicKrisp failed for:$bad"; fi
+    fi
+
+    # vkd3d-proton: chosen by its folder coming first on WINEDLLPATH, with no DLL overrides, for
+    # 64-bit programs. That it is the one in use is read from its own log (a line names its
+    # build), which Wine's vkd3d does not write.
+    if [ ! -f "$RT/lib/vkd3d-proton/aarch64-windows/d3d12core.dll" ]; then
+      echo "  - vkd3d-proton checks skipped: this runtime has no lib/vkd3d-proton (scripts/build-vkd3d-proton.sh all)"
+    else
+      mkdir -p "$WORK/vkd3d-proton-cache"
+      kk_proton(){ # program [dll path [variable=value...]] -> its output and vkd3d-proton's log
+        local exe="$1" path="${2:-$RT/lib/vkd3d-proton}"; shift; [ $# = 0 ] || shift
+        kk_run "$exe" WINEDLLPATH="$path" VKD3D_DEBUG=info VKD3D_SHADER_CACHE_PATH="$WORK/vkd3d-proton-cache" "$@"
+      }
+      # What games check before they start: Shader Model 6.5 and resource binding tier 3 are
+      # what Wine's vkd3d does not offer (6.0 and, on MoltenVK, tier 1).
+      # shellcheck disable=SC2086
+      kk_caps="$(kk_programs d3d12-caps $D3D12_LIBS)"
+      bad=""; said=""
+      # shellcheck disable=SC2086
+      kk_built d3d12-caps.c $kk_caps || kk_caps=""
+      for exe in $kk_caps; do
+        out="$(kk_proton "$exe")"
+        sm="$(echo "$out" | sed -n 's/^highest shader model: \([0-9]*\)\.\([0-9]*\)$/\1 \2/p')"
+        tier="$(echo "$out" | sed -n 's/^resource binding tier: \([0-9]*\)$/\1/p')"
+        level="$(echo "$out" | sed -n 's/^maximum feature level: \([0-9_]*\) .*/\1/p')"
+        # shellcheck disable=SC2086
+        set -- ${sm:-0 0}
+        kk_late "$exe" && bad="$bad $(basename "$exe" .exe)(timed out after $kk_limit s)"
+        case "$out" in *"d3d12-caps: ok"*) ;; *) bad="$bad $(basename "$exe" .exe)"; echo "$out" | grep -a '^d3d12-caps\|^D3D12CreateDevice' | tail -n 2 ;; esac
+        case "$out" in *"vkd3d-proton - build:"*) ;; *) bad="$bad $(basename "$exe" .exe)(not vkd3d-proton)" ;; esac
+        [ "$1" -gt 6 ] || { [ "$1" = 6 ] && [ "$2" -ge 5 ]; } || bad="$bad $(basename "$exe" .exe)(shader model $1.$2)"
+        [ "${tier:-0}" -ge 3 ] || bad="$bad $(basename "$exe" .exe)(resource binding tier ${tier:-not said})"
+        said="feature level $level, shader model $1.$2, resource binding tier $tier"
+      done
+      if [ -n "$kk_caps" ] && [ -z "$bad" ]; then pass "vkd3d-proton on KosmicKrisp offers what newer games ask for ($said): $kk_archs"
+      elif [ -n "$kk_caps" ]; then fail "what vkd3d-proton on KosmicKrisp offers:$bad"; fi
+
+      # The same render, read back, swap chains and presents as above, with vkd3d-proton behind
+      # Wine's DXGI (runtime patch 0096) and behind DXMT's, which hands Direct3D 12 on to Wine's.
+      # Which DXGI it was is read from DXMT's log: only DXMT's dxgi writes <program>_dxgi.log into
+      # DXMT_LOG_PATH (it opens the file with its first message, and vkd3d-proton's question for
+      # an interface DXMT does not have is always one), and Wine's dxgi writes none.
+      bad=""; kk_fronts="Wine's DXGI"
+      [ -f "$RT/lib/dxmt/aarch64-windows/d3d11.dll" ] && kk_fronts="Wine's DXGI and DXMT's"
+      for exe in $kk_clear; do
+        for mode in builtin dxmt; do
+          [ "$mode" = dxmt ] && [ ! -f "$RT/lib/dxmt/aarch64-windows/d3d11.dll" ] && continue
+          path="$RT/lib/vkd3d-proton"; [ "$mode" = dxmt ] && path="$RT/lib/vkd3d-proton:$RT/lib/dxmt"
+          rm -rf "$WORK/kk-dxmt-log"; mkdir -p "$WORK/kk-dxmt-log"
+          out="$(kk_proton "$exe" "$path" DXMT_LOG_PATH="$WORK/kk-dxmt-log" DXMT_LOG_LEVEL=info \
+                 | grep -a 'finewine: \|vkd3d-proton - build:\|^adapter\|^waitable\|^d3d12-clear: ')"
+          kk_late "$exe" && bad="$bad $(basename "$exe" .exe)/$mode(timed out after $kk_limit s)"
+          dxmt_log="$WORK/kk-dxmt-log/$(basename "$exe" .exe)_dxgi.log"
+          if [ "$mode" = dxmt ]; then [ -s "$dxmt_log" ] || bad="$bad $(basename "$exe" .exe)/$mode(not DXMT's DXGI)"
+          else [ ! -e "$dxmt_log" ] || bad="$bad $(basename "$exe" .exe)/$mode(DXMT's DXGI, not Wine's)"; fi
+          case "$out" in *"d3d12-clear: ok"*) ;; *) bad="$bad $(basename "$exe" .exe)/$mode"; echo "$out" | tail -n 2 | cut -c1-200 ;; esac
+          case "$out" in *"vkd3d-proton - build:"*) ;; *) bad="$bad $(basename "$exe" .exe)/$mode(not vkd3d-proton)" ;; esac
+          case "$out" in *"Vulkan driver: KosmicKrisp"*) ;; *) bad="$bad $(basename "$exe" .exe)/$mode(not KosmicKrisp)" ;; esac
+          case "$out" in *"adapter: Apple "*"vendor 106b"*) ;; *) bad="$bad $(basename "$exe" .exe)/$mode(adapter)" ;; esac
+        done
+      done
+      if [ -n "$kk_clear" ] && [ -z "$bad" ]; then pass "Direct3D 12 (Apple GPU reported, render, read back, swap chains, waitable present) through vkd3d-proton on KosmicKrisp, behind $kk_fronts: $kk_archs"
+      elif [ -n "$kk_clear" ]; then fail "Direct3D 12 through vkd3d-proton on KosmicKrisp failed for:$bad"; fi
+
+      # Shader Model 6 shaders (DXIL), drawn and computed off screen and compared with known
+      # numbers: the translation in vkd3d-proton and the driver's own shader compiler.
+      # shellcheck disable=SC2086
+      kk_dxil="$(kk_programs d3d12-dxil-draw $D3D12_LIBS)"
+      bad=""; said=""
+      # shellcheck disable=SC2086
+      kk_built d3d12-dxil-draw.c $kk_dxil || kk_dxil=""
+      for exe in $kk_dxil; do
+        out="$(kk_proton "$exe" | grep -a 'vkd3d-proton - build:\|^draw, \|^compute, \|^d3d12-dxil-draw: ')"
+        kk_late "$exe" && bad="$bad $(basename "$exe" .exe)(timed out after $kk_limit s)"
+        case "$out" in *"d3d12-dxil-draw: ok"*) ;; *) bad="$bad $(basename "$exe" .exe)"; echo "$out" | grep -a 'FAILED\|failed' | head -n 4 | cut -c1-200 ;; esac
+        case "$out" in *"vkd3d-proton - build:"*) ;; *) bad="$bad $(basename "$exe" .exe)(not vkd3d-proton)" ;; esac
+        said="$(echo "$out" | grep -ac '^\(draw\|compute\), .*: ok$') checks, $(echo "$out" | grep -ac ': skipped') skipped"
+      done
+      if [ -n "$kk_dxil" ] && [ -z "$bad" ]; then pass "Shader Model 6 shaders draw and compute the right numbers through vkd3d-proton on KosmicKrisp ($said): $kk_archs"
+      elif [ -n "$kk_dxil" ]; then fail "Shader Model 6 shaders through vkd3d-proton on KosmicKrisp failed for:$bad"; fi
+
+      # Minimum and maximum filtering (D3D12_FILTER_MINIMUM_* / MAXIMUM_*), which engines build
+      # depth pyramids and occlusion culling on. vkd3d-proton makes averaging samplers of them
+      # when the driver lacks samplerFilterMinmax (patches/kosmickrisp/0006 emulates it); the
+      # program says when a result is an average.
+      # shellcheck disable=SC2086
+      kk_minmax="$(kk_programs d3d12-minmax $D3D12_LIBS)"
+      bad=""; said=""
+      # shellcheck disable=SC2086
+      kk_built d3d12-minmax.c $kk_minmax || kk_minmax=""
+      for exe in $kk_minmax; do
+        out="$(kk_proton "$exe" | grep -a 'vkd3d-proton - build:\|: ok\|FAILED\|skipped\|averages\|^d3d12-minmax: ')"
+        kk_late "$exe" && bad="$bad $(basename "$exe" .exe)(timed out after $kk_limit s)"
+        case "$out" in *"d3d12-minmax: ok"*) ;; *) bad="$bad $(basename "$exe" .exe)"; echo "$out" | grep -a 'FAILED\|averages\|skipped' | head -n 4 | cut -c1-200 ;; esac
+        case "$out" in *"vkd3d-proton - build:"*) ;; *) bad="$bad $(basename "$exe" .exe)(not vkd3d-proton)" ;; esac
+        case "$out" in *": skipped"*) bad="$bad $(basename "$exe" .exe)(a check skipped)" ;; esac
+        said="$(echo "$out" | grep -a -v '^d3d12-minmax' | grep -ac ': ok')"
+      done
+      if [ -n "$kk_minmax" ] && [ -z "$bad" ]; then pass "minimum and maximum filtering samplers reduce, not average, through vkd3d-proton on KosmicKrisp ($said checks): $kk_archs"
+      elif [ -n "$kk_minmax" ]; then fail "minimum and maximum filtering through vkd3d-proton on KosmicKrisp failed for:$bad"; fi
+
+      # ExecuteIndirect with command signatures that change root constants, vertex and index
+      # buffer views per command, which games that draw from the GPU use. vkd3d-proton turns them
+      # into VK_EXT_device_generated_commands (patches/kosmickrisp/0022-0024); without it every
+      # command draws with the state bound before, and the program reads back wrong cells.
+      # shellcheck disable=SC2086
+      kk_indirect="$(kk_programs d3d12-execute-indirect $D3D12_LIBS)"
+      bad=""; said=""
+      # shellcheck disable=SC2086
+      kk_built d3d12-execute-indirect.c $kk_indirect || kk_indirect=""
+      for exe in $kk_indirect; do
+        out="$(kk_proton "$exe" | grep -a 'vkd3d-proton - build:\|: ok\|FAILED\|Device generated commands is not supported\|^device: \|^d3d12-execute-indirect: ')"
+        kk_late "$exe" && bad="$bad $(basename "$exe" .exe)(timed out after $kk_limit s)"
+        case "$out" in *"d3d12-execute-indirect: ok"*) ;; *) bad="$bad $(basename "$exe" .exe)"; echo "$out" | grep -a 'FAILED\|not supported' | head -n 4 | cut -c1-200 ;; esac
+        case "$out" in *"vkd3d-proton - build:"*) ;; *) bad="$bad $(basename "$exe" .exe)(not vkd3d-proton)" ;; esac
+        case "$out" in *"Device generated commands is not supported"*) bad="$bad $(basename "$exe" .exe)(no device generated commands)" ;; esac
+        said="$(echo "$out" | grep -a -v '^d3d12-execute-indirect' | grep -ac ': ok')"
+      done
+      if [ -n "$kk_indirect" ] && [ -z "$bad" ]; then pass "ExecuteIndirect with per-command root constants and buffer views through vkd3d-proton on KosmicKrisp ($said checks): $kk_archs"
+      elif [ -n "$kk_indirect" ]; then fail "ExecuteIndirect through vkd3d-proton on KosmicKrisp failed for:$bad"; fi
+
+      # DLSS for Direct3D 12 on vkd3d-proton: nvngx.dll records the request through
+      # vkd3d-proton's interop interface (patches/dxmt/0015) after asking vkd3d-proton's own
+      # Vulkan device whether its driver takes it.
+      if [ "$kk_dlss_ok" = 1 ] && [ -n "$kk_dlss" ]; then
+        bad=""
+        for exe in $kk_dlss; do
+          out="$(kk_proton "$exe" "$RT/lib/vkd3d-proton" FINEWINE_DLSS=1 | grep -a 'vkd3d-proton - build:\|NGX: \|^super resolution\|^dlss-d3d12: ')"
+          kk_late "$exe" && bad="$bad $(basename "$exe" .exe)(timed out after $kk_limit s)"
+          case "$out" in *"dlss-d3d12: ok"*) ;; *) bad="$bad $(basename "$exe" .exe)"; echo "$out" | tail -n 2 | cut -c1-200 ;; esac
+          case "$out" in *"vkd3d-proton - build:"*) ;; *) bad="$bad $(basename "$exe" .exe)(not vkd3d-proton)" ;; esac
+          case "$out" in *"vkd3d-proton) takes FineWine's MetalFX request"*) ;; *) bad="$bad $(basename "$exe" .exe)(not through vkd3d-proton's device)" ;; esac
+        done
+        if [ -z "$bad" ]; then pass "DLSS for Direct3D 12 as MetalFX (super resolution, frame generation) through vkd3d-proton on KosmicKrisp: $kk_archs"
+        else fail "DLSS for Direct3D 12 through vkd3d-proton on KosmicKrisp failed for:$bad"; fi
+      fi
+
+      # What NVIDIA's Streamline checks before it offers DLSS to a Direct3D 12 game
+      # (tests/runtime/streamline-gates.c): the adapter's ids and LUID through DXGI, D3DKMT,
+      # NVAPI and the device, hardware GPU scheduling, NGXPath and nvngx.dll's answers. Run the
+      # way the app runs a prefix with "DLSS through MetalFX", "Report an NVIDIA GPU" and DXMT on,
+      # Direct3D 12 on vkd3d-proton. Its last line says whether Streamline's NGX loader would take
+      # the system nvngx.dll: only with "Let Streamline load FineWine's DLSS" on
+      # (FINEWINE_TRUST_FINEWINE_NVNGX=1, runtime patch 0099). No frames are drawn.
+      if [ "$kk_dlss_ok" = 1 ] && [ -f "$RT/lib/dxmt/aarch64-windows/d3d11.dll" ]; then
+        # shellcheck disable=SC2086
+        kk_slg="$(kk_programs streamline-gates $D3D12_LIBS -lwintrust -lcrypt32)"
+        bad=""
+        # shellcheck disable=SC2086
+        kk_built streamline-gates.c $kk_slg || kk_slg=""
+        for exe in $kk_slg; do
+          for trust in 0 1; do
+            out="$(kk_proton "$exe" "$RT/lib/vkd3d-proton:$RT/lib/dxmt" FINEWINE_DLSS=1 DXMT_ENABLE_NVEXT=1 \
+                   FINEWINE_GPU_VENDOR_ID=10de FINEWINE_GPU_DEVICE_ID=2c02 FINEWINE_GPU_NAME="NVIDIA GeForce RTX 5080" \
+                   WINE_D3D_CONFIG="VideoPciVendorID=0x10de,VideoPciDeviceID=0x2c02" \
+                   DXMT_CONFIG='dxgi.customVendorId=10de;dxgi.customDeviceId=2c02;dxgi.customDeviceDesc="NVIDIA GeForce RTX 5080"' \
+                   FINEWINE_TRUST_FINEWINE_NVNGX=$trust | grep -a '^ok  \|^FAIL\|^info \|^streamline-gates: ')"
+            kk_late "$exe" && bad="$bad $(basename "$exe" .exe)/$trust(timed out after $kk_limit s)"
+            case "$out" in *"streamline-gates: ok"*) ;; *) bad="$bad $(basename "$exe" .exe)/$trust"; echo "$out" | grep -a '^FAIL\|^streamline' | head -n 4 | cut -c1-200 ;; esac
+            if [ "$trust" = 1 ]; then want="would load"; else want="refuses"; fi
+            case "$out" in *"Streamline's NGX loader $want it"*) ;; *) bad="$bad $(basename "$exe" .exe)/$trust(signature: expected '$want')"; echo "$out" | grep -a '^info ' | cut -c1-200 ;; esac
+          done
+        done
+        if [ -n "$kk_slg" ] && [ -z "$bad" ]; then pass "Streamline's DLSS checks pass on vkd3d-proton with DXMT's DXGI (NVIDIA ids, LUIDs, GPU scheduling, NVAPI, NGX), and its NGX loader takes nvngx.dll only when the prefix opts in: $kk_archs"
+        elif [ -n "$kk_slg" ]; then fail "Streamline's DLSS checks on vkd3d-proton failed for:$bad"; fi
+      fi
+
+      # The window, swap chain and OpenGL churn of a game turning frame generation on (Control):
+      # a swap chain made again with the tearing flag, wined3d's OpenGL probe on windows of its
+      # own, parent windows destroyed (tests/runtime/swapchain-churn.c). Before runtime patch 0100
+      # an OpenGL context freed on a Wine thread was released again on the Cocoa main thread and
+      # the process hung; NSZombieEnabled makes such a release stop the program. That release
+      # needs the main thread a little ahead, so it does not come every round: 25 rounds with
+      # Direct3D 12 caught it in about half the runs of the old runtime, 150 rounds of the OpenGL
+      # steps alone (quicker) in every run. Wine's usual error output is left on (with all output
+      # off it was caught less often). ARM64 only; the windows are shown without taking the
+      # focus; 128x128 clears.
+      if build_arm64 "$WORK/swapchain-churn-arm64.exe" "$REPO/tests/runtime/swapchain-churn.c" $D3D12_LIBS -lopengl32 -lgdi32; then
+        bad=""
+        for args in "rounds=25 show" "rounds=150 show nod3d"; do
+          # shellcheck disable=SC2086
+          env WINEDLLPATH="$RT/lib/vkd3d-proton" WINEDEBUG=fixme-all NSZombieEnabled=YES FINEWINE_FULLSCREEN=space \
+            perl -e "alarm $kk_limit; exec @ARGV" "$RT/bin/wine" "$WORK/swapchain-churn-arm64.exe" $args \
+            </dev/null >"$WORK/churn.log" 2>&1
+          st=$?
+          [ $st = 142 ] && pkill -f swapchain-churn-arm64.exe 2>/dev/null
+          if ! grep -aq '^swapchain-churn: ok' "$WORK/churn.log" || grep -aq 'deallocated instance' "$WORK/churn.log"; then
+            bad="$bad '$args'(exit status $st)"
+            grep -a 'swapchain-churn\|deallocated instance\|not a Windows thread' "$WORK/churn.log" | tail -n 2 | cut -c1-200
+          fi
+        done
+        if [ -z "$bad" ]; then pass "swap chains, OpenGL contexts and windows made and destroyed over and over, with no object released once too often (vkd3d-proton on KosmicKrisp): ARM64"
+        else fail "swap chain, OpenGL and window churn:$bad"; fi
+      else
+        fail "could not build tests/runtime/swapchain-churn.c"; tail -n 3 "$WORK/gfx-build.log"
+      fi
+    fi
+  else
+    fail "a prefix on KosmicKrisp could not be created (see below)"; tail -n 5 "$WORK/kk-boot.log"
+  fi
+  "$RT/bin/wineserver" -k 2>/dev/null; "$RT/bin/wineserver" -w 2>/dev/null
+  unset FINEWINE_VULKAN_DRIVER WINEDLLPATH
+  export WINEPREFIX="$WORK/pfx1"
+fi
+
+# The overlay shown while shaders compile (runtime patch 0098, with patches/dxmt/0016,
+# patches/mtld3d/0002, patches/moltenvk/0008 and patches/kosmickrisp/0025;
+# docs/project-information/38-shader-compilation-overlay.md). First the counter on its own: the
+# sleep and wake protocol, and what MoltenVK and KosmicKrisp count, natively. Then the overlay
+# with compiles made by a library put into the process (window: ARM64, x64, 32-bit; the macOS 15
+# material; a console program), and with real compiles: Direct3D 11 through DXMT, and Vulkan
+# through MoltenVK and KosmicKrisp, followed by the overlay's +fwoverlay trace. Each window run
+# shows a small topmost window for a few seconds; it never takes the focus.
+export WINEPREFIX="$WORK/pfx1"
+unset WINEDLLPATH FINEWINE_VULKAN_DRIVER
+if clang -O2 -I"$SRC/include" -o "$WORK/shader-activity-protocol" "$REPO/tests/runtime/shader-activity-protocol.c" >"$WORK/ov-build.log" 2>&1; then
+  out="$("$WORK/shader-activity-protocol" 20000 2>&1)"
+  case "$out" in *"shader-activity-protocol: ok"*) pass "the shader-compile counter's sleep and wake protocol loses no wake" ;;
+    *) fail "shader-compile counter protocol:"; echo "$out" | tail -n 4 ;; esac
+else fail "could not build tests/runtime/shader-activity-protocol.c"; tail -n 3 "$WORK/ov-build.log"; fi
+# What the two Vulkan drivers count, step by step: libraries, specializations and pipeline
+# states, but not cache hits, their own kernels or vk_meta's pipelines (tests/moltenvk/shader-activity.c).
+VKH="$REPO/build/vulkan-headers-finewine-src/include"; [ -d "$VKH" ] || VKH="$REPO/build/vulkan-headers-src/include"
+ov_glsl=0
+if command -v glslangValidator >/dev/null && [ -d "$VKH" ]; then
+  ov_glsl=1
+  for x in "comp shader-activity.comp" "plain shader-activity-plain.comp" "vert shader-activity.vert" "frag shader-activity.frag"; do
+    set -- $x
+    glslangValidator -V --target-env vulkan1.3 --vn "spv_fw_$1" -o "$WORK/fw_$1.h" "$REPO/tests/moltenvk/$2" >>"$WORK/ov-build.log" 2>&1 || ov_glsl=0
+  done
+  glslangValidator -V --target-env vulkan1.1 --vn shader_overlay_comp -o "$WORK/shader_overlay_comp.h" \
+    "$REPO/tests/runtime/shader-overlay-compile.comp" >>"$WORK/ov-build.log" 2>&1 || ov_glsl=0
+fi
+if [ "$ov_glsl" = 0 ]; then
+  echo "  - shader-compile checks on Vulkan skipped: need glslangValidator (brew install glslang) and the Vulkan headers in build/"
+elif clang -O1 -Wno-missing-braces -I"$VKH" -I"$SRC/include" -I"$WORK" -o "$WORK/shader-activity" "$REPO/tests/moltenvk/shader-activity.c" >>"$WORK/ov-build.log" 2>&1 \
+     && clang -O1 -Wno-missing-braces -DFW_NO_BLOCK -I"$VKH" -I"$SRC/include" -I"$WORK" -o "$WORK/shader-activity-noblock" "$REPO/tests/moltenvk/shader-activity.c" >>"$WORK/ov-build.log" 2>&1; then
+  ov_drivers="mvk:$RT/lib/libMoltenVK.dylib"
+  [ -f "$KK_LIB" ] && [ "${KK_MACOS%%.*}" -ge 26 ] 2>/dev/null && ov_drivers="$ov_drivers kk:$KK_LIB"
+  for d in $ov_drivers; do
+    name="${d%%:*}"; lib="${d#*:}"; bad=""
+    out="$(MVK_CONFIG_LOG_LEVEL=1 "$WORK/shader-activity" "$lib" "$name" 2>&1)"
+    case "$out" in *"fwcount: ok"*) ;; *) bad="$bad counts"; echo "$out" | grep -a 'FAIL' | tail -n 4 ;; esac
+    out="$(MVK_CONFIG_LOG_LEVEL=1 "$WORK/shader-activity-noblock" "$lib" "$name" 2>&1)"
+    case "$out" in *"fwcount: ok"*) ;; *) bad="$bad without-the-block"; echo "$out" | tail -n 2 ;; esac
+    label="MoltenVK"; [ "$name" = kk ] && label="KosmicKrisp"
+    if [ -z "$bad" ]; then pass "$label counts each Metal library, specialization and pipeline state it compiles, and not its own or cached ones; it works unchanged without the counter"
+    else fail "$label's shader-compile counting:$bad"; fi
+  done
+else fail "could not build tests/moltenvk/shader-activity.c"; tail -n 3 "$WORK/ov-build.log"; fi
+# The overlay itself, with compiles counted by a library put into the process.
+if clang -dynamiclib -fobjc-arc -framework AppKit -I"$SRC/include" -o "$WORK/shader-overlay-driver.dylib" \
+     "$REPO/tests/runtime/shader-overlay-driver.m" >>"$WORK/ov-build.log" 2>&1; then
+  ov_n=0
+  ov_run(){ # <exe> <mode> <label> [VAR=value ...]
+    local exe="$1" mode="$2" label="$3" rep; shift 3
+    ov_n=$((ov_n+1)); rep="$WORK/ov-$ov_n.report"; : > "$rep"
+    ( for kv in "$@"; do export "$kv"; done
+      export FW_OVERLAY_TEST_REPORT="$rep" FW_OVERLAY_TEST_DONE="$rep.done" FW_OVERLAY_TEST_MODE="$mode"
+      DYLD_INSERT_LIBRARIES="$WORK/shader-overlay-driver.dylib" "$RT/bin/wine" "$exe" "$mode" "Z:$rep.done" 40 </dev/null >/dev/null 2>&1 )
+    if tail -n 1 "$rep" | grep -q '^shader-overlay: \[.*\] ok$'; then pass "$label"
+    else fail "$label:"; grep -E 'FAILED|did not answer' "$rep" | tail -n 6; fi
+  }
+  for arch in aarch64 x86_64 i686; do
+    cc="$REPO/build/llvm-mingw/bin/$arch-w64-mingw32-clang"
+    [ -x "$cc" ] || continue
+    case "$arch" in x86_64|i686) [ -f "$RT/lib/wine/aarch64-windows/xtajit64.dll.winestub" ] || continue ;; esac
+    "$cc" -O1 -o "$WORK/shader-overlay-$arch.exe" "$REPO/tests/runtime/shader-overlay.c" -luser32 -lgdi32 >>"$WORK/ov-build.log" 2>&1 \
+      || { fail "could not build tests/runtime/shader-overlay.c for $arch"; continue; }
+    ov_run "$WORK/shader-overlay-$arch.exe" window "an overlay over a $arch program's window while it compiles: counts, progress bar, material, fades, takes no focus"
+  done
+  if [ -f "$WORK/shader-overlay-aarch64.exe" ]; then
+    ov_run "$WORK/shader-overlay-aarch64.exe" window "the overlay's macOS 15 material (NSVisualEffectView), forced for the test" \
+      FINEWINE_TEST_OVERLAY_FALLBACK_MATERIAL=1 FW_OVERLAY_TEST_MATERIAL=visualeffect
+    ov_run "$WORK/shader-overlay-aarch64.exe" console "no overlay for a console program that compiles"
+    ov_run "$WORK/shader-overlay-aarch64.exe" offscreen "the overlay stays on screen over a window partly past the screen's edge"
+    ov_run "$WORK/shader-overlay-aarch64.exe" mostlyoff "the overlay goes to the screen's corner when too little of the window is on screen"
+  fi
+else fail "could not build tests/runtime/shader-overlay-driver.m"; tail -n 3 "$WORK/ov-build.log"; fi
+# Real compiles (tests/runtime/shader-overlay-compile.c). The overlay's trace says when it was
+# shown (with the compiles finished by then) and when it went (with the compiles finished in
+# all): it must have been shown, gone after the program stopped compiling, with the count
+# risen in between and at least the compiles the program made.
+if [ "$ov_glsl" = 1 ]; then
+  ov_exes=""
+  for arch in aarch64 x86_64 i686; do
+    cc="$REPO/build/llvm-mingw/bin/$arch-w64-mingw32-clang"
+    [ -x "$cc" ] || continue
+    case "$arch" in x86_64|i686) [ -f "$RT/lib/wine/aarch64-windows/xtajit64.dll.winestub" ] || continue ;; esac
+    if "$cc" -O1 -I"$VKH" -I"$WORK" -o "$WORK/shader-overlay-compile-$arch.exe" "$REPO/tests/runtime/shader-overlay-compile.c" \
+         -ld3d11 -ldxgi -ld3dcompiler_47 -ldxguid -luuid -lgdi32 >>"$WORK/ov-build.log" 2>&1; then ov_exes="$ov_exes $arch"
+    else fail "could not build tests/runtime/shader-overlay-compile.c for $arch"; tail -n 3 "$WORK/ov-build.log"; fi
+  done
+  # arch mode count pause min [VAR=value ...] -> "" when the overlay did what it should, else why not
+  ov_real(){
+    local arch="$1" mode="$2" count="$3" pause="$4" min="$5" log shown hidden; shift 5
+    log="$WORK/ovr-$arch-$mode.log"
+    env "$@" WINEDEBUG=-all,+fwoverlay DXMT_SHADER_CACHE=0 perl -e 'alarm 120; exec @ARGV' \
+      "$RT/bin/wine" "$WORK/shader-overlay-compile-$arch.exe" "$mode" "$count" "$pause" 4 </dev/null >"$log" 2>&1
+    grep -aq "shader-overlay-compile: ok $mode $count" "$log" || { echo " $arch/$mode(program: $(grep -a '^shader-overlay-compile: ' "$log" | tail -n 1 | tr -d '\r'))"; return; }
+    shown="$(grep -a 'shown over window' "$log" | head -n 1 | tr -d '\r' | sed -n 's/.* finished \([0-9]*\)$/\1/p')"
+    hidden="$(grep -a 'hidden after' "$log" | tail -n 1 | tr -d '\r' | sed -n 's/.* finished \([0-9]*\)$/\1/p')"
+    if [ "$mode" = vulkan-console ]; then
+      [ -z "$shown" ] || echo " $arch/$mode(shown for a console program)"
+      return
+    fi
+    [ -n "$shown" ] || { echo " $arch/$mode(never shown)"; return; }
+    [ -n "$hidden" ] || { echo " $arch/$mode(never hidden)"; return; }
+    [ "$hidden" -gt "$shown" ] && [ "$hidden" -ge "$min" ] || echo " $arch/$mode(shown at $shown, hidden at $hidden, expected at least $min)"
+  }
+  if [ -f "$RT/lib/dxmt/aarch64-windows/d3d11.dll" ]; then
+    bad=""; archs=""
+    for arch in $ov_exes; do
+      [ "$arch" = i686 ] && [ ! -f "$RT/lib/dxmt/i386-windows/d3d11.dll" ] && continue
+      # Each round: a vertex and a pixel shader translated, and a pipeline state.
+      bad="$bad$(ov_real "$arch" d3d11 20 0 60 WINEDLLPATH="$RT/lib/dxmt")"; archs="$archs $arch"
+    done
+    if [ -n "$archs" ] && [ -z "$bad" ]; then pass "the overlay shows while Direct3D 11 shaders compile through DXMT, counts them and goes:$archs"
+    elif [ -n "$archs" ]; then fail "the overlay with Direct3D 11 compiles through DXMT:$bad"; fi
+  fi
+  bad=""; archs=""
+  for arch in $ov_exes; do
+    # Each pipeline: at least a specialization (or library) and a pipeline state.
+    bad="$bad$(ov_real "$arch" vulkan 20 20 40)"; archs="$archs $arch"
+    bad="$bad$(ov_real "$arch" vulkan-console 20 0 0)"
+  done
+  if [ -n "$archs" ] && [ -z "$bad" ]; then pass "the overlay shows while Vulkan pipelines compile through MoltenVK, counts them and goes, and never for a console program:$archs"
+  elif [ -n "$archs" ]; then fail "the overlay with Vulkan compiles through MoltenVK:$bad"; fi
+  # On KosmicKrisp, in the suite's KosmicKrisp prefix (a prefix keeps the Vulkan driver it started with).
+  if [ -f "$KK_LIB" ] && [ "${KK_MACOS%%.*}" -ge 26 ] 2>/dev/null && [ -f "$WORK/pfxkk/.update-timestamp" ]; then
+    export WINEPREFIX="$WORK/pfxkk" FINEWINE_VULKAN_DRIVER=kosmickrisp
+    bad=""; archs=""
+    for arch in $ov_exes; do
+      [ "$arch" = i686 ] && continue
+      bad="$bad$(ov_real "$arch" vulkan 20 20 40)"; archs="$archs $arch"
+    done
+    if [ -n "$archs" ] && [ -z "$bad" ]; then pass "the overlay shows while Vulkan pipelines compile through KosmicKrisp, counts them and goes:$archs"
+    elif [ -n "$archs" ]; then fail "the overlay with Vulkan compiles through KosmicKrisp:$bad"; fi
+    "$RT/bin/wineserver" -k 2>/dev/null; "$RT/bin/wineserver" -w 2>/dev/null
+    unset FINEWINE_VULKAN_DRIVER
+    export WINEPREFIX="$WORK/pfx1"
+  fi
+fi
+unset WINEDLLPATH
 
 export WINEPREFIX="$WORK/pfx2" WINEMSYNC=1 WINEDEBUG=-all
 if "$RT/bin/wine" wineboot --init </dev/null >"$WORK/msync.log" 2>&1 && [ -f "$WINEPREFIX/.update-timestamp" ] \

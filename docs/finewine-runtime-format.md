@@ -30,7 +30,7 @@ and `lib/wine`. It is used where it is and is taken to have no FineWine features
 | `version` | text | empty | Your version of this runtime. |
 | `wineVersion` | text | empty | The Wine release it is based on; shown as a label. |
 | `architecture` | text | `arm64` | The Mac-side architecture of the build. |
-| `graphics` | object | none | Direct3D backends the build ships, see below. |
+| `graphics` | object | none | Direct3D backends and other graphics parts the build ships, see below. |
 | `formatVersion` | number | 1 | The format the file is written in. Write `2` when you use any field below. A file with a higher number than the app knows is refused. |
 | `root` | text | the file's folder | Where the Wine build is: an absolute path, or one starting with `~/`. |
 | `loader` | text | `bin/wine`, then `bin/wine64` | The program that starts Wine, relative to the build. |
@@ -94,6 +94,7 @@ out and nothing is passed to the runtime for it.
 | `restoreGamma` | Restore game brightness after switching apps | `FINEWINE_RESTORE_GAMMA` |
 | `nativeDisplayMode` | Full screen at the display's own resolution | `FINEWINE_NATIVE_DISPLAY_MODE` |
 | `dualSense` | DualSense controller settings | `FINEWINE_DS_*` |
+| `trustFineWineNVNGX` | Let Streamline load FineWine's DLSS | `FINEWINE_TRUST_FINEWINE_NVNGX` |
 
 Settings that are written to the prefix's registry (Windows version, Retina mode, DPI, virtual
 desktop, DLL overrides, the Option keys) work with any Wine and need no capability.
@@ -162,6 +163,43 @@ each start:
 - That cache is cleared with the prefix's other shader caches, and whenever the runtime (id,
   version or Wine version) differs from the one it was filled with: GLDirect's compiled effect
   files are not named by Wine's version.
+
+Two more keys are not Direct3D backends chosen by `overrides` either. They are what the prefix
+settings "Vulkan driver" and "Direct3D 12 backend" need from the runtime
+(`docs/project-information/37-kosmickrisp-and-vkd3d-proton.md`). A runtime that lacks a key has
+that choice greyed out, and a prefix set to it uses the default: MoltenVK, and Wine's own vkd3d.
+
+- `vulkan-kosmickrisp`, KosmicKrisp, Mesa's Vulkan driver on Metal, as a second Vulkan driver
+  beside MoltenVK (`{ "dllPath": "lib/kosmickrisp", "overrides": {} }`, with
+  `libvulkan_kosmickrisp.dylib` in that folder; `scripts/build-kosmickrisp.sh`). The folder
+  holds a Mac library, not Wine DLLs, and is never put on `WINEDLLPATH`: the entry has the
+  shape of the others so that one reader serves them all. The library is built for macOS 26,
+  while the rest of the runtime runs on macOS 15, so the app offers KosmicKrisp only on macOS 26
+  or later and only when the entry and the library are both there. With "KosmicKrisp" chosen,
+  every process of the prefix gets `FINEWINE_VULKAN_DRIVER=kosmickrisp`, and Wine opens
+  `<runtime>/lib/kosmickrisp/libvulkan_kosmickrisp.dylib` in place of MoltenVK (runtime patch
+  0095; where the library cannot be loaded, Wine says so in one line and uses MoltenVK). The
+  driver must be the same for every program of a prefix. Nothing else in the runtime may be
+  linked to the library (`scripts/lib/check-runtime-compat.sh` checks it). Under KosmicKrisp,
+  for Vulkan and Direct3D 12 programs: FineWine's MetalFX upscaling does not work yet and there
+  is no ray tracing. DLSS as MetalFX works only with a KosmicKrisp whose entry says
+  `"metalfx": true` (patches/kosmickrisp 0019); on another one `FINEWINE_DLSS` is not set (the
+  driver would misread the request). "Report an NVIDIA GPU" applies: KosmicKrisp reports the
+  ids to Vulkan programs (patches/kosmickrisp 0021) except to vkd3d's own instance, and
+  Direct3D 12 programs learn them from DXGI, NVAPI and D3DKMT. Games that use NVIDIA Streamline
+  for DLSS (Control Resonant) still do not offer it: Streamline only loads a signed
+  `nvngx.dll`, and FineWine's is not signed (`tests/runtime/streamline-gates.c`). Direct3D 10
+  and 11 through DXMT do not use Vulkan and are as before.
+- `vkd3d-proton-d3d12`, vkd3d-proton as the Direct3D 12 in place of Wine's vkd3d
+  (`{ "dllPath": "lib/vkd3d-proton", "overrides": {} }`, with `aarch64-windows/d3d12.dll` and
+  `aarch64-windows/d3d12core.dll`, built as ARM64X and marked as Wine builtins;
+  `scripts/build-vkd3d-proton.sh`). It needs KosmicKrisp (its device creation fails on
+  MoltenVK), so the app offers it only when the Vulkan driver in use is KosmicKrisp. With
+  "vkd3d-proton" chosen, the folder goes first on `WINEDLLPATH`, ahead of the backend's and of
+  Wine's own; there are no overrides, since Wine has a `d3d12.dll` and a `d3d12core.dll` of its
+  own and takes the first builtin it finds. Wine's DXGI, and DXMT's in front of it, present
+  its swap chains (runtime patch 0096). `VKD3D_SHADER_CACHE_PATH` is set to the prefix's
+  `.finewine-vkd3d-proton-cache`. There is no 32-bit build: 32-bit programs keep Wine's vkd3d.
 
 The `dualSense` settings (`FINEWINE_DS_*`) are read by two processes of the prefix, the
 controller driver (winebus, in winedevice.exe) and the game (winecoreaudio), which must agree;

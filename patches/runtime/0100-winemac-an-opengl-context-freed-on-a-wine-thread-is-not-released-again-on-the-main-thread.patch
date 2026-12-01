@@ -1,0 +1,151 @@
+winemac: an OpenGL context freed on a Wine thread is not released again on the main thread
+
+Control Resonant froze at full CPU when DLSS frame generation was turned on. Making the new swap
+chain makes a new DXGI factory, and wined3d probes OpenGL on a hidden window of its own: it
+creates an OpenGL context and deletes it with wglDeleteContext. The Cocoa main thread then
+faulted releasing an object that was already freed (and, with the fault on a thread without a
+TEB, Wine's handler hung instead of crashing; runtime patch 0101).
+
+The object is the OpenGL context. The code is upstream Wine's (cocoa_opengl.m):
+
+  - macdrv_dispose_opengl_context runs on the Wine thread: it takes the context off its views
+    and releases it. When the block macdrv_remove_view_opengl_context sent to the main thread
+    has already run and released its own reference, that release is the last one and -dealloc
+    runs on the Wine thread.
+  - -[NSOpenGLContext dealloc] calls -clearDrawable (also for a context never attached to a
+    view). WineOpenGLContext's -clearDrawable is not on the main thread, so it ran
+    [super clearDrawable] through OnMainThread in a block that captured self. Copying the block
+    retained the context in the middle of its -dealloc, which does nothing; OnMainThread frees
+    the block on the main thread after the Wine thread has gone on, and the block's release of
+    self reached freed memory.
+  - Also, -[WineOpenGLContext dealloc] released the view, and -clearDrawable, called from
+    -[NSOpenGLContext dealloc], released it again.
+
+Now the blocks that run NSOpenGLContext's own -clearDrawable and -setView: on the main thread
+(in -clearDrawable, -setView: and -resetSurfaceIfBackingSizeChanged) hold the context as a plain
+pointer and call the superclass's method with objc_msgSendSuper. OnMainThread waits for the
+block's body, so the context is alive while it runs, and freeing the block no longer touches
+it. -dealloc clears the drawable itself, which releases the view once, and no longer releases
+the view again; -clearDrawable called from inside -dealloc leaves the backing size alone, as
+the CGL context may be gone by then.
+
+Test: tests/runtime/swapchain-churn.c (wired into scripts/test-finewine-runtime.sh) with
+NSZombieEnabled=YES. Before, it stopped with "-[WineOpenGLContext release]: message sent to
+deallocated instance" in every run of 150 OpenGL-only rounds and in about half the runs of 25
+Direct3D 12 rounds; with this patch, none in 13 runs. Not yet tried with the game.
+
+diff --git a/dlls/winemac.drv/cocoa_opengl.m b/dlls/winemac.drv/cocoa_opengl.m
+--- a/dlls/winemac.drv/cocoa_opengl.m
++++ b/dlls/winemac.drv/cocoa_opengl.m
+@@ -22,6 +22,7 @@
+ #import "macdrv.h"
+ 
+ #import "cocoa_opengl.h"
++#import <objc/message.h>
+ 
+ #include "cocoa_app.h"
+ #include "cocoa_event.h"
+@@ -39,13 +40,42 @@
+ @end
+ 
+ 
++/* FineWine: the blocks below that run NSOpenGLContext's own methods on the main thread must not
++ * capture the context as an object. A block retains the objects it captures and releases them
++ * when it is freed, and OnMainThread frees its block on the main thread after the calling thread
++ * has gone on. When the calling thread is in the middle of -dealloc (NSOpenGLContext's -dealloc
++ * calls -clearDrawable), that retain does nothing and that release reaches a freed object on the
++ * main thread. So the context goes into the block as a plain pointer, and the superclass's method
++ * is called through these helpers. OnMainThread waits for the block's body, so the context is
++ * alive while the body runs. */
++static void super_clearDrawable(void *ctx)
++{
++    struct objc_super sup = { (id)ctx, [NSOpenGLContext class] };
++    ((void (*)(struct objc_super *, SEL))objc_msgSendSuper)(&sup, @selector(clearDrawable));
++}
++
++static void super_setView(void *ctx, NSView *view)
++{
++    struct objc_super sup = { (id)ctx, [NSOpenGLContext class] };
++    ((void (*)(struct objc_super *, SEL, NSView *))objc_msgSendSuper)(&sup, @selector(setView:), view);
++}
++
++
+ @implementation WineOpenGLContext
++{
++    BOOL deallocating;
++}
+ @dynamic view;
+ @synthesize latentView, needsUpdate, needsReattach;
+ 
+     - (void) dealloc
+     {
+-        [[self view] release];
++        /* FineWine: the view is released once, by -clearDrawable (which also takes it off the
++         * context); -[NSOpenGLContext dealloc] calls -clearDrawable again, which then finds no
++         * view. Releasing it here as well released it twice. */
++        deallocating = TRUE;
++        if ([self view])
++            [self clearDrawable];
+         [latentView release];
+         [super dealloc];
+     }
+@@ -91,10 +121,14 @@
+                 [super clearDrawable];
+                 [super setView:save];
+             }
+-            else OnMainThread(^{
+-                [super clearDrawable];
+-                [super setView:save];
+-            });
++            else
++            {
++                void *me = self;
++                OnMainThread(^{
++                    super_clearDrawable(me);
++                    super_setView(me, save);
++                });
++            }
+ #pragma clang diagnostic pop
+         }
+     }
+@@ -139,9 +173,13 @@
+         NSView* oldView = [self view];
+         if ([NSThread isMainThread])
+             [super setView:newView];
+-        else OnMainThread(^{
+-            [super setView:newView];
+-        });
++        else
++        {
++            void *me = self;
++            OnMainThread(^{
++                super_setView(me, newView);
++            });
++        }
+         [newView retain];
+         [oldView release];
+     }
+@@ -151,12 +189,19 @@
+         NSView* oldView = [self view];
+         if ([NSThread isMainThread])
+             [super clearDrawable];
+-        else OnMainThread(^{
+-            [super clearDrawable];
+-        });
++        else
++        {
++            void *me = self;
++            OnMainThread(^{
++                super_clearDrawable(me);
++            });
++        }
+         [oldView release];
+ 
+-        [self wine_updateBackingSize:NULL];
++        /* FineWine: not from inside -[NSOpenGLContext dealloc], which may have let go of the
++         * CGL context by then. */
++        if (!deallocating)
++            [self wine_updateBackingSize:NULL];
+     }
+ 
+     /* On at least some versions of Mac OS X, -[NSOpenGLContext clearDrawable] has the

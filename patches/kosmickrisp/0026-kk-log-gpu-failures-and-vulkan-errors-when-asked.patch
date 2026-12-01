@@ -1,0 +1,459 @@
+kk: log GPU failures and Vulkan errors when asked
+
+FineWine's own change. A release KosmicKrisp keeps quiet about why a game failed: Mesa prints
+vk_error, vk_errorf and vk_device_set_lost messages (the "Command queue error: ..." of a device
+loss among them) only when the instance has enable_debug_logging set or a debug-utils
+callback, and KosmicKrisp never sets it. The Metal error that ends a command buffer is reduced
+to its localizedDescription ("The operation couldn't be completed. (MTL4CommandQueueErrorDomain
+error 1.)"), which does not say what happened; the underlying error in userInfo does ("Caused
+GPU Timeout Error (00000002:kIOGPUCommandBufferCallbackErrorTimeout)"). And MESA_LOG_FILE is
+one file opened with "w", so in a Wine launch every process that loads the driver (steam.exe
+from the Steam stand-in, then the game) truncates the one before it.
+
+Logging is on with FINEWINE_KK_LOG=1, or when MESA_LOG_FILE or MESA_LOG_FILE_AUTO is set
+(asking for a log file is asking for its content). Then:
+- the instance gets enable_debug_logging, so Vulkan error and device-lost reasons are printed
+  (also the 64-bit atomic and query timeouts, which go through vk_device_set_lost);
+- every failed command buffer is logged with the Metal error and its GPU time (at most 100);
+- command buffers slower than FINEWINE_KK_SLOW_MS milliseconds (default 250, 0 = off) are
+  logged as slow (at most 200);
+- instance creation logs one line, "FineWine log files %n %p: KosmicKrisp <version>, <program>,
+  pid <pid>, logging GPU failures".
+The Metal error text now carries the error's description, domain, code and userInfo. It is
+built only for a failed command buffer, so it is always on; it shows up in the device-lost
+message, which is printed whenever logging is on.
+
+src/util/log.c: MESA_LOG_FILE may contain %p (the process id), %n (the program name; Wine
+sets it to the exe name; characters other than letters, digits, '.', '_' and '-' become '_')
+and %% (a '%'). A name with any of these is opened for appending, so each process writes its
+own file and a second run does not wipe the first. A plain name keeps upstream's "w". The file
+is still opened on the first message, so a process that logs nothing leaves no file.
+
+The bridge's fprintf(stderr) messages (failed MTL4Compiler, MTLLibrary, pipeline states,
+residency set, counter heap, GPU capture, "MSL written to") go through mesa_loge, so they reach
+MESA_LOG_FILE too. Without MESA_LOG_FILE, Mesa's log is stderr, as before.
+
+The string "FineWine log files %n %p" is in the driver as kk_log_marker. FineWine's app looks
+for these bytes to know that the driver accepts %n and %p; keep it as it is. With an older
+driver the app leaves MESA_LOG_FILE unset, because one shared file would be truncated by every
+process.
+
+Left out of the diagnostic build this grew from (build/kk-diag): counters of render passes,
+draws and generated commands, separate atomic64 and query-timeout messages (they are
+device-lost reasons now), the device-generated-commands sequence count, and fflush(NULL) per
+command buffer (Mesa's file logger flushes each message).
+
+Off (none of the variables set): no change, apart from the longer Metal error text in a
+device-lost message that is already reported.
+
+Checked on an Apple M3, macOS 27.3, with the driver loaded directly
+(build/kk-logging/test/kkfault.c):
+- FINEWINE_KK_LOG=1 MESA_LOG_FILE=<dir>/kk-%n-%p.log: one file per run, named
+  kk-kkfault-<pid>.log, with the start line; two runs give two files. Two runs with
+  "same-%n.log" both append to one file; a plain name is truncated as before.
+- vkAllocateMemory of 1 TiB: "kk_bo.c:59: ... (VK_ERROR_OUT_OF_DEVICE_MEMORY)" is printed with
+  logging on and nothing without it.
+- A compute dispatch of 2 s and a draw of 21 s each log "slow command buffer: GPU time
+  2005.6 ms" / "21036.4 ms"; FINEWINE_KK_SLOW_MS=1 logs a 1.2 ms one.
+- No failed command buffer could be forced here: the GPU drops writes to unmapped addresses,
+  21 s of work and a compute loop that never ends were not stopped by a watchdog, and a wait on
+  a semaphore nobody signals ended after 4 s without an error. The failed-command-buffer line
+  and the full NSError text are the code of build/kk-diag, which logged a real one from a game
+  (kIOGPUCommandBufferCallbackErrorTimeout in userInfo).
+- Without the variables nothing is printed and no file is made; kkprobe's output is the same
+  as with the 0001-0024 driver and both vkCreateDevice calls succeed.
+
+Rebased onto 0025 (no conflicts). On 0001-0029 (build/kk-release) with FINEWINE_KK_LOG=1 and
+MESA_LOG_FILE=<dir>/kk-%n-%p.log, kkprobe, kkheap, kkheap heap, kkdgc and kkadj each write
+their own file with the start line (kkheap heap also patch 0028's heap line); without the
+variables nothing is printed.
+
+Generated-by: LLM
+
+diff --git a/src/kosmickrisp/bridge/mtl_command_queue.m b/src/kosmickrisp/bridge/mtl_command_queue.m
+index c8ed5bb..a74544e 100644
+--- a/src/kosmickrisp/bridge/mtl_command_queue.m
++++ b/src/kosmickrisp/bridge/mtl_command_queue.m
+@@ -28,10 +28,17 @@
+       [opt addFeedbackHandler:^(id<MTL4CommitFeedback> feedback) {
+          @autoreleasepool {
+             NSError *error = feedback.error;
++            /* FineWine: the whole NSError, not only its description: the
++             * domain, code and userInfo say which GPU fault it was. */
++            NSString *message =
++               error ? [NSString stringWithFormat:@"%@ | domain %@ code %ld | userInfo %@",
++                                                  error.localizedDescription,
++                                                  error.domain, (long)error.code,
++                                                  error.userInfo]
++                     : nil;
+             struct mtl_feedback_data feedback_data = (struct mtl_feedback_data){
+                .user_data = data,
+-               .error_message =
+-                  error ? error.localizedDescription.UTF8String : NULL,
++               .error_message = message ? message.UTF8String : NULL,
+                .gpu_start = feedback.GPUStartTime,
+                .gpu_end = feedback.GPUEndTime,
+                .error = error
+diff --git a/src/kosmickrisp/bridge/mtl_compiler.m b/src/kosmickrisp/bridge/mtl_compiler.m
+index 768d5fa..30664de 100644
+--- a/src/kosmickrisp/bridge/mtl_compiler.m
++++ b/src/kosmickrisp/bridge/mtl_compiler.m
+@@ -7,6 +7,8 @@
+ #include "mtl_compiler.h"
+ #include "mtl_format.h"
+ 
++#include "util/log.h"
++
+ #include <Metal/MTL4ComputePipeline.h>
+ #include <Metal/MTL4LibraryDescriptor.h>
+ #include <Metal/MTL4LibraryFunctionDescriptor.h>
+@@ -32,7 +34,7 @@
+       id<MTL4Compiler> compiler = [dev newCompilerWithDescriptor:desc error:&error];
+ 
+       if (compiler == nil) {
+-         fprintf(stderr, "Failed to create MTL4Compiler: %s\n", [error.localizedDescription UTF8String]);
++         mesa_loge("Failed to create MTL4Compiler: %s", [error.localizedDescription UTF8String]);
+       }
+ 
+       return compiler;
+@@ -63,7 +65,7 @@
+       id<MTLLibrary> lib = [comp newLibraryWithDescriptor:desc error:&error];
+ 
+       if (lib == nil) {
+-         fprintf(stderr, "Failed to create MTLLibrary: %s\n", [error.localizedDescription UTF8String]);
++         mesa_loge("Failed to create MTLLibrary: %s", [error.localizedDescription UTF8String]);
+ 
+          const char *dir = getenv("MESA_KK_FAILED_MSL_DIR");
+          if (dir) {
+@@ -74,7 +76,7 @@
+             if (f) {
+                fputs(src, f);
+                fclose(f);
+-               fprintf(stderr, "MSL written to %s\n", path);
++               mesa_loge("MSL written to %s", path);
+             }
+          }
+       }
+@@ -115,7 +117,7 @@
+                                                                                    error:&error];
+ 
+       if (pipeline == nil) {
+-         fprintf(stderr, "Failed to create MTLComputePipelineState: %s\n", [error.localizedDescription UTF8String]);
++         mesa_loge("Failed to create MTLComputePipelineState: %s", [error.localizedDescription UTF8String]);
+       }
+ 
+       return pipeline;
+@@ -259,7 +261,7 @@
+                                                                                  error:&error];
+ 
+       if (pipeline == nil) {
+-         fprintf(stderr, "Failed to create MTLRenderPipelineState: %s\n", [error.localizedDescription UTF8String]);
++         mesa_loge("Failed to create MTLRenderPipelineState: %s", [error.localizedDescription UTF8String]);
+       }
+ 
+       return pipeline;
+diff --git a/src/kosmickrisp/bridge/mtl_device.m b/src/kosmickrisp/bridge/mtl_device.m
+index b02191c..d4394ce 100644
+--- a/src/kosmickrisp/bridge/mtl_device.m
++++ b/src/kosmickrisp/bridge/mtl_device.m
+@@ -6,6 +6,8 @@
+ 
+ #include "mtl_device.h"
+ 
++#include "util/log.h"
++
+ /* TODO_KOSMICKRISP Remove */
+ #include "kk_image_layout.h"
+ #include "kk_private.h"
+@@ -57,7 +59,7 @@
+ 
+       NSError *err = nil;
+       if (![captureMgr startCaptureWithDescriptor:captureDesc error:&err]) {
+-         fprintf(stderr, "Failed to automatically start GPU capture session (Error code %li) using startCaptureWithDescriptor: %s\n",
++         mesa_loge("Failed to automatically start GPU capture session (Error code %li) using startCaptureWithDescriptor: %s",
+                  (long)err.code, err.localizedDescription.UTF8String);
+       }
+    }
+@@ -236,7 +238,7 @@
+       [desc release];
+ 
+       if (heap == nil) {
+-         fprintf(stderr, "Failed to create timestamp counter heap: %s\n",
++         mesa_loge("Failed to create timestamp counter heap: %s",
+                  error ? error.localizedDescription.UTF8String : "unknown");
+          return NULL;
+       }
+diff --git a/src/kosmickrisp/bridge/mtl_residency_set.m b/src/kosmickrisp/bridge/mtl_residency_set.m
+index eeca751..722d3ec 100644
+--- a/src/kosmickrisp/bridge/mtl_residency_set.m
++++ b/src/kosmickrisp/bridge/mtl_residency_set.m
+@@ -6,6 +6,8 @@
+ 
+ #include "mtl_residency_set.h"
+ 
++#include "util/log.h"
++
+ #include <Metal/MTLDevice.h>
+ #include <Metal/MTLResidencySet.h>
+ 
+@@ -21,7 +23,7 @@
+                                                              error:&error];
+ 
+       if (error != nil) {
+-         fprintf(stderr, "Failed to create MTLResidencySet: %s\n", [error.localizedDescription UTF8String]);
++         mesa_loge("Failed to create MTLResidencySet: %s", [error.localizedDescription UTF8String]);
+       }
+ 
+       return set;
+diff --git a/src/kosmickrisp/vulkan/kk_debug.c b/src/kosmickrisp/vulkan/kk_debug.c
+index 11d94b3..b2c29d7 100644
+--- a/src/kosmickrisp/vulkan/kk_debug.c
++++ b/src/kosmickrisp/vulkan/kk_debug.c
+@@ -3,6 +3,7 @@
+  * SPDX-License-Identifier: MIT
+  */
+ #include "kk_debug.h"
++#include "util/os_misc.h"
+ #include "util/u_debug.h"
+ 
+ enum kk_debug kk_mesa_debug_flags = 0;
+@@ -28,9 +29,21 @@ const struct debug_named_value experimental_flags[] = {
+ DEBUG_GET_ONCE_FLAGS_OPTION(mesa_kk_experimental, "MESA_KK_EXPERIMENTAL",
+                             experimental_flags, 0);
+ 
++bool kk_log_failures = false;
++uint32_t kk_slow_cb_ms = 0;
++
++__attribute__((used)) const char kk_log_marker[] = "FineWine log files %n %p";
++
+ void
+ kk_process_debug_variable(void)
+ {
+    kk_mesa_debug_flags = debug_get_option_mesa_kk_debug();
+    kk_mesa_experimental_flags = debug_get_option_mesa_kk_experimental();
++
++   kk_log_failures = debug_get_bool_option("FINEWINE_KK_LOG", false) ||
++                     os_get_option("MESA_LOG_FILE") != NULL ||
++                     os_get_option("MESA_LOG_FILE_AUTO") != NULL;
++   int64_t slow_ms =
++      kk_log_failures ? debug_get_num_option("FINEWINE_KK_SLOW_MS", 250) : 0;
++   kk_slow_cb_ms = slow_ms > 0 ? (uint32_t)MIN2(slow_ms, UINT32_MAX) : 0;
+ }
+diff --git a/src/kosmickrisp/vulkan/kk_debug.h b/src/kosmickrisp/vulkan/kk_debug.h
+index b5cb602..3dea705 100644
+--- a/src/kosmickrisp/vulkan/kk_debug.h
++++ b/src/kosmickrisp/vulkan/kk_debug.h
+@@ -5,6 +5,9 @@
+ #ifndef KK_DEBUG_H
+ #define KK_DEBUG_H 1
+ 
++#include <stdbool.h>
++#include <stdint.h>
++
+ enum kk_debug {
+    /* Print out the NIR from the compiler */
+    KK_DEBUG_NIR = 1ull << 0,
+@@ -33,4 +36,16 @@ extern enum kk_experimental kk_mesa_experimental_flags;
+ 
+ extern void kk_process_debug_variable(void);
+ 
++/* FineWine: log GPU failures. Set by FINEWINE_KK_LOG=1, or by MESA_LOG_FILE /
++ * MESA_LOG_FILE_AUTO (asking for a log file means asking for its content).
++ * Turns on Vulkan error and device-lost reasons, failed command buffers and,
++ * with kk_slow_cb_ms > 0, command buffers slower than that many milliseconds.
++ */
++extern bool kk_log_failures;
++extern uint32_t kk_slow_cb_ms;
++
++/* The marker FineWine's app looks for in the driver's bytes to know that
++ * MESA_LOG_FILE accepts %n and %p. Keep the text exactly as it is. */
++extern const char kk_log_marker[];
++
+ #endif /* KK_DEBUG_H */
+diff --git a/src/kosmickrisp/vulkan/kk_instance.c b/src/kosmickrisp/vulkan/kk_instance.c
+index 0c8d1d3..2c939cb 100644
+--- a/src/kosmickrisp/vulkan/kk_instance.c
++++ b/src/kosmickrisp/vulkan/kk_instance.c
+@@ -17,8 +17,12 @@
+ 
+ #include "util/build_id.h"
+ #include "util/driconf.h"
++#include "util/log.h"
+ #include "util/mesa-blake3.h"
+ #include "util/u_debug.h"
++#include "util/u_process.h"
++
++#include <unistd.h>
+ 
+ VKAPI_ATTR VkResult VKAPI_CALL
+ kk_EnumerateInstanceVersion(uint32_t *pApiVersion)
+@@ -126,6 +130,19 @@ kk_CreateInstance(const VkInstanceCreateInfo *pCreateInfo,
+    if (result != VK_SUCCESS)
+       goto fail_alloc;
+ 
++   kk_process_debug_variable();
++
++   /* FineWine: with logging asked for, Vulkan errors and device-lost reasons
++    * (vk_error, vk_device_set_lost) are printed; release builds drop them
++    * otherwise. */
++   instance->vk.enable_debug_logging = kk_log_failures;
++   if (kk_log_failures) {
++      const char *name = util_get_process_name();
++      mesa_logi("%s: KosmicKrisp %s, %s, pid %d, logging GPU failures",
++                kk_log_marker, PACKAGE_VERSION, name ? name : "?",
++                (int)getpid());
++   }
++
+    kk_init_dri_options(instance);
+ 
+    instance->vk.physical_devices.enumerate = kk_enumerate_physical_devices;
+@@ -151,8 +168,6 @@ kk_CreateInstance(const VkInstanceCreateInfo *pCreateInfo,
+                  "UUID size mismatch");
+    memcpy(instance->driver_build_sha, build_id_data(note), VK_UUID_SIZE);
+ 
+-   kk_process_debug_variable();
+-
+    *pInstance = kk_instance_to_handle(instance);
+    return VK_SUCCESS;
+ 
+diff --git a/src/kosmickrisp/vulkan/kk_queue.c b/src/kosmickrisp/vulkan/kk_queue.c
+index 5ec32f3..2e2006c 100644
+--- a/src/kosmickrisp/vulkan/kk_queue.c
++++ b/src/kosmickrisp/vulkan/kk_queue.c
+@@ -18,6 +18,10 @@
+ 
+ #include "vk_cmd_queue.h"
+ 
++#include "kk_debug.h"
++#include "util/log.h"
++#include "util/u_atomic.h"
++
+ struct kk_commit_data {
+    struct kk_queue *queue;
+    struct kk_cmd_buffer *cmd;
+@@ -48,9 +52,32 @@ kk_queue_release_cmd_buffer_locked(struct kk_queue *queue,
+    util_dynarray_append(&queue->free_cmd_buffers, &cmd->vk);
+ }
+ 
++/* FineWine: with logging asked for (kk_debug.h), report every failed command
++ * buffer and those slower than kk_slow_cb_ms, each kind capped so a game that
++ * keeps failing does not fill the disk. */
++static void
++log_command_buffer(const struct mtl_feedback_data *data)
++{
++   static uint32_t failed_logged, slow_logged;
++   double ms = (data->gpu_end - data->gpu_start) * 1000.0;
++
++   if (data->error != MTL_COMMAND_QUEUE_ERROR_NONE) {
++      if (p_atomic_inc_return(&failed_logged) <= 100)
++         mesa_loge("command buffer failed: %s (%s), GPU time %.1f ms",
++                   data->error_message ? data->error_message : "no message",
++                   mtl_command_queue_error_to_string(data->error), ms);
++   } else if (kk_slow_cb_ms && ms > (double)kk_slow_cb_ms) {
++      if (p_atomic_inc_return(&slow_logged) <= 200)
++         mesa_logw("slow command buffer: GPU time %.1f ms", ms);
++   }
++}
++
+ static void
+ check_device_lost(struct kk_device *dev, struct mtl_feedback_data *data)
+ {
++   if (unlikely(kk_log_failures))
++      log_command_buffer(data);
++
+    if (data->error != MTL_COMMAND_QUEUE_ERROR_NONE) {
+       vk_device_set_lost(
+          &dev->vk, "Command queue error: %s, with message \"%s\"",
+diff --git a/src/util/log.c b/src/util/log.c
+index 489345e..cd0f645 100644
+--- a/src/util/log.c
++++ b/src/util/log.c
+@@ -32,7 +32,9 @@
+ #include "util/u_debug.h"
+ 
+ #if DETECT_OS_POSIX
++#include <limits.h>
+ #include <syslog.h>
++#include <unistd.h>
+ #include "util/u_process.h"
+ #endif
+ 
+@@ -110,6 +112,63 @@ static const struct debug_named_value log_prefix_options[] = {
+    DEBUG_NAMED_VALUE_END
+ };
+ 
++#if DETECT_OS_POSIX
++/* FineWine: MESA_LOG_FILE may name the file per process. "%p" becomes the
++ * process id, "%n" the program name (characters other than letters, digits,
++ * '.', '_' and '-' become '_'), "%%" a single '%'. A name with any of these
++ * is opened for appending, so processes that share one name pattern each get
++ * their own file and none truncates another's; a plain name keeps the
++ * truncating open. Nothing here may call mesa_log: it runs inside its init.
++ */
++static FILE *
++mesa_log_open_file(const char *pattern)
++{
++   char path[PATH_MAX];
++   size_t len = 0;
++   bool expanded = false;
++
++   for (const char *s = pattern; *s; s++) {
++      char piece[256];
++      const char *add = piece;
++
++      if (s[0] == '%' && s[1] == 'p') {
++         snprintf(piece, sizeof(piece), "%d", (int)getpid());
++      } else if (s[0] == '%' && s[1] == 'n') {
++         const char *name = util_get_process_name();
++         size_t n = 0;
++         for (; name && name[n] && n + 1 < sizeof(piece); n++) {
++            char c = name[n];
++            bool keep = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
++                        (c >= '0' && c <= '9') || c == '.' || c == '_' ||
++                        c == '-';
++            piece[n] = keep ? c : '_';
++         }
++         if (n == 0)
++            piece[n++] = '_';
++         piece[n] = '\0';
++      } else if (s[0] == '%' && s[1] == '%') {
++         add = "%";
++      } else {
++         if (len + 1 >= sizeof(path))
++            return NULL;
++         path[len++] = *s;
++         continue;
++      }
++
++      size_t add_len = strlen(add);
++      if (len + add_len >= sizeof(path))
++         return NULL;
++      memcpy(path + len, add, add_len);
++      len += add_len;
++      expanded = true;
++      s++;
++   }
++   path[len] = '\0';
++
++   return fopen(path, expanded ? "a" : "w");
++}
++#endif
++
+ static void
+ mesa_log_init_once(void)
+ {
+@@ -157,8 +216,13 @@ mesa_log_init_once(void)
+             fp = fdopen(fd, "w");
+       } else {
+          const char *log_file = os_get_option("MESA_LOG_FILE");
+-         if (log_file)
++         if (log_file) {
++#if DETECT_OS_POSIX
++            fp = mesa_log_open_file(log_file);
++#else
+             fp = fopen(log_file, "w");
++#endif
++         }
+       }
+ 
+       if (fp) {

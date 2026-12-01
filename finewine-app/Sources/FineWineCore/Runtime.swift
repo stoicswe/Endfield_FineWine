@@ -7,10 +7,15 @@ public struct GraphicsBackendSpec: Codable, Equatable, Sendable {
     public var dllPath: String
     /// DLL name → load order in `WINEDLLOVERRIDES` form (`n,b`).
     public var overrides: [String: String]
+    /// For a Vulkan driver's entry (`vulkan-kosmickrisp`): whether the driver carries out
+    /// FineWine's MetalFX request, the one nvngx.dll records for DLSS in Direct3D 12 and Vulkan
+    /// programs (`"metalfx": true`). Missing means it does not. Other entries leave it out.
+    public var metalfx: Bool?
 
-    public init(dllPath: String, overrides: [String: String]) {
+    public init(dllPath: String, overrides: [String: String], metalfx: Bool? = nil) {
         self.dllPath = dllPath
         self.overrides = overrides
+        self.metalfx = metalfx
     }
 }
 
@@ -57,6 +62,10 @@ public enum RuntimeCapability: String, CaseIterable, Codable, Sendable {
     case nativeDisplayMode
     /// DualSense controller settings (runtime patches 0084-0088).
     case dualSense
+    /// The signature the runtime puts on FineWine's nvngx.dll is seen only in a prefix that
+    /// opts in, so NVIDIA's Streamline can load the DLSS-to-MetalFX shim there (runtime patch
+    /// 0099 plus the signing step in scripts/build-dxmt.sh; the `trustFineWineNVNGX` setting).
+    case trustFineWineNVNGX
 }
 
 /// `runtime.json`: the description of a Wine build FineWine can run programs with. In a
@@ -344,6 +353,113 @@ public struct WineRuntime: Equatable, Identifiable, Sendable {
     /// Whether the prefix setting can choose `backend` with this runtime.
     public func offers(_ backend: Direct3D9Backend) -> Bool {
         backend == .wined3d || direct3D9Spec(for: backend) != nil
+    }
+
+    // MARK: KosmicKrisp and vkd3d-proton
+
+    /// The entry of `runtime.json`'s graphics list for KosmicKrisp, the second Vulkan driver
+    /// (scripts/build-kosmickrisp.sh), and the driver's file in the entry's folder.
+    public static let kosmicKrispKey = "vulkan-kosmickrisp"
+    public static let kosmicKrispLibraryName = "libvulkan_kosmickrisp.dylib"
+    /// The entry for vkd3d-proton's Direct3D 12 (scripts/build-vkd3d-proton.sh), and the files
+    /// of it a 64-bit program loads, in the entry's folder.
+    public static let vkd3dProtonKey = "vkd3d-proton-d3d12"
+    public static let vkd3dProtonFiles = ["aarch64-windows/d3d12.dll", "aarch64-windows/d3d12core.dll"]
+
+    /// Where Wine loads KosmicKrisp from whenever `FINEWINE_VULKAN_DRIVER` is `kosmickrisp`
+    /// (runtime patch 0095): a fixed place in the runtime. Wine does not read `runtime.json`.
+    public static let kosmicKrispFixedPath = "lib/kosmickrisp/" + kosmicKrispLibraryName
+
+    /// The KosmicKrisp driver, if the runtime has it: the file in the fixed place Wine loads it
+    /// from, or else the one in the folder of the runtime's entry. The fixed place counts
+    /// without an entry, since Wine uses it then too, so that FineWine and Wine agree on
+    /// whether a prefix runs on KosmicKrisp.
+    public var kosmicKrispLibrary: URL? {
+        let fm = FileManager.default
+        let fixed = root.appendingPathComponent(Self.kosmicKrispFixedPath)
+        if fm.fileExists(atPath: fixed.path) { return fixed }
+        guard let spec = manifest.graphics[Self.kosmicKrispKey], RuntimeManifest.isInsidePath(spec.dllPath) else { return nil }
+        let url = root.appendingPathComponent(spec.dllPath).appendingPathComponent(Self.kosmicKrispLibraryName)
+        return fm.fileExists(atPath: url.path) ? url : nil
+    }
+
+    /// Whether the runtime's KosmicKrisp carries out the MetalFX request nvngx.dll records for
+    /// DLSS (`"metalfx": true` in its `vulkan-kosmickrisp` entry, which scripts/build-kosmickrisp.sh
+    /// writes for a driver built with that support). A driver without the entry, or with the
+    /// flag missing or false, would misread the request, so DLSS stays off for Direct3D 12 and
+    /// Vulkan programs on it.
+    public var kosmicKrispTakesMetalFXRequests: Bool {
+        manifest.graphics[Self.kosmicKrispKey]?.metalfx == true && kosmicKrispLibrary != nil
+    }
+
+    /// The text KosmicKrisp patch 0026 puts into the driver: its `MESA_LOG_FILE` then takes
+    /// `%n` (program name) and `%p` (process id) and appends, so each process has its own file.
+    public static let kosmicKrispLogMarker = "FineWine log files %n %p"
+
+    /// Whether the runtime's KosmicKrisp writes one log file per process (`kosmicKrispLogMarker`
+    /// is in the driver). An older driver would open a `MESA_LOG_FILE` named with `%n-%p` as it
+    /// is, for every process, and each one would empty what the one before wrote.
+    public var kosmicKrispLogsPerProcess: Bool {
+        guard let library = kosmicKrispLibrary else { return false }
+        return Self.fileContains(library, marker: Self.kosmicKrispLogMarker)
+    }
+
+    /// The answers of `fileContains`, by path, size and modification date, so that a launch
+    /// does not read the driver again.
+    private static let markerCache = LockedBox<[String: Bool]>([:])
+
+    /// Whether the file's bytes contain `marker` (ASCII).
+    static func fileContains(_ url: URL, marker: String) -> Bool {
+        let attributes = try? FileManager.default.attributesOfItem(atPath: url.path)
+        let size = (attributes?[.size] as? NSNumber)?.int64Value ?? -1
+        let date = (attributes?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
+        let key = "\(url.path)\u{0}\(size)\u{0}\(date)\u{0}\(marker)"
+        if let known = markerCache.get()[key] { return known }
+        let found = (try? Data(contentsOf: url, options: .alwaysMapped))
+            .map { $0.range(of: Data(marker.utf8)) != nil } ?? false
+        markerCache.update { $0[key] = found }
+        return found
+    }
+
+    /// The folder of Mesa's per-game settings that comes with the driver (`DRIRC_CONFIGDIR`),
+    /// if the runtime has one. Mesa looks for them in the folder it was built for otherwise,
+    /// which does not exist on a user's Mac.
+    public var kosmicKrispSettingsFolder: URL? {
+        guard let library = kosmicKrispLibrary else { return nil }
+        let folder = library.deletingLastPathComponent().appendingPathComponent("drirc.d", isDirectory: true)
+        var isDir: ObjCBool = false
+        return FileManager.default.fileExists(atPath: folder.path, isDirectory: &isDir) && isDir.boolValue ? folder : nil
+    }
+
+    /// Where the runtime keeps vkd3d-proton, if it lists it and its files are there.
+    public var vkd3dProtonSpec: GraphicsBackendSpec? {
+        guard let spec = manifest.graphics[Self.vkd3dProtonKey], RuntimeManifest.isInsidePath(spec.dllPath) else { return nil }
+        let folder = root.appendingPathComponent(spec.dllPath)
+        let complete = Self.vkd3dProtonFiles.allSatisfy { FileManager.default.fileExists(atPath: folder.appendingPathComponent($0).path) }
+        return complete ? spec : nil
+    }
+
+    /// Why this runtime cannot use `driver` on a Mac with macOS `macOSMajorVersion`; nil when
+    /// it can. MoltenVK always can.
+    public func unavailability(of driver: VulkanDriver,
+                               macOSMajorVersion: Int = ProcessInfo.processInfo.operatingSystemVersion.majorVersion)
+        -> VulkanChoice.Unavailable? {
+        guard driver == .kosmickrisp else { return nil }
+        if kosmicKrispLibrary == nil { return .runtimeLacksIt }
+        if macOSMajorVersion < VulkanDriver.kosmicKrispMinimumMacOS { return .macOSTooOld }
+        return nil
+    }
+
+    /// Whether the prefix setting can choose `driver` with this runtime on this Mac.
+    public func offers(_ driver: VulkanDriver,
+                       macOSMajorVersion: Int = ProcessInfo.processInfo.operatingSystemVersion.majorVersion) -> Bool {
+        unavailability(of: driver, macOSMajorVersion: macOSMajorVersion) == nil
+    }
+
+    /// Whether the runtime has what draws Direct3D 12 for `backend`. vkd3d-proton also needs
+    /// KosmicKrisp as the Vulkan driver, which `VulkanChoice` decides.
+    public func offers(_ backend: Direct3D12Backend) -> Bool {
+        backend == .vkd3d || vkd3dProtonSpec != nil
     }
 }
 

@@ -1,0 +1,258 @@
+Shader and pipeline compiles reach the FineWine overlay
+
+FineWine's Mac driver shows a small "Compiling shaders… N" overlay over the game window while
+the game compiles Metal shaders (patches/runtime/0098). The count is a block of atomics that
+Wine's win32u.so exports as finewine_shader_activity; every graphics layer that compiles Metal
+code adds to it through the same header, copied here unchanged as
+Utility/finewine_shader_activity.h. Utility/MVKFineWineShaderActivity.h adds the scope that
+MoltenVK uses: begin before the Metal call, end after it, on the thread that waits for it
+(never in Metal's completion handlers). Per compile that is a cached pointer load, two atomic
+adds and one atomic load; the first compile after the overlay went idle also signals the
+overlay's run-loop source. Outside FineWine there is no such symbol: one dlsym every 256
+compiles, nothing else.
+
+Counted, each once, where MoltenVK makes it:
+- a Metal library compiled from MSL (MVKShaderLibrary::compileLibrary): a new shader, a
+  library variant for specialization macros, and the libraries a loaded pipeline cache
+  compiles later, on first use or on its background threads (patches/x64/moltenvk 0004);
+- a function specialized for function constants (MVKFunctionSpecializer, in
+  MVKShaderLibrary::getMTLFunction): MoltenVK does this for every shader that has
+  specialization constants, also with their default values, and again for every pipeline;
+- a render or compute pipeline state: graphics pipelines and their tessellation compute
+  stages (MVKGraphicsPipeline::getOrCompilePipeline), compute and ray tracing pipelines
+  (MVKComputePipeline), and the pipelines a loaded cache replays on its background threads
+  (MVKPipelineCache::replayPipeline). The replay counts as compiling, so the overlay can stay
+  up while it runs after a game starts.
+Not counted: libraries and specializations found in MoltenVK's caches, precompiled metallibs
+(newLibraryWithData), MoltenVK's own support shaders and pipelines (MVKCommandResourceFactory:
+clears, blits, copies, resolves) and the watermark. A compile that times out in
+MVKMetalCompiler ends its count when MoltenVK stops waiting.
+
+So N counts Metal objects, not Vulkan pipelines: a graphics pipeline is two libraries and one
+pipeline state, plus one specialization per stage with constants.
+
+Checked with a native test (build/kk-overlay/test/fwcount.c, which defines the block itself)
+on an Apple M3, macOS 27.3: a compute pipeline counts 2 (library, pipeline), the same one again
+with the same cache 1 (the pipeline), a compute shader with a specialization constant 3 and
+again 2, a graphics pipeline 3; device creation, vkCmdClearColorImage, a scaled
+vkCmdBlitImage, vkCmdCopyImage, vkCmdResolveImage, draws and vkCmdClearAttachments count 0;
+a pipeline cache made from saved data counts 10 on its background threads. started equals
+finished after every step, the first compile calls wake once and clears sleeping, and the
+run is clean under MTL_DEBUG_LAYER=1 (3 runs). Built without the block, the same program runs
+unchanged and nothing is counted.
+
+diff --git a/MoltenVK/MoltenVK/GPUObjects/MVKPipeline.mm b/MoltenVK/MoltenVK/GPUObjects/MVKPipeline.mm
+index c89107a..389614c 100644
+--- a/MoltenVK/MoltenVK/GPUObjects/MVKPipeline.mm
++++ b/MoltenVK/MoltenVK/GPUObjects/MVKPipeline.mm
+@@ -24,6 +24,7 @@
+ #include "MVKFoundation.h"
+ #include "MVKOSExtensions.h"
+ #include "MVKStrings.h"
++#include "../Utility/MVKFineWineShaderActivity.h"
+ #include "MTLRenderPipelineDescriptor+MoltenVK.h"
+ #include "mvk_datatypes.hpp"
+ #include <sys/stat.h>
+@@ -1014,7 +1015,10 @@ static bool usesConstantColor(MVKRenderStateFlags dynamic, const VkPipelineColor
+ 																	 id<MTLRenderPipelineState>& plState) {
+ 	if ( !plState ) {
+ 		MVKRenderPipelineCompiler* plc = new MVKRenderPipelineCompiler(this);
+-		plState = plc->newMTLRenderPipelineState(plDesc);	// retained
++		{
++			MVKFineWineCompileScope fwCompile;	// FineWine: the shader compile overlay
++			plState = plc->newMTLRenderPipelineState(plDesc);	// retained
++		}
+ 		plc->destroy();
+ 		if ( !plState ) { _hasValidMTLPipelineStates = false; }
+ 		else if (_pipelineCache) { _pipelineCache->recordPipeline(plDesc); }
+@@ -1028,7 +1032,10 @@ static bool usesConstantColor(MVKRenderStateFlags dynamic, const VkPipelineColor
+ 																	  const char* compilerType) {
+ 	if ( !plState ) {
+ 		MVKComputePipelineCompiler* plc = new MVKComputePipelineCompiler(this, compilerType);
+-		plState = plc->newMTLComputePipelineState(plDesc);	// retained
++		{
++			MVKFineWineCompileScope fwCompile;	// FineWine: the shader compile overlay
++			plState = plc->newMTLComputePipelineState(plDesc);	// retained
++		}
+ 		plc->destroy();
+ 		if ( !plState ) { _hasValidMTLPipelineStates = false; }
+ 		else if (_pipelineCache) { _pipelineCache->recordPipeline(plDesc); }
+@@ -2482,7 +2489,10 @@ static void setEmulatedReversedDepthViewportConfig(SPIRVToMSLConversionConfigura
+ 		setMetalObjectLabel(plDesc, ((MVKPipelineLayout*)pCreateInfo->layout)->getDebugName());
+ 
+ 		MVKComputePipelineCompiler* plc = new MVKComputePipelineCompiler(this);
+-		_mtlPipelineState = plc->newMTLComputePipelineState(plDesc);	// retained
++		{
++			MVKFineWineCompileScope fwCompile;	// FineWine: the shader compile overlay
++			_mtlPipelineState = plc->newMTLComputePipelineState(plDesc);	// retained
++		}
+ 		plc->destroy();
+ 		if (_mtlPipelineState && _pipelineCache) { _pipelineCache->recordPipeline(plDesc); }
+ 		[plDesc release];															// temp release
+@@ -3283,13 +3293,17 @@ bool isRecipeFaithful(const std::string& recipe, D* plDesc) {
+ 		}
+ 
+ 		id plState = nil;
+-		if ([plDesc isKindOfClass: [MTLRenderPipelineDescriptor class]]) {
+-			plState = [getMTLDevice() newRenderPipelineStateWithDescriptor: plDesc error: nil];
+-		} else {
+-			plState = [getMTLDevice() newComputePipelineStateWithDescriptor: plDesc
+-																	options: MTLPipelineOptionNone
+-																 reflection: nil
+-																	  error: nil];
++		{
++			// FineWine: replaying the cache compiles too, so the shader compile overlay counts it.
++			MVKFineWineCompileScope fwCompile;
++			if ([plDesc isKindOfClass: [MTLRenderPipelineDescriptor class]]) {
++				plState = [getMTLDevice() newRenderPipelineStateWithDescriptor: plDesc error: nil];
++			} else {
++				plState = [getMTLDevice() newComputePipelineStateWithDescriptor: plDesc
++																		options: MTLPipelineOptionNone
++																	 reflection: nil
++																		  error: nil];
++			}
+ 		}
+ 		[plDesc release];
+ 		[plState release];
+diff --git a/MoltenVK/MoltenVK/GPUObjects/MVKShaderModule.mm b/MoltenVK/MoltenVK/GPUObjects/MVKShaderModule.mm
+index f8024ef..1ee0029 100644
+--- a/MoltenVK/MoltenVK/GPUObjects/MVKShaderModule.mm
++++ b/MoltenVK/MoltenVK/GPUObjects/MVKShaderModule.mm
+@@ -19,6 +19,7 @@
+ #include "MVKShaderModule.h"
+ #include "MVKPipeline.h"
+ #include "MVKFoundation.h"
++#include "../Utility/MVKFineWineShaderActivity.h"
+ #include <sys/stat.h>
+ #import <objc/runtime.h>
+ 
+@@ -198,7 +199,10 @@ static uint64_t getCompileOptionsKey(const SPIRVToMSLConversionResultInfo& resul
+ 					if (pShaderFeedback) {
+ 						startTime = mvkGetTimestamp();
+ 					}
+-					mtlFunc = [fs.newMTLFunction(lib, mtlFuncName, mtlFCVals) autorelease];
++					{
++						MVKFineWineCompileScope fwCompile;	// FineWine: the shader compile overlay
++						mtlFunc = [fs.newMTLFunction(lib, mtlFuncName, mtlFCVals) autorelease];
++					}
+ 					if (pShaderFeedback) {
+ 						pShaderFeedback->duration += mvkGetElapsedNanoseconds(startTime);
+ 					}
+@@ -287,7 +291,10 @@ static uint64_t getCompileOptionsKey(const SPIRVToMSLConversionResultInfo& resul
+ 		}
+ 	}
+ 
+-	_mtlLibrary = slc->newMTLLibrary(nsSrc, _shaderConversionResultInfo, macro_def);	// retained
++	{
++		MVKFineWineCompileScope fwCompile;	// FineWine: the shader compile overlay
++		_mtlLibrary = slc->newMTLLibrary(nsSrc, _shaderConversionResultInfo, macro_def);	// retained
++	}
+ 	[nsSrc release];														// release temp string
+ 	slc->destroy();
+ }
+diff --git a/MoltenVK/MoltenVK/Utility/MVKFineWineShaderActivity.h b/MoltenVK/MoltenVK/Utility/MVKFineWineShaderActivity.h
+new file mode 100644
+index 0000000..a124b4f
+--- /dev/null
++++ b/MoltenVK/MoltenVK/Utility/MVKFineWineShaderActivity.h
+@@ -0,0 +1,29 @@
++/*
++ * MVKFineWineShaderActivity.h
++ *
++ * FineWine: counts the Metal shader libraries, function specializations and pipeline states
++ * MoltenVK compiles for the application, so that FineWine's Mac driver (winemac.drv) can show
++ * a small "Compiling shaders" overlay over the game window while they run. The counter block
++ * lives in Wine's win32u.so and is found with dlsym; outside FineWine (no such symbol) every
++ * scope does nothing after one failed lookup per 256 calls.
++ *
++ * Only compiles made for the application are counted. MoltenVK's own support shaders
++ * (MVKCommandResourceFactory) and the watermark are not, and neither are cache hits or
++ * precompiled metallib loads.
++ */
++
++#pragma once
++
++#include "finewine_shader_activity.h"
++
++/** Counts one Metal compile for as long as it is in scope, on the thread that waits for it. */
++class MVKFineWineCompileScope {
++public:
++	MVKFineWineCompileScope() : _activity(finewine_shader_compile_begin()) {}
++	~MVKFineWineCompileScope() { finewine_shader_compile_end(_activity); }
++	MVKFineWineCompileScope(const MVKFineWineCompileScope&) = delete;
++	MVKFineWineCompileScope& operator=(const MVKFineWineCompileScope&) = delete;
++
++private:
++	struct finewine_shader_activity* _activity;
++};
+diff --git a/MoltenVK/MoltenVK/Utility/finewine_shader_activity.h b/MoltenVK/MoltenVK/Utility/finewine_shader_activity.h
+new file mode 100644
+index 0000000..1f069c5
+--- /dev/null
++++ b/MoltenVK/MoltenVK/Utility/finewine_shader_activity.h
+@@ -0,0 +1,65 @@
++/* finewine_shader_activity.h - FineWine shader-compile activity, ABI version 1.
++ * The block is defined and exported by Wine's win32u.so; winemac.drv draws an overlay from it.
++ * Graphics layers (DXMT, mtld3d, MoltenVK, KosmicKrisp) copy this file verbatim.
++ * Per compile: two atomic adds and one atomic load. No locks, no allocation, no syscalls.
++ * One dlsym per translation unit, retried at most once every 256 calls while the symbol is missing. */
++#ifndef FINEWINE_SHADER_ACTIVITY_H
++#define FINEWINE_SHADER_ACTIVITY_H
++#include <stdint.h>
++#include <stddef.h>
++#include <dlfcn.h>
++#define FINEWINE_SHADER_ACTIVITY_SYMBOL  "finewine_shader_activity"
++#define FINEWINE_SHADER_ACTIVITY_VERSION 1
++#ifdef __cplusplus
++extern "C" {
++#endif
++struct finewine_shader_activity
++{
++    uint32_t version;      /* FINEWINE_SHADER_ACTIVITY_VERSION */
++    uint32_t size;         /* sizeof(struct finewine_shader_activity) */
++    uint64_t started;      /* atomic: Metal compiles begun in this process */
++    uint64_t finished;     /* atomic: Metal compiles ended (success or failure) */
++    int64_t  queued;       /* atomic: known pending work not yet started (optional) */
++    uint32_t sleeping;     /* atomic: 1 = overlay idle, the next begin must call wake() */
++    uint32_t reserved;     /* 0 */
++    void   (*wake)(void);  /* atomic: set by winemac once Cocoa runs, NULL before.
++                              Only signals a CFRunLoopSource: thread-safe, no allocation, never blocks. */
++};
++static inline struct finewine_shader_activity *finewine_shader_activity_get(void)
++{
++    static struct finewine_shader_activity *cached;
++    static uint32_t misses;
++    struct finewine_shader_activity *a = __atomic_load_n(&cached, __ATOMIC_ACQUIRE);
++    if (a) return a;
++    if (__atomic_load_n(&misses, __ATOMIC_RELAXED) && (__atomic_fetch_add(&misses, 1, __ATOMIC_RELAXED) & 255)) return NULL;
++    a = (struct finewine_shader_activity *)dlsym(RTLD_DEFAULT, FINEWINE_SHADER_ACTIVITY_SYMBOL);
++    if (!a || a->version != FINEWINE_SHADER_ACTIVITY_VERSION || a->size < sizeof(*a)) { __atomic_store_n(&misses, 1, __ATOMIC_RELAXED); return NULL; }
++    __atomic_store_n(&cached, a, __ATOMIC_RELEASE);
++    return a;
++}
++static inline struct finewine_shader_activity *finewine_shader_compile_begin(void)
++{
++    struct finewine_shader_activity *a = finewine_shader_activity_get();
++    if (!a) return NULL;
++    __atomic_fetch_add(&a->started, 1, __ATOMIC_SEQ_CST);
++    if (__atomic_load_n(&a->sleeping, __ATOMIC_SEQ_CST) &&
++        __atomic_exchange_n(&a->sleeping, 0, __ATOMIC_SEQ_CST))
++    {
++        void (*wake)(void) = __atomic_load_n(&a->wake, __ATOMIC_ACQUIRE);
++        if (wake) wake();
++    }
++    return a;
++}
++static inline void finewine_shader_compile_end(struct finewine_shader_activity *a)
++{
++    if (a) __atomic_fetch_add(&a->finished, 1, __ATOMIC_RELEASE);
++}
++static inline void finewine_shader_queue_add(int64_t delta)
++{
++    struct finewine_shader_activity *a = finewine_shader_activity_get();
++    if (a) __atomic_fetch_add(&a->queued, delta, __ATOMIC_RELAXED);
++}
++#ifdef __cplusplus
++}
++#endif
++#endif

@@ -1,0 +1,77 @@
+util: the emulated barrier returns to one serial thread
+
+macOS has no pthread_barrier, and Mesa's emulated util_barrier returned true from every thread
+and let a thread enter the next wait while others were still leaving the previous one. It now
+returns true only from the thread that completed the barrier, as pthread_barrier_wait does
+with PTHREAD_BARRIER_SERIAL_THREAD, and keeps new waiters out until all threads have left.
+
+Ported unchanged from Mach9's Mesa fork (athei/mesa, branch macos-patched), commit
+0349fadc59b96c791993395d18a96ec95e73532e "util: Make the emulated barrier return to one serial
+thread" by Alexander Theißen, which says it is based on a patch from the Hadron project
+(https://github.com/Broyojo/hadron). MIT licence, as Mesa. The code is LLM-generated upstream
+of Mach9; carrying it was a user decision (2026-11-29). It applies cleanly here.
+
+Checked: builds, and the stage's native and Wine checks pass with it (see 0016).
+
+diff --git a/src/util/u_thread.c b/src/util/u_thread.c
+index 486e968..5a7bf80 100644
+--- a/src/util/u_thread.c
++++ b/src/util/u_thread.c
+@@ -251,6 +251,7 @@ void util_barrier_init(util_barrier *barrier, unsigned count)
+ {
+    barrier->count = count;
+    barrier->waiters = 0;
++   barrier->leaving = 0;
+    barrier->sequence = 0;
+    (void) mtx_init(&barrier->mutex, mtx_plain);
+    cnd_init(&barrier->condvar);
+@@ -267,24 +268,35 @@ bool util_barrier_wait(util_barrier *barrier)
+ {
+    mtx_lock(&barrier->mutex);
+ 
++   while (barrier->leaving)
++      cnd_wait(&barrier->condvar, &barrier->mutex);
++
+    assert(barrier->waiters < barrier->count);
+    barrier->waiters++;
+ 
+-   if (barrier->waiters < barrier->count) {
++   const bool serial = barrier->waiters == barrier->count;
++   if (!serial) {
+       uint64_t sequence = barrier->sequence;
+ 
+       do {
+          cnd_wait(&barrier->condvar, &barrier->mutex);
+       } while (sequence == barrier->sequence);
++
++      if (--barrier->leaving == 0)
++         cnd_broadcast(&barrier->condvar);
+    } else {
+       barrier->waiters = 0;
++      barrier->leaving = barrier->count - 1;
+       barrier->sequence++;
+       cnd_broadcast(&barrier->condvar);
++
++      while (barrier->leaving)
++         cnd_wait(&barrier->condvar, &barrier->mutex);
+    }
+ 
+    mtx_unlock(&barrier->mutex);
+ 
+-   return true;
++   return serial;
+ }
+ 
+ #endif
+diff --git a/src/util/u_thread.h b/src/util/u_thread.h
+index 475256b..3d6463a 100644
+--- a/src/util/u_thread.h
++++ b/src/util/u_thread.h
+@@ -147,6 +147,7 @@ typedef pthread_barrier_t util_barrier;
+ typedef struct {
+    unsigned count;
+    unsigned waiters;
++   unsigned leaving;
+    uint64_t sequence;
+    mtx_t mutex;
+    cnd_t condvar;

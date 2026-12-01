@@ -156,4 +156,27 @@ final class BottleImportTests: XCTestCase {
         let result = try service.runner.run(echo)
         XCTAssertTrue(result.output.contains("imported-ok"), result.output)
     }
+
+    /// An imported bottle is not a new prefix: on macOS 26, with a runtime that has
+    /// KosmicKrisp, it keeps MoltenVK and Wine's vkd3d.
+    func testAnImportedBottleKeepsMoltenVKOnMacOS26() throws {
+        let sandbox = Sandbox()
+        let runner = RecordingRunner()
+        var service = PrefixService(paths: sandbox.paths, runner: runner, runtimes: RuntimeStore(paths: sandbox.paths, bundledRoot: nil))
+        service.findProcesses = { _ in [] }
+        service.macOSMajorVersion = 26
+        let root = sandbox.makeRuntime(manifest: RuntimeManifest(
+            id: "kk", name: "KK", version: "1", wineVersion: "11.21",
+            graphics: [WineRuntime.kosmicKrispKey: GraphicsBackendSpec(dllPath: "lib/kosmickrisp", overrides: [:]),
+                       WineRuntime.vkd3dProtonKey: GraphicsBackendSpec(dllPath: "lib/vkd3d-proton", overrides: [:])]))
+        sandbox.write("dylib", to: root.appendingPathComponent("lib/kosmickrisp/libvulkan_kosmickrisp.dylib"))
+        for dll in WineRuntime.vkd3dProtonFiles { sandbox.write("MZ", to: root.appendingPathComponent("lib/vkd3d-proton/\(dll)")) }
+        let runtime = try service.runtimes.installManaged(from: root)
+        XCTAssertTrue(runtime.offers(.kosmickrisp, macOSMajorVersion: 26))
+        let bottle = try XCTUnwrap(CrossOverBottle.read(makeBottle(sandbox)))
+        let prefix = try service.importBottle(bottle, name: "Game", runtime: runtime, userName: "tester")
+        let stored = try XCTUnwrap(service.prefixes.load(directory: prefix.directory)).metadata.settings
+        XCTAssertEqual(stored.vulkanDriver, .moltenvk)
+        XCTAssertEqual(stored.direct3D12Backend, .vkd3d)
+    }
 }

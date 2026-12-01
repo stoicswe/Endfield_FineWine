@@ -68,10 +68,14 @@ public struct PrefixMetadata: Codable, Equatable, Sendable {
     /// The Steam app this prefix was made for, when the Mac Steam client started the game
     /// through FineWine's Steam tool. Each Steam game gets a prefix of its own.
     public var steamAppID: String?
+    /// The user's tags on this prefix (`PrefixTag` ids, defined in the app's preferences).
+    /// Unknown ids are kept, since the tag may belong to another Mac that uses the same drive,
+    /// but not shown.
+    public var tagIDs: [UUID] = []
 
     public init(id: UUID = UUID(), name: String, runtimeID: String? = nil, profileID: String? = nil,
                 createdAt: Date = Date(), settings: PrefixSettings = PrefixSettings(),
-                appliedSettings: PrefixSettings? = nil, programs: [Program] = []) {
+                appliedSettings: PrefixSettings? = nil, programs: [Program] = [], tagIDs: [UUID] = []) {
         self.id = id
         self.name = name
         self.runtimeID = runtimeID
@@ -80,6 +84,25 @@ public struct PrefixMetadata: Codable, Equatable, Sendable {
         self.settings = settings
         self.appliedSettings = appliedSettings
         self.programs = programs
+        self.tagIDs = tagIDs
+    }
+
+    // Decoded field by field so a file written by an older FineWine (no tags) still loads.
+    // The keys that were required before stay required.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        name = try c.decode(String.self, forKey: .name)
+        runtimeID = try c.decodeIfPresent(String.self, forKey: .runtimeID)
+        profileID = try c.decodeIfPresent(String.self, forKey: .profileID)
+        createdAt = try c.decode(Date.self, forKey: .createdAt)
+        settings = try c.decode(PrefixSettings.self, forKey: .settings)
+        appliedSettings = try c.decodeIfPresent(PrefixSettings.self, forKey: .appliedSettings)
+        appliedAppearance = try c.decodeIfPresent(MacAppearance.self, forKey: .appliedAppearance)
+        programs = try c.decode([Program].self, forKey: .programs)
+        steamAppID = try c.decodeIfPresent(String.self, forKey: .steamAppID)
+        // A damaged value must not make the prefix disappear from the list: no tags then.
+        tagIDs = ((try? c.decodeIfPresent([UUID].self, forKey: .tagIDs)) ?? nil)?.withoutRepeats() ?? []
     }
 }
 

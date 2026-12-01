@@ -1,0 +1,41 @@
+nvngx: Streamline's DLSS-G sees FrameInterpolation.Available
+
+Streamline's sl.dlss_g (by its disassembly) reads both FrameGeneration.Available and
+FrameInterpolation.Available from the NGX capability parameters. The MetalFX frame
+interpolator in FineWine's nvngx shim does the work for either, so it now reports
+FrameInterpolation as supported whenever FrameGeneration is (and not supported when the driver
+would not take the request, matching FrameGeneration there too). Tested with Control Resonant's
+Streamline 2.12 DLLs: DLSS-G was reported supported with or without this, so it only keeps the
+two names in step.
+
+Only the Direct3D 12 / Vulkan (MoltenVK and KosmicKrisp-via-vkd3d) path is touched; frame
+generation is the shim's own report, not a real NVIDIA capability.
+
+diff --git a/src/nvngx/nvngx_moltenvk.cpp b/src/nvngx/nvngx_moltenvk.cpp
+--- a/src/nvngx/nvngx_moltenvk.cpp
++++ b/src/nvngx/nvngx_moltenvk.cpp
+@@ -439,6 +439,10 @@
+     p->Set("FrameGeneration.Available", 0u);
+     p->Set("FrameGeneration.FeatureInitResult", (unsigned int)NVNGX_RESULT_FEATURE_NOT_SUPPORTED);
+     p->Set("FrameGeneration.NeedsUpdatedDriver", 0);
++    // Streamline's sl.dlss_g reads FrameInterpolation.Available as well; keep it in step.
++    p->Set("FrameInterpolation.Available", 0u);
++    p->Set("FrameInterpolation.FeatureInitResult", (unsigned int)NVNGX_RESULT_FEATURE_NOT_SUPPORTED);
++    p->Set("FrameInterpolation.NeedsUpdatedDriver", 0);
+     return NVNGX_RESULT_OK;
+   }
+   p->Set("FrameGeneration.Available", 1u);
+@@ -447,6 +451,13 @@
+   p->Set("FrameGeneration.MinDriverVersionMinor", 0);
+   p->Set("FrameGeneration.NeedsUpdatedDriver", 0);
+   p->Set("DLSSG.MultiFrameCountMax", 1u);
++  // Streamline's sl.dlss_g startup reads FrameInterpolation.Available in addition to
++  // FrameGeneration.Available and reports "DLSS-G is not available" if it is absent or zero.
++  // The MetalFX frame interpolator does the work either way, so report it supported whenever
++  // frame generation is.
++  p->Set("FrameInterpolation.Available", 1u);
++  p->Set("FrameInterpolation.FeatureInitResult", 1u);
++  p->Set("FrameInterpolation.NeedsUpdatedDriver", 0);
+   return NVNGX_RESULT_OK;
+ }
+ 

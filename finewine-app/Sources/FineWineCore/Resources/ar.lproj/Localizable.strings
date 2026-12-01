@@ -246,8 +246,20 @@
 "config.dlss_metalfx_general_desc" = "ألعاب Direct3D 12 و Vulkan التي تقدم NVIDIA DLSS تستخدم Apple MetalFX بدلاً منها. تحتاج ألعاب Direct3D 11 إلى DXMT كطبقة Direct3D. لا يتأثر FSR.";
 "config.report_nvidia_title" = "الإبلاغ عن وحدة معالجة رسوميات NVIDIA";
 "config.report_nvidia_desc" = "يخبر برامج Windows بأن وحدة معالجة الرسوميات هي %@، بالاسم والمعرف. تعرض معظم الألعاب خيارات DLSS على بطاقات NVIDIA فقط. اتركه معطلاً للألعاب التي تحتوي على مسارات كود خاصة بـ NVIDIA لا تريدها.";
+"config.trust_finewine_nvngx_title" = "السماح لـ Streamline بتحميل DLSS الخاص بـ FineWine (استثناء التوقيع)";
+"config.trust_finewine_nvngx_desc" = "تصل بعض الألعاب (مثل Control Resonant) إلى DLSS عبر Streamline من NVIDIA، الذي لا يحمّل سوى nvngx.dll موقّع. فعّل هذا الخيار لتقبل فحوصات توقيع Windows في هذا البريفكس ملف nvngx.dll الخاص بـ FineWine — ذلك الملف فقط، وفقط عندما يكون ملف FineWine الخاص. تظل جميع الملفات الأخرى تُفحص بشكل طبيعي. معطّل ما لم تحتجه لعبة تستخدم Streamline.";
 "config.d3d9_label" = "Direct3D 9 والأقدم";
 "config.d3d9_note" = "“%@” لا يتضمن %@، لذا ستستخدم ألعاب Direct3D 9 ‏WineD3D حتى يتم اختيار بيئة تشغيل تحتوي عليه.";
+"config.vulkan_driver_label" = "برنامج تشغيل Vulkan";
+"config.vulkan_driver_detail" = "ما ترسم عبره برامج Vulkan و Direct3D 12. يجب أن يستخدم كل برنامج في الحاوية برنامج التشغيل نفسه، لذا أوقف البرامج قيد التشغيل قبل تغييره.";
+"config.kosmickrisp_needs_macos" = "يحتاج KosmicKrisp إلى macOS %@ أو أحدث، لذا تستخدم البرامج MoltenVK على هذا الـ Mac.";
+"config.kosmickrisp_runtime_lacks" = "“%@” لا يتضمن KosmicKrisp، لذا ستستخدم البرامج MoltenVK حتى يتم اختيار بيئة تشغيل تحتوي عليه.";
+"config.kosmickrisp_pinned_game" = "تبقى %@ على MoltenVK، وكل برنامج في الحاوية يستخدم برنامج التشغيل نفسه، لذا تستخدم هذه الحاوية MoltenVK.";
+"config.kosmickrisp_limits" = "لا يعمل بعد مع KosmicKrisp لبرامج Vulkan و Direct3D 12: ‏DLSS عبر MetalFX، وتكبير MetalFX، وتتبع الأشعة الخاص بـ FineWine، و«الإبلاغ عن وحدة معالجة رسوميات NVIDIA». لا تتأثر برامج Direct3D 10 و11 على DXMT.";
+"config.kosmickrisp_limits_with_dlss" = "لا يعمل بعد مع KosmicKrisp لبرامج Vulkan و Direct3D 12: ‏تكبير MetalFX، وتتبع الأشعة الخاص بـ FineWine. يعمل ‏DLSS عبر MetalFX و«الإبلاغ عن وحدة معالجة رسوميات NVIDIA» مع KosmicKrisp في بيئة التشغيل هذه. لا تتأثر برامج Direct3D 10 و11 على DXMT.";
+"config.d3d12_label" = "Direct3D 12";
+"config.vkd3d_proton_needs_kosmickrisp" = "لا يعمل vkd3d-proton إلا مع KosmicKrisp كبرنامج تشغيل Vulkan، لذا تستخدم برامج Direct3D 12 ‏vkd3d الخاص بـ Wine إلى أن يُستخدم KosmicKrisp.";
+"config.vkd3d_proton_runtime_lacks" = "“%@” لا يتضمن vkd3d-proton، لذا ستستخدم برامج Direct3D 12 ‏vkd3d الخاص بـ Wine حتى يتم اختيار بيئة تشغيل تحتوي عليه.";
 "config.fullscreen_label" = "ملء الشاشة";
 "config.fullscreen_detail" = "طريقة عرض نافذة اللعبة في وضع ملء الشاشة. مع مساحتها الخاصة، يظهر شريط القوائم عند الحافة العلوية، والتمرير يعود إلى سطح المكتب، وتظهر الإشعارات فوق اللعبة.";
 "config.native_display_mode_title" = "ملء الشاشة بالدقة الأصلية للشاشة";
@@ -307,6 +319,8 @@
 "config.debug_footnote" = "قنوات تصحيح أخطاء Wine (WINEDEBUG). “-all” صامت وأسرع؛ “err+all” يسجل الأخطاء. تنتقل المخرجات إلى سجلات الحاوية.";
 "config.streamline_log_title" = "تسجيل طبقة DLSS (NVIDIA Streamline)";
 "config.streamline_log_desc" = "تصل الألعاب إلى DLSS وتوليد الإطارات عبر Streamline من NVIDIA، الذي يستطيع تدوين كل فحص يجريه وأي فحص يفشل. عند تفعيل هذا الخيار، تكتب اللعبة التي تستخدمه الملف “%@” في أعلى القرص C: لهذه الحاوية. لمعرفة سبب عدم عرض لعبة ما لخيار DLSS؛ اتركه متوقفاً في غير ذلك.";
+"config.debug_logging_title" = "سجلات التصحيح";
+"config.debug_logging_desc" = "لمعرفة سبب فشل لعبة. يدوّن Wine وطبقات الرسوميات وبرنامج تشغيل Vulkan والمحاكي الأخطاء وما كانت تفعله، في مجلد سجلات لكل تشغيل بجانب سجل التشغيل. يضيفها «جمع السجلات لتقرير خطأ»، مع رسائل macOS الخاصة بوحدة معالجة الرسوميات لآخر جلسة. قد تُحمَّل الألعاب أو تعمل أبطأ قليلاً، لذا أوقفه حين تنتهي. تبقى قنوات تصحيح Wine التي كتبتها أعلاه كما هي.";
 "config.msync_note" = "يحتاج MSync إلى بيئة تشغيل مبنية معه؛ بيئة تشغيل FineWine مبنية معه. يجب أن يستخدم كل برنامج في الحاوية نفس الإعداد، لذا أوقف البرامج قيد التشغيل قبل تغييره.";
 "config.graphics_note" = "“%@” لا يتضمن %@، لذا ستستخدم البرامج WineD3D حتى يتم اختيار بيئة تشغيل تحتوي عليه.";
 "config.changes_running" = "تسري التغييرات على البرامج التي تبدأ بعد هذا. تحتفظ البرامج قيد التشغيل بإعداداتها القديمة.";
@@ -418,7 +432,15 @@
 "d3d9backend.wined3d_desc" = "Direct3D الخاص بـ Wine، عبر OpenGL. الخيار الافتراضي.";
 "d3d9backend.dxvk_desc" = "يشغّل ألعاب Direct3D القديمة على Metal عبر DXVK وVulkan بدلاً من OpenGL. قد يكون أسرع، ويعمل معه Metal HUD وتكبير MetalFX في هذه الألعاب. تجريبي: قد تُعرض بعض الألعاب بشكل خاطئ أو لا تبدأ؛ اختر غيره إن حدث ذلك.";
 "d3d9backend.mtld3d_desc" = "يرسم ألعاب Direct3D 9 بـ Metal مباشرة، وغالباً أسرع بكثير من الخيارين الآخرين: قاس Siliconium من 150 إلى 160 إطاراً في الثانية في ألعاب Call of Duty الكلاسيكية. جديد: إن ظهرت لعبة بشكل خاطئ فاختر غيره.";
-"backend.scope_note" = "يحدد هذا كيفية رسم Direct3D 9 و 10 و 11. بينما Direct3D 12 و Vulkan متاحان دائماً عبر MoltenVK.";
+"vulkandriver.moltenvk" = "MoltenVK";
+"vulkandriver.kosmickrisp" = "KosmicKrisp";
+"vulkandriver.moltenvk_desc" = "MoltenVK: ‏Vulkan على Metal، كما كان في FineWine دائماً. الخيار الافتراضي على macOS 15، وللحاويات التي أُنشئت قبل أن يصبح KosmicKrisp هو الافتراضي.";
+"vulkandriver.kosmickrisp_desc" = "KosmicKrisp: برنامج تشغيل Vulkan الأحدث من Mesa على Metal، وفيه ميزات Vulkan لا توجد في MoltenVK؛ ويحتاج إليه vkd3d-proton. جديد: إن ظهرت لعبة بشكل خاطئ أو لم تبدأ فاختر MoltenVK. تستخدمه الحاويات الجديدة على macOS 26 والإصدارات الأحدث.";
+"d3d12backend.vkd3d" = "vkd3d (مدمج)";
+"d3d12backend.vkd3d_proton" = "vkd3d-proton";
+"d3d12backend.vkd3d_desc" = "Direct3D 12 الخاص بـ Wine. الخيار الافتراضي مع MoltenVK.";
+"d3d12backend.vkd3d_proton_desc" = "Direct3D 12 الخاص بـ Proton، للألعاب الأحدث التي لا يستطيع vkd3d الخاص بـ Wine تشغيلها (قد تقول اللعبة إن وحدة معالجة الرسوميات لا تدعم Shader Model 6.5 أو resource binding tier 3). لبرامج 64 بت؛ أما برامج 32 بت فتبقى على vkd3d الخاص بـ Wine. جديد: إن ظهرت لعبة بشكل خاطئ أو لم تبدأ فاختر الخيار الآخر.";
+"backend.scope_note" = "يحدد هذا كيفية رسم Direct3D 9 و 10 و 11. أما Direct3D 12 و Vulkan فمتاحان دائماً، عبر برنامج تشغيل Vulkan المختار أدناه.";
 
 /* Full Screen Modes */
 "fullscreen.space" = "ملء شاشة Mac (مساحة خاصة بها)";
@@ -682,7 +704,7 @@
 /* Collecting logs for a bug report */
 "context.collect_logs" = "جمع السجلات…";
 "tools.collect_logs_label" = "جمع السجلات لتقرير خطأ";
-"tools.collect_logs_detail" = "يضع سجلات FineWine وسجلات البرامج نفسها وتقارير الأعطال في ملف zip واحد لإرفاقه ببلاغ. يُحذف اسم حسابك من المسارات. قد تذكر سجلات اللعبة نفسها حساب اللعبة الخاص بك، لذا راجع الملف قبل نشره.";
+"tools.collect_logs_detail" = "يضع سجلات FineWine وسجلات البرامج نفسها وتقارير الأعطال في ملف zip واحد لإرفاقه ببلاغ. عند تفعيل سجلات التصحيح، تُضاف أيضاً سجلات الطبقات ورسائل macOS الخاصة بوحدة معالجة الرسوميات. يُحذف اسم حسابك من المسارات. قد تذكر سجلات اللعبة نفسها حساب اللعبة الخاص بك، لذا راجع الملف قبل نشره.";
 "tools.collect_logs_btn" = "جمع السجلات…";
 "splash.collecting_logs" = "جارٍ جمع السجلات…";
 "dialog.err_collect_logs" = "تعذّر جمع السجلات";
@@ -719,6 +741,7 @@
 "config.ds_rumble_improved_title" = "اهتزاز محسَّن";
 "config.ds_rumble_improved_desc" = "يرسل اهتزاز اللعبة بالطريقة القديمة كاهتزاز الوحدة المحسَّن، كما تطلبه الألعاب الأحدث. مُفعَّل افتراضيًا.";
 "validation.env_prefix_only" = "لا يمكن ضبط “%@” إلا للحاوية كلها، في تكوينها: يقرؤه برنامج تشغيل وحدة التحكم واللعبة في برنامجين مختلفين، ويجب أن يريا القيمة نفسها.";
+"validation.env_prefix_only_vulkan" = "لا يمكن ضبط “%@” إلا للحاوية كلها، في تكوينها: يجب أن تستخدم كل برامج الحاوية برنامج تشغيل Vulkan نفسه.";
 
 /* OpenGL through Direct3D 9 (GLDirect), per program */
 "editor.graphics_card" = "الرسوميات";
@@ -729,3 +752,62 @@
 "dialog.err_gldirect" = "تعذر تحديث ملفات GLDirect";
 "gldirect.err_foreign_dll" = "يوجد في “%@” ملف opengl32.dll لم يضعه FineWine، لذا لا يمكن وضع GLDirect بجانب البرنامج. لا يستبدله FineWine. انقله إلى مكان آخر، أو أوقف تشغيل OpenGL عبر Direct3D 9 لهذا البرنامج.";
 "gldirect.err_runtime_files" = "ينقص GLDirect في بيئة التشغيل الملف %@. اختر بيئة تشغيل فيها GLDirect، أو أوقف تشغيل OpenGL عبر Direct3D 9 لهذا البرنامج.";
+
+/* Sidebar groups (Steam, Other, one per tag) and the user's tags */
+"sidebar.group_steam" = "Steam";
+"sidebar.group_other" = "أخرى";
+"sidebar.group_a11y" = "مجموعة %@، %lld حاويات";
+"sidebar.row_group_hint" = "في مجموعة %@";
+"sidebar.groups_menu" = "المجموعات";
+"sidebar.show_groups" = "إظهار المجموعات";
+"sidebar.show_all" = "إظهار كل المجموعات";
+"sidebar.expand_all" = "توسيع الكل";
+"sidebar.collapse_all" = "طي الكل";
+"sidebar.hide_group" = "إخفاء المجموعة";
+"sidebar.steam_hidden_in_settings" = "حاويات Steam مخفية في الإعدادات › Steam.";
+"sidebar.tag_group_empty" = "لا توجد حاويات بهذا الوسم. أضِفه من قائمة الحاوية.";
+"sidebar.all_hidden_title" = "الحاويات في مجموعات مخفية";
+"sidebar.all_hidden_msg" = "%lld حاويات في مجموعات أخفيتها.";
+"sidebar.all_hidden_msg_single" = "حاوية واحدة في مجموعات أخفيتها.";
+"tags.menu" = "الوسوم";
+"tags.manage" = "إدارة الوسوم…";
+"tags.manager_title" = "الوسوم";
+"tags.new_and_assign" = "وسم جديد…";
+"tags.new_title" = "وسم جديد";
+"tags.new_placeholder" = "اسم الوسم";
+"tags.add" = "إضافة";
+"tags.done" = "تم";
+"tags.none_yet" = "لا توجد وسوم بعد. أضِف وسمًا لتجميع الحاويات بطريقتك.";
+"tags.used_by" = "%lld حاويات";
+"tags.used_by_single" = "حاوية واحدة";
+"tags.rename" = "إعادة تسمية الوسم…";
+"tags.color" = "لون الوسم";
+"tags.delete" = "حذف الوسم…";
+"tags.delete_title" = "هل تريد حذف الوسم ”%@“؟";
+"tags.delete_msg" = "ستتم إزالته من %lld حاويات. لن تتغير الحاويات نفسها.";
+"tags.delete_msg_single" = "ستتم إزالته من حاوية واحدة. لن تتغير الحاوية نفسها.";
+"tags.delete_action" = "حذف الوسم";
+"tags.move_up" = "نقل لأعلى";
+"tags.move_down" = "نقل لأسفل";
+"tags.edit" = "تعديل الوسوم";
+"tags.edit_help" = "إضافة وسوم إلى هذه الحاوية أو إزالتها";
+"tags.more" = "+%lld";
+"tags.help_list" = "الوسوم: %@";
+"tags.a11y_list" = "الوسوم: %@";
+"tags.a11y_tag" = "الوسم %@";
+"tags.err_empty" = "يحتاج الوسم إلى اسم.";
+"tags.err_too_long" = "اسم الوسم طويل جدًا (32 حرفًا على الأكثر).";
+"tags.err_taken" = "يوجد وسم باسم ”%@“ بالفعل.";
+"tags.err_save" = "تعذّر حفظ وسوم ”%@“.";
+"tag_color.red" = "أحمر";
+"tag_color.orange" = "برتقالي";
+"tag_color.yellow" = "أصفر";
+"tag_color.green" = "أخضر";
+"tag_color.mint" = "نعناعي";
+"tag_color.teal" = "أزرق مخضر";
+"tag_color.blue" = "أزرق";
+"tag_color.indigo" = "نيلي";
+"tag_color.purple" = "بنفسجي";
+"tag_color.pink" = "وردي";
+"tag_color.brown" = "بني";
+"tag_color.gray" = "رمادي";

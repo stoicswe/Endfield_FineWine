@@ -172,6 +172,103 @@ This directory does not contain Wine itself — only diffs to be applied to a Wi
 Applied by `scripts/build-finewine-runtime.sh` on top of `patches/ARM` (minus the two x86-only
 kernel32 patches, which cannot be built as ARM64EC), against upstream Wine 11.21.
 
+- `0101-ntdll-a-fault-on-a-thread-wine-did-not-create-crashes-the-process-instead-of-hanging-it.patch`:
+  Wine's fault handlers need the faulting thread's TEB, which threads Wine did not create lack
+  (the Cocoa main thread has thread data without one; GCD, Metal and Core Audio threads have no
+  thread data). There `setup_raise_exception` faulted again inside the handler, with the signal
+  blocked, and macOS re-ran the load forever: the process hung at full CPU with no crash report
+  (Control Resonant with DLSS frame generation turned on). Now such a thread still gets the
+  handling that needs no TEB (shared data page reads, write watches and write/execute page
+  flips through `virtual_handle_fault`, the `CurrentEL` emulation); anything else logs one
+  "not a Windows thread" line, puts the signal back to its default action and lets the
+  instruction run again, so the process crashes with a normal crash report (a sent signal, such
+  as `abort()`, is raised again). Test: `tests/runtime/native-thread-fault.c`, a library
+  injected with `DYLD_INSERT_LIBRARIES` that faults on a pthread of its own and on the main
+  thread (wired into `scripts/test-finewine-runtime.sh`, 20 s limit).
+- `0100-winemac-an-opengl-context-freed-on-a-wine-thread-is-not-released-again-on-the-main-thread.patch`:
+  upstream's `WineOpenGLContext` ran `[super clearDrawable]` on the main thread in an
+  `OnMainThread` block that captured `self`. When `wglDeleteContext` dropped the last reference
+  on a Wine thread, `-[NSOpenGLContext dealloc]` called `-clearDrawable`, the block retained the
+  context mid-dealloc (a no-op), and its release on the main thread, after the Wine thread had
+  gone on, reached freed memory. wined3d's OpenGL probe, run when a game makes a new DXGI
+  factory (Control turning DLSS frame generation on), took that path. The blocks in
+  `-clearDrawable`, `-setView:` and `-resetSurfaceIfBackingSizeChanged` now hold the context as a
+  plain pointer and call the superclass through `objc_msgSendSuper` (`OnMainThread` waits for
+  the body, so it is alive while that runs); `-dealloc` no longer releases the view a second
+  time. Test: `tests/runtime/swapchain-churn.c` under `NSZombieEnabled=YES` (wired into
+  `scripts/test-finewine-runtime.sh`: 25 Direct3D 12 rounds on vkd3d-proton/KosmicKrisp and
+  150 OpenGL-only rounds); the old runtime stopped in every 150-round run, the patched one in
+  none of 13 runs.
+- `0099-wintrust-finewine-s-signed-nvngx-dll-counts-only-when-the-prefix-opts-in.patch`:
+  NVIDIA's Streamline (Control Resonant and other Streamline games) loads an NGX core library
+  from `C:\windows\system32` only if `CryptQueryObject` finds an embedded signature in it and
+  `WinVerifyTrust` accepts it. `scripts/build-dxmt.sh` signs FineWine's `nvngx.dll` (DXMT's
+  DLSS-to-MetalFX shim) with a throwaway key; since Wine does not check who signed a file, that
+  alone would make the shim load in every prefix. This patch makes `CryptSIPGetSignedDataMsg`
+  for PE files treat a Wine built-in's signature as absent unless `FINEWINE_TRUST_FINEWINE_NVNGX=1`
+  (the app setting "Let Streamline load FineWine's DLSS"; off by default) and the file actually
+  opened, judged by its handle, is `C:\windows\system32\nvngx.dll`. A built-in is judged by the
+  loader's own rule ("Wine builtin DLL" at offset 0x40). Files that are not Wine built-ins are
+  never touched, and nothing is forced to success: a shown signature is checked as usual, so a
+  changed file fails its digest. Test: `tests/runtime/wintrust-finewine-nvngx.c` (wired into
+  `scripts/test-finewine-runtime.sh`); Streamline then reports DLSS and DLSS-G supported.
+- `0098-win32u-winemac-an-overlay-while-shaders-compile.patch`: while a program compiles Metal
+  shaders and pipelines, the Mac driver shows a small capsule, "Compiling shaders… N" (and
+  "(M waiting)" when a layer knows of more), with a thin progress bar under the text, in the
+  top-right corner of the program's window, and fades it out 1.5 s after the last compile. The
+  bar shows the share of the burst's compiles done (done / (done + compiling + waiting)); it
+  never moves back (when more work turns up it holds and its rest stands for the work left
+  then), is indeterminate when nothing is compiling and nothing is known to wait (rather than a
+  full bar), and is shown full for 0.35 s before the fade-out. Track in the label colour, fill
+  in the accent colour, its own Core Animation layers animated by the window server and set on
+  the overlay's 0.1 s tick only. There is no setting: it always shows while
+  shaders compile. `win32u.so` exports a block of counters, `finewine_shader_activity`
+  (`include/wine/finewine_shader_activity.h`, ABI 1), which DXMT, mtld3d, MoltenVK and
+  KosmicKrisp count into (their patches below); a compile costs two atomic adds and one load.
+  The first compile after the overlay went idle signals a run-loop source of the overlay's own
+  (no allocation, no lock); between bursts there is no timer, window or observer. The overlay
+  (new `cocoa_shaderoverlay.m`) is a borderless, non-activating panel that ignores the mouse
+  and can never be key, a child window of the program's frontmost visible window (one with a
+  Metal view first, else one of at least 320x200), at its level, taken off during full-screen
+  transitions, top-left when the Metal HUD is shown, always over the part of the window that
+  is on its screen (the screen's corner when too little is). A stuck guard stops compiles that
+  never end (60 s, nothing changing) from keeping it up; a later compile is never hidden by
+  it. Liquid Glass (`NSGlassEffectView`) on macOS 26 and later, a HUD `NSVisualEffectView` on
+  macOS 15-25. Console and windowless
+  programs never show it. `WINEDEBUG=+fwoverlay` traces it; `FINEWINE_TEST_OVERLAY_FALLBACK_MATERIAL=1`
+  forces the macOS 15 material for tests (it cannot hide the overlay). Tests:
+  `tests/runtime/shader-activity-protocol.c`, `shader-overlay.c` with `shader-overlay-driver.m`,
+  `shader-overlay-compile.c`, and `tests/moltenvk/shader-activity.c`.
+- `0097-winevulkan-the-vulkan-properties-inside-a-layered-api-entry-reach-the-driver.patch`:
+  a program that asks a Vulkan driver what it is layered on (VK_KHR_maintenance7, with
+  `VkPhysicalDeviceLayeredApiVulkanPropertiesKHR` chained to a list entry) died with
+  "Exception 0xc0000005 in Unix call": winevulkan's copy of the chain left the type and chain
+  of the embedded `VkPhysicalDeviceProperties2` uninitialized and followed that pointer on the
+  way back. ARM64, x64 and 32-bit, on MoltenVK and on KosmicKrisp alike; vkd3d-proton's
+  D3D12CreateDevice failed this way. `make_vulkan` now treats such an embedded structure as
+  input; the six generated lines are added to `vulkan_thunks.c` by hand (only `winevulkan.so`
+  changes). Test: `tests/runtime/vulkan-layered-api.c`.
+- `0096-dxgi-swap-chains-for-vkd3d-proton-queues.patch`: vkd3d-proton ships no DXGI, and a
+  swap chain for one of its command queues can only be made through an interface the queue
+  answers (`IDXGIVkSwapChainFactory`). Wine's DXGI did not know it and called Wine's own vkd3d
+  on a foreign object. `CreateSwapChainForHwnd` now asks for that interface first and wraps
+  the presenter it gets in an `IDXGISwapChain4` (new `vkd3d_proton_swapchain.c`): back
+  buffers, presents, resizing, frame latency and its waitable object, colour space and frame
+  statistics go to the presenter; full-screen state goes through wined3d's swap chain state,
+  so FineWine's display mode emulation applies. Every other device takes the path it took
+  before. The same sources build `winedxgi.dll`, so it works behind DXMT's DXGI too. Tested by
+  `tests/runtime/d3d12-clear.c` with both; full-screen mode has not been run.
+- `0095-win32u-winemac-a-second-vulkan-driver-chosen-per-process.patch`:
+  `FINEWINE_VULKAN_DRIVER=kosmickrisp` makes a process use KosmicKrisp, Mesa's Vulkan driver on
+  Metal (macOS 26 and later), in place of MoltenVK; unset, empty or `moltenvk` is MoltenVK
+  exactly as before. win32u drives the driver through its ICD entry points, without the Vulkan
+  loader, from `<runtime>/lib/kosmickrisp/libvulkan_kosmickrisp.dylib` (or
+  `FINEWINE_VULKAN_DRIVER_PATH`, for tests). A driver that is missing or does not load gives
+  one error line and MoltenVK; a line "finewine: Vulkan driver: KosmicKrisp" (or MoltenVK)
+  says which one the process got. winemac accepts the driver's surface extension, and one
+  win32u call that used a Vulkan 1.1 name on a 1.0 instance uses the extension's name. The
+  driver must be the same for every process of a prefix, and `FINEWINE_DLSS` must not be set
+  with KosmicKrisp. See docs/project-information/37 and the `kosmickrisp/` section below.
 - `0094-ntdll-arm64ec-x64-debug-registers-are-kept-and-read-back.patch`: an x64 program's
   debug registers (Dr0-Dr3, Dr6, Dr7) are kept per thread, sanitized as Windows does, and read
   back through GetThreadContext and in exception contexts, kept in the thread's own TEB (no lock);
@@ -616,6 +713,13 @@ builds for the CrossOver payloads do not get these. Apache-2.0, like MoltenVK.
   is drawn off screen and upscaled into the drawable with MetalFX's spatial scaler at present:
   what `patches/dxmt/0004` does for Direct3D 11, for Vulkan and Direct3D 12. Same switches as
   DXMT (`FINEWINE_METALFX_AUTO`, `finewine.metalfx.<process id>`, `FINEWINE_METALFX_SWAPCHAIN=0`).
+- `0008-shader-and-pipeline-compiles-reach-the-finewine-overlay.patch`: the Metal libraries,
+  function specializations and pipeline states MoltenVK compiles for the program, including
+  the pipeline cache's background replay, count into runtime 0098's `finewine_shader_activity`
+  block (`Utility/finewine_shader_activity.h`, `MVKFineWineShaderActivity.h`), on the calling
+  thread. Support shaders, the watermark and library cache hits do not count; a pipeline
+  already in MoltenVK's caches still counts its pipeline state and specializations, which Metal
+  makes again. Test: `tests/moltenvk/shader-activity.c`.
 
 The patches apply as a series on `0001`. Details and limits are in
 [`docs/project-information/21-metal4-and-ray-tracing.md`](../docs/project-information/21-metal4-and-ray-tracing.md).
@@ -764,6 +868,32 @@ FEX's Windows ARM64EC build is installed in the runtime as `xtajit64.dll`, and i
   Siliconium).
 - `0014-config-god-of-war-gets-the-unfused-multiply-add-of-shadow-of-the-tomb-raider.patch`:
   DXMT's `defuseFma` for God of War's depth prepass (white specks, MacGameFix).
+- `0015-nvngx-nvapi-dlss-for-direct3d-12-on-vkd3d-proton.patch`: DLSS for Direct3D 12 on
+  vkd3d-proton. nvngx.dll asks the command list's device for `ID3D12DXVKInteropDevice1`, takes
+  each resource's VkImage from it and records FineWine's MetalFX request between
+  `BeginVkCommandBufferInterop` and `EndVkCommandBufferInterop`, with a full barrier on either
+  side; Wine's vkd3d keeps the two FineWine GUIDs of runtime patch 0009. The request goes only to
+  a driver that takes it (MoltenVK's driver id, or "FineWine MetalFX" in `driverInfo`, checked
+  once for the process and once for vkd3d-proton's device); elsewhere DLSS is reported as not
+  available. NVAPI gains the Direct3D 12 calls Control Resonant asks for
+  (`SetCreatePipelineStateOptions`) and those dxvk-nvapi answers for an Ada GPU (shader
+  extensions off, graphics and ray tracing caps, meta commands none, Reflex markers as no-ops);
+  the depth-bounds calls are left out, as KosmicKrisp has no depth bounds.
+- `0016-winemetal-shader-and-pipeline-compiles-reach-the-finewine-overlay.patch`: DXBC→AIR
+  translations (`SM50Compile` and the tessellation and geometry stage thunks, 64-bit and
+  32-bit; any thread) and the pipeline states made on Direct3D 11's pipeline workers count into
+  runtime 0098's `finewine_shader_activity` block. The workers mark themselves once with the
+  new `WMTSetShaderCompileThread` (unix call 146, exported by both `winemetal.dll` builds);
+  DXMT's own clear, copy and presenter pipelines and DXMT shader-cache hits do not count.
+  Direct3D 12 is not touched.
+- `0017-nvngx-streamline-s-dlss-g-sees-frame-interpolation-available.patch`: Streamline's
+  `sl.dlss_g` (by its disassembly) reads both `FrameGeneration.Available` and
+  `FrameInterpolation.Available` from the NGX capability parameters. The shim's `GetCapabilityParameters` (Direct3D 12 / Vulkan path, `nvngx_moltenvk.cpp`)
+  now sets `FrameInterpolation.Available` (and its `FeatureInitResult` / `NeedsUpdatedDriver`)
+  alongside `FrameGeneration` — supported when the driver takes the MetalFX request, not
+  supported otherwise. The MetalFX frame interpolator does the work for either name. (Tested with
+  Control Resonant's Streamline 2.12: DLSS-G was reported supported without this too, so it only
+  keeps the two names in step.)
 - `build-arm64ec-finewine.txt` is the meson cross file `scripts/build-dxmt.sh` builds DXMT with.
   It is DXMT's own ARM64EC cross file plus one linker flag (see the comment in the file).
 
@@ -807,7 +937,7 @@ docs/project-information/36 for how it is used and what Wine still lacks for it.
 llvm-mingw's clang needs no source changes, only `-Wno-error=incompatible-pointer-types`
 (set in the script).
 
-## `mtld3d/` — mtld3d's Mac side, for 32-bit programs
+## `mtld3d/` — mtld3d's Mac side
 
 Applied by `scripts/build-mtld3d.sh build` to github.com/athei/mtld3d at the commit of the
 release in `finewine-sources.lock` (`MTLD3D_*`). Only `mtld3d.so` is built from source (Rust,
@@ -820,4 +950,411 @@ the crates its `unix/Cargo.lock` pins); the DLLs are the release's.
   completion cell handed back to the 32-bit side loses the base again. The base is 0 in every
   other process. With a built `mtld3d.so` the script also installs the release's
   `i386-windows` DLLs.
+- `0002-shader-and-pipeline-compiles-reach-the-finewine-overlay.patch`: `mtld3d.so` counts
+  each MSL library and render pipeline it compiles (`compile_shader_library`,
+  `create_render_pipeline`; live and prewarm) into runtime 0098's block, through a Rust mirror
+  of the header (`unix/unix/src/shader_activity.rs`), and reports the prewarm list as `queued`.
+  Its helper pipelines (present, blit, clears, uploads, depth transfer) stay out. The Metal view
+  exists before the prewarm starts (`AttachMetalLayer` comes before `spawn_native_encoder`).
 
+## `kosmickrisp/` — KosmicKrisp, the runtime's second Vulkan driver
+
+Applied by `scripts/build-kosmickrisp.sh` to Mesa at the commit in `finewine-sources.lock`
+(`MESA_*`), in name order. Only the KosmicKrisp driver (Vulkan on Metal) is built, for arm64
+and macOS 26.0 and later; it goes into the runtime as
+`lib/kosmickrisp/libvulkan_kosmickrisp.dylib`, and a prefix uses it with
+`FINEWINE_VULKAN_DRIVER=kosmickrisp` (runtime patch 0095). MoltenVK stays the default. The
+first three patches close the gaps that kept vkd3d-proton from creating a device or offering
+Shader Model 6.2 and above; they are ported from Mach9's Mesa fork (github.com/athei/mesa,
+branch `macos-patched`; MIT, as Mesa; LLM-generated upstream of Mach9 and carried by the
+user's decision). See docs/project-information/37.
+
+- `0001-kk-transform-feedback.patch`: VK_EXT_transform_feedback, which vkd3d-proton will not
+  create a device without ("Lacking support for transform feedback") and Direct3D stream
+  output is built on. It runs through the driver's geometry shader emulation: buffer and
+  counter bindings, stream queries and draws from a byte count. From Mach9 441644ace, with six
+  hunks placed by hand for the locked commit.
+
+- `0002-kk-single-texel-alignment-for-texel-buffer-views.patch`: vkd3d-proton also refuses a
+  device unless texel buffer views may start at any element. Metal wants the offset aligned
+  (16 bytes), so a view is created at the aligned offset below and shaders add the texels in
+  between; `maxTexelBufferElements` is 15 lower. From Mach9 b5b1758ff, unchanged.
+
+- `0003-kk-denormal-preserve-and-flush-to-zero-for-32-bit-floats.patch`: vkd3d-proton offers
+  Shader Model 6.2 and above only with denormal controls for 32-bit floats. They are now
+  reported, and a shader that asks for either mode gets the operations Metal treats otherwise
+  done in software (new `kk_nir_lower_denorm.c`). The 16-bit preserve flag is Mach9's claim
+  and was not checked. From Mach9 6be324baa, with three hunks placed by hand.
+
+- `0004-kk-transform-feedback-counter-copies-run-in-order.patch`: FineWine's fix on top of
+  0001. Stopping transform feedback into a counter buffer and resuming from it lost the
+  position, and a byte-count draw drew a wrong number of vertices: the counter copies are
+  compute dispatches, which Metal 4 runs in no fixed order without a barrier between them.
+  Barriers are added around them. Found and checked with a native test (30 runs of 30).
+
+- `0005-wsi-metal-a-swapchain-that-is-not-the-size-of-its-layer-is-stretched.patch`:
+  FineWine's change to Mesa's Metal window code. A swap chain smaller than its layer (a render
+  size below 100%, an emulated display mode) was already stretched to the window by Core
+  Animation, but the driver said it supports no scaling and returned `VK_SUBOPTIMAL_KHR` from
+  every present (712 of 712 at render size 75%), which makes a program create its swap chain
+  again after every frame. It now reports stretching, honours the request for it, and
+  presents without that result (0 of 713). Checked with `tests/runtime/vulkan-upscale.c`.
+
+Rendering fixes for Direct3D 12 games on vkd3d-proton (phase 5, Control Resonant's grey
+world). 0006 to 0016 are ported from Mach9's fork (commit ids, the author and the MIT licence
+in each patch; several say they are based on Hadron's patches); 0017 and 0018 are FineWine's.
+Each was checked with a native test that loads the driver directly (in
+`build/kk-render-build`) and the Wine-side tests named below.
+
+- `0006-kk-sampler-min-max-reduction-emulated-before-apple-family-10.patch`: samplerFilterMinmax
+  on every Apple GPU. Metal samplers have a reduction mode only from Apple family 10, so on an
+  M1 to M4 vkd3d-proton made Direct3D 12 MINIMUM/MAXIMUM samplers (depth pyramids, occlusion
+  culling) into averaging ones. Before family 10 the shader now does the reduction itself
+  (new `kk_nir_lower_sampler_minmax.c`). Mach9 31852efe and a30df858 plus one hunk of its sparse
+  commit. 15472 native checks exact; `tests/runtime/d3d12-minmax.c` gives reductions, not
+  averages, through vkd3d-proton. Review fix: the pass runs before the custom border colour
+  lowering, so border texels take part in a MIN/MAX reduction with the border colour (before,
+  a blend of two reductions); a clamp-to-border case added to the native test, 16336 exact.
+- `0007-kk-custom-border-colours-and-border-colour-swizzle-by-default.patch`:
+  VK_EXT_custom_border_color (with format-less colours, as vkd3d-proton makes them) and
+  VK_EXT_border_color_swizzle reported without the experimental flag; depth comparisons take
+  the border too. Mach9 c4667264. 13 of 13 native checks.
+- `0008-kk-compute-shader-derivatives.patch`: VK_KHR_compute_shader_derivatives (quad and linear
+  groups), one of the three things vkd3d-proton needs for Shader Model 6.6. Mach9 87d726df, plus
+  FineWine's fix: in quad groups the global invocation id is rebuilt from the shuffled local id
+  (before it, dFdy was 0 and implicit LODs one level too coarse). 384 of 384 native checks.
+- `0009-kk-64-bit-atomics-on-buffers-shared-memory-and-r64-images.patch`: 64-bit atomics on
+  buffers, shared memory and R64 images, lowered to a lock arena (Metal has almost none). With
+  0008, vkd3d-proton logs "Enabling support for SM 6.6". Mach9 a8a4de11, seven hunks placed by
+  hand. 9 of 9 native checks.
+- `0010-kk-wireframe-polygons-through-metal-triangle-fill-mode.patch`: fillModeNonSolid through
+  Metal's triangle fill mode (lines only; points are drawn as lines). Part of Mach9 e9f4bc19.
+- `0011-kk-shader-image-and-limit-fixes-found-by-the-vulkan-cts.patch`: Mach9's corrections from
+  the Vulkan CTS that can touch a Direct3D 12 game (fragment output types and swizzles, a 32-bit
+  sampler LOD bias, alpha to coverage, 3D image views and copies, limits). Mach9 11053cf4 and
+  acd5376e; three-component 32-bit texel buffers left out.
+- `0012-util-the-emulated-barrier-returns-to-one-serial-thread.patch`: Mesa's emulated
+  pthread barrier (macOS has none) let every thread through as the serial one. Mach9 0349fadc.
+- `0013-wsi-metal-fifo-presents-paced-by-a-minimum-duration.patch`: FIFO paced by a minimum
+  present duration of one refresh instead of display sync, so ProMotion panels are not held to
+  a fraction of their rate. Mach9 073a4f86.
+- `0014-wsi-metal-the-surface-and-its-swapchains-keep-a-reference-to-the-layer.patch`: the
+  surface and its swap chains retain the CAMetalLayer (Wine releases it when a window goes).
+  Mach9 4bf71394.
+- `0015-wsi-metal-presents-the-compositor-holds-are-not-waited-on.patch`: a covered or minimised
+  window no longer blocks vkd3d-proton's present waits; nextDrawable runs on a queue of the
+  swap chain's own. Mach9 5fcb98bc.
+- `0016-kk-wsi-metal-drawables-made-resident-per-blit-not-per-queue.patch`: a layer's residency
+  set is used by the blit command buffer instead of being added to the queue (at most 32 per
+  queue). Mach9 9a6dbc6e. 0012 to 0016 together: 0 suboptimal presents at 100% and 75% render
+  size, about 120 frames a second.
+- `0017-kk-render-pipelines-follow-the-color-attachments-of-the-render-pass.patch`:
+  VK_EXT_dynamic_rendering_unused_attachments, which vkd3d-proton says it needs "for correct
+  operation". On Apple GPUs a pipeline whose colour attachments are not the pass's writes the
+  later attachments at the wrong tile offsets (each G-buffer target got the next one's colour,
+  the last zeros). Render pipelines are now built per set of pass formats. FineWine's own; 84
+  of 84 native checks.
+- `0018-kk-a-color-attachment-a-fragment-function-blends-with-gets-a-stand-in.patch`: a pass
+  with no attachment where the pipeline blends (a null RTV in a blended slot) gets a memoryless
+  stand-in, as Metal refuses such a pipeline. FineWine's own; with 0017, 90 of 90 native checks
+  under Metal API validation, and vkd3d-proton's unknown-RTV-format test passes.
+
+MetalFX and DLSS (phase 8), FineWine's own, the KosmicKrisp counterparts of
+`patches/moltenvk/0004` to `0006`; they carry Mesa's `Generated-by: LLM` trailer.
+
+- `0019-kk-metalfx-as-a-command-for-dlss-on-direct3d-12-and-vulkan.patch`: the MetalFX request
+  nvngx.dll records for DLSS (`vkCmdPushConstants` with a null layout and the stage mask
+  0x584D5746) is taken in `kk_CmdPushConstants2KHR`: temporal upscale (MTL4FXTemporalScaler),
+  frame interpolation (MTL4FXFrameInterpolator), release. The command recorder in
+  `vk_cmd_queue_gen.py` skips a null layout, so replayed and secondary command buffers work.
+  `driverInfo` ends in ", FineWine MetalFX", which nvngx.dll (`patches/dxmt/0015`) looks for
+  before it sends a request and `scripts/build-kosmickrisp.sh` looks for before it writes
+  `"metalfx": true` into the runtime's `vulkan-kosmickrisp` entry (the app then keeps
+  `FINEWINE_DLSS` for prefixes on KosmicKrisp). Review fixes: effects are made for the whole
+  input texture and take the render subrect per frame (dynamic resolution no longer makes them
+  again every frame); the command buffer keeps every Metal object it recorded with
+  (`kk_cmd_buffer::metal_objects`) until it is reset; outputs not in private storage go
+  through a texture of our own; without MetalFX the colour is scaled to the output with a
+  filtered blit; the marker is only reported where MTL4FXTemporalScaler runs.
+- `0020-wsi-metal-kk-upscale-a-swapchain-smaller-than-its-window-with-metalfx.patch`: a swap
+  chain 5% to 4x smaller than its window gets drawables of the window's size and MTL4FXSpatialScaler
+  in place of the present blit; the same switch as MoltenVK's (`FINEWINE_METALFX_AUTO`,
+  `finewine.metalfx.<pid>`, `FINEWINE_METALFX_SWAPCHAIN=0`). Rebased onto 0013 to 0016: the
+  drawable size is set before a fetch starts, and each drawable's own size decides blit or upscale.
+  Review fixes: one scaler per swap chain (new `destroy_upscale_state` hook), and the drawable
+  size is set on the fetch queue just before `nextDrawable`, never under a fetch still running.
+- `0021-kk-report-the-gpu-a-prefix-asks-for-except-to-vkd3d.patch`: `FINEWINE_GPU_VENDOR_ID`,
+  `_DEVICE_ID` and `_NAME` written into the device's properties (so the pipeline cache header
+  matches), except for instances whose engine is "vkd3d": vkd3d-proton turns on NVIDIA-only code
+  paths for vendor 0x10de, and Direct3D 12 games get the adapter from DXGI and NVAPI anyway.
+
+Device generated commands (ExecuteIndirect with per-command state), made on 0001-0005 as
+`build/kk-dgc-patches/dgc-0001` to `0003` and rebased onto 0006-0021 as 0022-0024; each patch
+says what the rebase changed and how it was checked.
+
+- `0022-kk-device-generated-commands.patch`: VK_EXT_device_generated_commands, which
+  vkd3d-proton builds Direct3D 12 command signatures that change root constants, root
+  descriptors, vertex or index buffer views per command on; without it each command draws
+  with the state bound before ("Device generated commands is not supported by
+  implementation"). A libkk kernel (`kk_dgc.cl`) writes a root table and Metal indirect
+  arguments per sequence, then one indirect draw or dispatch per sequence. Mach9 e1c0fdbf
+  (based on Hadron's patches), MIT; three hunks placed by hand for 681b4df, and the
+  extension-list line placed by hand in the rebase (0007 and 0017 had added extensions
+  around it).
+- `0023-kk-device-generated-commands-with-geometry-shaders.patch`: the geometry stage too, as
+  vkd3d-proton turns the feature off unless every graphics stage and compute is supported;
+  generated draws run through the geometry and tessellation emulation. Mach9 a86f1cbe; the
+  "is a geometry stage emulated" test asks `kk_gs_info` (transform feedback, 0001, emulates
+  one too).
+- `0024-kk-device-generated-commands-wait-for-what-their-kernels-wrote.patch`: FineWine's own.
+  Metal 4 orders nothing by itself, and nothing ordered the generation kernels before the
+  draws and dispatches that read what they wrote (draws with zeroed arguments in some runs, a
+  generated dispatch that never wrote). Barriers after each generation kernel, and
+  VK_PIPELINE_STAGE_2_COMMAND_PREPROCESS_BIT_EXT mapped to Metal's dispatch stage. Native
+  test `kkdgc` 12 of 12 cases in 10 runs of 10, also under Metal validation;
+  `tests/runtime/d3d12-execute-indirect.c` passes through vkd3d-proton, ARM64 and x64 (a suite
+  check; with a driver of 0001-0021 it fails 6 of 6).
+- `0025-kk-shader-and-pipeline-compiles-reach-the-finewine-overlay.patch`: FineWine's own.
+  KosmicKrisp's compute and graphics libraries and pipeline states, and the render-pipeline
+  variants of 0017, count into runtime 0098's `finewine_shader_activity` block. Mesa's
+  `vk_meta` pipelines (clears, blits, resolves) are left out through a thread-local depth
+  counter around the three pipeline-creating calls in the common `src/vulkan/runtime/vk_meta.c`;
+  the driver's own kernels (`kk_device_lib.c`, device generated commands) never reach the
+  counted functions. A pipeline found in Mesa's cache counts nothing. Test:
+  `tests/moltenvk/shader-activity.c` (with the meta exclusion off, 6 + 6 meta compiles counted).
+
+Logging, a compiler workaround, the geometry heap and hang diagnostics, made in
+`build/kk-logging`, `build/kk-atomicwa` and `build/kk-diag` and put on 0001-0025 as commits in
+`build/kk-release/mesa`, which also has the build scripts and the new test `adjtest/kkadj`.
+Each patch says how it was checked; all four are FineWine's own.
+
+- `0026-kk-log-gpu-failures-and-vulkan-errors-when-asked.patch`: with `FINEWINE_KK_LOG=1`, or
+  `MESA_LOG_FILE` / `MESA_LOG_FILE_AUTO` set, the instance prints Vulkan error and device-lost
+  reasons (`enable_debug_logging`), failed command buffers with the whole Metal error (its
+  userInfo says which fault) and command buffers slower than `FINEWINE_KK_SLOW_MS` (250 ms).
+  `MESA_LOG_FILE` takes `%n` (program) and `%p` (pid) and is then opened for appending, so the
+  Steam stand-in's process no longer truncates the game's file. The driver carries the text
+  `FineWine log files %n %p`, which the app looks for before it uses `%n-%p`; keep it. Off,
+  nothing changes.
+- `0027-kk-per-lane-atomic-operands-after-subgroup-loops.patch`: `KK_WORKAROUND_21`, two
+  Metal compiler problems after loops with subgroup operations (an atomic of the loop counter
+  combined as if every lane had one lane's value; a ballot in a break branch run after the
+  loop by every lane). A NIR pass gives such atomics their value through a shuffle of the
+  lane's own value, and such breaks get `KK_WORKAROUND_9`'s condition in every shader.
+  `FW_KK_ATOMIC_WA=0` or `MESA_KK_DISABLE_WORKAROUNDS=21` turns it off. Tests `kkwf`, `kkcull`;
+  `docs/drivers/kosmickrisp/workarounds.rst` has the entry.
+- `0028-kk-the-geometry-heap-grows-and-draws-that-do-not-fit-come-out-empty.patch`: the
+  128 MB heap that index unrolling, geometry shaders and tessellation allocate from on the GPU.
+  Past its end, upstream aborted the allocating thread only (a work group waiting at a barrier
+  until the GPU watchdog) and kept adding failed requests to its bottom (which could wrap).
+  Now allocations can fail without moving the bottom past the end, failing draws come out
+  empty (restart, adjacency and generated-draw unrolling, GS and tessellation setup), the
+  GPU records what the heap would have needed for the largest failed request (the bottom, at
+  most the heap's size, plus that request), and the driver grows the heap for later command
+  buffers (up to 2 GB; old heaps freed with the device; a size the allocation refused is not
+  asked for again). Index counts above 64M are
+  treated as garbage. Left: the tessellator's per-patch point allocation still aborts its
+  thread (no barrier waits on it). Tests `kkadj` (new), `kkheap heap`. In the generated-draw
+  benchmark (`kkdgc_dgcstress bench`) 0001-0029 is within run-to-run spread of 0001-0025; a
+  first version that reserved every request with compare-and-swap cost about 10%.
+- `0029-kk-hang-diagnostics-when-debug-logging-is-on.patch`: the diagnostics of `build/kk-diag`,
+  off unless `FINEWINE_KK_LOG=1` (the debug-logging box) or one of `FW_KK_HANG_TS`,
+  `FW_KK_HANG_MS`, `FW_KK_DGC_SNAP`, `FW_KK_DGC_CLAMP` is set; off, each hook is one inline
+  check and the generated-commands kernels take their old path. On: a record of each command
+  buffer's encoders and pipelines, sparse "watchdog" timestamps by default (`FW_KK_HANG_TS`
+  off / watchdog / cmdbuf / encoder), a GPU-written copy of what each generated-commands call
+  processed (`FW_KK_DGC_SNAP`, 128 sequences), and for a failed command buffer or one slower
+  than `FW_KK_HANG_MS` (1000) a report ("FineWine hang:" and "FineWine dgc:" lines) with the
+  MSL of the pipelines involved in `kk-shaders/` beside the log file. `FW_KK_DGC_CLAMP=n`
+  (zero generated draws above n instances or 64M indices) changes rendering and is never on by
+  default. The ad hoc counters and "FineWine diag:" lines of `build/kk-diag` are left out
+  (0026 covers them). Timestamps come from at most 4 Metal counter heaps per device (Metal
+  allows 32 per process, the app's timestamp query pools included, of at most 4096 entries),
+  made when needed and handed out in blocks of 64 to command buffers, which give them back
+  after their report; no free block or a refused heap is logged once, never per buffer (the
+  first version made a heap per command buffer and, in Control Resonant, logged 5300 heap
+  errors and timed nothing). A report lists every encoder of the buffer (kind, timing, draws,
+  dispatches, libkk kernels, pipelines with debug names and MSL hashes) and dumps the MSL of
+  every pipeline in it (once per hash, at most 64 MB per process).
+  `FW_KK_SKIP_PIPELINES=<hash>[,<hash>...]` (hashes as the reports print them) leaves out the
+  draws, dispatches and generated-commands calls whose bound shaders have a listed MSL hash,
+  counts them and logs each hash once, with or without the diagnostics: a bisect switch for a
+  hang, never on by default. Tests `kkdgc_dgcdiag`, `kkdgc_dgcreset`, `hangtest_short` (and
+  2000 short command buffers, up to 250 in flight, with no heap error and every timestamp
+  back); off, the same benchmark as 0028 is within run-to-run spread of 0001-0025.
+- `0030-kk-a-copy-stage-barrier-also-waits-for-compute-dispatches.patch`: FineWine's own fix for
+  Control Resonant's GPU timeouts. `VK_PIPELINE_STAGE_2_COPY_BIT` now maps to blit and dispatch,
+  because KosmicKrisp runs `vkCmdUpdateBuffer`/`vkCmdFillBuffer` as compute dispatches; without it
+  vkd3d-proton's `cs_resolve_query` could read a stale query map in the same compute encoder and
+  loop forever on a cyclic list. Found with 0029's diagnostics; confirmation in the game pending.
+- `0031-kk-generated-draws-run-only-the-sequences-the-count-gives.patch`: FineWine's own change
+  for Control Resonant's ExecuteIndirect cost. vkd3d-proton passes a command signature's
+  MaxCommandCount as `maxSequenceCount`, and KosmicKrisp recorded one Metal draw (with a root
+  table bind) per sequence up to it, empty past the count: 3,437,860 draws in one frame, 9.4 s
+  of GPU time. Now the processing kernel writes the count it read into a small state buffer, a
+  hand-written MSL kernel (`kk_dgc_icb.c`) encodes one Metal indirect command buffer (ICB)
+  command per sequence used (root table, sampler table and per-draw data as buffers, the draw,
+  or reset() when empty), and the encoder runs the ICB with that range; pipeline and encoder
+  state are inherited. Indexed draws always go through `libkk_dgc_unroll` first (ICB draws have
+  no index buffer length), which now runs one threadgroup per sequence used on both paths.
+  Dispatches use a compute ICB the same way. Every pipeline of a device with
+  `deviceGeneratedCommands` is made with `supportIndirectCommandBuffers` (no measurable compile
+  or draw cost). Two ICBs per kind per command buffer, pooled per device, sized to
+  `maxSequenceCount` rounded up to 4096 (about 720 bytes per command; 45,056: about 31 MB),
+  with fences when one is used again in the same command buffer. ICB memory is bounded by
+  `FW_KK_DGC_ICB_BUDGET_MB` (768, all ICBs; over it a call goes one by one) and
+  `FW_KK_DGC_ICB_POOL_MB` (256, idle ones). Draws with the bound index buffer unroll into the
+  preprocess buffer, not into a new allocation per call. The per-sequence path stays for
+  tessellation, geometry shaders and transform feedback, adjacency, fans and last-vertex flat
+  shading without indices, multiview, compute shaders with per-draw data, more than
+  `FW_KK_DGC_ICB_MAX` (131072) sequences, calls over the budget and `FW_KK_DGC_ICB=0`; `FW_KK_DGC_ICB_LOG=1` logs
+  each call's path. Native test `build/kk-final/dgctest/kkdgc` (24 new cases: 4096 sequences
+  with few used, count 0 and maximum, conditional rendering, bound index buffer with negative
+  vertexOffset, restart strips, 8-bit indices, occlusion, several calls, dispatches) passes
+  with the switch on and off and under `MTL_DEBUG_LAYER=1`. Benchmark per call, 40,000
+  sequences with 300 used (CPU record + submit and wait): 1.6 + 0.6 ms -> 0.13 + 0.33 ms
+  without root tables, 9.8 + 2.4 -> 0.2-0.4 + 0.9-1.1 ms with push constants and vertex
+  buffers, 11.9 + 6.5 -> 0.3 + 0.5 ms indexed. Driver `build/kk-release/libvulkan_kosmickrisp-hunt-run3.dylib`
+  (0001-0031). Not checked in the game.
+- `0032-kk-command-allocators-above-a-size-are-released-not-pooled.patch`: FineWine's own fix
+  for memory Control Resonant kept after leaving the world (21 GB at the main menu, 17 GB of
+  it IOAccelerator regions of 32 and 48 KB). A Metal 4 command allocator keeps its high-water
+  size for life; KosmicKrisp pooled them per command pool and never released them before the
+  pool went away. Now a command buffer keeps its allocator until it is reset or freed (when
+  the GPU is done with it; before, the pool's other command buffers shared it while it was
+  pending), then it is reset and pooled. Allocators over 64 MB are pooled only until they are
+  10 s old, then released when they come back or found idle (`FW_KK_ALLOCATOR_KEEP_MB`,
+  `FW_KK_ALLOCATOR_BIG_S`; releasing every time instead cost 32% frame time on 200,000-draw
+  command buffers). `vkTrimCommandPool` releases pooled allocators too. `FW_KK_ALLOCATOR_LOG=1`
+  logs every allocator that comes back. Native test `build/kk-alloc/alloctest/kkalloc`: four
+  pools held 271 MB after small frames before, 15 MB after. Not checked in the game.
+- `0033-kk-preprocessed-generated-draws-run-inside-the-render-pass.patch`: FineWine's own change
+  for Control Resonant's ExecuteIndirect cost after 0031. Measured in the game (3024x1898, M3):
+  222 render passes with generated draws took 48.9 ms a frame and the 222 compute passes between
+  them 34.4 ms, because each call did its compute work in the render pass's place and so ended
+  and restarted it (on Apple GPUs every split stores and reloads every attachment).
+  vkd3d-proton already calls `vkCmdPreprocessGeneratedCommandsEXT` for nearly every
+  ExecuteIndirect (batched before the render pass, or in an earlier command buffer); it was
+  empty in KosmicKrisp. Now preprocessing does the work for draws: it uploads the state command
+  buffer's root table and per-draw data, takes commands from a render indirect command buffer
+  (ICB) that command buffer keeps until it is reset (16,384 commands shared by calls; a bigger
+  call gets its own), and records one kernel that encodes them; execution with
+  `isPreprocessed` runs that ICB inside the render pass with no compute work. One kernel per
+  call (`kk_dgc_icb_process_fill_draw` / `_dispatch`) replaces `libkk_dgc_process`, the heap
+  reset, `libkk_dgc_unroll` and the fill kernel, also when nothing was preprocessed; root tables
+  per sequence copy only the parts in use. Indexed draws read the application's index buffer
+  (token or bound) where the direct draws would (lists, strips with restart, no last-vertex flat
+  shading, no 8-bit indices), with each index count clamped on the GPU to what the index buffer
+  holds past firstIndex; the rest keeps the unroll. Left to execution: dispatches, conditional
+  rendering, what needs the unroll, multiview, calls above `FW_KK_DGC_PRE_MAX` (65,536),
+  preprocessing ICBs past 3/4 of `FW_KK_DGC_ICB_BUDGET_MB`, and re-recorded submissions (the
+  queue's replay never preprocesses). Preprocessing into another command buffer: the state words
+  live in the preprocess buffer, the template in the preprocessing command buffer, and the ICB is
+  shared, so either command buffer may be reset first. A preprocess left to execution marks its
+  preprocess buffer, so an older call preprocessed into it is not run instead. Root tables copy
+  push constants up to what `vkCmdPushConstants` set too.
+  Switches `FW_KK_DGC_FUSED=0`, `FW_KK_DGC_PRE=0`; `FW_KK_DGC_ICB_LOG=1` logs preprocessing and
+  preprocessed executes. With hang diagnostics on, the new paths stay on (timestamps measure
+  them) and only calls on the old path get "FineWine dgc:" copies; `FW_KK_DGC_DIAG=1` sends all
+  there. `kkdgc` (29 new cases: batched and hoisted, re-submitted, conditional rendering after
+  preprocessing, three calls sharing an ICB, a refused preprocess of a reused buffer, the state
+  command buffer reset first, a replay while the state command buffer records, push constants
+  past the commands layout's range) passes in every switch setting and under
+  `MTL_DEBUG_LAYER=1`. Benchmark per call with two noise-filled 3024x1898 targets: 0.42 ms ->
+  0.05 ms (100 small calls, batched), 0.41-0.51 -> 0.07-0.11 ms (with a few 13,000-sequence
+  calls). Driver `build/kk-release/libvulkan_kosmickrisp-perf2.dylib` (0001-0033). Not checked
+  in the game.
+- `0034-kk-generated-commands-are-sized-by-what-their-calls-used.patch`: FineWine's own fix for
+  Control Resonant losing the device when DLSS was switched to Ultra Performance. 0031 made every
+  indirect command buffer (ICB) for maxSequenceCount (Control: 106,319 and 114,917, with 0-4,833
+  used; about 720 bytes a command, 77 MB each), so a few command buffers in flight filled the
+  768 MB budget, and the calls that did not fit ran one by one: 16 calls of 106,319 Metal draws,
+  1.7 million draws and 5.2 s of GPU time in one command buffer, then an out-of-memory command
+  buffer error and VK_ERROR_DEVICE_LOST. The same sizes kept 0033's preprocessing from being
+  used (above `FW_KK_DGC_PRE_MAX`, or over the preprocessing budget). Now each call key
+  (indirect commands layout + the power of two of maxSequenceCount; a new key starts from what
+  its layout used) has a word in a small shared buffer that the processing kernel raises to the
+  count it read; later calls of the key get an ICB of the next
+  power of two of twice the most used (at least `FW_KK_DGC_CAP_MIN`, 4096; at most
+  maxSequenceCount and `FW_KK_DGC_ICB_MAX`), preprocessing reserves that many commands, and the
+  GPU runs at most that many sequences. A call above its limit draws its first sequences once,
+  is counted in an overflow record (read at completion and at recording; the first one is
+  logged) and the next recording is large enough. Calls without a count buffer are sized for
+  maxSequenceCount. The one-by-one path draws one and a half times the most used (1024 to
+  `FW_KK_DGC_SEQ_MAX`, 16,384) and at most `FW_KK_DGC_SEQ_BUDGET` (65,536, about 0.2 s of GPU
+  time) per command buffer; a geometry shader, tessellation or transform feedback sequence
+  restarts the render pass and counts as 128 draws (sized in steps of 16). `FW_KK_DGC_DEMAND=0`
+  sizes by maxSequenceCount again. `kkdgc` has eight new cases (16 calls per command buffer,
+  maxSequenceCount 120,000, count 50 -> 5000; a jump to 20,000: one frame draws 4096 per call,
+  the next all; a new maxSequenceCount every frame; geometry-shader calls); all 78 checks pass in
+  every switch setting and under `MTL_DEBUG_LAYER=1`, the slowest plain frame 50 ms. ICB memory in that
+  case 173 MB -> 5-23 MB; 300 used per call, batched: 5.7-7.9 -> 2.3-2.8 ms per frame. Driver
+  `build/kk-release/libvulkan_kosmickrisp-demand.dylib` (0001-0034). Not checked in the game.
+
+## `vkd3d-proton/` — vkd3d-proton, Direct3D 12 on KosmicKrisp
+
+Applied by `scripts/build-vkd3d-proton.sh` to vkd3d-proton at the commit in
+`finewine-sources.lock` (`VKD3D_PROTON_*`), built as ARM64X with its own `build-arm64x.txt`.
+It is the prefix setting "Direct3D 12 backend" beside Wine's vkd3d, for prefixes on
+KosmicKrisp: `d3d12.dll` and `d3d12core.dll` in the runtime's `lib/vkd3d-proton`, used when
+that folder comes first on `WINEDLLPATH`. Wine's DXGI presents its swap chains (runtime patch
+0096). Patches 0001 to 0008 are the eight commits of Mach9's vkd3d-proton
+(github.com/athei/vkd3d-proton, branch `macos-patched`, by Alexander Theißen; LGPL 2.1 or
+later, as vkd3d-proton), applied with no change to the code; 0009 and 0010 are FineWine's.
+
+- `0001-vkd3d-null-descriptors-are-written-with-a-type-each-mutable-set-can-hold.patch`: a
+  null descriptor was written with the type asked for into every bindless set, also into sets
+  whose mutable type list does not contain it. KosmicKrisp sizes mutable descriptors by that
+  list, so the write overran its slot and overwrote the neighbour.
+
+- `0002-vkd3d-typed-descriptors-of-raw-buffer-views-stop-at-maxtexelbufferelements.patch`: the
+  typed view written beside a raw or structured buffer view was created at full size even
+  above the driver's limit; Metal refuses such a texture buffer with an assertion that ends
+  the process (Jurassic World Evolution 2, a structured view over a 2 GB buffer). It is now
+  clamped to the limit.
+
+- `0003-vkd3d-the-back-buffer-index-restarts-from-0-on-every-changeproperties.patch`:
+  `GetCurrentBackBufferIndex` returns 0 after every successful `ResizeBuffers`, as on Windows,
+  also when nothing changed.
+
+- `0004-vkd3d-presents-to-a-minimized-window-are-paced-not-reported-as-occluded.patch`:
+  `Present` to a minimized window returned `DXGI_STATUS_OCCLUDED` and queued nothing, so a
+  game waiting on its frame latency handle waited for ever and others drew as fast as they
+  could. Presents are now always queued, and paced by the refresh rate when there is no swap
+  chain to show them.
+
+- `0005-vkd3d-the-internal-frame-latency-wait-in-present-has-a-deadline.patch`: `Present`
+  could block for ever when the program signals a fence only after more presents. Each
+  `Present` now waits one second at most and carries the counts it could not take over to the
+  next.
+
+- `0006-vkd3d-the-frame-latency-handle-is-released-when-the-gpu-has-finished-a-present.patch`:
+  the waitable object was released once a frame was on screen, which on KosmicKrisp comes late
+  enough that a game at frame latency 1 got one frame every four refreshes (about 30 a
+  second). A second thread now releases it when the GPU has finished the present, as Windows
+  does at the flip. The figures are Mach9's; FineWine has not measured them.
+
+- `0007-vkd3d-the-driver-id-of-the-api-below-is-taken-only-from-a-layer-on-vulkan.patch`: the
+  driver ID of "the Vulkan driver below" was read also when the driver is layered on Metal and
+  left it alone; under Wine it then came back as left-over memory, and the device was treated
+  as an AMD driver. It is taken only when the layer below is Vulkan.
+
+- `0008-vkd3d-objects-are-exported-only-when-the-win32-external-extensions-are-there.patch`: a
+  shared committed resource or fence called an export function that is a null pointer without
+  the Win32 external memory and semaphore extensions, which Wine's Mac driver does not offer
+  (an Unreal Engine 5 game with an embedded browser crashed in `CreateCommittedResource`). The
+  resource is now created as an ordinary one; only sharing it fails.
+
+- `0009-vkd3d-the-vulkan-properties-of-the-api-below-are-asked-for-only-from-a-layer-on-vulkan.patch`:
+  FineWine's. The query of patch 0007 crashed inside winevulkan before any of vkd3d-proton's
+  checks ran (the bug runtime patch 0097 fixes). The first query now chains only the list; a
+  second one asks for the Vulkan properties when the layer below is Vulkan. Kept so that
+  vkd3d-proton does not depend on the runtime's fix.
+
+- `0010-vkd3d-preprocess-buffers-on-kosmickrisp-come-from-a-pool-of-32-mb-blocks.patch`:
+  FineWine's. An ExecuteIndirect's preprocess buffer is several MB on KosmicKrisp (it grows with
+  maxSequenceCount), above the 1 MB blocks of vkd3d-proton's scratch pool, so nearly every call
+  allocated memory of its own: a Metal heap made, made resident and freed per call (Control
+  Resonant: 63,216 "larger than limit" lines in 3.5 minutes, about 1.7 GB a second). On
+  KosmicKrisp the pool now has 32 MB blocks, at most 32 kept. `FW_VKD3D_KK_PREPROCESS_POOL=0`
+  turns it off.

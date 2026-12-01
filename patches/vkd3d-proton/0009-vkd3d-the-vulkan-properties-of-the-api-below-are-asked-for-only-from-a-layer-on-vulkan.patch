@@ -1,0 +1,98 @@
+vkd3d: the Vulkan properties of the API below are asked for only from a layer on Vulkan
+
+With VK_KHR_maintenance7, vkd3d-proton asks a driver what it is layered on, and in the same
+query chains VkPhysicalDeviceLayeredApiVulkanPropertiesKHR to the list entry, to learn the
+driver ID of a Vulkan driver below. Only a layer on Vulkan fills that structure in. KosmicKrisp
+is on Metal and leaves it alone (patch 0007 is about what was then read from it).
+
+Under Wine the chain itself is the problem. winevulkan hands the driver its own copy of the
+chain, and in that copy the VkPhysicalDeviceProperties2 inside
+VkPhysicalDeviceLayeredApiVulkanPropertiesKHR is never initialized: its sType and pNext are
+whatever the memory held (convert_VkPhysicalDeviceLayeredApiPropertiesKHR_win64_to_host in
+Wine 11.21's generated vulkan_thunks.c sets only the outer sType and pNext). On the way back
+winevulkan follows that pNext. With a driver that does not write the structure this is a wild
+pointer: in a FineWine runtime, D3D12CreateDevice on KosmicKrisp died right there, as ARM64 and
+as x64, with "err:vulkan:vkGetPhysicalDeviceProperties2 Exception 0xc0000005 in Unix call" (the
+fault is in convert_VkPhysicalDeviceProperties2_host_to_win64, reading a "pNext" that was text),
+before any of vkd3d-proton's own checks of the driver ran. Mach9 saw the same memory as a driver
+ID of 1.
+
+The first query now chains only the list with its one entry. When that entry says the API below
+is Vulkan, a second, small query asks for the Vulkan properties and the driver ID, with the
+inner structure's sType set; otherwise nothing is asked and no driver ID is taken. The result
+for a layer on Vulkan is as before.
+
+The same bug should also be fixed in the runtime's winevulkan (the copy has to carry the inner
+structure's chain, or at least clear it); this patch makes vkd3d-proton independent of that.
+
+Origin: FineWine. LGPL 2.1 or later, as vkd3d-proton.
+
+diff --git a/libs/vkd3d/device.c b/libs/vkd3d/device.c
+index 6e6cb20..b294aa1 100644
+--- a/libs/vkd3d/device.c
++++ b/libs/vkd3d/device.c
+@@ -1495,12 +1495,6 @@ static void vkd3d_physical_device_info_init(struct vkd3d_physical_device_info *i
+         layered_props_list.layeredApiCount = 1;
+         layered_props_list.pLayeredApis = &layered_props;
+         vk_prepend_struct(&info->properties2, &layered_props_list);
+-
+-        vk_layered_props.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_LAYERED_API_VULKAN_PROPERTIES_KHR;
+-        vk_prepend_struct(&layered_props, &vk_layered_props);
+-
+-        real_driver_props.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES_KHR;
+-        vk_prepend_struct(&vk_layered_props.properties, &real_driver_props);
+     }
+ 
+     if (vulkan_info->KHR_maintenance8)
+@@ -1876,12 +1870,46 @@ static void vkd3d_physical_device_info_init(struct vkd3d_physical_device_info *i
+ 
+     info->supports_opacity_micromap = info->opacity_micromap_features.micromap;
+ 
+-    /* if nonzero, this is a layered implementation. Only a layer on Vulkan fills in the
+-     * driver properties of the API below; an implementation layered on another API, as
+-     * KosmicKrisp is on Metal, leaves them alone, and through Wine's thunks they may then
+-     * hold any value. */
+-    if (real_driver_props.driverID && layered_props_list.layeredApiCount &&
++    /* Only a layer on Vulkan fills in the Vulkan properties of the API below; an implementation
++     * layered on another API, as KosmicKrisp is on Metal, leaves them alone. So they are only
++     * asked for, in a second query, once the first has said that the API below is Vulkan.
++     * Wine's thunks hand the driver a copy of the chain in which the VkPhysicalDeviceProperties2
++     * inside VkPhysicalDeviceLayeredApiVulkanPropertiesKHR is not initialized, and follow its
++     * pNext on the way back: chained to a driver that does not write it, that is a crash. */
++    if (vulkan_info->KHR_maintenance7 && layered_props_list.layeredApiCount &&
+             layered_props.layeredAPI == VK_PHYSICAL_DEVICE_LAYERED_API_VULKAN_KHR)
++    {
++        VkPhysicalDeviceLayeredApiPropertiesListKHR vk_layered_props_list;
++        VkPhysicalDeviceLayeredApiPropertiesKHR vk_layered_api_props;
++        VkPhysicalDeviceProperties2 layered_properties2;
++
++        memset(&layered_properties2, 0, sizeof(layered_properties2));
++        memset(&vk_layered_props_list, 0, sizeof(vk_layered_props_list));
++        memset(&vk_layered_api_props, 0, sizeof(vk_layered_api_props));
++
++        layered_properties2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
++        vk_layered_api_props.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_LAYERED_API_PROPERTIES_KHR;
++        vk_layered_props_list.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_LAYERED_API_PROPERTIES_LIST_KHR;
++        vk_layered_props_list.layeredApiCount = 1;
++        vk_layered_props_list.pLayeredApis = &vk_layered_api_props;
++        vk_prepend_struct(&layered_properties2, &vk_layered_props_list);
++
++        vk_layered_props.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_LAYERED_API_VULKAN_PROPERTIES_KHR;
++        vk_layered_props.properties.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
++        vk_prepend_struct(&vk_layered_api_props, &vk_layered_props);
++
++        real_driver_props.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES_KHR;
++        vk_prepend_struct(&vk_layered_props.properties, &real_driver_props);
++
++        VK_CALL(vkGetPhysicalDeviceProperties2(device->vk_physical_device, &layered_properties2));
++
++        if (!vk_layered_props_list.layeredApiCount ||
++                vk_layered_api_props.layeredAPI != VK_PHYSICAL_DEVICE_LAYERED_API_VULKAN_KHR)
++            real_driver_props.driverID = 0;
++    }
++
++    /* if nonzero, this is a layered implementation on Vulkan */
++    if (real_driver_props.driverID)
+     {
+         /* store the layer ID here in case it's needed */
+         info->layer_driver_id = info->vulkan_1_2_properties.driverID;

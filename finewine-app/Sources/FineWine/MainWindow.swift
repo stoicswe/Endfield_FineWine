@@ -56,53 +56,37 @@ struct MainWindow: View {
         .onDisappear { NSApp.setActivationPolicy(.accessory) }
     }
 
+    /// The highlighted row. A prefix can be in more than one group, so rows are told apart by
+    /// group as well; `model.selection` stays the prefix that is shown.
+    @State private var rowSelection: SidebarRowID?
+
     private var sidebar: some View {
-        List(selection: $model.selection) {
-            Section(l10n.tr("main.prefixes")) {
-                ForEach(model.listedPrefixes) { prefix in
-                    HStack(spacing: 8) {
-                        Image(systemName: "shippingbox")
-                            .foregroundStyle(Look.accent)
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(prefix.name).lineLimit(1)
-                            Text(subtitle(for: prefix)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                            Label(model.placeName(prefix.place), systemImage: model.placeSymbol(prefix.place))
-                                .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
-                                .help(l10n.tr("drive.stored_on", model.placeName(prefix.place)))
-                            if let appID = prefix.metadata.steamAppID {
-                                // made by the Steam tool for a game in the Steam library
-                                Text(l10n.tr("steam.prefix_pill"))
-                                    .font(.caption2.weight(.medium))
-                                    .foregroundStyle(Look.accent)
-                                    .lineLimit(1)
-                                    .padding(.horizontal, 6)
-                                    .padding(.vertical, 2)
-                                    .background(Look.accent.opacity(0.15), in: Capsule())
-                                    .help(l10n.tr("steam.prefix_pill_help", appID))
-                            }
-                        }
-                        Spacer()
-                        if let size = model.sizeText(for: prefix) {
-                            // how much space the prefix takes on its drive
-                            Text(size)
-                                .font(.caption2.weight(.medium).monospacedDigit())
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                                .fixedSize()
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 2)
-                                .background(.quaternary, in: Capsule())
-                                .help(l10n.tr("prefix.size_help"))
-                        }
-                        if model.busy[prefix.id] != nil {
-                            ProgressView().controlSize(.small)
-                        } else if model.isRunning(prefix) {
-                            Circle().fill(.green).frame(width: 8, height: 8)
-                                .accessibilityLabel(l10n.tr("app.running"))
-                        }
+        let all = model.sidebarGroups
+        let visibleGroups = SidebarGrouping.visible(all, hidden: model.hiddenGroups)
+        let onlyHidden = SidebarGrouping.prefixesOnlyInHidden(all, hidden: model.hiddenGroups)
+        return List(selection: $rowSelection) {
+            // Every prefix is in groups that are hidden: say so, rather than an empty list.
+            if !visibleGroups.contains(where: { !$0.prefixes.isEmpty }), !onlyHidden.isEmpty {
+                allHiddenNotice(count: onlyHidden.count)
+                    .selectionDisabled()
+            }
+            ForEach(visibleGroups) { group in
+                Section(isExpanded: expandedBinding(group.id)) {
+                    if group.prefixes.isEmpty {
+                        // tag groups only: built-in groups without prefixes are not drawn
+                        Text(l10n.tr("sidebar.tag_group_empty"))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .selectionDisabled()
                     }
-                    .tag(prefix.id)
-                    .contextMenu { PrefixContextMenu(prefix: prefix) }
+                    ForEach(group.prefixes) { prefix in
+                        PrefixSidebarRow(prefix: prefix, group: group.id)
+                            .tag(SidebarRowID(group: group.id, prefix: prefix.id))
+                            .contextMenu { PrefixContextMenu(prefix: prefix) }
+                    }
+                } header: {
+                    SidebarGroupHeader(group: group)
                 }
             }
             // Prefixes on drives that are unplugged, until the drive is back (or hidden).
@@ -118,10 +102,16 @@ struct MainWindow: View {
                 }
             }
         }
-        // Only prefixes that are here can be selected; anything else goes back to one that is.
-        .onChange(of: model.selection) { _, selected in
-            guard let selected, !model.listedPrefixes.contains(where: { $0.id == selected }) else { return }
-            model.selection = model.listedPrefixes.first?.id
+        .listStyle(.sidebar)
+        // A click on a row shows its prefix. A row going away (regrouping) leaves the prefix shown.
+        .onChange(of: rowSelection) { _, row in
+            if let row, row.prefix != model.selection { model.selection = row.prefix }
+        }
+        .onChange(of: model.selection) { syncRowSelection(visibleGroups) }
+        .onChange(of: visibleGroups) { _, groups in syncRowSelection(groups) }
+        .onAppear { syncRowSelection(visibleGroups) }
+        .sheet(isPresented: $model.showsTagManager) {
+            TagManagerSheet().environmentObject(model)
         }
         .safeAreaInset(edge: .bottom) {
             HStack {
@@ -144,6 +134,7 @@ struct MainWindow: View {
                 .fwButton()
                 .help(l10n.tr("bottle.import_btn"))
                 .disabled(model.usableRuntimes.isEmpty)
+                SidebarGroupsMenu()
                 Spacer()
                 Button {
                     openSettings()
@@ -158,10 +149,44 @@ struct MainWindow: View {
         .navigationSplitViewColumnWidth(min: 210, ideal: 240, max: 320)
     }
 
-    private func subtitle(for prefix: Prefix) -> String {
-        let count = prefix.metadata.programs.count
-        let programs = count == 1 ? l10n.tr("main.program_count_single") : l10n.tr("main.program_count_multiple", count)
-        return model.profile(for: prefix).map { "\($0.name) · \(programs)" } ?? programs
+    /// Open unless the user collapsed it; remembered across launches.
+    private func expandedBinding(_ id: SidebarGroupID) -> Binding<Bool> {
+        Binding(get: { !model.collapsedGroups.contains(id) }, set: { expanded in
+            if expanded { model.collapsedGroups.remove(id) } else { model.collapsedGroups.insert(id) }
+        })
+    }
+
+    /// Keeps the highlighted row on the prefix that is shown: in the group the user was in
+    /// while that group still has it, else its first visible group. A prefix only in hidden
+    /// groups (or no longer listed) gives way to the first prefix shown. Collapsed groups are
+    /// left collapsed.
+    private func syncRowSelection(_ groups: [SidebarGroup]) {
+        guard let selected = model.selection else { rowSelection = nil; return }
+        if let row = rowSelection, row.prefix == selected,
+           groups.contains(where: { $0.id == row.group && $0.prefixes.contains { $0.id == selected } }) { return }
+        if let row = SidebarGrouping.row(for: selected, in: groups, preferring: rowSelection?.group) {
+            rowSelection = row
+        } else if let first = groups.first(where: { !$0.prefixes.isEmpty })?.prefixes.first {
+            // the change of selection calls this again, which highlights its row
+            model.selection = first.id
+        } else {
+            rowSelection = nil
+        }
+    }
+
+    private func allHiddenNotice(count: Int) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Label(l10n.tr("sidebar.all_hidden_title"), systemImage: "eye.slash")
+                .font(.callout.weight(.medium))
+            Text(count == 1 ? l10n.tr("sidebar.all_hidden_msg_single") : l10n.tr("sidebar.all_hidden_msg", count))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Button(l10n.tr("sidebar.show_all")) { model.showAllGroups() }
+                .fwButton()
+                .controlSize(.small)
+        }
+        .padding(.vertical, 6)
     }
 
     @ViewBuilder
@@ -621,6 +646,8 @@ struct PrefixContextMenu: View {
         .disabled(busy)
         Divider()
         Button(l10n.tr("context.configure")) { model.show(prefixID: prefix.id, section: "configuration") }
+        Menu(l10n.tr("tags.menu")) { PrefixTagsMenuItems(prefix: prefix) }
+            .disabled(busy)
         Menu(l10n.tr("context.wine_tools")) {
             ForEach(WineTool.allCases) { tool in
                 Button(tool.displayName) { Task { await model.open(tool, in: prefix) } }

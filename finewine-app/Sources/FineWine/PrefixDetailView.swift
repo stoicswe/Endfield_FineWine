@@ -72,14 +72,14 @@ struct PrefixDetailView: View {
             HStack(alignment: .center, spacing: 12) {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(prefix.name).font(.title.weight(.semibold)).lineLimit(1)
-                    HStack(spacing: 6) {
+                    FlowLayout(spacing: 6) {
                         if let runtime = model.runtime(for: prefix) {
                             Pill(text: runtime.name, symbol: "cpu")
                         } else {
                             Pill(text: l10n.tr("detail.no_runtime"), symbol: "exclamationmark.triangle", tint: .orange)
                         }
                         if let profile = model.profile(for: prefix) { Pill(text: profile.name, symbol: "gamecontroller") }
-                        if let appID = prefix.metadata.steamAppID {
+                        if prefix.isSteamPrefix, let appID = prefix.metadata.steamAppID {
                             // made by the Steam tool for a game in the Steam library
                             Pill(text: l10n.tr("steam.prefix_pill"), symbol: "gamecontroller.fill", tint: Look.accent)
                                 .help(l10n.tr("steam.prefix_pill_help", appID))
@@ -91,6 +91,20 @@ struct PrefixDetailView: View {
                         if prefix.metadata.settings != prefix.metadata.appliedSettings {
                             Pill(text: l10n.tr("detail.settings_not_applied"), symbol: "clock.arrow.circlepath", tint: .orange)
                         }
+                        ForEach(model.tags(for: prefix)) { TagPill(tag: $0) }
+                        Menu {
+                            PrefixTagsMenuItems(prefix: prefix)
+                        } label: {
+                            Image(systemName: "tag")
+                        }
+                        .menuStyle(.button)
+                        .menuIndicator(.hidden)
+                        .fwButton()
+                        .controlSize(.small)
+                        .fixedSize()
+                        .help(l10n.tr("tags.edit_help"))
+                        .accessibilityLabel(l10n.tr("tags.edit"))
+                        .disabled(model.busy[prefix.id] != nil)
                     }
                 }
                 Spacer()

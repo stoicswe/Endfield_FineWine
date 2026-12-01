@@ -247,8 +247,20 @@
 "config.dlss_metalfx_general_desc" = "DLSS를 지원하는 Direct3D 12 및 Vulkan 게임이 MetalFX를 사용합니다. Direct3D 11 게임은 Direct3D 계층으로 DXMT가 필요합니다. FSR은 자체 실행됩니다.";
 "config.report_nvidia_title" = "NVIDIA GPU로 보고";
 "config.report_nvidia_desc" = "Windows 프로그램에 GPU를 %@(이름 및 PCI ID)로 속여 보고합니다. 대다수 게임은 NVIDIA 그래픽 카드를 감지해야만 DLSS 설정을 활성화합니다.";
+"config.trust_finewine_nvngx_title" = "Streamline이 FineWine의 DLSS를 로드하도록 허용(서명 예외)";
+"config.trust_finewine_nvngx_desc" = "일부 게임(Control Resonant 등)은 NVIDIA의 Streamline을 통해 DLSS에 접근하며, 서명된 nvngx.dll만 로드합니다. 이 옵션을 켜면 이 프리픽스의 Windows 서명 검사가 FineWine 자체 nvngx.dll을 수락합니다 — 그 파일 하나만, 그리고 FineWine 자체 파일일 때만입니다. 다른 모든 파일은 여전히 정상적으로 검사됩니다. Streamline 게임이 필요로 하지 않는 한 꺼두십시오.";
 "config.d3d9_label" = "Direct3D 9 이하";
 "config.d3d9_note" = "“%@” 런타임에는 %@이(가) 포함되어 있지 않으므로, 지원 런타임을 선택할 때까지 Direct3D 9 게임에는 WineD3D가 사용됩니다.";
+"config.vulkan_driver_label" = "Vulkan 드라이버";
+"config.vulkan_driver_detail" = "Vulkan 및 Direct3D 12 프로그램이 화면을 그릴 때 쓰는 드라이버입니다. 프리픽스의 모든 프로그램이 같은 드라이버를 써야 하므로, 변경 전 실행 중인 프로그램을 모두 닫으십시오.";
+"config.kosmickrisp_needs_macos" = "KosmicKrisp는 macOS %@ 이상이 필요하므로, 이 Mac에서는 MoltenVK가 사용됩니다.";
+"config.kosmickrisp_runtime_lacks" = "“%@” 런타임에는 KosmicKrisp가 포함되어 있지 않으므로, 지원 런타임을 선택할 때까지 MoltenVK가 사용됩니다.";
+"config.kosmickrisp_pinned_game" = "%@은(는) MoltenVK로 유지됩니다. 프리픽스의 모든 프로그램이 같은 드라이버를 쓰므로, 이 프리픽스에서는 MoltenVK가 사용됩니다.";
+"config.kosmickrisp_limits" = "KosmicKrisp에서는 Vulkan 및 Direct3D 12 프로그램에서 다음 기능이 아직 작동하지 않습니다: MetalFX를 통한 DLSS, MetalFX 업스케일링, FineWine의 레이 트레이싱, “NVIDIA GPU로 보고”. DXMT로 실행되는 Direct3D 10/11 프로그램은 영향을 받지 않습니다.";
+"config.kosmickrisp_limits_with_dlss" = "KosmicKrisp에서는 Vulkan 및 Direct3D 12 프로그램에서 다음 기능이 아직 작동하지 않습니다: MetalFX 업스케일링, FineWine의 레이 트레이싱. MetalFX를 통한 DLSS와 “NVIDIA GPU로 보고”는 이 런타임의 KosmicKrisp에서 작동합니다. DXMT로 실행되는 Direct3D 10/11 프로그램은 영향을 받지 않습니다.";
+"config.d3d12_label" = "Direct3D 12";
+"config.vkd3d_proton_needs_kosmickrisp" = "vkd3d-proton은 Vulkan 드라이버가 KosmicKrisp일 때만 작동하므로, KosmicKrisp가 사용될 때까지 Direct3D 12 프로그램에는 Wine의 vkd3d가 사용됩니다.";
+"config.vkd3d_proton_runtime_lacks" = "“%@” 런타임에는 vkd3d-proton이 포함되어 있지 않으므로, 지원 런타임을 선택할 때까지 Direct3D 12 프로그램에는 Wine의 vkd3d가 사용됩니다.";
 "config.fullscreen_label" = "전체 화면 방식";
 "config.fullscreen_detail" = "전체 화면 창 표시 방식입니다. '독립 Space 공간' 모드는 상단 메뉴 막대 호출, 데스크탑 스와이프 및 알림 배너 수신이 가능합니다.";
 "config.native_display_mode_title" = "디스플레이 본래 해상도로 전체 화면";
@@ -308,6 +320,8 @@
 "config.debug_footnote" = "Wine 디버그 채널(WINEDEBUG). “-all”은 출력을 끄고 가장 빠르며, “err+all”은 오류만 기록합니다.";
 "config.streamline_log_title" = "DLSS 레이어(NVIDIA Streamline) 로그 기록";
 "config.streamline_log_desc" = "게임은 NVIDIA의 Streamline을 통해 DLSS와 프레임 생성을 사용합니다. Streamline은 수행한 모든 확인과 실패한 항목을 기록할 수 있습니다. 켜면 Streamline을 쓰는 게임이 이 프리픽스의 C: 드라이브 최상위에 “%@” 파일을 기록합니다. 게임이 DLSS를 제공하지 않는 이유를 찾기 위한 것이며, 평소에는 꺼 두세요.";
+"config.debug_logging_title" = "디버그 로그";
+"config.debug_logging_desc" = "게임이 실패하는 이유를 찾기 위한 것입니다. Wine, 그래픽 레이어, Vulkan 드라이버, 에뮬레이터가 오류와 그때 하던 작업을 실행할 때마다 실행 로그 옆의 로그 폴더에 기록합니다. ‘버그 신고용 로그 수집’은 마지막 세션의 macOS GPU 메시지와 함께 이 로그들을 추가합니다. 게임의 로딩이나 실행이 조금 느려질 수 있으니 다 확인하면 끄세요. 위에 입력한 Wine 디버그 채널은 그대로 유지됩니다.";
 "config.msync_note" = "MSync는 이를 지원하도록 빌드된 런타임(FineWine 기본 런타임에 포함)이 필요합니다. 변경 전 실행 중인 프로그램을 모두 닫으십시오.";
 "config.graphics_note" = "“%@” 런타임에는 %@이(가) 포함되어 있지 않으므로, 지원 런타임을 선택할 때까지 WineD3D가 사용됩니다.";
 "config.changes_running" = "변경 사항은 이후 시작되는 프로그램에 적용됩니다. 현재 실행 중인 프로그램은 기존 설정을 유지합니다.";
@@ -420,7 +434,15 @@
 "d3d9backend.wined3d_desc" = "Wine 자체의 Direct3D를 OpenGL로 사용합니다. 기본값입니다.";
 "d3d9backend.dxvk_desc" = "오래된 Direct3D 게임을 OpenGL 대신 DXVK와 Vulkan을 통해 Metal에서 실행합니다. 더 빨라질 수 있으며, 이 게임들에서 Metal HUD와 MetalFX 업스케일링을 쓸 수 있습니다. 실험적 기능: 화면이 잘못 그려지거나 시작되지 않는 게임에서는 다른 방식을 선택하십시오.";
 "d3d9backend.mtld3d_desc" = "Direct3D 9 게임을 Metal로 직접 그립니다. 다른 두 방식보다 훨씬 빠른 경우가 많으며, Siliconium은 고전 Call of Duty에서 150~160fps를 측정했습니다. 새로운 방식이므로 화면이 잘못 그려지는 게임에서는 다른 방식을 선택하십시오.";
-"backend.scope_note" = "Direct3D 9, 10, 11의 렌더링 방식을 선택합니다. Direct3D 12 및 Vulkan은 MoltenVK를 통해 항상 지원됩니다.";
+"vulkandriver.moltenvk" = "MoltenVK";
+"vulkandriver.kosmickrisp" = "KosmicKrisp";
+"vulkandriver.moltenvk_desc" = "MoltenVK: FineWine이 지금까지 써 온 Metal 기반 Vulkan입니다. macOS 15의 기본값이며, KosmicKrisp가 기본값이 되기 전에 만든 프리픽스의 기본값입니다.";
+"vulkandriver.kosmickrisp_desc" = "KosmicKrisp: Mesa의 새로운 Metal용 Vulkan 드라이버로, MoltenVK에 없는 Vulkan 기능을 갖추고 있습니다. vkd3d-proton에 필요합니다. 새로운 방식이므로 화면이 잘못 그려지거나 시작되지 않는 게임에서는 MoltenVK를 선택하십시오. macOS 26 이상에서는 새 프리픽스가 이것을 사용합니다.";
+"d3d12backend.vkd3d" = "vkd3d (내장)";
+"d3d12backend.vkd3d_proton" = "vkd3d-proton";
+"d3d12backend.vkd3d_desc" = "Wine 자체의 Direct3D 12입니다. MoltenVK를 쓸 때의 기본값입니다.";
+"d3d12backend.vkd3d_proton_desc" = "Proton의 Direct3D 12로, Wine의 vkd3d로는 시작되지 않는 최신 게임을 위한 것입니다(GPU가 Shader Model 6.5나 resource binding tier 3을 지원하지 않는다고 표시하는 게임 등). 64비트 프로그램용이며, 32비트 프로그램은 Wine의 vkd3d를 그대로 씁니다. 새로운 방식이므로 화면이 잘못 그려지거나 시작되지 않는 게임에서는 다른 방식을 선택하십시오.";
+"backend.scope_note" = "Direct3D 9, 10, 11의 렌더링 방식을 선택합니다. Direct3D 12 및 Vulkan은 아래에서 선택한 Vulkan 드라이버를 통해 항상 지원됩니다.";
 
 /* Full Screen Modes */
 "fullscreen.space" = "Mac 전체 화면 (독립 Space 공간)";
@@ -687,7 +709,7 @@
 /* Collecting logs for a bug report */
 "context.collect_logs" = "로그 수집…";
 "tools.collect_logs_label" = "버그 신고용 로그 수집";
-"tools.collect_logs_detail" = "FineWine 로그, 프로그램 자체 로그, 충돌 보고서를 하나의 zip 파일로 묶어 이슈에 첨부할 수 있게 합니다. 경로의 계정 이름은 제거됩니다. 게임 자체 로그에는 게임 계정 정보가 들어 있을 수 있으니 게시하기 전에 파일을 확인하세요.";
+"tools.collect_logs_detail" = "FineWine 로그, 프로그램 자체 로그, 충돌 보고서를 하나의 zip 파일로 묶어 이슈에 첨부할 수 있게 합니다. 디버그 로그가 켜져 있으면 레이어 로그와 macOS GPU 메시지도 추가됩니다. 경로의 계정 이름은 제거됩니다. 게임 자체 로그에는 게임 계정 정보가 들어 있을 수 있으니 게시하기 전에 파일을 확인하세요.";
 "tools.collect_logs_btn" = "로그 수집…";
 "splash.collecting_logs" = "로그 수집 중…";
 "dialog.err_collect_logs" = "로그를 수집할 수 없습니다";
@@ -724,6 +746,7 @@
 "config.ds_rumble_improved_title" = "개선된 진동";
 "config.ds_rumble_improved_desc" = "게임의 예전 방식 진동을, 최신 게임이 요청하는 것처럼 패드의 개선된 진동으로 보냅니다. 기본값은 켜짐입니다.";
 "validation.env_prefix_only" = "“%@”은(는) 프리픽스 전체에만 설정할 수 있습니다(프리픽스의 환경설정에서). 컨트롤러 드라이버와 게임이 서로 다른 프로그램에서 이 값을 읽으므로, 둘 다 같은 값을 보아야 합니다.";
+"validation.env_prefix_only_vulkan" = "“%@”은(는) 프리픽스 전체에만 설정할 수 있습니다(프리픽스의 환경설정에서). 프리픽스의 모든 프로그램은 같은 Vulkan 드라이버를 사용해야 합니다.";
 
 /* OpenGL through Direct3D 9 (GLDirect), per program */
 "editor.graphics_card" = "그래픽";
@@ -734,3 +757,62 @@
 "dialog.err_gldirect" = "GLDirect 파일을 업데이트할 수 없습니다";
 "gldirect.err_foreign_dll" = "“%@”에 FineWine이 두지 않은 opengl32.dll이 이미 있어, GLDirect를 프로그램 옆에 둘 수 없습니다. FineWine은 그 파일을 바꾸지 않습니다. 다른 곳으로 옮기거나, 이 프로그램의 'Direct3D 9로 OpenGL 실행'을 끄세요.";
 "gldirect.err_runtime_files" = "런타임의 GLDirect에 %@이(가) 없습니다. GLDirect가 있는 런타임을 선택하거나, 이 프로그램의 'Direct3D 9로 OpenGL 실행'을 끄세요.";
+
+/* Sidebar groups (Steam, Other, one per tag) and the user's tags */
+"sidebar.group_steam" = "Steam";
+"sidebar.group_other" = "기타";
+"sidebar.group_a11y" = "%@ 그룹, 프리픽스 %lld개";
+"sidebar.row_group_hint" = "%@ 그룹에 있음";
+"sidebar.groups_menu" = "그룹";
+"sidebar.show_groups" = "그룹 보기";
+"sidebar.show_all" = "모든 그룹 보기";
+"sidebar.expand_all" = "모두 펼치기";
+"sidebar.collapse_all" = "모두 접기";
+"sidebar.hide_group" = "그룹 숨기기";
+"sidebar.steam_hidden_in_settings" = "Steam 프리픽스는 설정 › Steam에서 숨겨져 있습니다.";
+"sidebar.tag_group_empty" = "이 태그가 있는 프리픽스가 없습니다. 프리픽스 메뉴에서 추가하세요.";
+"sidebar.all_hidden_title" = "프리픽스가 숨긴 그룹에 있습니다";
+"sidebar.all_hidden_msg" = "프리픽스 %lld개가 숨긴 그룹에 있습니다.";
+"sidebar.all_hidden_msg_single" = "프리픽스 1개가 숨긴 그룹에 있습니다.";
+"tags.menu" = "태그";
+"tags.manage" = "태그 관리…";
+"tags.manager_title" = "태그";
+"tags.new_and_assign" = "새 태그…";
+"tags.new_title" = "새 태그";
+"tags.new_placeholder" = "태그 이름";
+"tags.add" = "추가";
+"tags.done" = "완료";
+"tags.none_yet" = "아직 태그가 없습니다. 태그를 추가해 프리픽스를 원하는 대로 묶어 보세요.";
+"tags.used_by" = "프리픽스 %lld개";
+"tags.used_by_single" = "프리픽스 1개";
+"tags.rename" = "태그 이름 변경…";
+"tags.color" = "태그 색상";
+"tags.delete" = "태그 삭제…";
+"tags.delete_title" = "“%@” 태그를 삭제하시겠습니까?";
+"tags.delete_msg" = "프리픽스 %lld개에서 이 태그가 제거됩니다. 프리픽스 자체는 바뀌지 않습니다.";
+"tags.delete_msg_single" = "프리픽스 1개에서 이 태그가 제거됩니다. 프리픽스 자체는 바뀌지 않습니다.";
+"tags.delete_action" = "태그 삭제";
+"tags.move_up" = "위로 이동";
+"tags.move_down" = "아래로 이동";
+"tags.edit" = "태그 편집";
+"tags.edit_help" = "이 프리픽스에 태그 추가 또는 제거";
+"tags.more" = "+%lld";
+"tags.help_list" = "태그: %@";
+"tags.a11y_list" = "태그: %@";
+"tags.a11y_tag" = "태그 %@";
+"tags.err_empty" = "태그 이름이 필요합니다.";
+"tags.err_too_long" = "태그 이름이 너무 깁니다(최대 32자).";
+"tags.err_taken" = "“%@” 태그가 이미 있습니다.";
+"tags.err_save" = "“%@”의 태그를 저장할 수 없습니다.";
+"tag_color.red" = "빨간색";
+"tag_color.orange" = "주황색";
+"tag_color.yellow" = "노란색";
+"tag_color.green" = "초록색";
+"tag_color.mint" = "민트색";
+"tag_color.teal" = "청록색";
+"tag_color.blue" = "파란색";
+"tag_color.indigo" = "남색";
+"tag_color.purple" = "보라색";
+"tag_color.pink" = "분홍색";
+"tag_color.brown" = "갈색";
+"tag_color.gray" = "회색";

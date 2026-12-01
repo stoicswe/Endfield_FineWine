@@ -1,0 +1,184 @@
+wsi/metal: a swapchain that is not the size of its layer is stretched, and says so
+
+FineWine's own change. A Windows program's swap chain is often smaller than its window is on
+the Mac: with a render size below 100%, with an emulated display mode, and when Windows scales
+a program that does not know about high-resolution displays. Wine then creates the swap chain
+at the program's size on a layer that is larger, and, when the instance has
+VK_EXT_surface_maintenance1 enabled (DXVK and vkd3d-proton enable it), asks for the picture to
+be stretched with VkSwapchainPresentScalingCreateInfoKHR. MoltenVK honours that.
+
+Mesa's Metal window code advertises the swap chain maintenance extensions through KosmicKrisp
+but said it supports no scaling at all, never looked at the request, and returned
+VK_SUBOPTIMAL_KHR from every vkQueuePresentKHR while the sizes differed. Measured in Wine on an
+Apple M3 with a 480x300 swap chain: on a 640x400 layer (render size 75%) 712 of 712 presents
+were suboptimal, on a 960x600 layer with the stretch request 708 of 708. A program that acts on
+that result creates its swap chain again after every frame and gets the same one back.
+
+The picture itself was already right: the layer's drawables have the swap chain's size
+(drawableSize), and Core Animation draws a layer's contents to its bounds as contentsGravity
+says, which is kCAGravityResize, stretch to fill, unless somebody changed it. So this patch
+only makes the driver say what happens:
+
+- VkSurfacePresentScalingCapabilitiesKHR reports VK_PRESENT_SCALING_STRETCH_BIT_KHR. The other
+  two behaviours (one to one, keep the aspect ratio) and the gravities are not implemented and
+  stay unreported. The scaled extent limits were already the image extent limits.
+- A swap chain created with a stretch request sets the layer's contentsGravity to
+  kCAGravityResize if it is anything else, and its presents never return VK_SUBOPTIMAL_KHR for
+  a size difference: with scaling the window may change size without a new swap chain.
+- A swap chain created without the request at another size than the layer has at that moment
+  is stretched as before, and is told VK_SUBOPTIMAL_KHR only once the layer's size changes
+  from what it was when the swap chain was created. This is the case of FineWine's render
+  size, where Wine does not send the request (the Windows program's window and its swap chain
+  agree; only the Mac window is larger). A program outside Wine that asks for the surface's
+  size, has its window resized and then creates the swap chain no longer hears about that
+  through this result until the next resize; inside Wine, win32u compares the swap chain with
+  the window itself on every acquire and present.
+- A swap chain of the layer's size without the request behaves exactly as before.
+
+Checked with tests/runtime/vulkan-upscale.c and a copy of it that counts the results and
+draws four coloured quarters: at the normal size 0 suboptimal presents before and after; at
+render size 75% 712 of 712 before and 0 of 713 after; with the stretch request 708 of 708
+before and 0 of 701 after. A picture of the window showed the four quarters filling it, split
+at its exact middle, in both stretched cases. Not checked: a layer that changes size while a
+swap chain without the request is in use (Wine reports that case itself).
+
+diff --git a/src/vulkan/wsi/wsi_common_metal.c b/src/vulkan/wsi/wsi_common_metal.c
+index b1e3f2e..f1cf426 100644
+--- a/src/vulkan/wsi/wsi_common_metal.c
++++ b/src/vulkan/wsi/wsi_common_metal.c
+@@ -130,9 +130,13 @@ wsi_metal_surface_get_capabilities2(VkIcdSurfaceBase *surface,
+       }
+ 
+       case VK_STRUCTURE_TYPE_SURFACE_PRESENT_SCALING_CAPABILITIES_KHR: {
+-         /* TODO: support scaling */
++         /* Core Animation stretches a drawable that is not the size of its
++          * layer to the layer's bounds (contentsGravity kCAGravityResize),
++          * so stretching is what we can promise. The other behaviours and
++          * the gravities are not implemented.
++          */
+          VkSurfacePresentScalingCapabilitiesKHR *scaling = ext;
+-         scaling->supportedPresentScaling = 0;
++         scaling->supportedPresentScaling = VK_PRESENT_SCALING_STRETCH_BIT_KHR;
+          scaling->supportedPresentGravityX = 0;
+          scaling->supportedPresentGravityY = 0;
+          scaling->minScaledImageExtent = caps->surfaceCapabilities.minImageExtent;
+@@ -366,6 +370,15 @@ struct wsi_metal_swapchain {
+    /* VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR */
+    bool opaque_composition;
+ 
++   /* VK_PRESENT_SCALING_STRETCH_BIT_KHR: the images need not be the size of
++    * the layer, the layer stretches them. */
++   bool stretch;
++
++   /* The layer size this swapchain is right for: its own extent, or, when it
++    * was created at another size than the layer had, the size the layer had
++    * then. */
++   VkExtent2D optimal_layer_extent;
++
+    struct wsi_metal_image images[0];
+ };
+ VK_DEFINE_NONDISP_HANDLE_CASTS(wsi_metal_swapchain, base.base, VkSwapchainKHR,
+@@ -716,9 +729,16 @@ wsi_metal_swapchain_queue_present(struct wsi_swapchain *wsi_chain,
+       wsi_metal_layer_present(&image->drawable);
+    }
+ 
++   /* The application asked for its images to be stretched to the surface, so
++    * a size that differs from the layer's is what it wants.
++    */
++   if (chain->stretch)
++      return VK_SUCCESS;
++
+    uint32_t width = 0u, height = 0u;
+    wsi_metal_layer_size(chain->surface->pLayer, &width, &height);
+-   bool is_optimal = (width == chain->extent.width && height == chain->extent.height);
++   bool is_optimal = (width == chain->optimal_layer_extent.width &&
++                      height == chain->optimal_layer_extent.height);
+    return is_optimal ? VK_SUCCESS : VK_SUBOPTIMAL_KHR;
+ }
+ 
+@@ -902,6 +922,12 @@ wsi_metal_surface_create_swapchain(VkIcdSurfaceBase *icd_surface,
+    const bool layer_opaque = opaque_composition && wsi_device->sw;
+    const bool framebuffer_only = !wsi_device->sw;
+ 
++   const VkSwapchainPresentScalingCreateInfoKHR *scaling_info =
++      vk_find_struct_const(pCreateInfo->pNext,
++                           SWAPCHAIN_PRESENT_SCALING_CREATE_INFO_KHR);
++   const bool stretch = scaling_info &&
++      (scaling_info->scalingBehavior & VK_PRESENT_SCALING_STRETCH_BIT_KHR);
++
+    VkResult result = wsi_metal_layer_configure(metal_surface->pLayer,
+       pCreateInfo->imageExtent.width, pCreateInfo->imageExtent.height,
+       num_images, pCreateInfo->imageFormat, pCreateInfo->imageColorSpace,
+@@ -909,6 +935,9 @@ wsi_metal_surface_create_swapchain(VkIcdSurfaceBase *icd_surface,
+    if (result != VK_SUCCESS)
+       return result;
+ 
++   if (stretch)
++      wsi_metal_layer_set_stretch(metal_surface->pLayer);
++
+    struct wsi_metal_swapchain *chain;
+    size_t size = sizeof(*chain) + num_images * sizeof(chain->images[0]);
+    chain = vk_zalloc(pAllocator, size, 8, VK_SYSTEM_ALLOCATION_SCOPE_OBJECT);
+@@ -950,6 +979,23 @@ wsi_metal_surface_create_swapchain(VkIcdSurfaceBase *icd_surface,
+    chain->surface = metal_surface;
+    chain->current_image_index = 0;
+    chain->opaque_composition = opaque_composition;
++   chain->stretch = stretch;
++
++   /* An application that creates a swapchain at another size than the layer
++    * has (the size the surface capabilities gave as currentExtent) did so on
++    * purpose, and the layer stretches the images just as it does when asked
++    * to. Telling it VK_SUBOPTIMAL_KHR on every present would have it create
++    * the same swapchain again and again, so tell it only once the layer's
++    * size changes after this point.
++    */
++   chain->optimal_layer_extent = chain->extent;
++   uint32_t layer_width = 0u, layer_height = 0u;
++   wsi_metal_layer_size(metal_surface->pLayer, &layer_width, &layer_height);
++   if (layer_width != chain->extent.width ||
++       layer_height != chain->extent.height) {
++      chain->optimal_layer_extent =
++         (VkExtent2D){ layer_width, layer_height };
++   }
+ 
+    chain->present_info = wsi_metal_create_present_info();
+    if (chain->present_info == NULL) {
+diff --git a/src/vulkan/wsi/wsi_common_metal_layer.h b/src/vulkan/wsi/wsi_common_metal_layer.h
+index f98fd1a..c55a0f4 100644
+--- a/src/vulkan/wsi/wsi_common_metal_layer.h
++++ b/src/vulkan/wsi/wsi_common_metal_layer.h
+@@ -29,6 +29,9 @@ wsi_metal_layer_configure(const CAMetalLayer *metal_layer,
+    VkFormat format, VkColorSpaceKHR color_space,
+    bool enable_opaque, bool enable_immediate, bool framebuffer_only);
+ 
++void
++wsi_metal_layer_set_stretch(const CAMetalLayer *metal_layer);
++
+ void
+ wsi_metal_layer_set_hdr_metadata(const CAMetalLayer *metal_layer,
+                                  const VkHdrMetadataEXT *metadata);
+diff --git a/src/vulkan/wsi/wsi_common_metal_layer.m b/src/vulkan/wsi/wsi_common_metal_layer.m
+index 6308d70..9e3dd75 100644
+--- a/src/vulkan/wsi/wsi_common_metal_layer.m
++++ b/src/vulkan/wsi/wsi_common_metal_layer.m
+@@ -182,6 +182,20 @@
+    return VK_SUCCESS;
+ }
+ 
++void
++wsi_metal_layer_set_stretch(const CAMetalLayer *metal_layer)
++{
++   @autoreleasepool {
++      /* The drawables have the swapchain's size (drawableSize), and a layer
++       * draws its contents as contentsGravity says. kCAGravityResize, which
++       * fills the layer's bounds whatever the aspect ratio, is what a new
++       * layer has, so this writes only when the application changed it.
++       */
++      if (![metal_layer.contentsGravity isEqualToString:kCAGravityResize])
++         metal_layer.contentsGravity = kCAGravityResize;
++   }
++}
++
+ /* Note: HDR data is in big endian */
+ struct cie1931xy {
+    uint16_t x;

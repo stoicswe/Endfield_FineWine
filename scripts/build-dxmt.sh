@@ -158,6 +158,45 @@ build_32(){
   echo "built: $STAGE32"
 }
 
+# NVIDIA's Streamline (Control Resonant and other games) loads an nvngx.dll from system32 only if
+# it carries an embedded Authenticode signature that WinVerifyTrust accepts. nvngx.dll is signed
+# here with a key made for this one build and thrown away straight after, so no key is kept
+# anywhere. Wine checks the signature and the digest of the file's bytes, not who signed it.
+# The signature only counts in a prefix that opted in: Wine runtime patch 0099 treats it as
+# absent unless FINEWINE_TRUST_FINEWINE_NVNGX=1 (the app setting "Let Streamline load FineWine's
+# DLSS") and the file is C:\windows\system32\nvngx.dll. Needs Homebrew's osslsigncode (a build
+# tool only; nothing of it is shipped) and openssl.
+sign_nvngx(){
+  local in="$1" out="$2" tmp
+  command -v osslsigncode >/dev/null || die "osslsigncode is needed to sign nvngx.dll: brew install osslsigncode"
+  command -v openssl >/dev/null || die "openssl is needed to sign nvngx.dll"
+  lock_check_brew osslsigncode "${BREW_OSSLSIGNCODE_MAJOR:-}"
+  tmp="$(mktemp -d)"
+  cat > "$tmp/cert.cnf" <<'CNF'
+[req]
+distinguished_name=dn
+x509_extensions=v3
+prompt=no
+[dn]
+CN=FineWine DLSS-to-MetalFX shim (self-signed)
+O=FineWine
+[v3]
+basicConstraints=critical,CA:FALSE
+keyUsage=critical,digitalSignature
+extendedKeyUsage=critical,codeSigning
+subjectKeyIdentifier=hash
+CNF
+  ( umask 077
+    openssl req -x509 -newkey rsa:3072 -nodes -sha256 -days 18250 -config "$tmp/cert.cnf" \
+      -keyout "$tmp/key.pem" -out "$tmp/cert.pem" >/dev/null 2>&1 \
+    && osslsigncode sign -certs "$tmp/cert.pem" -key "$tmp/key.pem" -h sha256 \
+      -n "FineWine DLSS-to-MetalFX shim" -in "$in" -out "$tmp/nvngx.dll" >/dev/null ) \
+    || { rm -rf "$tmp"; die "signing nvngx.dll failed"; }
+  cp "$tmp/nvngx.dll" "$out"
+  rm -rf "$tmp"
+  echo "signed: $out (throwaway key, not kept)"
+}
+
 cmd_install(){
   log "Installing DXMT into the runtime"
   [ -f "$STAGE/aarch64-unix/winemetal.so" ] || die "run 'build' first"
@@ -175,7 +214,8 @@ cmd_install(){
   # system32, so like the Metal bridge they have to be among Wine's own DLLs. They stay inert
   # unless DXMT_ENABLE_NVEXT=1 is set, which FineWine does for a prefix with "DLSS through
   # MetalFX" on: DXMT then registers nvngx.dll where the DLSS SDK inside a game looks for it.
-  cp "$STAGE/aarch64-windows/nvngx.dll" "$STAGE/aarch64-windows/nvapi64.dll" "$pe/"
+  cp "$STAGE/aarch64-windows/nvapi64.dll" "$pe/"
+  sign_nvngx "$STAGE/aarch64-windows/nvngx.dll" "$pe/nvngx.dll"
   cp "$STAGE/aarch64-unix/winemetal.so" "$unix/winemetal.so"
   install_name_tool -add_rpath "@loader_path/../.." "$unix/winemetal.so" 2>/dev/null || true
   codesign --force --sign - "$unix/winemetal.so" 2>/dev/null

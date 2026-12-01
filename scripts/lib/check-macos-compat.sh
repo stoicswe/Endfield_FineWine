@@ -1,7 +1,11 @@
 #!/usr/bin/env bash
 # check-macos-compat.sh — checks that built Mac binaries run on the oldest macOS they support.
 #
-#   scripts/lib/check-macos-compat.sh <oldest macOS, e.g. 26.0> <file or folder>...
+#   scripts/lib/check-macos-compat.sh <oldest macOS, e.g. 26.0> [--skip <folder>]... <file or folder>...
+#
+# --skip leaves a folder inside one of the given folders out (and may be given more than once):
+# a part with a newer minimum macOS of its own, which is then checked by a second run against
+# that macOS. scripts/lib/check-runtime-compat.sh does both for a FineWine runtime.
 #
 # For each Mach-O file found:
 #   - its minimum macOS (LC_BUILD_VERSION minos) must not be newer than the one given; a newer
@@ -14,14 +18,22 @@
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 LIST="$HERE/macos-gated-apis.txt"
-OLDEST="${1:?usage: check-macos-compat.sh <oldest macOS> <file or folder>...}"; shift
-[ $# -gt 0 ] || { echo "usage: check-macos-compat.sh <oldest macOS> <file or folder>..." >&2; exit 2; }
+USAGE="usage: check-macos-compat.sh <oldest macOS> [--skip <folder>]... <file or folder>..."
+OLDEST="${1:?$USAGE}"; shift
+skips=()
+while [ "${1:-}" = "--skip" ]; do
+  [ $# -ge 2 ] || { echo "$USAGE" >&2; exit 2; }
+  skips+=("${2%/}"); shift 2
+done
+[ $# -gt 0 ] || { echo "$USAGE" >&2; exit 2; }
+skipped(){ local s; for s in ${skips[@]+"${skips[@]}"}; do case "$1" in "$s"/*) return 0 ;; esac; done; return 1; }
 
 allowed="$(grep -v '^[[:space:]]*#' "$LIST" | awk 'NF {print $1}')"
 version_gt(){ [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | tail -n 1)" = "$1" ] && [ "$1" != "$2" ]; }
 
 problems=0 checked=0
 while IFS= read -r -d '' f; do
+  skipped "$f" && continue
   file -b "$f" 2>/dev/null | grep -q 'Mach-O' || continue
   checked=$((checked + 1))
   minos="$(otool -l "$f" 2>/dev/null | awk '/LC_BUILD_VERSION/{b=1} b&&/minos/{print $2; exit}')"

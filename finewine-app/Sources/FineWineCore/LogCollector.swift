@@ -8,7 +8,13 @@ import Foundation
 ///   prefix's programs, and the list of files that follow.
 /// - `prefix-settings.json`: the prefix's `finewine.json`.
 /// - `finewine/`: FineWine's logs of the most recent launches (Wine's and the graphics layers'
-///   output), and the Steam tool's log for a prefix Steam made.
+///   output), and the Steam tool's log for a prefix Steam made. With Debug logging on
+///   (`PrefixSettings.debugLogging`), the layers' own logs of the last launches, in
+///   `finewine/<timestamp> <name> debug/`. Other `.log` files in the prefix's log folder (a
+///   layer's log the user's own variables put there) are in `finewine/layers/`.
+/// - `macos-unified.log`: with Debug logging on, the lines of macOS' unified log from the
+///   prefix's processes that are errors or come from Metal and the GPU, and the GPU driver's
+///   own, over the time of the last launch. macOS hides some details as `<private>`.
 /// - `programs/`: the logs the Windows programs wrote themselves, found in the prefix's
 ///   `AppData` folders and beside its programs. A launcher or a game that catches its own
 ///   crashes writes them here and nothing reaches Wine.
@@ -29,6 +35,21 @@ public struct LogCollector {
 
     /// How many of FineWine's own launch logs are taken, newest first.
     public var launchLogLimit = 8
+    /// How many other `.log` files in the prefix's log folder are taken, newest first.
+    public var layerLogLimit = 10
+    /// How many launches' Debug logging folders are taken, newest first, and how many files
+    /// of each.
+    public var debugFolderLimit = 4
+    public var debugFolderFileLimit = 60
+    /// Of those files, how many may be shaders KosmicKrisp could not compile (`.metal`): the
+    /// layers' logs are taken first, so dozens of failed shaders cannot push them out.
+    public var debugFolderShaderLimit = 20
+    /// The most that is kept of a shader KosmicKrisp could not compile: its start.
+    public var maximumShaderSize = 256 * 1024
+    /// Whether macOS' unified log is read (with Debug logging on). Off in tests.
+    public var unifiedLog = true
+    /// How long reading the unified log may take before it is given up.
+    public var unifiedLogTimeout: TimeInterval = 120
     /// How many logs of the programs are taken, newest first.
     public var programLogLimit = 40
     /// How many crash reports are taken, newest first.
@@ -75,14 +96,132 @@ public struct LogCollector {
         (try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
     }
 
+    /// The name FineWine gives a launch's log (`PrefixService.logFile`):
+    /// `yyyy-MM-dd HH.mm.ss <name>.log`.
+    static let launchLogPattern = #"^\d{4}-\d{2}-\d{2} \d{2}\.\d{2}\.\d{2} .+\.log$"#
+
+    static func isLaunchLogName(_ name: String) -> Bool {
+        name.range(of: launchLogPattern, options: .regularExpression) != nil
+    }
+
+    /// The prefix's folder of FineWine's logs.
+    func logFolder(for prefix: Prefix) -> URL {
+        paths.logs.appendingPathComponent(prefix.directory.lastPathComponent, isDirectory: true)
+    }
+
+    private func size(_ url: URL) -> Int {
+        (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+    }
+
+    private func isDirectory(_ url: URL) -> Bool {
+        (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
+    }
+
+    private func isRegularFile(_ url: URL) -> Bool {
+        (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true
+    }
+
+    /// Every launch log of the prefix, newest first, however short.
+    private func allLaunchLogs(for prefix: Prefix) -> [URL] {
+        let files = (try? FileManager.default.contentsOfDirectory(at: logFolder(for: prefix),
+                                                                  includingPropertiesForKeys: [.contentModificationDateKey, .fileSizeKey])) ?? []
+        return files.filter { Self.isLaunchLogName($0.lastPathComponent) && isRegularFile($0) }
+            .sorted { modified($0) > modified($1) }
+    }
+
     /// FineWine's logs of the prefix's launches, newest first.
     public func launchLogs(for prefix: Prefix) -> [URL] {
-        let folder = paths.logs.appendingPathComponent(prefix.directory.lastPathComponent, isDirectory: true)
-        let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
-        // A log of a few bytes is a tool that ran and said nothing ("Shut down").
-        return Array(files.filter { $0.pathExtension == "log" && ((try? $0.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0) >= 256 }
-            .sorted { modified($0) > modified($1) }
+        // A log of a few bytes is a tool that ran and said nothing. "Shut down" is left out
+        // however long it is: with Debug logging on Wine writes which DLLs it loads there too,
+        // and it would take the places of the game's logs.
+        Array(allLaunchLogs(for: prefix)
+            .filter { size($0) >= 256 && Self.launchName(of: $0) != Self.shutDownName }
             .prefix(launchLogLimit))
+    }
+
+    /// The name of `PrefixService.shutDown`'s log.
+    static let shutDownName = "Shut down"
+
+    /// The program's name in a launch log's name (`<timestamp> <name>.log`).
+    static func launchName(of log: URL) -> String {
+        String(log.deletingPathExtension().lastPathComponent.dropFirst(20))
+    }
+
+    /// Whether a launch log is of one of Wine's tools, "Shut down" or the start-up question
+    /// answerer rather than of a program or an installer.
+    static func isToolLaunch(_ log: URL) -> Bool {
+        let name = launchName(of: log)
+        return name == shutDownName || name.hasSuffix("(start-up questions)")
+            || WineTool.allCases.contains { $0.rawValue == name }
+    }
+
+    /// The other `.log` files directly in the prefix's log folder, newest first: a layer's log
+    /// the prefix's own variables have it write there (`VKD3D_LOG_FILE`, `MESA_LOG_FILE`).
+    public func layerLogs(for prefix: Prefix) -> [Item] {
+        let files = (try? FileManager.default.contentsOfDirectory(at: logFolder(for: prefix),
+                                                                  includingPropertiesForKeys: [.contentModificationDateKey, .fileSizeKey])) ?? []
+        return files.filter {
+            $0.pathExtension.lowercased() == "log" && !Self.isLaunchLogName($0.lastPathComponent) && isRegularFile($0)
+                && size($0) > 0 && now.timeIntervalSince(modified($0)) <= maximumAge
+        }
+        .sorted { modified($0) > modified($1) }
+        .prefix(layerLogLimit)
+        .map { Item(source: $0, path: "finewine/layers/" + $0.lastPathComponent) }
+    }
+
+    /// The time in a launch log's or Debug logging folder's name (local time), if it has one.
+    static func stamp(inName name: String) -> Date? {
+        guard name.count >= 19 else { return nil }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd HH.mm.ss"
+        return formatter.date(from: String(name.prefix(19)))
+    }
+
+    /// The Debug logging folders of the prefix's launches (`<timestamp> <name> debug`), newest
+    /// first, by the time in their names.
+    public func debugFolders(for prefix: Prefix) -> [URL] {
+        let entries = (try? FileManager.default.contentsOfDirectory(at: logFolder(for: prefix),
+                                                                    includingPropertiesForKeys: [.isDirectoryKey, .contentModificationDateKey])) ?? []
+        // A folder with nothing in it (a tool that loaded no graphics layer, a start still
+        // under way) takes no place.
+        let folders = entries.filter {
+            $0.lastPathComponent.hasSuffix(" debug") && isDirectory($0) && !debugFolderFiles(in: $0).isEmpty
+        }
+        func date(_ url: URL) -> Date { Self.stamp(inName: url.lastPathComponent) ?? modified(url) }
+        return Array(folders.sorted { date($0) > date($1) }.prefix(debugFolderLimit))
+    }
+
+    /// The files in one Debug logging folder, at most two folders deep: the logs newest first,
+    /// then the newest failed shaders, in what the limits leave.
+    private func debugFolderFiles(in folder: URL) -> [URL] {
+        let keys: [URLResourceKey] = [.isRegularFileKey, .isSymbolicLinkKey, .contentModificationDateKey, .fileSizeKey]
+        guard let walker = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: keys,
+                                                          options: [.skipsPackageDescendants]) else { return [] }
+        var out: [URL] = []
+        for case let url as URL in walker {
+            let values = try? url.resourceValues(forKeys: Set(keys))
+            if values?.isSymbolicLink == true { walker.skipDescendants(); continue }
+            if values?.isRegularFile != true {
+                if walker.level >= 2 { walker.skipDescendants() }
+                continue
+            }
+            if (values?.fileSize ?? 0) > 0 { out.append(url) }
+        }
+        let sorted = out.sorted { modified($0) > modified($1) }
+        let logs = sorted.filter { $0.pathExtension.lowercased() != "metal" }.prefix(debugFolderFileLimit)
+        let shaders = sorted.filter { $0.pathExtension.lowercased() == "metal" }
+            .prefix(min(debugFolderShaderLimit, debugFolderFileLimit - logs.count))
+        return Array(logs) + Array(shaders)
+    }
+
+    /// What the Debug logging folders of the last launches hold.
+    public func debugFolderItems(for prefix: Prefix) -> [Item] {
+        debugFolders(for: prefix).flatMap { folder in
+            debugFolderFiles(in: folder).map {
+                Item(source: $0, path: "finewine/" + folder.lastPathComponent + "/" + Self.relativePath(of: $0, under: folder))
+            }
+        }
     }
 
     /// The log files under `root`, no deeper than `depth` folders, that are recent enough.
@@ -160,7 +299,14 @@ public struct LogCollector {
             let steam = paths.logs.appendingPathComponent("steam-tool.log")
             if FileManager.default.fileExists(atPath: steam.path) { out.append(Item(source: steam, path: "finewine/steam-tool.log")) }
         }
+        out += debugFolderItems(for: prefix)
+        out += layerLogs(for: prefix)
         out += programLogs(for: prefix)
+        // Streamline's, at the top of C: (PrefixSettings.streamlineLog)
+        let streamline = prefix.driveC.appendingPathComponent(PrefixSettings.streamlineLogName)
+        if size(streamline) > 0, !out.contains(where: { $0.source.standardizedFileURL == streamline.standardizedFileURL }) {
+            out.append(Item(source: streamline, path: "programs/" + PrefixSettings.streamlineLogName))
+        }
         out += crashReports().map { Item(source: $0, path: "crash-reports/" + $0.lastPathComponent) }
         return out
     }
@@ -210,6 +356,19 @@ public struct LogCollector {
         return decode(data).map(redacted)
     }
 
+    /// The start of a text file, at most `limit` bytes, with the account name replaced; nil
+    /// for a file that is not text. For shaders, whose start says what they are.
+    func textStart(of url: URL, limit: Int) -> String? {
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? handle.close() }
+        let size = (try? handle.seekToEnd()) ?? 0
+        try? handle.seek(toOffset: 0)
+        let data = (try? handle.read(upToCount: limit)) ?? Data()
+        guard let text = decode(data) else { return nil }
+        let note = size > UInt64(limit) ? "\n[FineWine: \(size - UInt64(limit)) bytes left out here; the file is \(size) bytes]\n" : ""
+        return redacted(text) + note
+    }
+
     /// UTF-8 (lossy), or UTF-16 with a byte order mark; nil for binary data.
     private func decode(_ data: Data) -> String? {
         if data.starts(with: [0xFF, 0xFE]) || data.starts(with: [0xFE, 0xFF]) {
@@ -246,8 +405,16 @@ public struct LogCollector {
         }
         lines += ["Prefix:    \(prefix.name) (\(prefix.directory.lastPathComponent))",
                   "Graphics:  \(prefix.metadata.settings.graphicsBackend.rawValue)"
-                    + ", Direct3D 9: \(prefix.metadata.settings.direct3D9Backend.rawValue)",
-                  "", "Programs:"]
+                    + ", Direct3D 9: \(prefix.metadata.settings.direct3D9Backend.rawValue)"
+                    + ", Vulkan driver: \(prefix.metadata.settings.vulkanDriver.rawValue)"
+                    + ", Direct3D 12: \(prefix.metadata.settings.direct3D12Backend.rawValue)",
+                  "Debug logging: \(prefix.metadata.settings.debugLogging ? "on" : "off")"]
+        if let runtime {
+            let choice = LaunchPlanner(runtime: runtime, prefix: prefix, profile: nil).vulkanChoice()
+            lines.append("Vulkan in use: \(choice.driver.rawValue), Direct3D 12 in use: \(choice.direct3D12.rawValue)")
+            lines += choice.notes.map { "  " + $0 }
+        }
+        lines += ["", "Programs:"]
         lines += prefix.metadata.programs.map { "  \($0.name): \($0.windowsPath)" + ($0.arguments.isEmpty ? "" : " " + $0.arguments.joined(separator: " ")) }
         if prefix.metadata.programs.isEmpty { lines.append("  none") }
         lines += ["", "Files:"]
@@ -265,7 +432,9 @@ public struct LogCollector {
         var written: [(String, Int)] = []
         var taken = Set<String>()
         for item in items(for: prefix) {
-            guard let text = text(of: item.source, keepStart: item.path.hasPrefix("finewine/")),
+            let isShader = item.source.pathExtension.lowercased() == "metal"
+            guard let text = isShader ? textStart(of: item.source, limit: maximumShaderSize)
+                                      : text(of: item.source, keepStart: item.path.hasPrefix("finewine/")),
                   taken.insert(item.path.lowercased()).inserted else { continue }
             let target = folder.appendingPathComponent(item.path)
             try fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -277,9 +446,157 @@ public struct LogCollector {
         if let text = text(of: settings) {
             try Data(text.utf8).write(to: folder.appendingPathComponent("prefix-settings.json"))
         }
+        if unifiedLog, let text = unifiedLogText(for: prefix, runtime: runtime) {
+            let data = Data(text.utf8)
+            try data.write(to: folder.appendingPathComponent(Self.unifiedLogName))
+            written.append((Self.unifiedLogName, data.count))
+        }
         try Data(summary(for: prefix, runtime: runtime, appVersion: appVersion, files: written).utf8)
             .write(to: folder.appendingPathComponent("summary.txt"))
         return ["summary.txt", "prefix-settings.json"] + written.map(\.0)
+    }
+
+    // MARK: macOS' unified log
+
+    static let unifiedLogName = "macos-unified.log"
+    /// The longest stretch of the unified log that is read, ending with the launch.
+    static let unifiedLogMaximumSpan: TimeInterval = 6 * 3600
+
+    /// Whether a launch ran with Debug logging: its folder has files, or its log says so.
+    private func ranWithDebugLogging(_ log: URL) -> Bool {
+        let folder = debugFolder(forLog: log)
+        if isDirectory(folder), !debugFolderFiles(in: folder).isEmpty { return true }
+        return head(of: log, bytes: 64 * 1024).contains("FineWine: debug logging is on")
+    }
+
+    /// The first bytes of a file as text.
+    private func head(of url: URL, bytes: Int) -> String {
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return "" }
+        defer { try? handle.close() }
+        return String(decoding: (try? handle.read(upToCount: bytes)) ?? Data(), as: UTF8.self)
+    }
+
+    /// The last bytes of a file as text.
+    private func tail(of url: URL, bytes: Int) -> String {
+        guard let handle = try? FileHandle(forReadingFrom: url),
+              let end = try? handle.seekToEnd() else { return "" }
+        defer { try? handle.close() }
+        try? handle.seek(toOffset: end > UInt64(bytes) ? end - UInt64(bytes) : 0)
+        return String(decoding: (try? handle.readToEnd()) ?? Data(), as: UTF8.self)
+    }
+
+    /// The stretch of time the unified log is read for: the last launch of a program (not one
+    /// of Wine's tools) that ran with Debug logging, or else the last launch; nil when there is
+    /// none or Debug logging was never on. It ends a minute after the program exited, which
+    /// the launch log's last line says (`PrefixService.debugLoggingExitLine`, written when it
+    /// was); a launch log without that line belongs to a program that still runs, or whose
+    /// end FineWine did not see, and its stretch ends now. A game's log goes quiet long before
+    /// it ends when its layers have nothing to say, so the time of its last line is no end.
+    func unifiedLogWindow(for prefix: Prefix) -> (start: Date, end: Date)? {
+        func started(_ log: URL) -> Date { Self.stamp(inName: log.lastPathComponent) ?? .distantPast }
+        let logs = allLaunchLogs(for: prefix).sorted { started($0) > started($1) }
+        let debugged = logs.filter(ranWithDebugLogging)
+        let programs = logs.filter { !Self.isToolLaunch($0) }
+        let chosen = debugged.first { !Self.isToolLaunch($0) } ?? debugged.first
+            ?? (prefix.metadata.settings.debugLogging ? (programs.first ?? logs.first) : nil)
+        guard let log = chosen, let stamp = Self.stamp(inName: log.lastPathComponent) else { return nil }
+        var end = now
+        if tail(of: log, bytes: 4096).contains(PrefixService.debugLoggingExitLine) {
+            let folder = debugFolder(forLog: log)
+            let last = ([modified(log)] + (isDirectory(folder) ? debugFolderFiles(in: folder).map(modified) : [])).max() ?? stamp
+            end = min(now, last.addingTimeInterval(60))
+        }
+        end = max(end, stamp)
+        let start = max(stamp.addingTimeInterval(-5), end.addingTimeInterval(-Self.unifiedLogMaximumSpan))
+        return (start, end)
+    }
+
+    /// `PrefixService.debugLogFolder(forLog:)`.
+    private func debugFolder(forLog log: URL) -> URL {
+        log.deletingLastPathComponent()
+            .appendingPathComponent(log.deletingPathExtension().lastPathComponent + " debug", isDirectory: true)
+    }
+
+    /// `log show`'s arguments: the stretch of time in local time, and the lines wanted: from
+    /// the runtime's processes (and Wine's, by name) those that are errors or come from Metal
+    /// and the GPU, and the kernel's GPU driver's.
+    static func unifiedLogArguments(start: Date, end: Date, runtimeRoot: URL?) -> [String] {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = .current
+        formatter.dateFormat = "yyyy-MM-dd HH:mm:ss"
+        var processes = [#"process == "wine-game""#, #"process BEGINSWITH "wine""#]
+        if let runtimeRoot {
+            let root = runtimeRoot.resolvingSymlinksInPath().path
+                .replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
+            processes.insert(#"processImagePath BEGINSWITH ""# + root + #"/""#, at: 0)
+        }
+        let kinds = #"subsystem BEGINSWITH "com.apple.Metal" OR subsystem BEGINSWITH "com.apple.gpu" OR "#
+            + #"subsystem BEGINSWITH "com.apple.AGX" OR messageType == error OR messageType == fault"#
+        let kernel = #"process == "kernel" AND (senderImagePath CONTAINS[c] "AGX" OR senderImagePath CONTAINS[c] "IOGPU")"#
+        let predicate = "((\(processes.joined(separator: " OR "))) AND (\(kinds))) OR (\(kernel))"
+        return ["show", "--style", "compact", "--info",
+                "--start", formatter.string(from: start), "--end", formatter.string(from: end),
+                "--predicate", predicate]
+    }
+
+    /// What goes into `macos-unified.log`, or nil when it is not wanted. Never fails: a
+    /// `log show` that fails or takes too long gives a line saying so.
+    func unifiedLogText(for prefix: Prefix, runtime: WineRuntime?) -> String? {
+        guard let window = unifiedLogWindow(for: prefix) else {
+            return prefix.metadata.settings.debugLogging ? "# log show: not run, there is no launch of this prefix to take the time from\n" : nil
+        }
+        let arguments = Self.unifiedLogArguments(start: window.start, end: window.end, runtimeRoot: runtime?.root)
+        let header = "# log show \(arguments[5]) to \(arguments[7]); message details macOS marks <private> are hidden by macOS\n"
+        guard let result = Self.runLogShow(arguments: arguments, timeout: unifiedLogTimeout) else {
+            return header + "# log show did not finish within \(Int(unifiedLogTimeout)) seconds and was stopped\n"
+        }
+        guard result.status == 0 else {
+            let message = String(decoding: result.errors, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+            return header + "# log show failed (exit status \(result.status)): \(redacted(message))\n"
+        }
+        var output = result.output
+        var note = ""
+        if output.count > maximumFileSize {
+            note = "\n[FineWine: \(output.count - maximumFileSize) bytes left out here; the output was \(output.count) bytes]\n"
+            output = output.suffix(maximumFileSize)
+        }
+        return header + note + redacted(String(decoding: output, as: UTF8.self))
+    }
+
+    /// Runs `/usr/bin/log` and collects what it writes; nil when it ran longer than `timeout`
+    /// (it is stopped then) or could not be started.
+    static func runLogShow(arguments: [String], timeout: TimeInterval) -> (status: Int32, output: Data, errors: Data)? {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/log")
+        process.arguments = arguments
+        let out = Pipe(), err = Pipe()
+        process.standardOutput = out
+        process.standardError = err
+        process.standardInput = FileHandle.nullDevice
+        let exited = DispatchSemaphore(value: 0)
+        process.terminationHandler = { _ in exited.signal() }
+        // Process closes this side's copies of the write ends once it has started the child,
+        // so the readers below see the end of the output when it exits.
+        guard (try? process.run()) != nil else { return nil }
+        let output = LockedBox(Data()), errors = LockedBox(Data())
+        let read = DispatchGroup()
+        // Read while it runs, so that a full pipe never stops it.
+        for (pipe, box) in [(out, output), (err, errors)] {
+            read.enter()
+            DispatchQueue.global().async {
+                box.set(pipe.fileHandleForReading.readDataToEndOfFile())
+                read.leave()
+            }
+        }
+        if exited.wait(timeout: .now() + timeout) == .timedOut {
+            process.terminate()
+            _ = exited.wait(timeout: .now() + 5)
+            _ = read.wait(timeout: .now() + 5)
+            return nil
+        }
+        _ = read.wait(timeout: .now() + 30)
+        return (process.terminationStatus, output.get(), errors.get())
     }
 
     /// The name a collection's zip file gets: `FineWine logs <prefix> <date>.zip`.

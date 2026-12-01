@@ -683,6 +683,13 @@ final class PrefixSettingsTests: XCTestCase {
         XCTAssertTrue(EnvironmentVariable.isPrefixOnly("FINEWINE_DS_XINPUT"))
         XCTAssertTrue(EnvironmentVariable.isPrefixOnly("finewine_ds_motor_power"))
         XCTAssertFalse(EnvironmentVariable.isPrefixOnly("FINEWINE_DLSS"))
+        // the Vulkan driver, by its whole name: every process of a prefix uses the same one
+        XCTAssertTrue(EnvironmentVariable.isPrefixOnly("FINEWINE_VULKAN_DRIVER"))
+        XCTAssertTrue(EnvironmentVariable.isPrefixOnly("FINEWINE_VULKAN_DRIVER_PATH"))
+        XCTAssertFalse(EnvironmentVariable.isPrefixOnly("FINEWINE_VULKAN_DRIVERS"))
+        XCTAssertFalse(EnvironmentVariable.isPrefixOnly("FINEWINE_VULKAN"))
+        let vulkan = EnvironmentVariable.perProgramProblems([EnvironmentVariable(name: "FINEWINE_VULKAN_DRIVER", value: "moltenvk")])
+        XCTAssertEqual(vulkan, [tr("validation.env_prefix_only_vulkan", "FINEWINE_VULKAN_DRIVER")], "its own reason")
         let problems = EnvironmentVariable.perProgramProblems([
             EnvironmentVariable(name: "FINEWINE_DS_MOTOR_POWER", value: "full"),
             EnvironmentVariable(name: "DXVK_HUD", value: "1"),

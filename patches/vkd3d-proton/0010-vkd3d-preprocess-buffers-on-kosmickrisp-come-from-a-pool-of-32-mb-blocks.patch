@@ -1,0 +1,71 @@
+vkd3d: preprocess buffers on KosmicKrisp come from a pool of 32 MB blocks
+
+The memory for an ExecuteIndirect call's generated commands (the preprocess buffer) comes from
+a scratch pool of 1 MB blocks. A request above the block size gets an allocation of its own,
+which is freed when the command allocator is reset instead of going back to the pool. On
+KosmicKrisp the preprocess size grows with maxSequenceCount (root tables of about 2.2 KB per
+sequence), so nearly every call is above 1 MB: Control Resonant's vkd3d-proton log had 63,216
+"Requesting scratch buffer kind 1 larger than limit" lines in a run of about 3.5 minutes
+(median 4.6 MB, p90 14 MB, p99 28 MB, largest 270 MB; about 1.7 GB a second). Each of those
+allocations is a Metal heap that KosmicKrisp makes, adds to its residency set and commits, and
+later removes, commits and frees. On an M3 that cycle alone costs about 25 us of CPU time per
+MB (105 us at 4 MB, 750 us at 32 MB, measured natively, no GPU work), plus vkd3d-proton's own
+allocation work and the GPU's page mapping.
+
+On KosmicKrisp, with device generated commands, the preprocess pool now has 32 MB blocks, the
+size upstream gives NVIDIA for Starfield (HUGE_NV_DGC_BUFFERS), and keeps at most 32 idle blocks
+(1 GB) instead of 128. Calls up to 32 MB take their memory from a block, several to a block;
+only larger ones still get an allocation of their own. The other pools and the other drivers are
+not changed. FW_VKD3D_KK_PREPROCESS_POOL=0 turns it off, for A/B tests.
+
+Tested with a copy of tests/runtime/d3d12-execute-indirect.c that also runs 20 indexed calls
+with MaxCommandCount 8192 and a count of 3 (18,939,936-byte preprocess buffers): 20 "larger
+than limit" lines before, none with the patch, 20 again with the switch at 0; every check of
+the test passes in all three. The runtime suite's KosmicKrisp and vkd3d-proton checks (section
+6d) pass with the patched DLLs, ARM64 and x64.
+
+Origin: FineWine. LGPL 2.1 or later, as vkd3d-proton.
+
+diff --git a/libs/vkd3d/vkd3d_private.h b/libs/vkd3d/vkd3d_private.h
+index 4058d2e..19c1341 100644
+--- a/libs/vkd3d/vkd3d_private.h
++++ b/libs/vkd3d/vkd3d_private.h
+@@ -2710,8 +2710,10 @@ struct d3d12_descriptor_pool_cache
+ #define VKD3D_SCRATCH_BUFFER_SIZE_DEFAULT (1ull << 20)
+ #define VKD3D_SCRATCH_BUFFER_SIZE_DGCC_PREPROCESS_NV (32ull << 20)
+ #define VKD3D_SCRATCH_BUFFER_SIZE_PREPROCESS_NV (4ull << 20)
++#define VKD3D_SCRATCH_BUFFER_SIZE_PREPROCESS_KK (32ull << 20)
+ #define VKD3D_SCRATCH_BUFFER_COUNT_DEFAULT (32u)
+ #define VKD3D_SCRATCH_BUFFER_COUNT_INDIRECT_PREPROCESS (128u)
++#define VKD3D_SCRATCH_BUFFER_COUNT_INDIRECT_PREPROCESS_KK (32u)
+ #define VKD3D_MAX_SCRATCH_BUFFER_COUNT (128u)
+ 
+ struct vkd3d_scratch_buffer
+diff --git a/libs/vkd3d/device.c b/libs/vkd3d/device.c
+index b294aa1..51fa926 100644
+--- a/libs/vkd3d/device.c
++++ b/libs/vkd3d/device.c
+@@ -10611,6 +10611,23 @@ static void vkd3d_scratch_pool_init(struct d3d12_device *device)
+      * Tuned for Starfield which is the "worst case scenario" so far. */
+     device->scratch_pools[VKD3D_SCRATCH_POOL_KIND_INDIRECT_PREPROCESS].scratch_buffer_size =
+             VKD3D_SCRATCH_BUFFER_COUNT_INDIRECT_PREPROCESS;
++
++    /* FineWine: KosmicKrisp's preprocess buffers are several MB per ExecuteIndirect (Control:
++     * median 4.6 MB, p99 28 MB). With 1 MB blocks every one was an allocation of its own, a
++     * Metal heap made and freed per call. Fewer blocks are kept, since they are larger. */
++    if (device->device_info.vulkan_1_2_properties.driverID == VK_DRIVER_ID_MESA_KOSMICKRISP &&
++            device->device_info.device_generated_commands_features.deviceGeneratedCommands)
++    {
++        char env[8];
++
++        if (!vkd3d_get_env_var("FW_VKD3D_KK_PREPROCESS_POOL", env, sizeof(env)) || strcmp(env, "0"))
++        {
++            device->scratch_pools[VKD3D_SCRATCH_POOL_KIND_INDIRECT_PREPROCESS].block_size =
++                    VKD3D_SCRATCH_BUFFER_SIZE_PREPROCESS_KK;
++            device->scratch_pools[VKD3D_SCRATCH_POOL_KIND_INDIRECT_PREPROCESS].scratch_buffer_size =
++                    VKD3D_SCRATCH_BUFFER_COUNT_INDIRECT_PREPROCESS_KK;
++        }
++    }
+ }
+ 
+ static HRESULT d3d12_device_create_sparse_init_timeline(struct d3d12_device *device)

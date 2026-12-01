@@ -398,6 +398,7 @@ final class LockedBox<Value>: @unchecked Sendable {
     init(_ value: Value) { self.value = value }
     func set(_ new: Value) { lock.lock(); value = new; lock.unlock() }
     func get() -> Value { lock.lock(); defer { lock.unlock() }; return value }
+    func update(_ body: (inout Value) -> Void) { lock.lock(); body(&value); lock.unlock() }
 }
 
 extension WineRuntime {
@@ -539,9 +540,12 @@ extension PrefixService {
     }
 
     /// How the game is started: through the helper, with the prefix's settings, Steam's own
-    /// variables and the bridge switched on.
-    public func steamLaunchPlan(for run: SteamRun, program: Program, in prefix: Prefix) throws -> LaunchPlan {
-        let planner = try planner(for: prefix)
+    /// variables and the bridge switched on. `debugLogFolder` is the launch's folder for the
+    /// layers' logs when the prefix has Debug logging on (`PrefixService.debugLogFolder(forLog:)`).
+    public func steamLaunchPlan(for run: SteamRun, program: Program, in prefix: Prefix,
+                                debugLogFolder: URL? = nil) throws -> LaunchPlan {
+        var planner = try planner(for: prefix)
+        planner.debugLogFolder = debugLogFolder
         guard let bridge = planner.runtime.steamBridge else { throw FineWineError(tr("steam.err_no_runtime")) }
         let base = try planner.plan(for: program)
         var arguments = base.arguments
@@ -552,6 +556,7 @@ extension PrefixService {
 
         var env = base.environment
         for (name, value) in run.steamEnvironment { env[name] = value }
+        // After what is there already: vkd3d-proton's folder, when the prefix uses it, stays first.
         let bridgePath = bridge.appendingPathComponent("wine").path
         env["WINEDLLPATH"] = [env["WINEDLLPATH"], bridgePath].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ":")
         env[SteamRun.bridgeVariable] = "1"
@@ -568,12 +573,15 @@ extension PrefixService {
     /// What `runForSteam` starts: `steamLaunchPlan`, after GLDirect's files beside the game were
     /// brought in line with the program's choice (and its cache with the runtime), as
     /// `launch(programID:in:)` does. A foreign opengl32.dll there stops the start.
-    public func steamStartPlan(for run: SteamRun, program: Program, in prefix: Prefix) throws -> LaunchPlan {
+    public func steamStartPlan(for run: SteamRun, program: Program, in prefix: Prefix,
+                               debugLogFolder: URL? = nil) throws -> LaunchPlan {
         let planner = try planner(for: prefix)
         let glDirect = try GLDirect.sync(program, in: prefix, runtime: planner.runtime)
         if planner.usesGLDirect(program) { GLDirect.prepareCache(inPrefix: prefix.directory, runtime: planner.runtime) }
-        var plan = try steamLaunchPlan(for: run, program: program, in: prefix)
+        var plan = try steamLaunchPlan(for: run, program: program, in: prefix, debugLogFolder: debugLogFolder)
         plan.notes = glDirect.notes + plan.notes
+        if let debugLogFolder { plan.notes.append(Self.debugLoggingNote(folder: debugLogFolder)) }
+        prepareToStart(plan, planner: planner, in: prefix)
         return plan
     }
 
@@ -628,7 +636,9 @@ extension PrefixService {
         keepDesktopInPrefix(prefix)
         refreshEmulator(in: prefix, from: runtime)
 
-        let plan = try steamStartPlan(for: run, program: program, in: prefix)
+        let gameLog = logFile(for: prefix, name: program.name)
+        let debugFolder = plannedDebugLogFolder(forLog: gameLog, in: prefix)
+        let plan = try steamStartPlan(for: run, program: program, in: prefix, debugLogFolder: debugFolder)
         // Steam's Stop button ends this process, not the Windows game it started, which
         // would keep running. A watcher outlives this process and ends the game with it.
         let watcher = run.verb == .waitForExitAndRun
@@ -636,7 +646,7 @@ extension PrefixService {
         defer { watcher?.cancel() }
         let done = DispatchSemaphore(value: 0)
         let status = LockedBox<Int32>(0)
-        _ = try runner.start(plan, logFile: logFile(for: prefix, name: program.name)) { code in
+        _ = try start(plan, log: gameLog, debugFolder: debugFolder) { code in
             status.set(code)
             done.signal()
         }

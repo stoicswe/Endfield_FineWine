@@ -1,0 +1,1219 @@
+win32u, winemac: an overlay while shaders compile
+
+A game that compiles Metal shaders or pipelines stalls or stutters, and nothing on screen said
+why. Now a small capsule, "Compiling shaders… N", with "(M waiting)" when work is known to be
+pending and a thin progress bar under the text, sits in the top-right corner of the game's
+window while it compiles, and fades out 1.5 s after the last compile. There is no setting and
+no switch: it shows whenever a process with a window compiles shaders (the user's decision).
+Its material is Liquid Glass (NSGlassEffectView) on macOS 26 and later, and an
+NSVisualEffectView with the HUD material, dark, with rounded corners, on macOS 15 to 25.
+
+include/wine/finewine_shader_activity.h (new, ABI version 1)
+- One block of counters: started, finished, queued (optional pending work), sleeping, and a
+  wake function. The graphics layers that compile on the Mac side (DXMT, mtld3d, MoltenVK,
+  KosmicKrisp; their own patches) carry byte-identical copies of this header and count each
+  Metal library, function-constant specialization and pipeline they actually compile, at
+  their own call sites; cache hits and their internal helper pipelines are not counted. So N
+  counts Metal objects, and runs 2 to 4 times higher than a game's pipeline count.
+- Per compile: finewine_shader_compile_begin() and _end(), two atomic adds and one atomic
+  load, no lock, no allocation, no system call. The block is found once per translation unit
+  with dlsym(RTLD_DEFAULT, "finewine_shader_activity"), retried at most every 256th call while
+  it is missing. Only the first compile after the overlay went to sleep calls wake().
+
+dlls/win32u/finewine_shader.c (new)
+- Defines and exports the block (visibility default; `nm -gU win32u.so` shows
+  _finewine_shader_activity). It lives in win32u.so because every program with a window loads
+  it, winemac.so links to it, and win32u is what opens MoltenVK and KosmicKrisp, so the block is
+  there before any layer looks for it, whatever the load order. In a process where Cocoa never
+  starts, wake stays NULL and `sleeping` 0, so a compile never calls anything.
+
+dlls/winemac.drv/cocoa_shaderoverlay.m (new), cocoa_app.m, cocoa_app.h
+- macdrv_shader_overlay_start(), called at the end of applicationDidFinishLaunching:, creates
+  a version-0 CFRunLoopSource of the overlay's own, adds it to the main run loop in the common
+  modes, then publishes wake. wake is CFRunLoopSourceSignal plus CFRunLoopWakeUp: thread-safe,
+  no allocation, never blocks, no Objective-C on the compiling thread (a Rust or FEX guest
+  thread, or KosmicKrisp's recording thread while it holds a lock). It is not
+  OnMainThreadAsync, which allocates, takes a GCD lock and messages Objective-C objects.
+- The source and the 10 Hz timer of a burst run in the common modes only, never in
+  WineAppWaitQueryResponseMode, the private mode the main thread waits in for a query to a
+  Wine thread: ordering windows there could set off window code in the middle of the query.
+  A compile that begins meanwhile leaves the source signalled; the overlay shows a moment later.
+- Going to sleep: sleeping = 1, then if `started` differs from the count the idle decision was
+  made on, and the exchange of sleeping back to 0 returns 1, it stays awake; if a compiling
+  thread won that exchange, it has signalled the source. The basis is the count the decision
+  was made on, not one read afterwards: read afterwards, a compile that begins in between
+  (during the fade-out, say) is folded into the basis and never shown
+  (tests/runtime/shader-activity-protocol.c counts such losses for that order).
+- Between bursts: no timer, no observer, no animation, no window on screen. During a burst a
+  0.1 s timer reads the counters, and changes the window's frame, level and text only when they
+  change. The capsule only grows during a burst.
+- The window: a borderless, non-activating NSPanel that ignores the mouse and can't become key
+  or main, never closed (only ordered out), collection behaviour FullScreenAuxiliary |
+  Transient | IgnoresCycle, attached as a child window above the program's window so that it
+  moves with it, takes its level (kept equal on every tick, the shielding level of a captured
+  display included) and goes into its full-screen Space. It is re-added on top when Wine
+  re-adds its own child windows above it. During a full-screen transition it is taken off
+  (Will Enter/Exit Full Screen notifications of that window, and a check on every tick) and put
+  back afterwards.
+- The window it shows on is chosen again on every tick: this process's front top-level
+  WineWindow that is visible, not minimized, on the Space the user sees and not covered
+  (occlusion state). One with a Metal view and room for the capsule comes first; otherwise any
+  such window of at least 320x200, because mtld3d compiles before its Metal view exists, and a
+  Direct3D or Vulkan program may compile before it draws. Windows that are topmost (floating
+  Mac windows, as exclusive full-screen games make) are allowed. A console program, a program
+  that only computes and one that draws off screen have no such window: nothing is shown and
+  the counters still move.
+- Top right of the part of the window's content that is on its screen, 16 points in, below
+  the camera housing of a screen that has one; top left when Metal's HUD is shown in this
+  process (it sits top right). Wine places windows anywhere, and constrainFrameRect: only keeps
+  the title bar below the menu bar, so a window can reach past the screen's edge (a 1920x1080
+  window on a 1470-point display, one moved partly off). When too little of the window is on
+  the screen for the capsule, it goes in that corner of the screen's visible frame instead.
+- The look: a capsule 36 points high, corner radius 18; a small spinner and the text in the
+  monospaced-digit system font, 12 points, medium, label colour, and under them a progress bar
+  3 points high as wide as that row: a rounded track in the label colour at 28 % and a fill in
+  the system accent colour, on both materials. English only.
+- The progress bar shows the share of a burst's compiles done: (finished - finished when the
+  burst began) / (that + compiling + waiting), leaving out what the stuck guard gave up on. It
+  never moves back: when more work turns up and the share falls, the bar stays where it is and
+  its rest stands for the work left now, so it moves on as that is done and is full when all
+  of it is. With nothing compiling and nothing known to be waiting for two ticks in a row, the
+  amount left is unknown and the bar is indeterminate (a short piece sliding across) instead of
+  a full bar; a single such tick only holds it. When the burst is over it is shown full for
+  0.35 s, then the capsule fades out; new work in that moment starts the bar again from empty.
+  Each change is one Core Animation animation (0.15 s), set on the 0.1 s tick only and run by
+  the window server; the bar is reset and its animations removed when the capsule hides.
+- The stuck guard: compiles that began and never ended, or a queue that never empties, with
+  nothing else moving for 60 s, no longer keep it up (logged as a warning). What it gave up on
+  is let go of again as compiles end and the queue drains, whichever compile or item that was:
+  a compile that begins afterwards is never hidden behind a stuck one, even when the stuck one
+  ends first. At worst the overlay stays up a while longer for a stuck one, until the guard
+  fires again. A single real compile of more than 60 s is also given up on.
+- WINEDEBUG=+fwoverlay traces it (a debug channel, not a switch).
+  FINEWINE_TEST_OVERLAY_FALLBACK_MATERIAL=1 is for the tests only: the macOS 15 material on a
+  newer Mac. It does not turn the overlay off.
+
+dlls/winemac.drv/cocoa_window.m, cocoa_window.h
+- Two small WineWindow methods for it: finewineInFullScreenTransition and
+  finewineHasMetalContent.
+
+Glass: NSGlassEffectView is weak-linked (`@available(macOS 26.0, *)`; the class is a weak
+import, `nm -m winemac.so`). The runtime's loaders record SDK 27.3 and have no
+NSDesignRequiresCompatibility key, so macOS draws real Liquid Glass. Glass in a separate,
+non-opaque window samples what the window server composites behind it: the game's layer.
+
+Not in it: the macOS screenshot and screen recording show the capsule while it is up (a game's
+own screenshots read its swap chain and never do). MoltenVK's background replay of a pipeline
+cache counts as compiling, so the capsule may stay up for minutes after some games start. A
+Chromium launcher whose GPU process draws for another process's window shows nothing.
+
+Tests: tests/runtime/shader-activity-protocol.c (the sleep and wake protocol, no Wine);
+tests/runtime/shader-overlay.c with tests/runtime/shader-overlay-driver.m (a window, and a
+console program, with compiles counted from a library put into the process with
+DYLD_INSERT_LIBRARIES: shown, material, text, place, never key, the progress bar (under the
+text, advancing with the share done, never back, indeterminate when nothing is known to be
+left, full before it goes, empty again for a new burst), gone 1.5 to 3 s after the last
+compile, woken again by one compile, the app in front unchanged, nothing for a console program,
+on screen over a window partly or mostly past the screen's edge; and, by hand, about 80 s: a
+compile after the stuck guard fired keeps it up after the stuck compile ends).
+
+Origin: FineWine. LGPL 2.1 or later, as Wine.
+
+diff --git a/dlls/win32u/Makefile.in b/dlls/win32u/Makefile.in
+index 454fb25..cca2de4 100644
+--- a/dlls/win32u/Makefile.in
++++ b/dlls/win32u/Makefile.in
+@@ -28,6 +28,7 @@ SOURCES = \
+ 	dibdrv/primitives.c \
+ 	driver.c \
+ 	emfdrv.c \
++	finewine_shader.c \
+ 	font.c \
+ 	freetype.c \
+ 	gdiobj.c \
+diff --git a/dlls/win32u/finewine_shader.c b/dlls/win32u/finewine_shader.c
+new file mode 100644
+index 0000000..e54bf71
+--- /dev/null
++++ b/dlls/win32u/finewine_shader.c
+@@ -0,0 +1,41 @@
++/*
++ * FineWine: the count of Metal shader and pipeline compiles in this process.
++ *
++ * The graphics layers that compile Metal shaders on the Mac side of a program (DXMT, mtld3d,
++ * MoltenVK, KosmicKrisp) find this block by name with dlsym and count each compile they make
++ * into it: two atomic adds and one atomic load per compile, nothing else. The Mac driver
++ * (dlls/winemac.drv/cocoa_shaderoverlay.m) shows a small overlay from it while compiles are
++ * going on, and is woken through the block's wake function when a compile begins after it
++ * went idle. The layout is include/wine/finewine_shader_activity.h, ABI version 1; each layer
++ * carries a byte-identical copy of that header.
++ *
++ * It lives here, in win32u.so, because every program with a window loads it, the Mac driver
++ * links to it, and Wine's win32u is what loads MoltenVK and KosmicKrisp: the block is there
++ * before any of them looks for it, whatever order the rest are loaded in.
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++#if 0
++#pragma makedep unix
++#endif
++
++#include "config.h"
++#include "wine/finewine_shader_activity.h"
++
++/* Exported by name (dlsym(RTLD_DEFAULT, "finewine_shader_activity")): not static, not hidden. */
++__attribute__((visibility("default"), used))
++struct finewine_shader_activity finewine_shader_activity =
++    { FINEWINE_SHADER_ACTIVITY_VERSION, sizeof(struct finewine_shader_activity) };
+diff --git a/dlls/winemac.drv/Makefile.in b/dlls/winemac.drv/Makefile.in
+index ca79b6a..04b5a35 100644
+--- a/dlls/winemac.drv/Makefile.in
++++ b/dlls/winemac.drv/Makefile.in
+@@ -26,6 +26,7 @@ SOURCES = \
+ 	cocoa_filepanel.m \
+ 	cocoa_main.m \
+ 	cocoa_opengl.m \
++	cocoa_shaderoverlay.m \
+ 	cocoa_status_item.m \
+ 	cocoa_window.m \
+ 	display.c \
+diff --git a/dlls/winemac.drv/cocoa_app.h b/dlls/winemac.drv/cocoa_app.h
+index 63dec37..2e8869b 100644
+--- a/dlls/winemac.drv/cocoa_app.h
++++ b/dlls/winemac.drv/cocoa_app.h
+@@ -170,6 +170,10 @@ enum {
+ 
+ void OnMainThreadAsync(dispatch_block_t block);
+ 
++/* FineWine: the overlay shown while a program compiles Metal shaders (cocoa_shaderoverlay.m).
++ * Called once on the main thread when Cocoa has finished launching. */
++void macdrv_shader_overlay_start(void);
++
+ /* FineWine: FINEWINE_ACTIVATION_FIXES=0 turns off how a program comes back after Command-Tab
+  * (cocoa_app.m). */
+ BOOL macdrv_finewine_activation_fixes(void);
+diff --git a/dlls/winemac.drv/cocoa_app.m b/dlls/winemac.drv/cocoa_app.m
+index 8d5a50a..3d191e2 100644
+--- a/dlls/winemac.drv/cocoa_app.m
++++ b/dlls/winemac.drv/cocoa_app.m
+@@ -3353,6 +3353,8 @@ static void DisplayReconfigCallback(CGDirectDisplayID display, CGDisplayChangeSu
+     - (void)applicationDidFinishLaunching:(NSNotification *)notification
+     {
+         CGDisplayRegisterReconfigurationCallback(DisplayReconfigCallback, NULL);
++        /* FineWine: from now on a shader compile anywhere in the process can wake the overlay */
++        macdrv_shader_overlay_start();
+     }
+ 
+     - (void)applicationDidBecomeActive:(NSNotification *)notification
+diff --git a/dlls/winemac.drv/cocoa_shaderoverlay.m b/dlls/winemac.drv/cocoa_shaderoverlay.m
+new file mode 100644
+index 0000000..450c627
+--- /dev/null
++++ b/dlls/winemac.drv/cocoa_shaderoverlay.m
+@@ -0,0 +1,871 @@
++/*
++ * FineWine: a small overlay over the program's window while it compiles Metal shaders.
++ *
++ * A game that compiles shaders or pipelines stalls or stutters, and nothing on screen says
++ * why. The graphics layers that compile them on the Mac side (DXMT, mtld3d, MoltenVK,
++ * KosmicKrisp) count each Metal library and pipeline they make into one block of counters
++ * that win32u.so exports (include/wine/finewine_shader_activity.h, dlls/win32u/finewine_shader.c).
++ * While that count moves, a capsule saying "Compiling shaders… N" (and "(M waiting)" when
++ * work is known to be pending), with a thin progress bar under the text, sits in the
++ * top-right corner of the program's window; it fades out 1.5 s after the last compile.
++ * There is no setting: it shows whenever shaders are compiled in a process that has a window
++ * to show it on.
++ *
++ * Cost. A compile costs its layer two atomic adds and one atomic load. Only the first compile
++ * after the overlay went to sleep does more: it signals a run loop source of this file's own
++ * (CFRunLoopSourceSignal and CFRunLoopWakeUp, which are thread-safe, allocate nothing and
++ * never block). That is not OnMainThreadAsync, which allocates, takes a lock and runs
++ * Objective-C on the compiling thread. Between bursts there is no timer, no observer, no
++ * animation and no window on screen; during a burst a 10 Hz timer on the main thread reads
++ * the counters and changes the window only when what it shows has changed.
++ *
++ * The window is a non-activating, borderless NSPanel that ignores the mouse and can't become
++ * key or main, attached as a child window above the program's window, so that it moves with
++ * it, takes its level and goes into its full-screen Space with it. It is taken off during
++ * full-screen transitions and put back afterwards. Its material is Liquid Glass
++ * (NSGlassEffectView) on macOS 26 and later, and an NSVisualEffectView with the HUD material
++ * before that.
++ *
++ * Everything here runs on the main thread, in the common run loop modes only: never in the
++ * private mode the main thread waits in for a query to a Wine thread, where ordering windows
++ * could set off window code in the middle of that query. A compile that begins meanwhile
++ * leaves the source signalled and is shown as soon as the wait is over.
++ *
++ * WINEDEBUG=+fwoverlay traces what the overlay does. FINEWINE_TEST_OVERLAY_FALLBACK_MATERIAL=1
++ * is for the tests only: it makes the overlay use the material of macOS 15 on a newer Mac.
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++#import "config.h"
++#import "macdrv.h"
++
++#import <Cocoa/Cocoa.h>
++
++#import "cocoa_app.h"
++#import "cocoa_window.h"
++#include "wine/finewine_shader_activity.h"
++
++#pragma GCC diagnostic ignored "-Wdeclaration-after-statement"
++
++WINE_DEFAULT_DEBUG_CHANNEL(fwoverlay);
++
++/* defined in win32u.so (dlls/win32u/finewine_shader.c), which this library links to */
++extern __attribute__((visibility("default"))) struct finewine_shader_activity finewine_shader_activity;
++
++static const NSTimeInterval tick_interval = 0.1;    /* while a burst is on */
++static const NSTimeInterval idle_delay = 1.5;       /* after the last change, before fading out */
++static const NSTimeInterval fade_in_time = 0.15;
++static const NSTimeInterval fade_out_time = 0.3;
++static const NSTimeInterval stuck_delay = 60.0;     /* in-flight compiles that never end */
++static const NSTimeInterval full_hold = 0.35;       /* the bar shown full, before fading out */
++static const NSTimeInterval bar_step_time = 0.15;   /* each move of the bar, a little over a tick */
++static const CGFloat capsule_height = 36, capsule_radius = 18, edge_inset = 16;
++/* inside the capsule: insets 12 (sides) and 6 (top, bottom); a 16-point row with the spinner
++ * and the text; 5 points; the bar, 3 points high, as wide as the row */
++static const CGFloat side_inset = 12, top_inset = 6, row_height = 16, bar_gap = 5, bar_height = 3;
++
++
++/* The progress bar: a track in the label colour, faint, and a fill in the system accent colour,
++ * both rounded. Its own layers, so that each move is one Core Animation animation that the
++ * window server runs; the main thread only sets a new value on a tick. Indeterminate: a short
++ * piece of the fill slides across the track, again animated by the window server. The test
++ * reads -doubleValue and -isIndeterminate. */
++@interface FWShaderOverlayProgressBar : NSView
++{
++    CALayer* track;
++    CALayer* fill;
++    double value;
++    BOOL indeterminate;
++    CGFloat shown_width;    /* the fill's width when the bar was last placed determinate */
++    BOOL was_indeterminate; /* the fill is the sliding piece, not a width of the bar */
++}
++    - (double) doubleValue;
++    - (BOOL) isIndeterminate;
++    - (void) setProgress:(double)v indeterminate:(BOOL)ind animated:(BOOL)animated;
++@end
++
++@implementation FWShaderOverlayProgressBar
++
++    - (instancetype) initWithFrame:(NSRect)frame
++    {
++        if ((self = [super initWithFrame:frame]))
++        {
++            NSDictionary* none = @{ @"bounds": [NSNull null], @"position": [NSNull null],
++                                    @"backgroundColor": [NSNull null], @"cornerRadius": [NSNull null] };
++
++            [self setWantsLayer:YES];
++            [self setLayerContentsRedrawPolicy:NSViewLayerContentsRedrawOnSetNeedsDisplay];
++            track = [[CALayer alloc] init];
++            fill = [[CALayer alloc] init];
++            [track setActions:none];
++            [fill setActions:none];
++            [track setMasksToBounds:YES];
++            [fill setAnchorPoint:CGPointMake(0, 0.5)];
++            [track addSublayer:fill];
++            [[self layer] addSublayer:track];
++        }
++        return self;
++    }
++
++    - (void) dealloc
++    {
++        [fill release];
++        [track release];
++        [super dealloc];
++    }
++
++    - (BOOL) wantsUpdateLayer { return YES; }
++    - (BOOL) isFlipped { return YES; }
++
++    /* the colours follow the appearance the material gives this view (light or dark glass) */
++    - (void) updateLayer
++    {
++        [track setBackgroundColor:[[[NSColor labelColor] colorWithAlphaComponent:0.28] CGColor]];
++        [fill setBackgroundColor:[[NSColor controlAccentColor] CGColor]];
++    }
++
++    - (void) viewDidChangeEffectiveAppearance
++    {
++        [super viewDidChangeEffectiveAppearance];
++        [self setNeedsDisplay:YES];
++    }
++
++    - (double) doubleValue { return value; }
++    - (BOOL) isIndeterminate { return indeterminate; }
++
++    - (void) place:(BOOL)animated
++    {
++        CGRect b = NSRectToCGRect([self bounds]);
++        CGFloat h = b.size.height, from, to;
++
++        [track setFrame:b];
++        [track setCornerRadius:h / 2];
++        [fill setCornerRadius:h / 2];
++        if (indeterminate)
++        {
++            CGFloat w = round(b.size.width * 0.3);
++
++            [fill removeAnimationForKey:@"step"];
++            was_indeterminate = YES;
++            [fill setBounds:CGRectMake(0, 0, w, h)];
++            [fill setPosition:CGPointMake(0, h / 2)];
++            if (![fill animationForKey:@"slide"] && b.size.width > 0)
++            {
++                CABasicAnimation* slide = [CABasicAnimation animationWithKeyPath:@"position.x"];
++                [slide setFromValue:@(-w)];
++                [slide setToValue:@(b.size.width)];
++                [slide setDuration:1.2];
++                [slide setRepeatCount:HUGE_VALF];
++                [slide setTimingFunction:[CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut]];
++                [fill addAnimation:slide forKey:@"slide"];
++            }
++            return;
++        }
++        /* Coming out of the sliding piece, grow from the width the bar last showed, not from
++         * the piece's own width. */
++        if (was_indeterminate || [fill animationForKey:@"slide"])
++            from = shown_width;
++        else
++            from = [(CALayer*)([fill presentationLayer] ?: fill) bounds].size.width;
++        [fill removeAnimationForKey:@"slide"];
++        was_indeterminate = NO;
++        to = round(b.size.width * value * 2) / 2;
++        shown_width = to;
++        [fill setPosition:CGPointMake(0, h / 2)];
++        [fill setBounds:CGRectMake(0, 0, to, h)];
++        if (animated && from != to)
++        {
++            CABasicAnimation* step = [CABasicAnimation animationWithKeyPath:@"bounds.size.width"];
++            [step setFromValue:@(from)];
++            [step setToValue:@(to)];
++            [step setDuration:bar_step_time];
++            [step setTimingFunction:[CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut]];
++            [fill addAnimation:step forKey:@"step"];
++        }
++        else
++            [fill removeAnimationForKey:@"step"];
++    }
++
++    - (void) setFrameSize:(NSSize)size
++    {
++        BOOL changed = !NSEqualSizes(size, [self frame].size);
++
++        [super setFrameSize:size];
++        if (!changed) return;
++        [fill removeAnimationForKey:@"slide"];   /* it slides across the old width */
++        [self place:NO];
++    }
++
++    - (void) setProgress:(double)v indeterminate:(BOOL)ind animated:(BOOL)animated
++    {
++        if (v < 0) v = 0;
++        if (v > 1) v = 1;
++        if (v == value && ind == indeterminate) return;
++        value = v;
++        indeterminate = ind;
++        [self place:animated];
++    }
++
++    - (void) stop
++    {
++        [fill removeAllAnimations];
++        value = 0;
++        indeterminate = NO;
++        [self place:NO];
++    }
++
++@end
++
++
++/* The capsule's content: the spinner and the text on one row, the bar under them. */
++@interface FWShaderOverlayContent : NSView
++    - (void) placeParts;
++@end
++
++@implementation FWShaderOverlayContent
++
++    - (BOOL) isFlipped { return YES; }
++
++    - (void) resizeSubviewsWithOldSize:(NSSize)old
++    {
++        [self placeParts];
++    }
++
++    - (void) placeParts
++    {
++        NSArray* views = [self subviews];
++        NSView *spin, *text, *bar_view;
++        CGFloat w = NSWidth([self bounds]), text_height;
++
++        if ([views count] < 3) return;
++        spin = views[0];
++        text = views[1];
++        bar_view = views[2];
++        text_height = ceil([text intrinsicContentSize].height);
++        [spin setFrame:NSMakeRect(side_inset, top_inset, 16, 16)];
++        [text setFrame:NSMakeRect(side_inset + 16 + 8, top_inset + floor((row_height - text_height) / 2),
++                                  MAX(0, w - side_inset - 16 - 8 - side_inset), text_height)];
++        [bar_view setFrame:NSMakeRect(side_inset, top_inset + row_height + bar_gap, MAX(0, w - 2 * side_inset), bar_height)];
++    }
++
++@end
++
++
++@interface FWShaderOverlayPanel : NSPanel
++@end
++
++@implementation FWShaderOverlayPanel
++    - (BOOL) canBecomeKeyWindow  { return NO; }
++    - (BOOL) canBecomeMainWindow { return NO; }
++    - (BOOL) acceptsFirstResponder { return NO; }
++@end
++
++
++@interface FWShaderOverlay : NSObject
++    + (void) burstBegan;
++@end
++
++
++/* All of these belong to the main thread. */
++static CFRunLoopSourceRef fw_src;
++static CFRunLoopRef fw_main;
++static FWShaderOverlayPanel* panel;
++static FWShaderOverlayContent* content;
++static NSTextField* label;
++static NSProgressIndicator* spinner;
++static FWShaderOverlayProgressBar* bar;
++static BOOL glass;                      /* the material is Liquid Glass */
++static NSTimer* tick_timer;             /* non-nil while a burst is on */
++static WineWindow* attached;            /* retained while the panel is its child */
++static uint64_t seen_started, seen_finished;
++static int64_t seen_queued;
++static uint64_t stuck_allowance;        /* in-flight compiles given up on (see the stuck guard) */
++static int64_t stuck_queue_allowance;
++static uint64_t stuck_finished_mark;    /* `finished` when the allowance was last lowered or set */
++static int64_t stuck_queue_mark;        /* the queue length on the previous tick */
++static NSTimeInterval last_change, burst_start;
++static unsigned int fade_generation;
++static BOOL fading_out, logged_no_window;
++static CGFloat width_floor;             /* the capsule only grows during a burst */
++static NSString* shown_text;
++static NSRect shown_frame;
++/* The bar (see +updateProgressFinished:): progress within a run of the bar, which is a burst, or the
++ * part of a burst after the bar was shown full. */
++static uint64_t prog_base;              /* `finished` when the run began */
++static double prog_shown;               /* what the bar shows; never lower within a run */
++static double prog_seg_start;           /* where the current stretch began: the value shown, */
++static uint64_t prog_seg_done;          /* and compiles done then (since prog_base) */
++static unsigned int prog_unknown_ticks; /* ticks in a row with nothing compiling or waiting */
++static BOOL prog_full;                  /* shown full, before the fade-out */
++static NSTimeInterval prog_full_since;
++static uint64_t prog_full_started, prog_full_finished;
++
++
++static NSTimeInterval now(void)
++{
++    return [[NSProcessInfo processInfo] systemUptime];
++}
++
++/* Thread-safe, allocates nothing, never blocks: a compiling thread calls this through the
++ * block's wake pointer on the first compile after the overlay went to sleep. */
++static void fw_overlay_wake(void)
++{
++    CFRunLoopSourceSignal(fw_src);
++    CFRunLoopWakeUp(fw_main);
++}
++
++static void fw_overlay_perform(void* info)
++{
++    @autoreleasepool
++    {
++        [FWShaderOverlay burstBegan];
++    }
++}
++
++/* The overlay goes idle. Returns TRUE if it must stay awake after all: a compile began
++ * after `basis`, the started count the decision to go idle was made on, and its thread
++ * may have seen `sleeping` still 0 and not woken anyone. If a compiling thread wins the
++ * exchange instead, it has signalled the source, and the source starts the burst. */
++static BOOL go_to_sleep(uint64_t basis)
++{
++    struct finewine_shader_activity* a = &finewine_shader_activity;
++
++    __atomic_store_n(&a->sleeping, 1, __ATOMIC_SEQ_CST);
++    if (__atomic_load_n(&a->started, __ATOMIC_SEQ_CST) != basis &&
++        __atomic_exchange_n(&a->sleeping, 0, __ATOMIC_SEQ_CST) == 1)
++        return TRUE;
++    return FALSE;
++}
++
++static void read_counters(uint64_t* started, uint64_t* finished, int64_t* queued)
++{
++    struct finewine_shader_activity* a = &finewine_shader_activity;
++
++    /* finished first: every compile it counts had begun, so started is never below it */
++    *finished = __atomic_load_n(&a->finished, __ATOMIC_ACQUIRE);
++    *started = __atomic_load_n(&a->started, __ATOMIC_ACQUIRE);
++    *queued = __atomic_load_n(&a->queued, __ATOMIC_RELAXED);
++    if (*started < *finished) *started = *finished;
++}
++
++
++/***********************************************************************
++ *              macdrv_shader_overlay_start
++ *
++ * Called on the main thread from applicationDidFinishLaunching:. Until here `wake` is NULL
++ * and `sleeping` 0, so compiling threads never try to wake anything.
++ */
++void macdrv_shader_overlay_start(void)
++{
++    struct finewine_shader_activity* a = &finewine_shader_activity;
++    CFRunLoopSourceContext context = { 0 };
++    uint64_t started, finished;
++    int64_t queued;
++
++    if (fw_src) return;
++    context.perform = fw_overlay_perform;
++    fw_src = CFRunLoopSourceCreate(NULL, 0, &context);
++    if (!fw_src)
++    {
++        ERR("could not create the run loop source; no overlay while shaders compile\n");
++        return;
++    }
++    fw_main = CFRunLoopGetMain();
++    CFRetain(fw_main);
++    /* the common modes only: not WineAppWaitQueryResponseMode (see the top of this file) */
++    CFRunLoopAddSource(fw_main, fw_src, kCFRunLoopCommonModes);
++    __atomic_store_n(&a->wake, fw_overlay_wake, __ATOMIC_RELEASE);
++
++    read_counters(&started, &finished, &queued);
++    /* what was compiled before now is not part of the first burst: without these the first
++     * tick would count it all as done and start the bar near full */
++    seen_started = started;
++    seen_finished = finished;
++    seen_queued = queued;
++    TRACE("started, compiles so far: started %llu finished %llu queued %lld\n",
++          (unsigned long long)started, (unsigned long long)finished, (long long)queued);
++    if (started != finished || queued > 0 || go_to_sleep(started))
++        [FWShaderOverlay burstBegan];
++}
++
++
++@implementation FWShaderOverlay
++
++    + (BOOL) wantsFallbackMaterial
++    {
++        const char* e = getenv("FINEWINE_TEST_OVERLAY_FALLBACK_MATERIAL");
++        return e && atoi(e) != 0;
++    }
++
++    + (void) makePanel
++    {
++        NSView* material;
++        NSRect rect = NSMakeRect(0, 0, 180, capsule_height);
++
++        panel = [[FWShaderOverlayPanel alloc] initWithContentRect:rect
++                                                        styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel
++                                                          backing:NSBackingStoreBuffered
++                                                            defer:YES];
++        [panel setIgnoresMouseEvents:YES];
++        [panel setBecomesKeyOnlyIfNeeded:YES];
++        [panel setOpaque:NO];
++        [panel setBackgroundColor:[NSColor clearColor]];
++        [panel setHasShadow:NO];
++        [panel setExcludedFromWindowsMenu:YES];
++        [panel setHidesOnDeactivate:NO];
++        [panel setReleasedWhenClosed:NO];
++        [panel setAnimationBehavior:NSWindowAnimationBehaviorNone];
++        [panel setCollectionBehavior:NSWindowCollectionBehaviorFullScreenAuxiliary |
++                                     NSWindowCollectionBehaviorTransient |
++                                     NSWindowCollectionBehaviorIgnoresCycle];
++        [panel setAccessibilityElement:NO];
++
++        spinner = [[NSProgressIndicator alloc] initWithFrame:NSMakeRect(0, 0, 16, 16)];
++        [spinner setStyle:NSProgressIndicatorStyleSpinning];
++        [spinner setControlSize:NSControlSizeSmall];
++        [spinner setIndeterminate:YES];
++        [spinner setDisplayedWhenStopped:NO];
++
++        label = [[NSTextField labelWithString:@""] retain];
++        [label setFont:[NSFont monospacedDigitSystemFontOfSize:12 weight:NSFontWeightMedium]];
++        [label setTextColor:[NSColor labelColor]];
++        [label setLineBreakMode:NSLineBreakByClipping];
++
++        bar = [[FWShaderOverlayProgressBar alloc] initWithFrame:NSMakeRect(0, 0, 100, bar_height)];
++
++        content = [[FWShaderOverlayContent alloc] initWithFrame:rect];
++        [content addSubview:spinner];
++        [content addSubview:label];
++        [content addSubview:bar];
++        [content setAutoresizingMask:NSViewWidthSizable | NSViewHeightSizable];
++        [content placeParts];
++
++        glass = FALSE;
++        if (@available(macOS 26.0, *))
++        {
++            if (![self wantsFallbackMaterial])
++            {
++                NSGlassEffectView* g = [[[NSGlassEffectView alloc] initWithFrame:rect] autorelease];
++                [g setStyle:NSGlassEffectViewStyleRegular];
++                [g setCornerRadius:capsule_radius];
++                [g setTintColor:nil];
++                [content setFrame:[g bounds]];
++                [g setContentView:content];
++                material = g;
++                glass = TRUE;
++            }
++        }
++        if (!glass)
++        {
++            NSVisualEffectView* v = [[[NSVisualEffectView alloc] initWithFrame:rect] autorelease];
++            CGFloat r = capsule_radius;
++            NSImage* mask = [NSImage imageWithSize:NSMakeSize(2 * r + 1, 2 * r + 1) flipped:NO
++                                    drawingHandler:^BOOL(NSRect dst){
++                [[NSColor blackColor] setFill];
++                [[NSBezierPath bezierPathWithRoundedRect:dst xRadius:r yRadius:r] fill];
++                return YES;
++            }];
++            [mask setCapInsets:NSEdgeInsetsMake(r, r, r, r)];
++            [mask setResizingMode:NSImageResizingModeStretch];
++            [v setMaterial:NSVisualEffectMaterialHUDWindow];
++            [v setBlendingMode:NSVisualEffectBlendingModeBehindWindow];
++            [v setState:NSVisualEffectStateActive];
++            [v setAppearance:[NSAppearance appearanceNamed:NSAppearanceNameDarkAqua]];
++            [v setMaskImage:mask];
++            [content setFrame:[v bounds]];
++            [v addSubview:content];
++            material = v;
++        }
++        [panel setContentView:material];
++        TRACE("panel made, material %s\n", glass ? "glass" : "visualeffect");
++    }
++
++    /* The window to show the overlay on: this process's front top-level Wine window that is
++     * on screen on the Space the user sees. One with a Metal view and room for the capsule
++     * comes first; otherwise any such window of at least 320x200 (mtld3d compiles before its
++     * Metal view exists, and so may a Direct3D or Vulkan program early on). A console program,
++     * a program that only computes and one that draws off screen have no such window. */
++    + (WineWindow*) chooseTarget
++    {
++        WineApplicationController* controller = [WineApplicationController sharedController];
++        NSMutableArray* candidates = [NSMutableArray array];
++        WineWindow* front = [controller frontWineWindow];
++        NSSize need = NSMakeSize(NSWidth([panel frame]) + 2 * edge_inset, capsule_height + 2 * edge_inset);
++        WineWindow* fallback = nil;
++
++        if (front) [candidates addObject:front];
++        for (NSNumber* number in [NSWindow windowNumbersWithOptions:0])
++        {
++            NSWindow* window = [NSApp windowWithWindowNumber:[number integerValue]];
++            if (window && window != front) [candidates addObject:window];
++        }
++
++        for (NSWindow* window in candidates)
++        {
++            WineWindow* w;
++            NSSize size;
++
++            if (![window isKindOfClass:[WineWindow class]]) continue;
++            w = (WineWindow*)window;
++            if (![w isVisible] || [w isMiniaturized] || ![w isOnActiveSpace] || ![w screen]) continue;
++            if (!([w occlusionState] & NSWindowOcclusionStateVisible)) continue;
++            if ([w parentWindow]) continue;
++            size = [w contentRectForFrameRect:[w frame]].size;
++            if ([w finewineHasMetalContent] && size.width >= need.width && size.height >= need.height)
++                return w;
++            if (!fallback && size.width >= 320 && size.height >= 200)
++                fallback = w;
++        }
++        return fallback;
++    }
++
++    + (void) detach
++    {
++        if (!attached) return;
++        [[NSNotificationCenter defaultCenter] removeObserver:self name:nil object:attached];
++        if ([panel parentWindow] == attached)
++            [attached removeChildWindow:panel];
++        [attached release];
++        attached = nil;
++    }
++
++    + (void) takeDown
++    {
++        [self detach];
++        if ([panel isVisible]) [panel orderOut:nil];
++        [spinner stopAnimation:nil];
++    }
++
++    + (void) fullScreenWillChange:(NSNotification*)note
++    {
++        TRACE("window %ld full-screen transition: off it until it is done\n", (long)[[note object] windowNumber]);
++        [self takeDown];
++    }
++
++    + (void) fullScreenDidChange:(NSNotification*)note
++    {
++        if (tick_timer) [self tick:nil];
++    }
++
++    + (NSString*) text
++    {
++        uint64_t in_flight = seen_started - seen_finished;
++        uint64_t waiting = (in_flight > stuck_allowance ? in_flight - stuck_allowance : 0) +
++                           (seen_queued > stuck_queue_allowance ? (uint64_t)(seen_queued - stuck_queue_allowance) : 0);
++
++        if (waiting)
++            return [NSString stringWithFormat:@"Compiling shaders… %llu (%llu waiting)",
++                    (unsigned long long)seen_finished, (unsigned long long)waiting];
++        return [NSString stringWithFormat:@"Compiling shaders… %llu", (unsigned long long)seen_finished];
++    }
++
++    + (void) updateTextAndWidth
++    {
++        NSString* text = [self text];
++        CGFloat width;
++
++        if (![text isEqualToString:shown_text])
++        {
++            [shown_text release];
++            shown_text = [text copy];
++            [label setStringValue:text];
++        }
++        /* inset 12 + spinner 16 + spacing 8 + text + inset 12 */
++        width = side_inset + 16 + 8 + ceil([label intrinsicContentSize].width) + side_inset;
++        if (width > width_floor) width_floor = width;
++    }
++
++    + (void) resetProgress:(uint64_t)base
++    {
++        prog_base = base;
++        prog_shown = prog_seg_start = 0;
++        prog_seg_done = 0;
++        prog_unknown_ticks = 0;
++        prog_full = FALSE;
++        [bar setProgress:0 indeterminate:NO animated:NO];
++    }
++
++    /* Progress within the run: done / (done + compiling + waiting), where done counts the
++     * compiles finished since the run began, and what the stuck guard gave up on is left out.
++     * The bar never moves back. When more work turns up, the share done falls; then the bar
++     * stays where it is and the rest of it stands for what is left now: from there it moves as
++     * that work is done, and is full when all of it is. (So it never jumps back and never stops
++     * for long while compiles end.) With nothing compiling and nothing known to be waiting for
++     * two ticks in a row, how much is left is unknown: the bar is indeterminate rather than
++     * full; one such tick only holds it. It is shown full just before the fade-out. */
++    + (void) updateProgressFinished:(uint64_t)finished live:(uint64_t)live waiting:(uint64_t)waiting
++    {
++        uint64_t done = finished > prog_base ? finished - prog_base : 0;
++        uint64_t total = done + live + waiting;
++        double v;
++
++        if (prog_full) return;
++        if (!live && !waiting)
++        {
++            if (++prog_unknown_ticks >= 2)
++                [bar setProgress:prog_shown indeterminate:YES animated:YES];
++            return;
++        }
++        prog_unknown_ticks = 0;
++        if (prog_seg_done > done) prog_seg_done = done;
++        v = prog_seg_start + (1 - prog_seg_start) * (double)(done - prog_seg_done) / (double)(total - prog_seg_done);
++        if (v < prog_shown)
++        {
++            prog_seg_start = prog_shown;
++            prog_seg_done = done;
++            v = prog_shown;
++        }
++        prog_shown = v;
++        [bar setProgress:v indeterminate:NO animated:YES];
++    }
++
++    + (NSRect) frameOver:(WineWindow*)target
++    {
++        NSRect area = [target contentRectForFrameRect:[target frame]];
++        NSScreen* screen = [target screen];
++        CGFloat x;
++
++        /* Only the part of the window that is on its screen: Wine places windows anywhere, and
++         * constrainFrameRect: only keeps the title bar below the menu bar, so the window's right
++         * or top edge can be past the screen (a 1920x1080 window on a 1470-point display, a
++         * window dragged partly off, a corner in a gap between two displays). */
++        if (screen)
++        {
++            NSRect screen_frame = [screen frame];
++            CGFloat housing = 0;
++
++            area = NSIntersectionRect(area, screen_frame);
++            /* not under the camera housing of a full-screen window */
++            if (@available(macOS 12.0, *)) housing = [screen safeAreaInsets].top;
++            if (housing > 0 && NSMaxY(area) > NSMaxY(screen_frame) - housing)
++                area.size.height = MAX(0, NSMaxY(screen_frame) - housing - NSMinY(area));
++            /* too little of it on screen for the capsule: the screen's own corner instead */
++            if (NSWidth(area) < width_floor + 2 * edge_inset || NSHeight(area) < capsule_height + 2 * edge_inset)
++                area = [screen visibleFrame];
++        }
++        /* Metal's own HUD sits top right: go to the other corner when it is shown */
++        if ([[WineApplicationController sharedController] isMetalHUDShown])
++            x = NSMinX(area) + edge_inset;
++        else
++            x = NSMaxX(area) - edge_inset - width_floor;
++        return NSMakeRect(round(x), round(NSMaxY(area) - edge_inset - capsule_height), width_floor, capsule_height);
++    }
++
++    + (void) startFadeOut
++    {
++        unsigned int generation = ++fade_generation;
++
++        fading_out = TRUE;
++        [NSAnimationContext runAnimationGroup:^(NSAnimationContext* context){
++            [context setDuration:fade_out_time];
++            [[panel animator] setAlphaValue:0];
++        } completionHandler:^{
++            if (generation == fade_generation && fading_out)
++                [FWShaderOverlay hideAndSleep];
++        }];
++    }
++
++    + (void) cancelFadeOut
++    {
++        if (!fading_out) return;
++        fading_out = FALSE;
++        fade_generation++;
++        [NSAnimationContext runAnimationGroup:^(NSAnimationContext* context){
++            [context setDuration:fade_in_time];
++            [[panel animator] setAlphaValue:1];
++        } completionHandler:nil];
++    }
++
++    + (void) hideAndSleep
++    {
++        uint64_t basis = seen_started;
++
++        fading_out = FALSE;
++        fade_generation++;
++        [self takeDown];
++        [panel setAlphaValue:1];
++        [tick_timer invalidate];
++        tick_timer = nil;
++        prog_full = FALSE;
++        [bar stop];
++        width_floor = 0;
++        shown_frame = NSZeroRect;
++        TRACE("hidden after %llu ms, finished %llu\n",
++              (unsigned long long)((now() - burst_start) * 1000), (unsigned long long)seen_finished);
++        if (go_to_sleep(basis))
++            [self burstBegan];
++    }
++
++    + (void) burstBegan
++    {
++        if (!panel) [self makePanel];
++        if (!tick_timer)
++        {
++            tick_timer = [NSTimer timerWithTimeInterval:tick_interval target:self selector:@selector(tick:)
++                                               userInfo:nil repeats:YES];
++            /* the common modes only (see the top of this file) */
++            [[NSRunLoop mainRunLoop] addTimer:tick_timer forMode:NSRunLoopCommonModes];
++            burst_start = now();
++            logged_no_window = FALSE;
++            [self resetProgress:seen_finished];
++            TRACE("burst began\n");
++        }
++        last_change = now();
++        [self cancelFadeOut];
++        [self tick:nil];
++    }
++
++    + (void) tick:(NSTimer*)timer
++    {
++        uint64_t started, finished, in_flight;
++        int64_t queued, queued_pos;
++        NSTimeInterval t = now();
++        WineWindow* target;
++        BOOL busy;
++
++        read_counters(&started, &finished, &queued);
++        /* new work after the bar was shown full: a new run of the bar, from what was done then */
++        if (prog_full && started != prog_full_started)
++            [self resetProgress:prog_full_finished];
++        if (started != seen_started || finished != seen_finished || queued != seen_queued)
++        {
++            seen_started = started;
++            seen_finished = finished;
++            seen_queued = queued;
++            last_change = t;
++        }
++        in_flight = started - finished;
++        queued_pos = queued > 0 ? queued : 0;
++        /* The allowances shrink as compiles end and as the queue drains, whichever compile or
++         * item that was: any end after the guard fired is taken to be a stuck one. So a compile
++         * that began after them is never hidden behind them; at worst the overlay stays up a
++         * while longer for a stuck one, until the guard fires again. */
++        if (finished > stuck_finished_mark)
++        {
++            uint64_t ended = finished - stuck_finished_mark;
++            stuck_allowance = stuck_allowance > ended ? stuck_allowance - ended : 0;
++            stuck_finished_mark = finished;
++        }
++        if (queued_pos < stuck_queue_mark)
++        {
++            int64_t drained = stuck_queue_mark - queued_pos;
++            stuck_queue_allowance = stuck_queue_allowance > drained ? stuck_queue_allowance - drained : 0;
++        }
++        stuck_queue_mark = queued_pos;
++        if (stuck_allowance > in_flight) stuck_allowance = in_flight;
++        if (stuck_queue_allowance > queued_pos) stuck_queue_allowance = queued_pos;
++        busy = in_flight > stuck_allowance || queued_pos > stuck_queue_allowance;
++
++        /* Stuck guard: compiles that began and never ended, or a queue that never empties,
++         * and nothing else moving for a minute. They no longer keep the overlay up. */
++        if (busy && t - last_change >= stuck_delay)
++        {
++            WARN("stuck: started %llu finished %llu queued %lld\n", (unsigned long long)started,
++                 (unsigned long long)finished, (long long)queued);
++            stuck_allowance = in_flight;
++            stuck_finished_mark = finished;
++            stuck_queue_allowance = queued_pos;
++            stuck_queue_mark = queued_pos;
++            busy = FALSE;
++        }
++
++        if (busy || t - last_change < idle_delay)
++            [self cancelFadeOut];
++        [self updateProgressFinished:finished
++                                live:(in_flight > stuck_allowance ? in_flight - stuck_allowance : 0)
++                             waiting:(uint64_t)(queued_pos > stuck_queue_allowance ? queued_pos - stuck_queue_allowance : 0)];
++
++        target = [self chooseTarget];
++        if (!target)
++        {
++            [self takeDown];
++            if (!logged_no_window)
++            {
++                TRACE("burst with no window, finished %llu\n", (unsigned long long)finished);
++                logged_no_window = TRUE;
++            }
++        }
++        else if ([target finewineInFullScreenTransition])
++            [self takeDown];
++        else
++        {
++            NSRect frame;
++
++            [self updateTextAndWidth];
++            if (target != attached || [panel parentWindow] != target)
++            {
++                [self detach];
++                attached = [target retain];
++                if ([panel level] != [target level]) [panel setLevel:[target level]];
++                shown_frame = [self frameOver:target];
++                [panel setFrame:shown_frame display:NO];
++                if (!fading_out) [panel setAlphaValue:0];
++                [target addChildWindow:panel ordered:NSWindowAbove];
++                for (NSNotificationName name in @[NSWindowWillEnterFullScreenNotification, NSWindowWillExitFullScreenNotification])
++                    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(fullScreenWillChange:)
++                                                                 name:name object:target];
++                for (NSNotificationName name in @[NSWindowDidEnterFullScreenNotification, NSWindowDidExitFullScreenNotification])
++                    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(fullScreenDidChange:)
++                                                                 name:name object:target];
++                [spinner startAnimation:nil];
++                if (!fading_out)
++                {
++                    [NSAnimationContext runAnimationGroup:^(NSAnimationContext* context){
++                        [context setDuration:fade_in_time];
++                        [[panel animator] setAlphaValue:1];
++                    } completionHandler:nil];
++                }
++                TRACE("shown over window %ld material %s started %llu finished %llu\n", (long)[target windowNumber],
++                      glass ? "glass" : "visualeffect", (unsigned long long)started, (unsigned long long)finished);
++            }
++            else
++            {
++                if ([panel level] != [target level]) [panel setLevel:[target level]];
++                /* Wine re-adds its own child windows above (setChildWineWindows:); stay on top */
++                if ([[target childWindows] lastObject] != panel)
++                {
++                    [target removeChildWindow:panel];
++                    [target addChildWindow:panel ordered:NSWindowAbove];
++                }
++                frame = [self frameOver:target];
++                if (!NSEqualRects(frame, shown_frame))
++                {
++                    shown_frame = frame;
++                    [panel setFrame:frame display:YES];
++                }
++            }
++        }
++
++        if (!busy && t - last_change >= idle_delay && !fading_out)
++        {
++            if (![panel isVisible])
++                [self hideAndSleep];
++            else if (!prog_full)
++            {
++                /* done: the bar full for a moment, then the fade-out */
++                prog_full = TRUE;
++                prog_full_since = t;
++                prog_full_started = started;
++                prog_full_finished = finished;
++                [bar setProgress:1 indeterminate:NO animated:YES];
++                TRACE("bar full, finished %llu\n", (unsigned long long)finished);
++            }
++            else if (t - prog_full_since >= full_hold)
++                [self startFadeOut];
++        }
++    }
++
++@end
+diff --git a/dlls/winemac.drv/cocoa_window.h b/dlls/winemac.drv/cocoa_window.h
+index de124fd..a3e1155 100644
+--- a/dlls/winemac.drv/cocoa_window.h
++++ b/dlls/winemac.drv/cocoa_window.h
+@@ -118,6 +118,9 @@ int macdrv_finewine_fullscreen_mode(void);
+     - (void) updateFullscreen;
+     /* FineWine: full screen on the Space the user sees, in any of the ways (see cocoa_window.m) */
+     - (BOOL) finewineIsFullScreenOnDisplay;
++    /* FineWine: for the overlay shown while shaders compile (cocoa_shaderoverlay.m) */
++    - (BOOL) finewineInFullScreenTransition;
++    - (BOOL) finewineHasMetalContent;
+ 
+     - (void) postKeyEvent:(NSEvent *)theEvent;
+     - (void) postBroughtForwardEvent;
+diff --git a/dlls/winemac.drv/cocoa_window.m b/dlls/winemac.drv/cocoa_window.m
+index 8a25e07..ce2c780 100644
+--- a/dlls/winemac.drv/cocoa_window.m
++++ b/dlls/winemac.drv/cocoa_window.m
+@@ -1939,6 +1939,20 @@ - (BOOL) finewineIsFullScreenOnDisplay
+         return ([self styleMask] & NSWindowStyleMaskFullScreen) && !enteringFullScreen && !exitingFullScreen;
+     }
+ 
++    /* FineWine: whether the window is on its way into or out of a full-screen Space; the
++     * overlay shown while shaders compile stays off it meanwhile (cocoa_shaderoverlay.m). */
++    - (BOOL) finewineInFullScreenTransition
++    {
++        return enteringFullScreen || exitingFullScreen;
++    }
++
++    /* FineWine: whether the window shows a Metal view: a game's, or a Direct3D layer's. */
++    - (BOOL) finewineHasMetalContent
++    {
++        WineContentView* view = [self contentView];
++        return [view isKindOfClass:[WineContentView class]] && [view hasMetalDescendant];
++    }
++
+     /* FineWine: whether this window should be moved into a full-screen Space now. Only a
+      * top-level window that is on screen, and only one per program: a second window covering
+      * the screen (a backdrop behind the game, say) stays where it is. */
+diff --git a/include/Makefile.in b/include/Makefile.in
+index 2c5c420..e102bf7 100644
+--- a/include/Makefile.in
++++ b/include/Makefile.in
+@@ -1124,6 +1124,7 @@ SOURCES = \
+ 	wine/epm.idl \
+ 	wine/exception.h \
+ 	wine/fil_data.idl \
++	wine/finewine_shader_activity.h \
+ 	wine/gdi_driver.h \
+ 	wine/glu.h \
+ 	wine/hid.h \
+diff --git a/include/wine/finewine_shader_activity.h b/include/wine/finewine_shader_activity.h
+new file mode 100644
+index 0000000..1f069c5
+--- /dev/null
++++ b/include/wine/finewine_shader_activity.h
+@@ -0,0 +1,65 @@
++/* finewine_shader_activity.h - FineWine shader-compile activity, ABI version 1.
++ * The block is defined and exported by Wine's win32u.so; winemac.drv draws an overlay from it.
++ * Graphics layers (DXMT, mtld3d, MoltenVK, KosmicKrisp) copy this file verbatim.
++ * Per compile: two atomic adds and one atomic load. No locks, no allocation, no syscalls.
++ * One dlsym per translation unit, retried at most once every 256 calls while the symbol is missing. */
++#ifndef FINEWINE_SHADER_ACTIVITY_H
++#define FINEWINE_SHADER_ACTIVITY_H
++#include <stdint.h>
++#include <stddef.h>
++#include <dlfcn.h>
++#define FINEWINE_SHADER_ACTIVITY_SYMBOL  "finewine_shader_activity"
++#define FINEWINE_SHADER_ACTIVITY_VERSION 1
++#ifdef __cplusplus
++extern "C" {
++#endif
++struct finewine_shader_activity
++{
++    uint32_t version;      /* FINEWINE_SHADER_ACTIVITY_VERSION */
++    uint32_t size;         /* sizeof(struct finewine_shader_activity) */
++    uint64_t started;      /* atomic: Metal compiles begun in this process */
++    uint64_t finished;     /* atomic: Metal compiles ended (success or failure) */
++    int64_t  queued;       /* atomic: known pending work not yet started (optional) */
++    uint32_t sleeping;     /* atomic: 1 = overlay idle, the next begin must call wake() */
++    uint32_t reserved;     /* 0 */
++    void   (*wake)(void);  /* atomic: set by winemac once Cocoa runs, NULL before.
++                              Only signals a CFRunLoopSource: thread-safe, no allocation, never blocks. */
++};
++static inline struct finewine_shader_activity *finewine_shader_activity_get(void)
++{
++    static struct finewine_shader_activity *cached;
++    static uint32_t misses;
++    struct finewine_shader_activity *a = __atomic_load_n(&cached, __ATOMIC_ACQUIRE);
++    if (a) return a;
++    if (__atomic_load_n(&misses, __ATOMIC_RELAXED) && (__atomic_fetch_add(&misses, 1, __ATOMIC_RELAXED) & 255)) return NULL;
++    a = (struct finewine_shader_activity *)dlsym(RTLD_DEFAULT, FINEWINE_SHADER_ACTIVITY_SYMBOL);
++    if (!a || a->version != FINEWINE_SHADER_ACTIVITY_VERSION || a->size < sizeof(*a)) { __atomic_store_n(&misses, 1, __ATOMIC_RELAXED); return NULL; }
++    __atomic_store_n(&cached, a, __ATOMIC_RELEASE);
++    return a;
++}
++static inline struct finewine_shader_activity *finewine_shader_compile_begin(void)
++{
++    struct finewine_shader_activity *a = finewine_shader_activity_get();
++    if (!a) return NULL;
++    __atomic_fetch_add(&a->started, 1, __ATOMIC_SEQ_CST);
++    if (__atomic_load_n(&a->sleeping, __ATOMIC_SEQ_CST) &&
++        __atomic_exchange_n(&a->sleeping, 0, __ATOMIC_SEQ_CST))
++    {
++        void (*wake)(void) = __atomic_load_n(&a->wake, __ATOMIC_ACQUIRE);
++        if (wake) wake();
++    }
++    return a;
++}
++static inline void finewine_shader_compile_end(struct finewine_shader_activity *a)
++{
++    if (a) __atomic_fetch_add(&a->finished, 1, __ATOMIC_RELEASE);
++}
++static inline void finewine_shader_queue_add(int64_t delta)
++{
++    struct finewine_shader_activity *a = finewine_shader_activity_get();
++    if (a) __atomic_fetch_add(&a->queued, delta, __ATOMIC_RELAXED);
++}
++#ifdef __cplusplus
++}
++#endif
++#endif

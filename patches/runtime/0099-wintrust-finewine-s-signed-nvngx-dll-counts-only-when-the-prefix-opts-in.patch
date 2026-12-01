@@ -1,0 +1,137 @@
+wintrust: FineWine's signed nvngx.dll counts only when the prefix opts in
+
+NVIDIA's Streamline (Control Resonant and other games) looks for an NGX core library in
+C:\windows\system32 and loads it only if CryptQueryObject(CERT_QUERY_OBJECT_FILE,
+CERT_QUERY_CONTENT_FLAG_PKCS7_SIGNED_EMBED) finds an embedded signature in it and
+WinVerifyTrust(WINTRUST_ACTION_GENERIC_VERIFY_V2) then accepts it. Without that the loader
+logs "failed to load NGXCore: -2146885623" (CRYPT_E_NO_MATCH) and drops DLSS. The library
+there is FineWine's nvngx.dll, the DLSS-to-MetalFX shim DXMT builds.
+
+scripts/build-dxmt.sh signs that nvngx.dll with a key made for the one build and thrown away
+(no key is kept). Wine does not ask who signed a file, only that the signature and the digest
+of the file's bytes are right, so a signed shim would load in every prefix. Loading it is a
+per-prefix choice instead (the app setting "Let Streamline load FineWine's DLSS", off by
+default), so CryptSIPGetSignedDataMsg for PE files now treats the signature of a Wine built-in
+as absent unless both of these hold:
+
+  - FINEWINE_TRUST_FINEWINE_NVNGX is exactly "1" (the prefix opted in);
+  - the file actually opened -- judged from its handle with GetFinalPathNameByHandleW, not
+    from a path string the caller passed beside it -- is C:\windows\system32\nvngx.dll.
+
+A Wine built-in is judged by the loader's own rule (server/mapping.c, get_image_params): an MZ
+header with "Wine builtin DLL" and its NUL at offset 0x40. For such a file Wine's loader runs
+the runtime's own built-in in place of the file's code, and nvngx.dll is the only built-in
+that is signed. Files that are not Wine built-ins are not touched at all, in any prefix.
+
+Nothing is forced to success: when the signature is shown, CryptQueryObject and WinVerifyTrust
+check it as they check any other, digest included, so a changed file still fails. In a prefix
+without the setting FineWine's nvngx.dll looks unsigned, as it did before it was signed. Both
+Streamline calls go through this one function, so they always agree.
+
+The project owner asked for this as a narrow, opt-in prefix setting (2026-11-30). Tested with
+Control Resonant's own Streamline 2.12 DLLs in a throwaway prefix (not with the game).
+
+diff --git a/dlls/wintrust/crypt.c b/dlls/wintrust/crypt.c
+--- a/dlls/wintrust/crypt.c
++++ b/dlls/wintrust/crypt.c
+@@ -1335,8 +1335,85 @@
+     FIXME("(%s %p) stub\n", debugstr_w(pwszFilePath), pfnParseError);
+ 
+     return NULL;
++}
++
++/* FineWine: FineWine's nvngx.dll (the DLSS-to-MetalFX shim DXMT builds, a Wine built-in) carries
++ * an Authenticode signature made at build time with a throwaway key, because NVIDIA's Streamline
++ * loads an nvngx.dll from C:\windows\system32 only if CryptQueryObject finds an embedded signature
++ * in it and WinVerifyTrust accepts that signature. Loading it is a per-prefix choice (the app
++ * setting "Let Streamline load FineWine's DLSS", off by default), so the signature is shown only
++ * when all of these hold, and is otherwise treated as absent -- exactly as the unsigned file was
++ * before:
++ *   - FINEWINE_TRUST_FINEWINE_NVNGX is exactly "1" (the prefix opted in);
++ *   - the file actually opened (judged from its handle, not from a path string the caller gave)
++ *     is C:\windows\system32\nvngx.dll.
++ * Only Wine built-ins are affected: a file counts as one by the loader's own rule
++ * (server/mapping.c, get_image_params): an MZ header with "Wine builtin DLL" and its NUL at
++ * offset 0x40. For such a file Wine's loader runs the runtime's own built-in in place of the
++ * file's code, and no built-in other than nvngx.dll is signed. Every other file is untouched.
++ * Nothing is forced to success here: once shown, the signature goes through Wine's normal
++ * checks, including the digest over the file's bytes, so a changed file still fails. */
++static BOOL finewine_trust_own_nvngx_enabled(void)
++{
++    static LONG cache = -1;
++
++    if (cache == -1)
++    {
++        WCHAR env[8];
++        DWORD len = GetEnvironmentVariableW(L"FINEWINE_TRUST_FINEWINE_NVNGX", env, ARRAY_SIZE(env));
++        InterlockedCompareExchange(&cache, len == 1 && env[0] == '1', -1);
++    }
++    return cache;
+ }
+ 
++static BOOL finewine_is_wine_builtin_pe(HANDLE file)
++{
++    static const char signature[] = "Wine builtin DLL";
++    struct
++    {
++        IMAGE_DOS_HEADER dos;
++        char buffer[32];
++    } mz;
++    LARGE_INTEGER zero, old;
++    DWORD got = 0;
++    BOOL ret;
++
++    zero.QuadPart = 0;
++    if (!SetFilePointerEx(file, zero, &old, FILE_CURRENT)) return FALSE;
++    if (!SetFilePointerEx(file, zero, NULL, FILE_BEGIN)) return FALSE;
++    ret = ReadFile(file, &mz, sizeof(mz), &got, NULL) && got == sizeof(mz) &&
++          mz.dos.e_magic == IMAGE_DOS_SIGNATURE && !memcmp(mz.buffer, signature, sizeof(signature));
++    SetFilePointerEx(file, old, NULL, FILE_BEGIN);
++    return ret;
++}
++
++static BOOL finewine_is_system_nvngx(HANDLE file)
++{
++    WCHAR path[MAX_PATH + 8], want[MAX_PATH + 16];
++    const WCHAR *p = path;
++    DWORD len;
++
++    len = GetFinalPathNameByHandleW(file, path, ARRAY_SIZE(path), FILE_NAME_NORMALIZED | VOLUME_NAME_DOS);
++    if (!len || len >= ARRAY_SIZE(path)) return FALSE;
++    if (!wcsncmp(p, L"\\\\?\\", 4)) p += 4;
++    len = GetSystemDirectoryW(want, MAX_PATH);
++    if (!len || len >= MAX_PATH) return FALSE;
++    lstrcatW(want, L"\\nvngx.dll");
++    return !wcsicmp(p, want);
++}
++
++/* TRUE when this file's embedded signature is to be treated as absent (see above). */
++static BOOL finewine_hide_builtin_signature(HANDLE file)
++{
++    if (!finewine_is_wine_builtin_pe(file)) return FALSE;
++    if (finewine_trust_own_nvngx_enabled() && finewine_is_system_nvngx(file))
++    {
++        TRACE("FineWine: showing the signature of FineWine's own nvngx.dll (prefix opted in)\n");
++        return FALSE;
++    }
++    return TRUE;
++}
++
+ static BOOL WINTRUST_GetSignedMsgFromPEFile(SIP_SUBJECTINFO *pSubjectInfo,
+  DWORD *pdwEncodingType, DWORD dwIndex, DWORD *pcbSignedDataMsg,
+  BYTE *pbSignedDataMsg)
+@@ -1358,6 +1435,14 @@
+             return FALSE;
+     }
+  
++    /* FineWine: a Wine built-in's signature is shown only in the one case above. */
++    if (finewine_hide_builtin_signature(file))
++    {
++        SetLastError(TRUST_E_NOSIGNATURE);
++        ret = FALSE;
++        goto error;
++    }
++
+     if (!pbSignedDataMsg)
+     {
+         WIN_CERTIFICATE cert;

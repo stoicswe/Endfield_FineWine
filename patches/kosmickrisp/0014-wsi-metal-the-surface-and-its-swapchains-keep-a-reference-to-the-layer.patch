@@ -1,0 +1,233 @@
+wsi/metal: the surface and its swapchains keep a reference to the CAMetalLayer
+
+vkCreateMetalSurfaceEXT stored the layer pointer without retaining it, and swapchains used it
+through the surface. A program that releases its own reference first (Wine destroys its views
+and layers when a window goes away) leaves the surface and its swapchains with a dangling
+pointer, which destroying the swapchain, acquire and present then message. The layer is now
+retained by the surface and by each swapchain, which use their own reference. A swapchain whose
+images fail to be created also removes the layer's residency set from the queue again (a queue
+takes at most 32 sets, and an add without its remove keeps one there for good).
+
+Ported from Mach9's Mesa fork (athei/mesa, branch macos-patched), commit
+4bf713941b3c2062241edbd9bdd4c66a59a8b141 "wsi/metal: Keep a reference to the CAMetalLayer of
+a surface" by Alexander Theißen. MIT licence, as Mesa. The code is LLM-generated upstream of
+Mach9; carrying it was a user decision (2026-11-29).
+
+Changes made to fit the patches carried here: one hunk met FineWine's 0005 in the present
+path; it reads the layer's size through the swapchain's own reference and keeps 0005's
+comparison with the layer size recorded at creation (optimal_layer_extent), so 0005's rules
+are unchanged.
+
+Checked with 0013, 0015 and 0016, see 0016.
+
+diff --git a/src/vulkan/wsi/wsi_common.c b/src/vulkan/wsi/wsi_common.c
+index 0a261f2..c3953b1 100644
+--- a/src/vulkan/wsi/wsi_common.c
++++ b/src/vulkan/wsi/wsi_common.c
+@@ -391,6 +391,12 @@ wsi_DestroySurfaceKHR(VkInstance _instance,
+       return;
+    }
+ #endif
++#ifdef VK_USE_PLATFORM_METAL_EXT
++   if (surface->platform == VK_ICD_WSI_PLATFORM_METAL) {
++      wsi_metal_surface_destroy(surface, _instance, pAllocator);
++      return;
++   }
++#endif
+ 
+    vk_free2(&instance->alloc, pAllocator, surface);
+ }
+diff --git a/src/vulkan/wsi/wsi_common_metal.c b/src/vulkan/wsi/wsi_common_metal.c
+index 6d59f6c..f11aa12 100644
+--- a/src/vulkan/wsi/wsi_common_metal.c
++++ b/src/vulkan/wsi/wsi_common_metal.c
+@@ -387,7 +387,9 @@ struct wsi_metal_swapchain {
+    VkExtent2D extent;
+    VkFormat vk_format;
+ 
+-   VkIcdSurfaceMetal *surface;
++   /* The layer of the surface, with a reference of the swapchain's own so
++    * that it outlives the surface if the swapchain is destroyed last. */
++   const CAMetalLayer *layer;
+ 
+    struct wsi_metal_layer_blit_context *blit_context;
+    struct wsi_metal_present_info *present_info;
+@@ -650,7 +652,7 @@ wsi_metal_swapchain_acquire_next_image(struct wsi_swapchain *wsi_chain,
+ 
+    while (1) {
+       /* Try to acquire an drawable. Unfortunately we might block for up to 1 second. */
+-      CAMetalDrawable *drawable = wsi_metal_layer_acquire_drawable(chain->surface->pLayer);
++      CAMetalDrawable *drawable = wsi_metal_layer_acquire_drawable(chain->layer);
+       if (drawable) {
+          uint32_t i = (chain->current_image_index++) % chain->base.image_count;
+          struct wsi_metal_image *image = &chain->images[i];
+@@ -738,7 +740,7 @@ wsi_metal_swapchain_query_refresh_rate(struct wsi_metal_swapchain *chain)
+ 
+    chain->presents_since_refresh_rate = 0;
+    wsi_metal_retain_present_info(present_info);
+-   wsi_metal_layer_query_refresh_rate(chain->surface->pLayer,
++   wsi_metal_layer_query_refresh_rate(chain->layer,
+                                       wsi_metal_refresh_rate_complete,
+                                       present_info);
+ }
+@@ -870,7 +872,7 @@ wsi_metal_swapchain_queue_present(struct wsi_swapchain *wsi_chain,
+       return VK_SUCCESS;
+ 
+    uint32_t width = 0u, height = 0u;
+-   wsi_metal_layer_size(chain->surface->pLayer, &width, &height);
++   wsi_metal_layer_size(chain->layer, &width, &height);
+    bool is_optimal = (width == chain->optimal_layer_extent.width &&
+                       height == chain->optimal_layer_extent.height);
+    return is_optimal ? VK_SUCCESS : VK_SUBOPTIMAL_KHR;
+@@ -924,7 +926,7 @@ wsi_metal_swapchain_set_hdr_metadata(struct wsi_swapchain *wsi_chain,
+ {
+    struct wsi_metal_swapchain *chain =
+       (struct wsi_metal_swapchain *)wsi_chain;
+-   wsi_metal_layer_set_hdr_metadata(chain->surface->pLayer, pMetadata);
++   wsi_metal_layer_set_hdr_metadata(chain->layer, pMetadata);
+ }
+ 
+ static void
+@@ -1018,9 +1020,11 @@ wsi_metal_swapchain_destroy(struct wsi_swapchain *wsi_chain,
+    if (chain->base.wsi->metal.get_mtl4_command_queue) {
+       void *mtl4_queue = chain->base.wsi->metal.get_mtl4_command_queue(chain->base.device);
+       if (mtl4_queue)
+-         wsi_metal_layer_remove_queue_resident(chain->surface->pLayer, mtl4_queue);
++         wsi_metal_layer_remove_queue_resident(chain->layer, mtl4_queue);
+    }
+ 
++   wsi_metal_layer_release(chain->layer);
++
+    wsi_swapchain_finish(&chain->base);
+ 
+    vk_free(pAllocator, chain);
+@@ -1108,7 +1112,7 @@ wsi_metal_surface_create_swapchain(VkIcdSurfaceBase *icd_surface,
+    chain->base.image_count = num_images;
+    chain->extent = pCreateInfo->imageExtent;
+    chain->vk_format = pCreateInfo->imageFormat;
+-   chain->surface = metal_surface;
++   chain->layer = wsi_metal_layer_retain(metal_surface->pLayer);
+    chain->current_image_index = 0;
+    chain->opaque_composition = opaque_composition;
+    chain->stretch = stretch;
+@@ -1144,11 +1148,15 @@ wsi_metal_surface_create_swapchain(VkIcdSurfaceBase *icd_surface,
+    }
+    wsi_metal_swapchain_query_refresh_rate(chain);
+ 
+-   if (wsi_device->metal.get_mtl4_command_queue) {
+-      void *mtl4_queue = wsi_device->metal.get_mtl4_command_queue(chain->base.device);
+-      if (mtl4_queue)
+-         wsi_metal_layer_make_queue_resident(metal_surface->pLayer, mtl4_queue);
+-   }
++   /* The queue counts the adds of a residency set, so each swapchain adds
++    * the layer's set once and removes it once, also while a swapchain that
++    * replaces this one on the same layer is alive.
++    */
++   void *mtl4_queue = NULL;
++   if (wsi_device->metal.get_mtl4_command_queue)
++      mtl4_queue = wsi_device->metal.get_mtl4_command_queue(chain->base.device);
++   if (mtl4_queue)
++      wsi_metal_layer_make_queue_resident(chain->layer, mtl4_queue);
+ 
+    uint32_t created_image_count = 0;
+    for (uint32_t i = 0; i < chain->base.image_count; i++) {
+@@ -1172,9 +1180,13 @@ fail_init_images:
+    for (uint32_t i = 0; i < created_image_count; i++)
+       wsi_metal_destroy_image(chain, &chain->images[i]);
+ 
++   if (mtl4_queue)
++      wsi_metal_layer_remove_queue_resident(chain->layer, mtl4_queue);
++
+    wsi_metal_release_present_info(chain->present_info);
+ 
+ fail_present_info:
++   wsi_metal_layer_release(chain->layer);
+    wsi_swapchain_finish(&chain->base);
+ 
+ fail_chain_alloc:
+@@ -1247,14 +1259,25 @@ wsi_CreateMetalSurfaceEXT(
+    if (surface == NULL)
+       return VK_ERROR_OUT_OF_HOST_MEMORY;
+ 
++   assert(pCreateInfo->pLayer);
+    surface->base.platform = VK_ICD_WSI_PLATFORM_METAL;
+-   surface->pLayer = pCreateInfo->pLayer;
+-   assert(surface->pLayer);
++   surface->pLayer = wsi_metal_layer_retain(pCreateInfo->pLayer);
+ 
+    *pSurface = VkIcdSurfaceBase_to_handle(&surface->base);
+    return VK_SUCCESS;
+ }
+ 
++void
++wsi_metal_surface_destroy(VkIcdSurfaceBase *icd_surface, VkInstance _instance,
++                          const VkAllocationCallbacks *pAllocator)
++{
++   VK_FROM_HANDLE(vk_instance, instance, _instance);
++   VkIcdSurfaceMetal *surface = (VkIcdSurfaceMetal *)icd_surface;
++
++   wsi_metal_layer_release(surface->pLayer);
++   vk_free2(&instance->alloc, pAllocator, surface);
++}
++
+ static VkResult
+ wsi_metal_create_mem(const struct wsi_swapchain *chain,
+                      const struct wsi_image_info *info,
+diff --git a/src/vulkan/wsi/wsi_common_metal_layer.h b/src/vulkan/wsi/wsi_common_metal_layer.h
+index e29d5ee..1b6c722 100644
+--- a/src/vulkan/wsi/wsi_common_metal_layer.h
++++ b/src/vulkan/wsi/wsi_common_metal_layer.h
+@@ -15,6 +15,15 @@
+ 
+ typedef void CAMetalDrawable;
+ 
++/* The application owns the CAMetalLayer it passes in
++ * VkMetalSurfaceCreateInfoEXT and may release it as soon as it no longer
++ * needs it itself. Surfaces and swapchains hold their own reference. */
++const CAMetalLayer *
++wsi_metal_layer_retain(const CAMetalLayer *metal_layer);
++
++void
++wsi_metal_layer_release(const CAMetalLayer *metal_layer);
++
+ void
+ wsi_metal_layer_size(const CAMetalLayer *metal_layer,
+    uint32_t *width, uint32_t *height);
+diff --git a/src/vulkan/wsi/wsi_common_metal_layer.m b/src/vulkan/wsi/wsi_common_metal_layer.m
+index 5bfa967..89fc331 100644
+--- a/src/vulkan/wsi/wsi_common_metal_layer.m
++++ b/src/vulkan/wsi/wsi_common_metal_layer.m
+@@ -15,6 +15,18 @@
+ 
+ #include "util/macros.h"
+ 
++const CAMetalLayer *
++wsi_metal_layer_retain(const CAMetalLayer *metal_layer)
++{
++   return [(CAMetalLayer *)metal_layer retain];
++}
++
++void
++wsi_metal_layer_release(const CAMetalLayer *metal_layer)
++{
++   [(CAMetalLayer *)metal_layer release];
++}
++
+ void
+ wsi_metal_layer_size(const CAMetalLayer *metal_layer,
+    uint32_t *width, uint32_t *height)
+diff --git a/src/vulkan/wsi/wsi_common_private.h b/src/vulkan/wsi/wsi_common_private.h
+index 58b592a..e1980a7 100644
+--- a/src/vulkan/wsi/wsi_common_private.h
++++ b/src/vulkan/wsi/wsi_common_private.h
+@@ -360,6 +360,10 @@ void
+ wsi_win32_surface_destroy(VkIcdSurfaceBase *icd_surface, VkInstance _instance,
+                           const VkAllocationCallbacks *pAllocator);
+ 
++void
++wsi_metal_surface_destroy(VkIcdSurfaceBase *icd_surface, VkInstance _instance,
++                          const VkAllocationCallbacks *pAllocator);
++
+ VkResult
+ wsi_swapchain_init(const struct wsi_device *wsi,
+                    struct wsi_swapchain *chain,
