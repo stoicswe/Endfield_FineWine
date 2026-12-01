@@ -52,6 +52,8 @@
 #      real compiles through DXMT, MoltenVK and KosmicKrisp (tests/runtime/shader-overlay-compile.c)
 #   6f. answers message boxes through Mac alerts and draws controls with AppKit, classic and themed
 #      (tests/runtime/mac-look.c)
+#   6g. answers pop-up menus through Mac menus and keeps menu bars out of windows
+#      (tests/runtime/native-menus.c)
 #   7. boots a second prefix with MSync on
 # Wine writes .update-timestamp as soon as a prefix is set up; the registry files only appear
 # when its server exits, so they are not a usable marker. Some checks show a small window for a few
@@ -1705,6 +1707,43 @@ else
       *) fail "the switch for AppKit controls ('$one')" ;; esac
   else
     fail "could not build tests/runtime/mac-look.c"; tail -n 3 "$WORK/ml-build.log"
+  fi
+fi
+
+# Windows menus as Mac menus (runtime patch 0107). Pop-up menus: the item a person would click
+# is set from outside (FINEWINE_MENU_ANSWER, its position, "/" into submenus), no menu appears,
+# and TrackPopupMenu must return its id or post its WM_COMMAND, after WM_INITMENUPOPUP for the
+# menu and its submenu. Menu bars: a window's bar is in the Mac's menu bar, so the window keeps
+# no room for one; with FINEWINE_MAC_MENU_BAR=0 it does again.
+if [ ! -x "$FDM/x86_64-w64-mingw32-clang" ]; then
+  echo "  - Mac menu checks skipped: no llvm-mingw in build/ (scripts/build-fex.sh toolchain)"
+else
+  nm_ok=1
+  for pair in "x86_64:nm-x64" "aarch64:nm-arm64" "i686:nm-32"; do
+    "$FDM/${pair%%:*}-w64-mingw32-clang" -O1 -municode -o "$WORK/${pair##*:}.exe" "$REPO/tests/runtime/native-menus.c" \
+      -luser32 >>"$WORK/nm-build.log" 2>&1 || nm_ok=0
+  done
+  if [ "$nm_ok" = 1 ]; then
+    nmrun(){   # <answer> <program> <mode> [expected id]
+      FINEWINE_MENU_ANSWER="$1" "$RT/bin/wine" "$WORK/$2.exe" "$3" ${4:+"$4"} </dev/null 2>/dev/null | tr -d '\r' | tail -n 1
+    }
+    for exe in nm-x64 nm-arm64 nm-32; do
+      [ -f "$RT/lib/wine/i386-windows/ntdll.dll" ] || [ "$exe" != nm-32 ] || continue
+      bad=""
+      [ "$(nmrun 0 $exe popup 101)" = "native-menus popup: ok" ] || bad="$bad item"
+      [ "$(nmrun 3/1 $exe popup 202)" = "native-menus popup: ok" ] || bad="$bad submenu-item"
+      [ "$(nmrun 4 $exe popup 0)" = "native-menus popup: ok" ] || bad="$bad disabled-item"
+      [ "$(nmrun cancel $exe popup 0)" = "native-menus popup: ok" ] || bad="$bad cancel"
+      [ "$(nmrun 2 $exe command 102)" = "native-menus command: ok" ] || bad="$bad wm-command"
+      [ "$(nmrun '' $exe menubar)" = "native-menus menubar: ok" ] || bad="$bad menu-bar"
+      if [ -z "$bad" ]; then pass "menus as Mac menus, $exe: pop-up menus and the menu bar"
+      else fail "menus as Mac menus, $exe, wrong in:$bad"; fi
+    done
+    one="$(FINEWINE_MAC_MENU_BAR=0 "$RT/bin/wine" "$WORK/nm-arm64.exe" menubar </dev/null 2>/dev/null | tr -d '\r' | tail -n 1)"
+    case "$one" in "native-menus menubar: AdjustWindowRect keeps room"*) pass "FINEWINE_MAC_MENU_BAR=0 keeps menu bars in their windows" ;;
+      *) fail "the switch for menu bars in the Mac's menu bar ('$one')" ;; esac
+  else
+    fail "could not build tests/runtime/native-menus.c"; tail -n 3 "$WORK/nm-build.log"
   fi
 fi
 

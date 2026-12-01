@@ -513,6 +513,22 @@ final class PrefixSettingsTests: XCTestCase {
                       "a prefix saved before the setting existed")
     }
 
+    func testMacMenusAndMenuBarSwitches() throws {
+        var settings = PrefixSettings()
+        XCTAssertTrue(settings.macMenus)
+        XCTAssertTrue(settings.macMenuBar)
+        XCTAssertFalse(settings.environmentVariables().contains { $0.0.hasPrefix("FINEWINE_MAC_MENU") })
+        settings.macMenuBar = false
+        XCTAssertTrue(settings.environmentVariables().contains { $0.0 == "FINEWINE_MAC_MENU_BAR" && $0.1 == "0" })
+        settings.macMenus = false
+        let env = settings.environmentVariables()
+        XCTAssertTrue(env.contains { $0.0 == "FINEWINE_MAC_MENUS" && $0.1 == "0" })
+        XCTAssertFalse(env.contains { $0.0 == "FINEWINE_MAC_MENU_BAR" }, "all menus off covers the menu bar")
+        XCTAssertFalse(settings.environmentVariables(supporting: [.msync]).contains { $0.0.hasPrefix("FINEWINE_MAC_MENU") })
+        let old = try JSONDecoder().decode(PrefixSettings.self, from: Data("{}".utf8))
+        XCTAssertTrue(old.macMenus && old.macMenuBar, "a prefix saved before the settings existed")
+    }
+
     func testMacControlsFollowMatchMacOS() {
         var settings = PrefixSettings()
         XCTAssertFalse(settings.environmentVariables().contains { $0.0 == "FINEWINE_MAC_CONTROLS" })

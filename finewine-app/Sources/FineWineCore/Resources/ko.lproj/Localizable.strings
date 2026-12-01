@@ -306,6 +306,10 @@
 "config.mac_file_dialogs_desc" = "프로그램이 파일이나 폴더를 물을 때 Windows 대화상자 대신 Mac의 패널을 표시합니다. Finder 사이드바, 외장 드라이브, iCloud, 검색을 쓸 수 있습니다. 프로그램이 자체 컨트롤을 추가한 대화상자는 Windows 대화상자로 유지됩니다.";
 "config.mac_message_boxes_title" = "메시지용 Mac 알림";
 "config.mac_message_boxes_desc" = "프로그램의 메시지 상자를 Mac 알림으로 표시하며, Mac 버튼과 Return 및 Esc 키를 사용합니다. 도움말 버튼이나 프로그램 고유 아이콘이 있는 메시지 상자는 Windows 방식 그대로 표시됩니다.";
+"config.mac_menus_title" = "Mac 메뉴";
+"config.mac_menus_desc" = "프로그램의 오른쪽 클릭 메뉴와 트레이 아이콘 메뉴를 Mac 메뉴로 표시합니다. 프로그램이 직접 그리는 메뉴는 Windows 방식 그대로 표시됩니다.";
+"config.mac_menu_bar_title" = "Mac 메뉴 막대의 메뉴";
+"config.mac_menu_bar_desc" = "창이 앞에 있을 때 창의 메뉴 막대를 창 안이 아니라 Mac 메뉴 막대에 표시합니다.";
 "config.keyboard_card" = "키보드 및 마우스";
 "config.left_opt_alt" = "왼쪽 Option 키를 Alt로 동작";
 "config.right_opt_alt" = "오른쪽 Option 키를 Alt로 동작";

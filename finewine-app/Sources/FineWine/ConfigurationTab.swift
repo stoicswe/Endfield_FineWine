@@ -368,6 +368,17 @@ struct ConfigurationTab: View {
                     Text(l10n.tr("config.mac_message_boxes_desc"))
                 }
                 .disabled(lacks(.macMessageBoxes))
+                Divider()
+                Toggle(isOn: $draft.macMenus) {
+                    Text(l10n.tr("config.mac_menus_title"))
+                    Text(l10n.tr("config.mac_menus_desc"))
+                }
+                .disabled(lacks(.macMenus))
+                Toggle(isOn: $draft.macMenuBar) {
+                    Text(l10n.tr("config.mac_menu_bar_title"))
+                    Text(l10n.tr("config.mac_menu_bar_desc"))
+                }
+                .disabled(lacks(.macMenus) || !draft.macMenus)
             }
 
             Card(title: l10n.tr("config.keyboard_card"), symbol: "keyboard") {

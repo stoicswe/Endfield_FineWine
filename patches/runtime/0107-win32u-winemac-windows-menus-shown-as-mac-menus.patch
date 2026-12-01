@@ -1,0 +1,1982 @@
+diff --git a/dlls/win32u/defwnd.c b/dlls/win32u/defwnd.c
+index a88304f..cdde9f0 100644
+--- a/dlls/win32u/defwnd.c
++++ b/dlls/win32u/defwnd.c
+@@ -68,7 +68,8 @@ static BOOL has_static_outer_frame( UINT ex_style )
+ 
+ static BOOL has_menu( HWND hwnd, UINT style )
+ {
+-    return (style & (WS_CHILD | WS_POPUP)) != WS_CHILD && get_menu( hwnd );
++    /* FineWine: a bar in the host's menu bar takes no room in the window */
++    return (style & (WS_CHILD | WS_POPUP)) != WS_CHILD && get_menu( hwnd ) && !is_native_menu_bar( hwnd, style );
+ }
+ 
+ void fill_rect( HDC dc, const RECT *rect, HBRUSH hbrush )
+@@ -259,6 +260,9 @@ BOOL adjust_window_rect( RECT *rect, DWORD style, BOOL menu, DWORD ex_style, UIN
+ 
+     NtUserSystemParametersInfoForDpi( SPI_GETNONCLIENTMETRICS, 0, &ncm, 0, dpi );
+ 
++    /* FineWine: a menu bar in the host's menu bar takes no room in the window */
++    if (menu && is_native_menu_bar( NULL, style )) menu = FALSE;
++
+     if ((ex_style & (WS_EX_STATICEDGE|WS_EX_DLGMODALFRAME)) == WS_EX_STATICEDGE)
+         adjust = 1; /* for the outer frame always present */
+     else if ((ex_style & WS_EX_DLGMODALFRAME) || (style & (WS_THICKFRAME|WS_DLGFRAME)))
+diff --git a/dlls/win32u/driver.c b/dlls/win32u/driver.c
+index c785098..3f6cc4e 100644
+--- a/dlls/win32u/driver.c
++++ b/dlls/win32u/driver.c
+@@ -930,6 +930,11 @@ static void nulldrv_WindowPosChanged( HWND hwnd, HWND insert_after, HWND owner_h
+ {
+ }
+ 
++static LRESULT nulldrv_NativeMenu( UINT op, void *params )
++{
++    return 0;  /* no native menus: Wine's own are shown */
++}
++
+ static BOOL nulldrv_SystemParametersInfo( UINT action, UINT int_param, void *ptr_param, UINT flags )
+ {
+     return FALSE;
+@@ -1358,6 +1363,8 @@ static const struct user_driver_funcs lazy_load_driver =
+     loaderdrv_OpenGLInit,
+     /* thread management */
+     nulldrv_ThreadDetach,
++    /* FineWine: native menus */
++    nulldrv_NativeMenu,
+ };
+ 
+ const struct user_driver_funcs *user_driver = &lazy_load_driver;
+@@ -1454,6 +1461,7 @@ void __wine_set_user_driver( const struct user_driver_funcs *funcs, UINT version
+     SET_USER_FUNC(VulkanInit);
+     SET_USER_FUNC(OpenGLInit);
+     SET_USER_FUNC(ThreadDetach);
++    SET_USER_FUNC(NativeMenu);
+ #undef SET_USER_FUNC
+ 
+     prev = InterlockedCompareExchangePointer( (void **)&user_driver, driver, (void *)&lazy_load_driver );
+diff --git a/dlls/win32u/menu.c b/dlls/win32u/menu.c
+index 57a097d..519b70f 100644
+--- a/dlls/win32u/menu.c
++++ b/dlls/win32u/menu.c
+@@ -735,6 +735,8 @@ BOOL WINAPI NtUserSetMenu( HWND hwnd, HMENU menu )
+ 
+     NtUserSetWindowPos( hwnd, 0, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOMOVE |
+                         SWP_NOACTIVATE | SWP_NOZORDER | SWP_FRAMECHANGED );
++    /* FineWine: a bar taken away is not recalculated, so the host's is told here */
++    if (!menu) user_driver->pNativeMenu( NATIVE_MENU_BAR_CHANGED, hwnd );
+     return TRUE;
+ }
+ 
+@@ -2245,6 +2247,13 @@ UINT get_menu_bar_height( HWND hwnd, UINT width, INT org_x, INT org_y )
+ 
+     TRACE( "hwnd %p, width %d, at (%d, %d).\n", hwnd, width, org_x, org_y );
+ 
++    /* FineWine: the bar is in the host's menu bar */
++    if (is_native_menu_bar( hwnd, get_window_long( hwnd, GWL_STYLE )))
++    {
++        user_driver->pNativeMenu( NATIVE_MENU_BAR_CHANGED, hwnd );
++        return 0;
++    }
++
+     hdc = NtUserGetDCEx( hwnd, 0, DCX_CACHE | DCX_WINDOW );
+     height = NtUserDrawMenuBarTemp( hwnd, hdc, &rect, 0, 0 );
+     NtUserReleaseDC( hwnd, hdc );
+@@ -4490,6 +4499,8 @@ void track_keyboard_menu_bar( HWND hwnd, UINT wparam, WCHAR ch )
+     if (get_window_long( hwnd, GWL_EXSTYLE ) & WS_EX_LAYOUTRTL) flags |= TPM_LAYOUTRTL;
+ 
+     if (!is_menu( menu )) return;
++    /* FineWine: a bar in the host's menu bar is not shown in the window */
++    if (!(wparam & HTSYSMENU) && is_native_menu_bar( hwnd, get_window_long( hwnd, GWL_STYLE ))) return;
+ 
+     init_tracking( hwnd, menu, FALSE, flags );
+ 
+@@ -4523,6 +4534,390 @@ track_menu:
+     exit_tracking( hwnd, FALSE );
+ }
+ 
++/**********************************************************************
++ * FineWine: pop-up menus shown with the host's own toolkit (on a Mac, an NSMenu; see
++ * dlls/winemac.drv/cocoa_nativemenu.m).
++ *
++ * The program gets the messages it gets for Wine's own menu: WM_ENTERMENULOOP, WM_INITMENU and
++ * WM_INITMENUPOPUP for the menu, WM_MENUSELECT as items are highlighted, then WM_COMMAND,
++ * WM_SYSCOMMAND or WM_MENUCOMMAND (or the id, with TPM_RETURNCMD). One thing differs: a native
++ * menu is built whole before it is shown, so every submenu gets its WM_INITMENUPOPUP then, not
++ * when it is opened. A menu with an owner-drawn item or an item that is a bitmap stays Wine's.
++ */
++
++#define NATIVE_MENU_MAX_DEPTH  6
++#define NATIVE_MENU_MAX_ITEMS  4000
++#define NATIVE_MENU_MAX_ICON   64
++
++struct native_menu_build
++{
++    HWND owner;
++    UINT flags;
++    UINT total;                 /* items so far */
++    BOOL unsupported;           /* an item only Wine's menu can show */
++    BOOL skip_unsupported;      /* leave such items out instead (menu bars) */
++    HMENU *inited;              /* submenus sent WM_INITMENUPOPUP, for WM_UNINITMENUPOPUP */
++    UINT inited_count;
++    UINT inited_size;
++};
++
++static void free_native_menu( struct native_menu *native )
++{
++    UINT i;
++
++    if (!native) return;
++    for (i = 0; i < native->count; i++)
++    {
++        struct native_menu_item *item = &native->items[i];
++        free( (void *)item->text );
++        free( (void *)item->icon_bits );
++        free_native_menu( item->submenu );
++    }
++    free( native->items );
++    free( native );
++}
++
++/* A menu item's bitmap as 32-bit premultiplied pixels, rows from the top. */
++static UINT *native_menu_icon( HBITMAP bitmap, UINT *width, UINT *height )
++{
++    char buffer[FIELD_OFFSET( BITMAPINFO, bmiColors[256] )];
++    BITMAPINFO *info = (BITMAPINFO *)buffer;
++    BITMAP bm;
++    UINT *bits, i, count;
++    BOOL has_alpha = FALSE;
++    HDC hdc;
++
++    if (!bitmap || IS_MAGIC_BITMAP( bitmap )) return NULL;
++    if (!NtGdiExtGetObjectW( bitmap, sizeof(bm), &bm )) return NULL;
++    if (bm.bmWidth <= 0 || bm.bmHeight <= 0 || bm.bmWidth > NATIVE_MENU_MAX_ICON || bm.bmHeight > NATIVE_MENU_MAX_ICON)
++        return NULL;
++
++    count = bm.bmWidth * bm.bmHeight;
++    if (!(bits = malloc( count * 4 ))) return NULL;
++    memset( info, 0, sizeof(info->bmiHeader) );
++    info->bmiHeader.biSize = sizeof(info->bmiHeader);
++    info->bmiHeader.biWidth = bm.bmWidth;
++    info->bmiHeader.biHeight = -bm.bmHeight;
++    info->bmiHeader.biPlanes = 1;
++    info->bmiHeader.biBitCount = 32;
++    info->bmiHeader.biCompression = BI_RGB;
++
++    hdc = NtGdiCreateCompatibleDC( 0 );
++    if (!NtGdiGetDIBitsInternal( hdc, bitmap, 0, bm.bmHeight, bits, info, DIB_RGB_COLORS, count * 4, sizeof(buffer) ))
++    {
++        NtGdiDeleteObjectApp( hdc );
++        free( bits );
++        return NULL;
++    }
++    NtGdiDeleteObjectApp( hdc );
++
++    /* a bitmap with no alpha is opaque */
++    if (bm.bmBitsPixel == 32) for (i = 0; i < count && !has_alpha; i++) has_alpha = (bits[i] >> 24) != 0;
++    if (!has_alpha) for (i = 0; i < count; i++) bits[i] |= 0xff000000;
++
++    *width = bm.bmWidth;
++    *height = bm.bmHeight;
++    return bits;
++}
++
++static struct native_menu *build_native_menu( struct native_menu_build *build, HMENU handle, UINT depth );
++
++/* The items of a menu, copied while the menu is held; its submenus are done afterwards, since
++ * WM_INITMENUPOPUP may change any menu. */
++static struct native_menu *copy_native_menu( struct native_menu_build *build, HMENU handle, BOOL *is_sys )
++{
++    struct native_menu *native;
++    struct menu *menu;
++    UINT i;
++
++    if (!(menu = grab_menu_ptr( handle ))) return NULL;
++    *is_sys = IS_SYSTEM_MENU( menu );
++    if (!(native = calloc( 1, sizeof(*native) )) ||
++        (menu->nItems && !(native->items = calloc( menu->nItems, sizeof(*native->items) ))))
++    {
++        free( native );
++        release_menu_ptr( menu );
++        return NULL;
++    }
++    native->handle = handle;
++
++    for (i = 0; i < menu->nItems && build->total < NATIVE_MENU_MAX_ITEMS; i++)
++    {
++        struct menu_item *item = &menu->items[i];
++        struct native_menu_item *out = &native->items[native->count];
++
++        if (item->fType & (MF_OWNERDRAW | MF_BITMAP))
++        {
++            if (build->skip_unsupported) continue;
++            build->unsupported = TRUE;
++            break;
++        }
++
++        out->menu = handle;
++        out->pos = i;
++        out->id = item->wID;
++        out->type = item->fType | item->fState | (menu->wFlags & MF_SYSMENU);
++        if (item->fType & MF_SEPARATOR) out->flags |= NATIVE_MENU_SEPARATOR;
++        if (item->fState & (MF_GRAYED | MF_DISABLED)) out->flags |= NATIVE_MENU_DISABLED;
++        if (item->fState & MF_CHECKED) out->flags |= NATIVE_MENU_CHECKED;
++        if (item->fType & MFT_RADIOCHECK) out->flags |= NATIVE_MENU_RADIO;
++        if (item->fState & MF_DEFAULT) out->flags |= NATIVE_MENU_DEFAULT;
++
++        if (item->text)
++        {
++            static const WCHAR tabs[] = {'\t','\b',0};
++            WCHAR *text = wcsdup( item->text ), *tab;
++            if (text && (tab = wcspbrk( text, tabs )))
++            {
++                *tab = 0;
++                if (tab[1]) out->shortcut = tab + 1;
++            }
++            out->text = text;
++        }
++        if (item->hbmpItem) out->icon_bits = native_menu_icon( item->hbmpItem, &out->icon_width, &out->icon_height );
++        /* a submenu is filled in below; until then its handle is kept here */
++        if ((item->fType & MF_POPUP) && item->hSubMenu) out->submenu = (struct native_menu *)item->hSubMenu;
++
++        native->count++;
++        build->total++;
++    }
++    release_menu_ptr( menu );
++    return native;
++}
++
++static struct native_menu *build_native_menu( struct native_menu_build *build, HMENU handle, UINT depth )
++{
++    struct native_menu *native;
++    BOOL is_sys;
++    UINT i;
++
++    if (!(native = copy_native_menu( build, handle, &is_sys ))) return NULL;
++
++    for (i = 0; i < native->count && !build->unsupported; i++)
++    {
++        struct native_menu_item *item = &native->items[i];
++        HMENU sub = (HMENU)item->submenu;
++
++        item->submenu = NULL;
++        if (!sub || depth >= NATIVE_MENU_MAX_DEPTH) continue;
++
++        if (!(build->flags & TPM_NONOTIFY))
++        {
++            if (build->inited_count == build->inited_size)
++            {
++                UINT size = max( 16, build->inited_size * 2 );
++                HMENU *bigger = realloc( build->inited, size * sizeof(*bigger) );
++                if (bigger)
++                {
++                    build->inited = bigger;
++                    build->inited_size = size;
++                }
++            }
++            if (build->inited_count < build->inited_size) build->inited[build->inited_count++] = sub;
++            send_message( build->owner, WM_INITMENUPOPUP, (WPARAM)sub, MAKELPARAM( item->pos, is_sys ));
++        }
++        item->submenu = build_native_menu( build, sub, depth + 1 );
++    }
++    /* the rest of an unsupported menu's submenus still hold handles */
++    if (build->unsupported)
++        for (; i < native->count; i++) native->items[i].submenu = NULL;
++    return native;
++}
++
++/* As exec_focused_item does for Wine's menu. */
++static UINT_PTR exec_native_item( HWND owner, HMENU top, const struct native_menu_item *item, UINT flags, POINT pt )
++{
++    struct menu *menu, *topmenu;
++    DWORD style = 0;
++
++    if (flags & TPM_RETURNCMD) return item->id;
++
++    if (item->type & MF_SYSMENU)
++    {
++        NtUserPostMessage( owner, WM_SYSCOMMAND, item->id, MAKELPARAM( (INT16)pt.x, (INT16)pt.y ));
++        return item->id;
++    }
++    if ((menu = unsafe_menu_ptr( item->menu ))) style |= menu->dwStyle;
++    if ((topmenu = unsafe_menu_ptr( top ))) style |= topmenu->dwStyle;
++    if (style & MNS_NOTIFYBYPOS)
++        NtUserPostMessage( owner, WM_MENUCOMMAND, item->pos, (LPARAM)item->menu );
++    else
++        NtUserPostMessage( owner, WM_COMMAND, item->id, 0 );
++    return item->id;
++}
++
++/* -1 when the menu is not shown natively, and Wine's is to be shown; otherwise what
++ * NtUserTrackPopupMenuEx returns. Called once the menu has been initialized. */
++static INT_PTR track_native_popup( HMENU handle, UINT flags, INT x, INT y, HWND hwnd )
++{
++    struct native_menu_build build = { .owner = hwnd, .flags = flags };
++    struct native_menu_popup_params params = { 0 };
++    const struct native_menu_item *highlighted = NULL;
++    struct native_menu *native;
++    BOOL quit = FALSE;
++    WPARAM quit_code = 0;
++    INT_PTR ret;
++    UINT i;
++
++    if (!user_driver->pNativeMenu( NATIVE_MENU_ENABLED, NULL )) return -1;
++
++    native = build_native_menu( &build, handle, 0 );
++    if (!native || build.unsupported || !native->count)
++    {
++        TRACE( "menu %p left to Wine: %s\n", handle, !native ? "no memory" : build.unsupported ? "owner-drawn or bitmap items" : "empty" );
++        free_native_menu( native );
++        free( build.inited );
++        return (native && !native->count && !build.unsupported) ? ((flags & TPM_RETURNCMD) ? 0 : FALSE) : -1;
++    }
++
++    params.owner = hwnd;
++    params.menu = native;
++    params.pt.x = x;
++    params.pt.y = y;
++    params.flags = flags;
++    params.dpi = get_system_dpi();
++    if (!user_driver->pNativeMenu( NATIVE_MENU_POPUP_BEGIN, &params ) || !params.handle)
++    {
++        TRACE( "the driver shows no menu for %p\n", handle );
++        free_native_menu( native );
++        free( build.inited );
++        return -1;
++    }
++    TRACE( "menu %p shown natively\n", handle );
++
++    for (;;)
++    {
++        MSG msg;
++
++        user_driver->pNativeMenu( NATIVE_MENU_POPUP_POLL, &params );
++        if (params.highlighted != highlighted && !(flags & TPM_NONOTIFY))
++        {
++            const struct native_menu_item *item = params.highlighted;
++            highlighted = item;
++            if (item)
++                send_message( hwnd, WM_MENUSELECT,
++                              MAKEWPARAM( (item->type & MF_POPUP) ? item->pos : item->id, item->type ), (LPARAM)item->menu );
++        }
++        if (params.status != NATIVE_MENU_PENDING) break;
++
++        NtUserMsgWaitForMultipleObjectsEx( 0, NULL, 40, QS_ALLINPUT, MWMO_INPUTAVAILABLE );
++        while (NtUserPeekMessage( &msg, 0, 0, 0, PM_REMOVE ))
++        {
++            if (msg.message == WM_CANCELMODE) exit_menu = TRUE;
++            else if (msg.message == WM_QUIT)
++            {
++                quit = TRUE;
++                quit_code = msg.wParam;
++            }
++            if (exit_menu || quit) break;
++            NtUserTranslateMessage( &msg, 0 );
++            NtUserDispatchMessage( &msg );
++        }
++        if (exit_menu || quit)
++        {
++            params.status = NATIVE_MENU_CANCELLED;
++            break;
++        }
++    }
++    user_driver->pNativeMenu( NATIVE_MENU_POPUP_END, &params );
++    if (quit) NtUserPostQuitMessage( quit_code );
++
++    if (params.status == NATIVE_MENU_CHOSEN && params.chosen && !(params.chosen->flags & (NATIVE_MENU_DISABLED | NATIVE_MENU_SEPARATOR)))
++    {
++        ret = exec_native_item( hwnd, handle, params.chosen, flags, params.pt );
++        if (!(flags & TPM_RETURNCMD)) ret = TRUE;
++    }
++    else ret = (flags & TPM_RETURNCMD) ? 0 : TRUE;
++
++    if (!(flags & TPM_NONOTIFY))
++    {
++        for (i = build.inited_count; i > 0; i--)
++            send_message( hwnd, WM_UNINITMENUPOPUP, (WPARAM)build.inited[i - 1], 0 );
++        send_message( hwnd, WM_MENUSELECT, MAKEWPARAM( 0, 0xffff ), 0 );
++    }
++    free_native_menu( native );
++    free( build.inited );
++    return ret;
++}
++
++/**********************************************************************
++ * FineWine: a window's menu bar shown in the host's menu bar (on a Mac, the menu bar at the
++ * top of the screen). The window then has no menu bar of its own: no room is kept for one and
++ * none is drawn. The driver asks for the bar's items when its window is created and when
++ * win32u says the bar may have changed (the window's frame is recalculated, as SetMenu and
++ * DrawMenuBar make it be), and for a submenu's items when it is opened, which is when the
++ * program gets WM_ENTERMENULOOP, WM_INITMENU and WM_INITMENUPOPUP.
++ */
++
++BOOL is_native_menu_bar( HWND hwnd, UINT style )
++{
++    if ((style & (WS_CHILD | WS_POPUP)) == WS_CHILD) return FALSE;
++    return user_driver->pNativeMenu( NATIVE_MENU_BAR_ENABLED, hwnd );
++}
++
++/* The bar's items; a submenu is only marked (NATIVE_MENU_HAS_POPUP). No messages are sent. */
++struct native_menu *__wine_native_menu_bar( HWND hwnd )
++{
++    struct native_menu_build build = { .owner = hwnd, .flags = TPM_NONOTIFY, .skip_unsupported = TRUE };
++    struct native_menu *native;
++    HMENU handle;
++    BOOL is_sys;
++    UINT i;
++
++    if (!(handle = get_menu( hwnd )) || !(native = copy_native_menu( &build, handle, &is_sys ))) return NULL;
++    for (i = 0; i < native->count; i++)
++    {
++        if (native->items[i].submenu) native->items[i].flags |= NATIVE_MENU_HAS_POPUP;
++        native->items[i].submenu = NULL;
++    }
++    return native;
++}
++
++/* The submenu at pos of the bar, with everything below it, after the messages a program
++ * gets when it is opened. NULL for an item that has no submenu. */
++struct native_menu *__wine_native_menu_open( HWND hwnd, UINT pos )
++{
++    struct native_menu_build build = { .owner = hwnd, .skip_unsupported = TRUE };
++    struct native_menu *native = NULL;
++    HMENU bar, sub = 0;
++    struct menu *menu;
++
++    if (!(bar = get_menu( hwnd ))) return NULL;
++
++    send_message( hwnd, WM_ENTERMENULOOP, FALSE, 0 );
++    send_message( hwnd, WM_INITMENU, (WPARAM)bar, 0 );
++
++    if (!(bar = get_menu( hwnd )) || !(menu = grab_menu_ptr( bar ))) return NULL;
++    if (pos < menu->nItems && (menu->items[pos].fType & MF_POPUP)) sub = menu->items[pos].hSubMenu;
++    release_menu_ptr( menu );
++    if (!sub) return NULL;
++
++    send_message( hwnd, WM_INITMENUPOPUP, (WPARAM)sub, MAKELPARAM( pos, FALSE ));
++    native = build_native_menu( &build, sub, 1 );
++    free( build.inited );
++    return native;
++}
++
++void __wine_native_menu_close( HWND hwnd )
++{
++    send_message( hwnd, WM_MENUSELECT, MAKEWPARAM( 0, 0xffff ), 0 );
++    send_message( hwnd, WM_EXITMENULOOP, FALSE, 0 );
++}
++
++void __wine_native_menu_command( HWND hwnd, HMENU menu, UINT pos, UINT_PTR id, UINT type )
++{
++    struct native_menu_item item = { .menu = menu, .pos = pos, .id = id, .type = type };
++    POINT pt = { 0, 0 };
++
++    if (!is_window( hwnd ) || !is_menu( menu )) return;
++    exec_native_item( hwnd, get_menu( hwnd ), &item, 0, pt );
++}
++
++void __wine_native_menu_free( struct native_menu *menu )
++{
++    free_native_menu( menu );
++}
++
+ /**********************************************************************
+  *           NtUserTrackPopupMenuEx   (win32u.@)
+  */
+@@ -4550,6 +4945,8 @@ BOOL WINAPI NtUserTrackPopupMenuEx( HMENU handle, UINT flags, INT x, INT y, HWND
+ 
+     if (init_popup( hwnd, handle, flags ))
+     {
++        INT_PTR native;
++
+         init_tracking( hwnd, handle, TRUE, flags );
+ 
+         /* Send WM_INITMENUPOPUP message only if TPM_NONOTIFY flag is not specified */
+@@ -4560,7 +4957,10 @@ BOOL WINAPI NtUserTrackPopupMenuEx( HMENU handle, UINT flags, INT x, INT y, HWND
+             init_sys_menu_popup( handle, get_window_long( hwnd, GWL_STYLE ),
+                                  get_class_long( hwnd, GCL_STYLE, FALSE ));
+ 
+-        if (show_popup( hwnd, handle, 0, flags, x, y, 0, 0 ))
++        native = track_native_popup( handle, flags, x, y, hwnd );
++        if (native >= 0)
++            ret = native;
++        else if (show_popup( hwnd, handle, 0, flags, x, y, 0, 0 ))
+             ret = track_menu( handle, flags | TPM_POPUPMENU, 0, 0, hwnd,
+                               params ? &params->rcExclude : NULL );
+         exit_tracking( hwnd, TRUE );
+diff --git a/dlls/win32u/win32u_private.h b/dlls/win32u/win32u_private.h
+index 16493b6..25e5e3a 100644
+--- a/dlls/win32u/win32u_private.h
++++ b/dlls/win32u/win32u_private.h
+@@ -121,6 +121,7 @@ extern UINT draw_nc_menu_bar( HDC hdc, RECT *rect, HWND hwnd );
+ extern void end_menu( HWND hwnd );
+ extern HMENU get_menu( HWND hwnd );
+ extern UINT get_menu_bar_height( HWND hwnd, UINT width, INT org_x, INT org_y );
++extern BOOL is_native_menu_bar( HWND hwnd, UINT style );
+ extern BOOL get_menu_info( HMENU handle, MENUINFO *info );
+ extern INT get_menu_item_count( HMENU handle );
+ extern UINT get_menu_state( HMENU handle, UINT item_id, UINT flags );
+diff --git a/dlls/winemac.drv/Makefile.in b/dlls/winemac.drv/Makefile.in
+index 6ed200b..09d1055 100644
+--- a/dlls/winemac.drv/Makefile.in
++++ b/dlls/winemac.drv/Makefile.in
+@@ -25,6 +25,7 @@ SOURCES = \
+ 	cocoa_event.m \
+ 	cocoa_filepanel.m \
+ 	cocoa_maclook.m \
++	cocoa_nativemenu.m \
+ 	cocoa_main.m \
+ 	cocoa_opengl.m \
+ 	cocoa_shaderoverlay.m \
+@@ -39,6 +40,7 @@ SOURCES = \
+ 	keyboard.c \
+ 	macdrv_main.c \
+ 	mouse.c \
++	nativemenu.c \
+ 	opengl.c \
+ 	surface.c \
+ 	systray.c \
+diff --git a/dlls/winemac.drv/cocoa_app.m b/dlls/winemac.drv/cocoa_app.m
+index 3d191e2..bb7d524 100644
+--- a/dlls/winemac.drv/cocoa_app.m
++++ b/dlls/winemac.drv/cocoa_app.m
+@@ -911,6 +911,8 @@ - (void) transformProcessToForeground:(BOOL)activateIfTransformed
+             [mainMenu addItem:item];
+ 
+             [NSApp setMainMenu:mainMenu];
++            /* FineWine: the key window's menus, if it has a menu bar (cocoa_nativemenu.m) */
++            macdrv_update_menu_bar();
+             // FineWine: the Window menu, which is not the last one made any more.
+             [NSApp setWindowsMenu:[[mainMenu itemAtIndex:1] submenu]];
+ 
+diff --git a/dlls/winemac.drv/cocoa_event.m b/dlls/winemac.drv/cocoa_event.m
+index 581449a..62a2201 100644
+--- a/dlls/winemac.drv/cocoa_event.m
++++ b/dlls/winemac.drv/cocoa_event.m
+@@ -725,6 +725,10 @@ void macdrv_release_query(macdrv_query *query)
+                 if (query->pasteboard_data.type)
+                     CFRelease(query->pasteboard_data.type);
+                 break;
++            case QUERY_MENU_OPEN:
++                /* answered after the main thread stopped waiting */
++                macdrv_free_menu(query->menu_open.menu);
++                break;
+         }
+         [query->window release];
+         free(query);
+diff --git a/dlls/winemac.drv/cocoa_nativemenu.m b/dlls/winemac.drv/cocoa_nativemenu.m
+new file mode 100644
+index 0000000..10f13aa
+--- /dev/null
++++ b/dlls/winemac.drv/cocoa_nativemenu.m
+@@ -0,0 +1,764 @@
++/*
++ * FineWine: Windows menus shown as Mac menus — the Objective-C side.
++ *
++ * Pop-up menus. A pop-up menu (TrackPopupMenu: right-click menus, a tray icon's menu, a
++ * window's system menu...) is shown as an NSMenu: the Mac's look, type-to-select, scrolling
++ * when it is long, submenus that open the Mac way. It runs on the main thread from the run loop,
++ * as the alerts and file panels do (cocoa_maclook.m, cocoa_filepanel.m); the Windows thread that
++ * asked polls for what was highlighted and chosen while it keeps handling its messages.
++ *
++ * Menu bars. Each Wine window with a menu bar keeps its top-level menus (a WineMenuBar, attached
++ * to the window); while the window, or a window it owns, is the key window they are in the Mac's
++ * menu bar between the application menu and the Window menu. A submenu's items are asked of the
++ * window's thread when it is about to open (QUERY_MENU_OPEN), so the program can enable and
++ * check them as it does for Windows; if the program does not answer within a second, the
++ * submenu says so. The menus' keyboard shortcuts are shown but never taken by the menu bar:
++ * the keys go to the window, which handles them as it does on Windows. A program menu with the
++ * name of one of FineWine's own (View) takes its place: FineWine's is hidden and its items are
++ * added at the bottom of the program's. The Mac's Window menu is not merged.
++ *
++ * For tests, FINEWINE_MENU_ANSWER chooses a pop-up menu's item without a click: its position,
++ * counting separators, from 0, with "/" into submenus ("1/3"), or "cancel". With it no menu is
++ * shown, unless FINEWINE_MENU_ANSWER_DELAY says for how many milliseconds the real one is open.
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++#import "config.h"
++#import "macdrv.h"
++
++#import <Cocoa/Cocoa.h>
++#import <objc/runtime.h>
++
++#import "cocoa_app.h"
++#import "cocoa_event.h"
++#import "cocoa_window.h"
++
++#pragma GCC diagnostic ignored "-Wdeclaration-after-statement"
++
++/* TrackPopupMenu's alignment flags */
++#define TPM_CENTERALIGN   0x0004
++#define TPM_RIGHTALIGN    0x0008
++#define TPM_VCENTERALIGN  0x0010
++#define TPM_BOTTOMALIGN   0x0020
++
++/* the tag of the main menu's items that are a window's menus */
++#define WINE_MENU_BAR_TAG 0x57696e65
++
++static char menu_bar_key;   /* the WineMenuBar attached to a WineWindow */
++
++
++/*
++ * ---------- building NSMenus ----------
++ */
++
++/* A Windows label as a Mac one: no "&" before the access key, "&&" as one "&". */
++static NSString* menu_label(const UniChar* text, unsigned int length)
++{
++    NSMutableString* out = [NSMutableString stringWithCapacity:length];
++    unsigned int i;
++
++    for (i = 0; i < length; i++)
++    {
++        unichar c = text[i];
++        if (c == '&')
++        {
++            if (i + 1 < length && text[i + 1] == '&') i++;
++            else continue;
++        }
++        [out appendFormat:@"%C", c];
++    }
++    return out;
++}
++
++/* "Ctrl+Shift+S", "Alt+F4", "Del": the key and modifiers the Mac shows at the right of the
++ * item. NO for a shortcut it cannot show (another language's names, keys a Mac menu cannot
++ * name), which is then left out. */
++static BOOL parse_shortcut(NSString* shortcut, NSString** key, NSEventModifierFlags* modifiers)
++{
++    static NSDictionary<NSString*, NSString*>* named;
++    NSArray<NSString*>* parts;
++    NSString* last;
++    NSUInteger i;
++
++    if (!named)
++    {
++        NSMutableDictionary* d = [NSMutableDictionary dictionary];
++        unichar c;
++#define KEY(name, ch) (c = (ch), d[name] = [NSString stringWithCharacters:&c length:1])
++        for (i = 0; i < 24; i++)
++        {
++            NSString* name = [NSString stringWithFormat:@"f%lu", (unsigned long)i + 1];
++            KEY(name, NSF1FunctionKey + (unichar)i);
++        }
++        KEY(@"del", NSDeleteFunctionKey); KEY(@"delete", NSDeleteFunctionKey);
++        KEY(@"home", NSHomeFunctionKey); KEY(@"end", NSEndFunctionKey);
++        KEY(@"pgup", NSPageUpFunctionKey); KEY(@"pageup", NSPageUpFunctionKey);
++        KEY(@"pgdn", NSPageDownFunctionKey); KEY(@"pagedown", NSPageDownFunctionKey);
++        KEY(@"up", NSUpArrowFunctionKey); KEY(@"down", NSDownArrowFunctionKey);
++        KEY(@"left", NSLeftArrowFunctionKey); KEY(@"right", NSRightArrowFunctionKey);
++        KEY(@"backspace", NSBackspaceCharacter);
++        KEY(@"enter", '\r'); KEY(@"return", '\r');
++        KEY(@"esc", 0x1b); KEY(@"escape", 0x1b);
++        KEY(@"tab", '\t'); KEY(@"space", ' ');
++        KEY(@"plus", '+'); KEY(@"minus", '-');
++#undef KEY
++        named = [d copy];
++    }
++
++    *modifiers = 0;
++    parts = [[shortcut stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]] componentsSeparatedByString:@"+"];
++    if (![parts count]) return NO;
++    /* "Ctrl++" ends in two empty parts */
++    if ([parts count] >= 2 && ![parts.lastObject length] && ![parts[[parts count] - 2] length])
++        parts = [[parts subarrayWithRange:NSMakeRange(0, [parts count] - 2)] arrayByAddingObject:@"+"];
++
++    for (i = 0; i + 1 < [parts count]; i++)
++    {
++        NSString* m = [[parts[i] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]] lowercaseString];
++        if ([m isEqualToString:@"ctrl"] || [m isEqualToString:@"control"]) *modifiers |= NSEventModifierFlagControl;
++        else if ([m isEqualToString:@"shift"]) *modifiers |= NSEventModifierFlagShift;
++        else if ([m isEqualToString:@"alt"]) *modifiers |= NSEventModifierFlagOption;
++        else return NO;
++    }
++
++    last = [parts.lastObject stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
++    if ([last length] == 1)
++    {
++        *key = [last lowercaseString];
++        return YES;
++    }
++    if ((*key = named[[last lowercaseString]])) return YES;
++    return NO;
++}
++
++/* The icon as an image of its own (the description it comes from is freed). */
++static NSImage* icon_image(const struct macdrv_menu_item* item, double scale)
++{
++    CGColorSpaceRef space;
++    CGDataProviderRef provider;
++    CFDataRef data;
++    CGImageRef image;
++    NSImage* ret;
++
++    if (!item->icon_bits || !item->icon_width || !item->icon_height) return nil;
++    data = CFDataCreate(NULL, (const UInt8*)item->icon_bits, item->icon_width * item->icon_height * 4);
++    if (!data) return nil;
++    provider = CGDataProviderCreateWithCFData(data);
++    CFRelease(data);
++    space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
++    image = CGImageCreate(item->icon_width, item->icon_height, 8, 32, item->icon_width * 4, space,
++                          kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little, provider, NULL, false,
++                          kCGRenderingIntentDefault);
++    CGColorSpaceRelease(space);
++    CGDataProviderRelease(provider);
++    if (!image) return nil;
++    if (scale <= 0) scale = 1;
++    ret = [[[NSImage alloc] initWithCGImage:image size:NSMakeSize(item->icon_width / scale, item->icon_height / scale)] autorelease];
++    CGImageRelease(image);
++    return ret;
++}
++
++static NSImage* radio_image(void)
++{
++    static NSImage* image;
++    if (!image)
++    {
++        NSImageSymbolConfiguration* config = [NSImageSymbolConfiguration configurationWithPointSize:6 weight:NSFontWeightBold];
++        image = [[[NSImage imageWithSystemSymbolName:@"circle.fill" accessibilityDescription:nil]
++                  imageWithSymbolConfiguration:config] retain];
++    }
++    return image;
++}
++
++/* One NSMenuItem for a described item; the submenu, if any, is the caller's to fill. */
++static NSMenuItem* make_item(const struct macdrv_menu_item* d, double icon_scale)
++{
++    NSMenuItem* item = [[[NSMenuItem alloc] initWithTitle:menu_label(d->text, d->text_length) action:NULL keyEquivalent:@""] autorelease];
++
++    item.enabled = !(d->flags & MACDRV_MENU_DISABLED);
++    if (d->flags & MACDRV_MENU_CHECKED)
++    {
++        item.state = NSControlStateValueOn;
++        if (d->flags & MACDRV_MENU_RADIO) item.onStateImage = radio_image();
++    }
++    if (d->flags & MACDRV_MENU_DEFAULT)
++    {
++        NSFont* font = [[NSFontManager sharedFontManager] convertFont:[NSFont menuFontOfSize:0] toHaveTrait:NSBoldFontMask];
++        item.attributedTitle = [[[NSAttributedString alloc] initWithString:item.title
++                                                                attributes:@{NSFontAttributeName: font}] autorelease];
++    }
++    if (d->shortcut && d->shortcut_length)
++    {
++        NSString* key = nil;
++        NSEventModifierFlags modifiers = 0;
++        if (parse_shortcut([NSString stringWithCharacters:d->shortcut length:d->shortcut_length], &key, &modifiers))
++        {
++            item.keyEquivalent = key;
++            item.keyEquivalentModifierMask = modifiers;
++        }
++    }
++    if (d->icon_bits) item.image = icon_image(d, icon_scale);
++    return item;
++}
++
++/* What a chosen item hands back: for a pop-up menu win32u's own item, for a menu bar the values
++ * win32u needs to carry out the command. */
++static id represented(const struct macdrv_menu_item* d, BOOL bar)
++{
++    if (!bar) return [NSValue valueWithPointer:d->source];
++    return @[@(d->menu_handle), @(d->pos), @(d->id), @(d->type)];
++}
++
++/* Fills m with a described menu and everything below it. */
++static void fill_menu(NSMenu* m, const struct macdrv_menu* desc, id target, SEL action,
++                      id<NSMenuDelegate> delegate, BOOL bar)
++{
++    unsigned int i;
++
++    m.autoenablesItems = NO;
++    m.delegate = delegate;
++    for (i = 0; i < desc->count; i++)
++    {
++        const struct macdrv_menu_item* d = &desc->items[i];
++        NSMenuItem* item;
++
++        if (d->flags & MACDRV_MENU_SEPARATOR)
++        {
++            [m addItem:[NSMenuItem separatorItem]];
++            continue;
++        }
++
++        item = make_item(d, desc->icon_scale);
++        item.representedObject = represented(d, bar);
++        if (d->submenu)
++        {
++            NSMenu* sub = [[[NSMenu alloc] initWithTitle:item.title] autorelease];
++            fill_menu(sub, d->submenu, target, action, delegate, bar);
++            item.submenu = sub;
++        }
++        else
++        {
++            item.target = target;
++            item.action = action;
++        }
++        [m addItem:item];
++    }
++}
++
++
++/*
++ * ---------- pop-up menus ----------
++ */
++
++@interface WineNativeMenu : NSObject <NSMenuDelegate>
++{
++    NSMenu* menu;
++    NSPoint location;               /* Cocoa screen coordinates, before alignment */
++    unsigned int tpmFlags;
++
++    /* read from other threads under @synchronized(self) */
++    int status;
++    const void* chosen;
++    const void* highlighted;
++    BOOL ended;
++}
++
++    - (id) initWithMenu:(const struct macdrv_menu*)desc location:(NSPoint)point flags:(unsigned int)flags;
++    - (BOOL) start;
++    - (void) end;
++    - (int) status:(const void**)outChosen highlighted:(const void**)outHighlighted;
++
++@end
++
++@implementation WineNativeMenu
++
++    - (id) initWithMenu:(const struct macdrv_menu*)desc location:(NSPoint)point flags:(unsigned int)flags
++    {
++        self = [super init];
++        if (self)
++        {
++            menu = [[NSMenu alloc] initWithTitle:@""];
++            fill_menu(menu, desc, self, @selector(choose:), self, NO);
++            location = point;
++            tpmFlags = flags;
++        }
++        return self;
++    }
++
++    - (void) dealloc
++    {
++        [menu release];
++        [super dealloc];
++    }
++
++    - (void) choose:(NSMenuItem*)item
++    {
++        @synchronized(self) { chosen = [item.representedObject pointerValue]; }
++    }
++
++    - (void) menu:(NSMenu*)m willHighlightItem:(NSMenuItem*)item
++    {
++        @synchronized(self) { highlighted = item ? [item.representedObject pointerValue] : NULL; }
++    }
++
++    - (void) finish
++    {
++        @synchronized(self)
++        {
++            if (status == MACDRV_MENU_PENDING) status = chosen ? MACDRV_MENU_CHOSEN : MACDRV_MENU_CANCELLED;
++        }
++    }
++
++    /* The item FINEWINE_MENU_ANSWER names, as if it had been clicked. */
++    - (void) chooseTestAnswer
++    {
++        NSString* answer = [NSString stringWithUTF8String:getenv("FINEWINE_MENU_ANSWER")];
++        NSMenu* m = menu;
++        NSMenuItem* item = nil;
++
++        if ([answer isEqualToString:@"cancel"]) return;
++        for (NSString* part in [answer componentsSeparatedByString:@"/"])
++        {
++            NSInteger index = [part integerValue];
++            if (!m || index < 0 || index >= m.numberOfItems) return;
++            item = [m itemAtIndex:index];
++            m = item.submenu;
++        }
++        if (item && !item.submenu && item.enabled && !item.separatorItem) [self choose:item];
++    }
++
++    /* On the main thread, from the run loop and not from one of the driver's requests. */
++    - (void) run
++    {
++        NSSize size;
++        NSPoint at = location;
++        BOOL closed;
++
++        @synchronized(self) { closed = ended; }
++        if (closed)
++        {
++            [self finish];
++            return;
++        }
++
++        /* the point is the menu's top left unless the program asked otherwise */
++        size = menu.size;
++        if (tpmFlags & TPM_RIGHTALIGN) at.x -= size.width;
++        else if (tpmFlags & TPM_CENTERALIGN) at.x -= size.width / 2;
++        if (tpmFlags & TPM_BOTTOMALIGN) at.y += size.height;
++        else if (tpmFlags & TPM_VCENTERALIGN) at.y += size.height / 2;
++
++        if (getenv("FINEWINE_MENU_ANSWER"))
++        {
++            const char* delay = getenv("FINEWINE_MENU_ANSWER_DELAY");
++            int64_t ms = delay ? atoll(delay) : 0;
++            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, ms * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
++                [self chooseTestAnswer];
++                [menu cancelTrackingWithoutAnimation];
++            });
++        }
++
++        [[WineApplicationController sharedController] tryToActivateIgnoringOtherApps:YES];
++        [menu popUpMenuPositioningItem:nil atLocation:at inView:nil];
++        [self finish];
++    }
++
++    /* On the main thread. NO when no menu can be shown now, and win32u shows Wine's. */
++    - (BOOL) start
++    {
++        WineApplicationController* controller = [WineApplicationController sharedController];
++
++        /* a test's answer with no delay: no menu */
++        if (getenv("FINEWINE_MENU_ANSWER") && !getenv("FINEWINE_MENU_ANSWER_DELAY"))
++        {
++            [self chooseTestAnswer];
++            [self finish];
++            return YES;
++        }
++
++        /* a game that has taken the displays for itself draws over everything else */
++        if ([controller areDisplaysCaptured]) return NO;
++        [controller transformProcessToForeground:YES];
++        [self performSelector:@selector(run) withObject:nil afterDelay:0 inModes:@[NSRunLoopCommonModes]];
++        return YES;
++    }
++
++    - (void) end
++    {
++        @synchronized(self) { ended = YES; }
++        OnMainThreadAsync(^{
++            [menu cancelTrackingWithoutAnimation];
++        });
++    }
++
++    - (int) status:(const void**)outChosen highlighted:(const void**)outHighlighted
++    {
++        @synchronized(self)
++        {
++            *outChosen = chosen;
++            *outHighlighted = highlighted;
++            return status;
++        }
++    }
++
++@end
++
++
++static NSMutableDictionary<NSNumber*, WineNativeMenu*>* native_menus;
++static unsigned long long next_native_menu = 1;
++
++/***********************************************************************
++ *              macdrv_native_menu_begin
++ *
++ * Shows a pop-up menu at point (in Cocoa's coordinates, y going down from the top of the
++ * primary screen, as winemac's other points). Returns the number to ask for its result with,
++ * or 0 when no menu can be shown.
++ */
++unsigned long long macdrv_native_menu_begin(const struct macdrv_menu* desc, CGPoint point, unsigned int tpm_flags)
++{
++@autoreleasepool
++{
++    __block unsigned long long handle = 0;
++
++    OnMainThread(^{
++        NSRect rect = NSMakeRect(point.x, point.y, 0, 0);
++        WineNativeMenu* m;
++
++        [[WineApplicationController sharedController] flipRect:&rect];
++        m = [[WineNativeMenu alloc] initWithMenu:desc location:rect.origin flags:tpm_flags];
++        if (![m start])
++        {
++            [m release];
++            return;
++        }
++        @synchronized([WineNativeMenu class])
++        {
++            if (!native_menus) native_menus = [[NSMutableDictionary alloc] init];
++            handle = next_native_menu++;
++            native_menus[@(handle)] = m;
++        }
++        [m release];
++    });
++    return handle;
++}
++}
++
++int macdrv_native_menu_poll(unsigned long long handle, const void** chosen, const void** highlighted)
++{
++@autoreleasepool
++{
++    WineNativeMenu* m;
++
++    *chosen = *highlighted = NULL;
++    @synchronized([WineNativeMenu class])
++    {
++        m = [[native_menus[@(handle)] retain] autorelease];
++    }
++    if (!m) return MACDRV_MENU_CANCELLED;
++    return [m status:chosen highlighted:highlighted];
++}
++}
++
++void macdrv_native_menu_end(unsigned long long handle)
++{
++@autoreleasepool
++{
++    WineNativeMenu* m;
++
++    @synchronized([WineNativeMenu class])
++    {
++        m = [[native_menus[@(handle)] retain] autorelease];
++        [native_menus removeObjectForKey:@(handle)];
++    }
++    [m end];
++}
++}
++
++
++/*
++ * ---------- menu bars ----------
++ */
++
++/* A top-level menu of a window's menu bar. */
++@interface WineBarMenu : NSMenu
++{
++@public
++    unsigned int pos;       /* in the window's menu bar */
++    BOOL hasPopup;          /* its items are asked of the window when it opens */
++    BOOL opened;            /* the program was told it opened, and is told when it closes */
++    NSMenu* mergedFrom;     /* a menu of FineWine's of the same name, hidden while this one is shown,
++                             * whose items are added at the bottom (not retained: the main menu's) */
++}
++
++    - (void) appendMergedItems;
++
++@end
++
++@implementation WineBarMenu
++
++    - (void) appendMergedItems
++    {
++        if (!mergedFrom || !mergedFrom.numberOfItems) return;
++        [self addItem:[NSMenuItem separatorItem]];
++        for (NSMenuItem* item in mergedFrom.itemArray)
++            [self addItem:[[item copy] autorelease]];
++    }
++
++@end
++
++@interface WineMenuBar : NSObject <NSMenuDelegate>
++{
++    WineWindow* window;     /* not retained: the window owns this */
++    NSArray<NSMenuItem*>* items;
++}
++
++    @property (readonly, nonatomic) NSArray<NSMenuItem*>* items;
++
++    - (id) initWithWindow:(WineWindow*)w bar:(const struct macdrv_menu*)bar;
++
++@end
++
++@implementation WineMenuBar
++
++    @synthesize items;
++
++    - (id) initWithWindow:(WineWindow*)w bar:(const struct macdrv_menu*)bar
++    {
++        self = [super init];
++        if (self)
++        {
++            NSMutableArray<NSMenuItem*>* list = [NSMutableArray array];
++            unsigned int i;
++
++            window = w;
++            for (i = 0; bar && i < bar->count; i++)
++            {
++                const struct macdrv_menu_item* d = &bar->items[i];
++                NSMenuItem* item;
++                WineBarMenu* sub;
++
++                if (d->flags & MACDRV_MENU_SEPARATOR) continue;
++                item = make_item(d, bar->icon_scale);
++                item.tag = WINE_MENU_BAR_TAG;
++                item.image = nil;
++                item.keyEquivalent = @"";
++                sub = [[[WineBarMenu alloc] initWithTitle:item.title] autorelease];
++                sub->pos = d->pos;
++                sub->hasPopup = (d->flags & MACDRV_MENU_HAS_POPUP) != 0;
++                sub.autoenablesItems = NO;
++                sub.delegate = self;
++                if (sub->hasPopup)
++                {
++                    /* replaced when it opens */
++                    NSMenuItem* placeholder = [[[NSMenuItem alloc] initWithTitle:@"…" action:NULL keyEquivalent:@""] autorelease];
++                    placeholder.enabled = NO;
++                    [sub addItem:placeholder];
++                }
++                else
++                {
++                    /* a command in the bar itself: a menu with just that command */
++                    NSMenuItem* command = make_item(d, bar->icon_scale);
++                    command.representedObject = represented(d, YES);
++                    command.target = self;
++                    command.action = @selector(choose:);
++                    [sub addItem:command];
++                }
++                item.submenu = sub;
++                [list addObject:item];
++            }
++            items = [list copy];
++        }
++        return self;
++    }
++
++    - (void) dealloc
++    {
++        for (NSMenuItem* item in items)
++        {
++            item.submenu.delegate = nil;
++            [item.menu removeItem:item];
++        }
++        [items release];
++        [super dealloc];
++    }
++
++    - (void) choose:(NSMenuItem*)item
++    {
++        NSArray<NSNumber*>* values = item.representedObject;
++        macdrv_event* event;
++
++        if (![values isKindOfClass:[NSArray class]] || [values count] != 4) return;
++        event = macdrv_create_event(MENU_COMMAND, window);
++        event->menu_command.menu = [values[0] unsignedLongLongValue];
++        event->menu_command.pos = [values[1] unsignedIntValue];
++        event->menu_command.id = [values[2] unsignedLongLongValue];
++        event->menu_command.type = [values[3] unsignedIntValue];
++        [window.queue postEvent:event];
++        macdrv_release_event(event);
++    }
++
++    /* A top-level menu about to open: its items as the program has them now. */
++    - (void) menuNeedsUpdate:(NSMenu*)m
++    {
++        WineBarMenu* barMenu;
++        macdrv_query* query;
++        struct macdrv_menu* desc = NULL;
++        BOOL answered, done;
++
++        if (![m isKindOfClass:[WineBarMenu class]]) return;
++        barMenu = (WineBarMenu*)m;
++        if (!barMenu->hasPopup) return;
++
++        query = macdrv_create_query();
++        query->type = QUERY_MENU_OPEN;
++        query->window = [window retain];
++        query->menu_open.pos = barMenu->pos;
++        query->menu_open.menu = NULL;
++        answered = [window.queue query:query timeout:1.0];
++        done = query->done;
++        if (done)
++        {
++            /* the program was told the menu opened, whether or not it has items */
++            barMenu->opened = YES;
++            desc = query->menu_open.menu;
++            query->menu_open.menu = NULL;
++        }
++        macdrv_release_query(query);
++
++        [m removeAllItems];
++        if (answered && desc && desc->count)
++            fill_menu(m, desc, self, @selector(choose:), self, YES);
++        else
++        {
++            /* an empty menu does not open; a disabled line says why it has nothing */
++            NSMenuItem* none = [[[NSMenuItem alloc] initWithTitle:done ? @"(empty)" : @"The program is not responding"
++                                                           action:NULL keyEquivalent:@""] autorelease];
++            none.enabled = NO;
++            [m addItem:none];
++        }
++        macdrv_free_menu(desc);
++        /* FineWine's items of the same menu, after the program's: copies keep their target and
++         * action, so they work and are validated as the originals are */
++        [barMenu appendMergedItems];
++    }
++
++    - (void) menuDidClose:(NSMenu*)m
++    {
++        macdrv_event* event;
++
++        if (![m isKindOfClass:[WineBarMenu class]] || !((WineBarMenu*)m)->opened) return;
++        ((WineBarMenu*)m)->opened = NO;
++        event = macdrv_create_event(MENU_CLOSED, window);
++        [window.queue postEvent:event];
++        macdrv_release_event(event);
++    }
++
++    /* The program's shortcuts are shown but the keys go to the window, as they do on Windows.
++     * FineWine's own items merged in keep theirs: a hidden menu's items take no keys. */
++    - (BOOL) menuHasKeyEquivalent:(NSMenu*)m forEvent:(NSEvent*)event target:(id*)target action:(SEL*)action
++    {
++        NSEventModifierFlags mask = NSEventModifierFlagCommand | NSEventModifierFlagControl |
++                                    NSEventModifierFlagOption | NSEventModifierFlagShift;
++        NSString* key = [[event charactersIgnoringModifiers] lowercaseString];
++
++        if (![m isKindOfClass:[WineBarMenu class]] || !((WineBarMenu*)m)->mergedFrom) return NO;
++        for (NSMenuItem* item in ((WineBarMenu*)m)->mergedFrom.itemArray)
++        {
++            if (![item.keyEquivalent length] || !item.enabled) continue;
++            if (![[item.keyEquivalent lowercaseString] isEqualToString:key]) continue;
++            if ((event.modifierFlags & mask) != (item.keyEquivalentModifierMask & mask)) continue;
++            *target = item.target;
++            *action = item.action;
++            return YES;
++        }
++        return NO;
++    }
++
++@end
++
++/***********************************************************************
++ *              macdrv_update_menu_bar
++ *
++ * Puts the menus of the key window (or of the nearest window that owns it and has a menu bar)
++ * in the Mac's menu bar. On the main thread, when the key window changes.
++ */
++void macdrv_update_menu_bar(void)
++{
++    NSMenu* main = [NSApp mainMenu];
++    WineMenuBar* bar = nil;
++    NSWindow* window;
++    NSInteger i;
++
++    if (!main) return;
++    for (i = main.numberOfItems - 1; i >= 0; i--)
++    {
++        NSMenuItem* item = [main itemAtIndex:i];
++        if (item.tag == WINE_MENU_BAR_TAG) [main removeItemAtIndex:i];
++        else item.hidden = NO;   /* FineWine's own, hidden while merged */
++    }
++
++    /* the key window, or else the main one, or else the program's front window: Wine's focus does
++     * not always make its window the key window in Cocoa's sense */
++    NSWindow* front = [NSApp keyWindow];
++    if (![front isKindOfClass:[WineWindow class]]) front = [NSApp mainWindow];
++    if (![front isKindOfClass:[WineWindow class]]) front = [[WineApplicationController sharedController] frontWineWindow];
++    for (window = front; window && !bar; window = window.parentWindow)
++        if ([window isKindOfClass:[WineWindow class]]) bar = objc_getAssociatedObject(window, &menu_bar_key);
++
++
++    i = MIN(1, main.numberOfItems);   /* after the application menu */
++    for (NSMenuItem* item in bar.items)
++    {
++        WineBarMenu* barMenu = (WineBarMenu*)item.submenu;
++        NSInteger j;
++
++        /* a menu of FineWine's with the same name (not the application or Window menu) */
++        barMenu->mergedFrom = nil;
++        for (j = 1; j < main.numberOfItems; j++)
++        {
++            NSMenuItem* own = [main itemAtIndex:j];
++            if (own.tag == WINE_MENU_BAR_TAG || !own.submenu || own.submenu == [NSApp windowsMenu]) continue;
++            if ([own.title caseInsensitiveCompare:item.title] != NSOrderedSame) continue;
++            own.hidden = YES;
++            barMenu->mergedFrom = own.submenu;
++            break;
++        }
++        if (!barMenu->hasPopup && barMenu->mergedFrom && barMenu.numberOfItems == 1)
++            [barMenu appendMergedItems];
++
++        if (item.menu) [item.menu removeItem:item];
++        [main insertItem:item atIndex:i++];
++    }
++}
++
++/***********************************************************************
++ *              macdrv_set_window_menu_bar
++ *
++ * Gives a window the menus of its menu bar, or none. Takes bar, and frees it.
++ */
++void macdrv_set_window_menu_bar(WineWindow* window, struct macdrv_menu* bar)
++{
++    [window retain];
++    OnMainThreadAsync(^{
++        WineMenuBar* menuBar = nil;
++
++        if (bar && bar->count) menuBar = [[[WineMenuBar alloc] initWithWindow:window bar:bar] autorelease];
++        macdrv_free_menu(bar);
++        objc_setAssociatedObject(window, &menu_bar_key, menuBar, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
++        macdrv_update_menu_bar();
++        [window release];
++    });
++}
+diff --git a/dlls/winemac.drv/cocoa_window.m b/dlls/winemac.drv/cocoa_window.m
+index ce2c780..8f60799 100644
+--- a/dlls/winemac.drv/cocoa_window.m
++++ b/dlls/winemac.drv/cocoa_window.m
+@@ -3002,6 +3002,9 @@ - (void)windowDidBecomeKey:(NSNotification *)notification
+         if (event)
+             [self flagsChanged:event];
+ 
++        /* FineWine: this window's menus in the Mac's menu bar (cocoa_nativemenu.m) */
++        macdrv_update_menu_bar();
++
+         if (causing_becomeKeyWindow == self) return;
+ 
+         [controller windowGotFocus:self];
+@@ -3111,6 +3114,9 @@ - (void)windowDidResignKey:(NSNotification *)notification
+     {
+         macdrv_event* event;
+ 
++        /* FineWine: its menus leave the Mac's menu bar unless another of its windows takes over */
++        macdrv_update_menu_bar();
++
+         if (causing_becomeKeyWindow) return;
+ 
+         event = macdrv_create_event(WINDOW_LOST_FOCUS, self);
+diff --git a/dlls/winemac.drv/event.c b/dlls/winemac.drv/event.c
+index 18185a6..c769705 100644
+--- a/dlls/winemac.drv/event.c
++++ b/dlls/winemac.drv/event.c
+@@ -44,6 +44,8 @@ static const char *dbgstr_event(int type)
+         "KEY_RELEASE",
+         "KEYBOARD_CHANGED",
+         "LOST_PASTEBOARD_OWNERSHIP",
++        "MENU_CLOSED",
++        "MENU_COMMAND",
+         "MOUSE_BUTTON",
+         "MOUSE_MOVED_RELATIVE",
+         "MOUSE_MOVED_ABSOLUTE",
+@@ -113,6 +115,8 @@ static macdrv_event_mask get_event_mask(DWORD mask)
+         event_mask |= event_mask_for_type(APP_QUIT_REQUESTED);
+         event_mask |= event_mask_for_type(DISPLAYS_CHANGED);
+         event_mask |= event_mask_for_type(LOST_PASTEBOARD_OWNERSHIP);
++        event_mask |= event_mask_for_type(MENU_CLOSED);
++        event_mask |= event_mask_for_type(MENU_COMMAND);
+         event_mask |= event_mask_for_type(STATUS_ITEM_MOUSE_BUTTON);
+         event_mask |= event_mask_for_type(STATUS_ITEM_MOUSE_MOVE);
+         event_mask |= event_mask_for_type(WINDOW_DID_UNMINIMIZE);
+@@ -291,6 +295,10 @@ static void macdrv_query_event(HWND hwnd, const macdrv_event *event)
+             TRACE("QUERY_MIN_MAX_INFO\n");
+             success = query_min_max_info(hwnd);
+             break;
++        case QUERY_MENU_OPEN:
++            TRACE("QUERY_MENU_OPEN\n");
++            success = macdrv_query_menu_open(hwnd, query);
++            break;
+         default:
+             FIXME("unrecognized query type %d\n", query->type);
+             break;
+@@ -364,6 +372,12 @@ void macdrv_handle_event(const macdrv_event *event)
+     case RELEASE_CAPTURE:
+         macdrv_release_capture(hwnd, event);
+         break;
++    case MENU_CLOSED:
++        macdrv_menu_closed(hwnd);
++        break;
++    case MENU_COMMAND:
++        macdrv_menu_command(hwnd, event);
++        break;
+     case STATUS_ITEM_MOUSE_BUTTON:
+         macdrv_status_item_mouse_button(event);
+         break;
+diff --git a/dlls/winemac.drv/gdi.c b/dlls/winemac.drv/gdi.c
+index 998d3db..4b25b82 100644
+--- a/dlls/winemac.drv/gdi.c
++++ b/dlls/winemac.drv/gdi.c
+@@ -282,6 +282,7 @@ static const struct user_driver_funcs macdrv_funcs =
+     .pShowWindow = macdrv_ShowWindow,
+     .pSysCommand =macdrv_SysCommand,
+     .pSystemParametersInfo = macdrv_SystemParametersInfo,
++    .pNativeMenu = macdrv_NativeMenu,
+     .pThreadDetach = macdrv_ThreadDetach,
+     .pToUnicodeEx = macdrv_ToUnicodeEx,
+     .pUnregisterHotKey = macdrv_UnregisterHotKey,
+diff --git a/dlls/winemac.drv/macdrv.h b/dlls/winemac.drv/macdrv.h
+index e827746..2d599a7 100644
+--- a/dlls/winemac.drv/macdrv.h
++++ b/dlls/winemac.drv/macdrv.h
+@@ -218,6 +218,11 @@ extern INT macdrv_ToUnicodeEx(UINT virtKey, UINT scanCode, const BYTE *lpKeyStat
+ extern INT macdrv_GetKeyNameText(LONG lparam, LPWSTR buffer, INT size);
+ extern void macdrv_NotifyIMEStatus(HWND hwnd, UINT status);
+ extern BOOL macdrv_SetIMECompositionRect(HWND hwnd, RECT rect);
++extern LRESULT macdrv_NativeMenu(UINT op, void *arg);
++extern BOOL macdrv_query_menu_open(HWND hwnd, macdrv_query *query);
++extern void macdrv_menu_closed(HWND hwnd);
++extern void macdrv_menu_command(HWND hwnd, const macdrv_event *event);
++extern void macdrv_menu_bar_changed(HWND hwnd);
+ extern BOOL macdrv_SystemParametersInfo(UINT action, UINT int_param, void *ptr_param,
+                                         UINT flags);
+ extern BOOL macdrv_ProcessEvents(DWORD mask);
+@@ -246,6 +251,8 @@ extern void macdrv_ime_set_text(HWND hwnd, CFStringRef text, bool complete,
+     unsigned int        composite_alpha : 1;    /* FineWine: does the window server composite its Metal alpha? */
+     unsigned int        minimized : 1;          /* is window minimized? */
+     unsigned int        fullscreen : 1;         /* is the window visible rect fullscreen? (unrelated to native AppKit/Cocoa fullscreen) */
++    unsigned int        menu_bar_known : 1;     /* FineWine: has its Cocoa window been given its menu bar? */
++    unsigned int        menu_bar_hash;          /* FineWine: of the menu bar it was given (nativemenu.c) */
+ };
+ 
+ struct macdrv_client_surface
+diff --git a/dlls/winemac.drv/macdrv_cocoa.h b/dlls/winemac.drv/macdrv_cocoa.h
+index b55540a..083c08f 100644
+--- a/dlls/winemac.drv/macdrv_cocoa.h
++++ b/dlls/winemac.drv/macdrv_cocoa.h
+@@ -271,6 +271,8 @@ static inline CGPoint cgpoint_win_from_mac(CGPoint point)
+     KEY_RELEASE,
+     KEYBOARD_CHANGED,
+     LOST_PASTEBOARD_OWNERSHIP,
++    MENU_CLOSED,
++    MENU_COMMAND,
+     MOUSE_BUTTON,
+     MOUSE_MOVED_RELATIVE,
+     MOUSE_MOVED_ABSOLUTE,
+@@ -315,6 +317,12 @@ static inline CGPoint cgpoint_win_from_mac(CGPoint point)
+         struct {
+             int reason;
+         }                                           app_quit_requested;
++        struct {
++            unsigned long long  menu;
++            unsigned int        pos;
++            unsigned long long  id;
++            unsigned int        type;
++        }                                           menu_command;
+         struct {
+             bool activating;
+         }                                           displays_changed;
+@@ -400,6 +408,7 @@ static inline CGPoint cgpoint_win_from_mac(CGPoint point)
+     QUERY_RESIZE_SIZE,
+     QUERY_RESIZE_START,
+     QUERY_MIN_MAX_INFO,
++    QUERY_MENU_OPEN,
+     NUM_QUERY_TYPES
+ };
+ 
+@@ -419,6 +428,10 @@ static inline CGPoint cgpoint_win_from_mac(CGPoint point)
+         struct {
+             CFStringRef type;
+         }                                           pasteboard_data;
++        struct {
++            unsigned int        pos;
++            struct macdrv_menu *menu;   /* out; the main thread frees it */
++        }                                           menu_open;
+         struct {
+             CGRect          rect;
+             unsigned int    from_left : 1;
+@@ -500,6 +513,55 @@ extern int macdrv_file_panel_poll(unsigned long long handle, char *buffer, unsig
+                                   unsigned int *needed, unsigned int *count, unsigned int *filter);
+ extern void macdrv_file_panel_end(unsigned long long handle);
+ 
++/* Windows menus shown as Mac menus (FineWine), see cocoa_nativemenu.m and nativemenu.c */
++#define MACDRV_MENU_SEPARATOR  0x0001
++#define MACDRV_MENU_DISABLED   0x0002
++#define MACDRV_MENU_CHECKED    0x0004
++#define MACDRV_MENU_RADIO      0x0008
++#define MACDRV_MENU_DEFAULT    0x0010
++#define MACDRV_MENU_HAS_POPUP  0x0020
++
++#define MACDRV_MENU_PENDING    0
++#define MACDRV_MENU_CHOSEN     1
++#define MACDRV_MENU_CANCELLED  2
++
++struct macdrv_menu;
++
++struct macdrv_menu_item
++{
++    const UniChar *text;            /* with the '&' of its access key */
++    unsigned int text_length;
++    const UniChar *shortcut;        /* "Ctrl+O", or NULL */
++    unsigned int shortcut_length;
++    unsigned int flags;             /* MACDRV_MENU_* */
++    struct macdrv_menu *submenu;
++    unsigned int icon_width;        /* pixels; 0 for none */
++    unsigned int icon_height;
++    const unsigned int *icon_bits;  /* BGRA, premultiplied, rows from the top */
++    const void *source;             /* a pop-up menu's: win32u's item, handed back when chosen */
++    /* a menu bar's: what is handed back when the item is chosen */
++    unsigned long long menu_handle;
++    unsigned int pos;
++    unsigned long long id;
++    unsigned int type;
++};
++
++/* Owns everything it points to (nativemenu.c, macdrv_free_menu). */
++struct macdrv_menu
++{
++    unsigned int count;
++    struct macdrv_menu_item *items;
++    double icon_scale;              /* icon pixels per point */
++};
++
++extern void macdrv_free_menu(struct macdrv_menu *menu);
++extern unsigned long long macdrv_native_menu_begin(const struct macdrv_menu *menu, CGPoint point,
++                                                   unsigned int tpm_flags);
++extern void macdrv_set_window_menu_bar(WineWindow *window, struct macdrv_menu *bar);
++extern void macdrv_update_menu_bar(void);  /* main thread only */
++extern int macdrv_native_menu_poll(unsigned long long handle, const void **chosen, const void **highlighted);
++extern void macdrv_native_menu_end(unsigned long long handle);
++
+ /* the Mac's look for Wine's own windows (FineWine), see cocoa_maclook.m */
+ struct macdrv_alert_request;
+ extern unsigned long long macdrv_alert_begin(const struct macdrv_alert_request *request);
+diff --git a/dlls/winemac.drv/nativemenu.c b/dlls/winemac.drv/nativemenu.c
+new file mode 100644
+index 0000000..5d9bf00
+--- /dev/null
++++ b/dlls/winemac.drv/nativemenu.c
+@@ -0,0 +1,307 @@
++/*
++ * FineWine: Windows menus shown as Mac menus — the Unix side.
++ *
++ * Pop-up menus. win32u describes a pop-up menu and everything below it (struct native_menu,
++ * in wine/gdi_driver.h) and asks the driver to show it. This copies the description into the
++ * plain C form the Objective-C side reads (struct macdrv_menu, in macdrv_cocoa.h), converts
++ * the point to Cocoa's coordinates, and hands the chosen and highlighted items back.
++ *
++ * Menu bars. A top-level window's menu bar is shown in the Mac's menu bar while the window is
++ * the key window, between the application menu and the Window menu. Its items are asked of
++ * win32u when the window is first shown and whenever win32u says the bar may have changed;
++ * a submenu's are asked when it is opened (QUERY_MENU_OPEN, answered on the window's thread,
++ * where the program gets WM_INITMENUPOPUP). A chosen item comes back as MENU_COMMAND.
++ *
++ * FINEWINE_MAC_MENUS=0 turns all of this off; FINEWINE_MAC_MENU_BAR=0 only the menu bars.
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++#if 0
++#pragma makedep unix
++#endif
++
++#include "config.h"
++
++#include <stdlib.h>
++#include <string.h>
++
++#include "macdrv.h"
++
++WINE_DEFAULT_DEBUG_CHANNEL(macdrv);
++
++C_ASSERT( MACDRV_MENU_SEPARATOR == NATIVE_MENU_SEPARATOR );
++C_ASSERT( MACDRV_MENU_DISABLED == NATIVE_MENU_DISABLED );
++C_ASSERT( MACDRV_MENU_CHECKED == NATIVE_MENU_CHECKED );
++C_ASSERT( MACDRV_MENU_RADIO == NATIVE_MENU_RADIO );
++C_ASSERT( MACDRV_MENU_DEFAULT == NATIVE_MENU_DEFAULT );
++C_ASSERT( MACDRV_MENU_HAS_POPUP == NATIVE_MENU_HAS_POPUP );
++C_ASSERT( sizeof(WCHAR) == sizeof(UniChar) );
++
++struct native_popup
++{
++    struct macdrv_menu *menu;
++    unsigned long long cocoa;   /* the Objective-C side's number for it */
++};
++
++static BOOL env_on( const char *name )
++{
++    const char *value = getenv( name );
++    return !(value && !strcmp( value, "0" ));
++}
++
++static BOOL native_menus_enabled(void)
++{
++    static int enabled = -1;
++    if (enabled < 0) enabled = env_on( "FINEWINE_MAC_MENUS" );
++    return enabled;
++}
++
++static BOOL native_menu_bars_enabled(void)
++{
++    static int enabled = -1;
++    if (enabled < 0) enabled = native_menus_enabled() && env_on( "FINEWINE_MAC_MENU_BAR" );
++    return enabled;
++}
++
++/***********************************************************************
++ *              macdrv_free_menu
++ */
++void macdrv_free_menu( struct macdrv_menu *menu )
++{
++    unsigned int i;
++
++    if (!menu) return;
++    for (i = 0; i < menu->count; i++)
++    {
++        struct macdrv_menu_item *item = &menu->items[i];
++        free( (void *)item->text );
++        free( (void *)item->shortcut );
++        free( (void *)item->icon_bits );
++        macdrv_free_menu( item->submenu );
++    }
++    free( menu->items );
++    free( menu );
++}
++
++static UniChar *copy_string( const WCHAR *str, unsigned int *length )
++{
++    UniChar *ret;
++
++    *length = str ? wcslen( str ) : 0;
++    if (!str || !(ret = malloc( (*length + 1) * sizeof(UniChar) ))) return NULL;
++    memcpy( ret, str, (*length + 1) * sizeof(UniChar) );
++    return ret;
++}
++
++/* A copy of win32u's description that owns everything in it. */
++static struct macdrv_menu *copy_menu( const struct native_menu *native, double icon_scale )
++{
++    struct macdrv_menu *menu;
++    unsigned int i;
++
++    if (!native || !(menu = calloc( 1, sizeof(*menu) ))) return NULL;
++    menu->icon_scale = icon_scale;
++    if (native->count && !(menu->items = calloc( native->count, sizeof(*menu->items) )))
++    {
++        free( menu );
++        return NULL;
++    }
++    for (i = 0; i < native->count; i++)
++    {
++        const struct native_menu_item *from = &native->items[i];
++        struct macdrv_menu_item *to = &menu->items[menu->count++];
++
++        to->text = copy_string( from->text, &to->text_length );
++        to->shortcut = copy_string( from->shortcut, &to->shortcut_length );
++        to->flags = from->flags;
++        if (from->icon_bits && (to->icon_bits = malloc( from->icon_width * from->icon_height * 4 )))
++        {
++            memcpy( (void *)to->icon_bits, from->icon_bits, from->icon_width * from->icon_height * 4 );
++            to->icon_width = from->icon_width;
++            to->icon_height = from->icon_height;
++        }
++        to->source = from;
++        to->menu_handle = (UINT_PTR)from->menu;
++        to->pos = from->pos;
++        to->id = from->id;
++        to->type = from->type;
++        if (from->submenu) to->submenu = copy_menu( from->submenu, icon_scale );
++    }
++    return menu;
++}
++
++static double icon_scale(void)
++{
++    UINT dpi = NtUserGetSystemDpiForProcess( NULL );
++    return dpi ? dpi / 96.0 : 1.0;
++}
++
++
++/* ---------- pop-up menus ---------- */
++
++static BOOL popup_begin( struct native_menu_popup_params *params )
++{
++    struct native_popup *popup;
++    CGPoint point;
++
++    if (!(popup = calloc( 1, sizeof(*popup) ))) return FALSE;
++    if (!(popup->menu = copy_menu( params->menu, params->dpi ? params->dpi / 96.0 : 1.0 )))
++    {
++        free( popup );
++        return FALSE;
++    }
++
++    point = cgpoint_mac_from_win( CGPointMake( params->pt.x, params->pt.y ));
++    popup->cocoa = macdrv_native_menu_begin( popup->menu, point, params->flags );
++    TRACE( "menu %p at %s: %llu\n", params->menu->handle, wine_dbgstr_point( &params->pt ), popup->cocoa );
++    if (!popup->cocoa)
++    {
++        macdrv_free_menu( popup->menu );
++        free( popup );
++        return FALSE;
++    }
++    params->handle = popup;
++    return TRUE;
++}
++
++
++/* ---------- menu bars ---------- */
++
++static unsigned int hash_menu_bar( const struct native_menu *bar )
++{
++    unsigned int hash = 2166136261u, i;
++    const WCHAR *p;
++
++#define MIX(v) (hash = (hash ^ (unsigned int)(v)) * 16777619u)
++    if (!bar) return 0;
++    MIX( bar->count );
++    MIX( (UINT_PTR)bar->handle );
++    for (i = 0; i < bar->count; i++)
++    {
++        MIX( bar->items[i].flags );
++        MIX( bar->items[i].id );
++        for (p = bar->items[i].text; p && *p; p++) MIX( *p );
++    }
++#undef MIX
++    return hash ? hash : 1;
++}
++
++/***********************************************************************
++ *              macdrv_menu_bar_changed
++ *
++ * Gives a window's Cocoa window the window's menu bar as it is now, if it changed.
++ */
++void macdrv_menu_bar_changed( HWND hwnd )
++{
++    struct macdrv_win_data *data;
++    struct native_menu *bar;
++    unsigned int hash;
++
++    if (!native_menu_bars_enabled()) return;
++
++    /* asked of win32u before the window's data is held, which has its own lock */
++    bar = __wine_native_menu_bar( hwnd );
++    hash = hash_menu_bar( bar );
++
++    if ((data = get_win_data( hwnd )))
++    {
++        if (data->cocoa_window && (!data->menu_bar_known || data->menu_bar_hash != hash))
++        {
++            TRACE( "%p: %u items\n", hwnd, bar ? bar->count : 0 );
++            /* the Objective-C side takes the copy */
++            macdrv_set_window_menu_bar( data->cocoa_window, bar ? copy_menu( bar, icon_scale() ) : NULL );
++            data->menu_bar_known = TRUE;
++            data->menu_bar_hash = hash;
++        }
++        release_win_data( data );
++    }
++    __wine_native_menu_free( bar );
++}
++
++/***********************************************************************
++ *              macdrv_query_menu_open
++ *
++ * Handler for QUERY_MENU_OPEN: the items of the menu bar's submenu that is being opened.
++ */
++BOOL macdrv_query_menu_open( HWND hwnd, macdrv_query *query )
++{
++    struct native_menu *native;
++
++    query->menu_open.menu = NULL;
++    if (!hwnd) return FALSE;
++    native = __wine_native_menu_open( hwnd, query->menu_open.pos );
++    if (native) query->menu_open.menu = copy_menu( native, icon_scale() );
++    __wine_native_menu_free( native );
++    return query->menu_open.menu != NULL;
++}
++
++void macdrv_menu_closed( HWND hwnd )
++{
++    if (hwnd) __wine_native_menu_close( hwnd );
++}
++
++void macdrv_menu_command( HWND hwnd, const macdrv_event *event )
++{
++    TRACE( "%p: menu %llx pos %u id %llx\n", hwnd, event->menu_command.menu, event->menu_command.pos, event->menu_command.id );
++    if (!hwnd) return;
++    __wine_native_menu_command( hwnd, (HMENU)(UINT_PTR)event->menu_command.menu, event->menu_command.pos,
++                                (UINT_PTR)event->menu_command.id, event->menu_command.type );
++}
++
++
++/***********************************************************************
++ *              macdrv_NativeMenu
++ */
++LRESULT macdrv_NativeMenu( UINT op, void *arg )
++{
++    struct native_menu_popup_params *params = arg;
++    struct native_popup *popup;
++    const void *chosen = NULL, *highlighted = NULL;
++
++    switch (op)
++    {
++    case NATIVE_MENU_ENABLED:
++        return native_menus_enabled();
++
++    case NATIVE_MENU_POPUP_BEGIN:
++        params->handle = NULL;
++        if (!native_menus_enabled()) return FALSE;
++        return popup_begin( params );
++
++    case NATIVE_MENU_POPUP_POLL:
++        if (!(popup = params->handle)) return FALSE;
++        params->status = macdrv_native_menu_poll( popup->cocoa, &chosen, &highlighted );
++        params->chosen = chosen;
++        params->highlighted = highlighted;
++        return TRUE;
++
++    case NATIVE_MENU_POPUP_END:
++        if (!(popup = params->handle)) return FALSE;
++        macdrv_native_menu_end( popup->cocoa );
++        macdrv_free_menu( popup->menu );
++        free( popup );
++        params->handle = NULL;
++        return TRUE;
++
++    case NATIVE_MENU_BAR_ENABLED:
++        return native_menu_bars_enabled();
++
++    case NATIVE_MENU_BAR_CHANGED:
++        macdrv_menu_bar_changed( arg );
++        return TRUE;
++    }
++    return 0;
++}
+diff --git a/dlls/winemac.drv/window.c b/dlls/winemac.drv/window.c
+index 0104635..ba3eb4c 100644
+--- a/dlls/winemac.drv/window.c
++++ b/dlls/winemac.drv/window.c
+@@ -1777,6 +1777,7 @@ void macdrv_WindowPosChanged(HWND hwnd, HWND insert_after, HWND owner_hint, UINT
+                              const struct window_rects *new_rects, struct window_surface *surface)
+ {
+     BOOL fullscreen = swp_flags & WINE_SWP_FULLSCREEN;
++    BOOL need_menu_bar = FALSE;
+     struct macdrv_thread_data *thread_data;
+     struct macdrv_win_data *data;
+     unsigned int new_style = NtUserGetWindowLongW(hwnd, GWL_STYLE);
+@@ -1836,8 +1837,12 @@ void macdrv_WindowPosChanged(HWND hwnd, HWND insert_after, HWND owner_hint, UINT
+         data->fullscreen = fullscreen;
+     }
+ 
++    /* FineWine: a window shown for the first time is given its menu bar (nativemenu.c) */
++    need_menu_bar = data->cocoa_window && (new_style & WS_VISIBLE) && !data->menu_bar_known;
++
+ done:
+     release_win_data(data);
++    if (need_menu_bar) macdrv_menu_bar_changed(hwnd);
+ }
+ 
+ 
+diff --git a/include/wine/gdi_driver.h b/include/wine/gdi_driver.h
+index c8141cb..0c56c03 100644
+--- a/include/wine/gdi_driver.h
++++ b/include/wine/gdi_driver.h
+@@ -224,7 +224,7 @@ struct gdi_dc_funcs
+ };
+ 
+ /* increment this when you change the DC function table */
+-#define WINE_GDI_DRIVER_VERSION 111
++#define WINE_GDI_DRIVER_VERSION 112
+ 
+ #define GDI_PRIORITY_NULL_DRV        0  /* null driver */
+ #define GDI_PRIORITY_FONT_DRV      100  /* any font driver */
+@@ -370,6 +370,69 @@ struct gdi_device_manager
+ struct vulkan_driver_funcs;
+ struct opengl_driver_funcs;
+ 
++/* FineWine: menus shown with the host's own toolkit (pNativeMenu). win32u describes a menu
++ * and everything below it; the driver shows it and says which item was chosen. */
++
++#define NATIVE_MENU_SEPARATOR  0x0001
++#define NATIVE_MENU_DISABLED   0x0002
++#define NATIVE_MENU_CHECKED    0x0004
++#define NATIVE_MENU_RADIO      0x0008   /* checked with a dot, not a tick */
++#define NATIVE_MENU_DEFAULT    0x0010   /* the default item, in bold */
++#define NATIVE_MENU_HAS_POPUP  0x0020   /* in a menu bar: the item opens a submenu, not yet described */
++
++struct native_menu;
++
++struct native_menu_item
++{
++    const WCHAR *text;              /* the label, with the '&' of its access key */
++    const WCHAR *shortcut;          /* what followed a tab in the label ("Ctrl+O"), or NULL */
++    UINT flags;                     /* NATIVE_MENU_* */
++    struct native_menu *submenu;    /* or NULL */
++    UINT icon_width;                /* in pixels; 0 for no icon */
++    UINT icon_height;
++    const UINT *icon_bits;          /* 32-bit pixels, rows from the top, blue first, premultiplied */
++    /* win32u's own: */
++    HMENU menu;                     /* the menu the item is in */
++    UINT pos;                       /* its position there */
++    UINT_PTR id;
++    UINT type;                      /* its MFT_* and MFS_* bits */
++};
++
++struct native_menu
++{
++    HMENU handle;
++    UINT count;
++    struct native_menu_item *items;
++};
++
++enum native_menu_op
++{
++    NATIVE_MENU_ENABLED,            /* whether menus are shown natively at all (params NULL) */
++    NATIVE_MENU_POPUP_BEGIN,        /* show a pop-up menu; returns FALSE when it is not shown */
++    NATIVE_MENU_POPUP_POLL,         /* whether it is still open, what is highlighted, what was chosen */
++    NATIVE_MENU_POPUP_END,          /* close it if it is still open and forget it */
++    NATIVE_MENU_BAR_ENABLED,        /* whether a top-level window's menu bar is the host's (params:
++                                     * the HWND, or NULL for any window) */
++    NATIVE_MENU_BAR_CHANGED,        /* a window's menu bar may have changed (params: the HWND) */
++};
++
++#define NATIVE_MENU_PENDING    0
++#define NATIVE_MENU_CHOSEN     1
++#define NATIVE_MENU_CANCELLED  2
++
++struct native_menu_popup_params
++{
++    HWND owner;
++    const struct native_menu *menu;
++    POINT pt;                       /* in virtual screen coordinates */
++    UINT flags;                     /* the TPM_* flags */
++    UINT dpi;                       /* the DPI the icons are drawn for */
++    void *handle;                   /* out of BEGIN, into POLL and END */
++    int status;                     /* out of POLL: NATIVE_MENU_PENDING, _CHOSEN or _CANCELLED */
++    const struct native_menu_item *chosen;       /* out of POLL */
++    const struct native_menu_item *highlighted;  /* out of POLL, or NULL */
++};
++
+ struct user_driver_funcs
+ {
+     struct gdi_dc_funcs dc_funcs;
+@@ -450,8 +513,17 @@ struct user_driver_funcs
+     UINT    (*pOpenGLInit)(UINT,const struct opengl_funcs *,const struct opengl_driver_funcs **);
+     /* thread management */
+     void    (*pThreadDetach)(void);
++    /* FineWine: menus shown with the host's own toolkit */
++    LRESULT (*pNativeMenu)(UINT,void*);
+ };
+ 
+ W32KAPI void __wine_set_user_driver( const struct user_driver_funcs *funcs, UINT version );
+ 
++/* FineWine: for drivers that show a window's menu bar themselves (NATIVE_MENU_BAR_*) */
++W32KAPI struct native_menu *__wine_native_menu_bar( HWND hwnd );
++W32KAPI struct native_menu *__wine_native_menu_open( HWND hwnd, UINT pos );
++W32KAPI void __wine_native_menu_close( HWND hwnd );
++W32KAPI void __wine_native_menu_command( HWND hwnd, HMENU menu, UINT pos, UINT_PTR id, UINT type );
++W32KAPI void __wine_native_menu_free( struct native_menu *menu );
++
+ #endif /* __WINE_WINE_GDI_DRIVER_H */

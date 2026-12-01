@@ -306,6 +306,10 @@
 "config.mac_file_dialogs_desc" = "プログラムがファイルやフォルダを尋ねるとき、Windows のダイアログの代わりに Mac 標準のパネルを表示します。Finder のサイドバー、外部ドライブ、iCloud、検索が使えます。プログラムが独自のコントロールを追加したダイアログは Windows のままです。";
 "config.mac_message_boxes_title" = "メッセージを Mac のアラートで表示";
 "config.mac_message_boxes_desc" = "プログラムのメッセージボックスを Mac のアラートとして表示し、Mac のボタンと Return キー・Esc キーを使えます。ヘルプボタンやプログラム独自のアイコンがあるメッセージボックスは Windows のままです。";
+"config.mac_menus_title" = "Mac のメニュー";
+"config.mac_menus_desc" = "プログラムの右クリックメニューやトレイアイコンのメニューを Mac のメニューとして表示します。プログラムが自分で描画するメニューは Windows のままです。";
+"config.mac_menu_bar_title" = "メニューを Mac のメニューバーに表示";
+"config.mac_menu_bar_desc" = "ウインドウが最前面にあるとき、そのメニューバーをウインドウ内ではなく Mac のメニューバーに表示します。";
 "config.keyboard_card" = "キーボードとマウス";
 "config.left_opt_alt" = "左 Option キーを Alt として扱う";
 "config.right_opt_alt" = "右 Option キーを Alt として扱う";

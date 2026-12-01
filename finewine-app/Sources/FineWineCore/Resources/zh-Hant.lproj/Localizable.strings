@@ -306,6 +306,10 @@
 "config.mac_file_dialogs_desc" = "程式要求選擇檔案或檔案夾時，顯示 Mac 內建的面板而非 Windows 對話框：可使用 Finder 側邊欄、外接磁碟、iCloud 和搜尋。程式加入自訂控制項的對話框仍使用 Windows 對話框。";
 "config.mac_message_boxes_title" = "以 Mac 提示框顯示訊息";
 "config.mac_message_boxes_desc" = "程式的訊息方塊會以 Mac 提示框顯示，使用 Mac 的按鈕以及 Return 與 Esc 鍵。含有說明按鈕或程式自訂圖示的訊息方塊仍維持 Windows 樣式。";
+"config.mac_menus_title" = "Mac 選單";
+"config.mac_menus_desc" = "程式的右鍵選單與系統匣圖示選單會以 Mac 選單顯示。程式自行繪製的選單仍維持 Windows 樣式。";
+"config.mac_menu_bar_title" = "在 Mac 選單列中顯示選單";
+"config.mac_menu_bar_desc" = "視窗在最前方時，其選單列會顯示在 Mac 的選單列中，而不是視窗內。";
 "config.keyboard_card" = "鍵盤與滑鼠";
 "config.left_opt_alt" = "左 Option 鍵作為 Alt";
 "config.right_opt_alt" = "右 Option 鍵作為 Alt";
