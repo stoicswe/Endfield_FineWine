@@ -6,8 +6,8 @@
 
 Run **Arknights: Endfield** and other Windows games on an Apple Silicon Mac. This repository holds two projects that share that goal:
 
-- **[FineWine](#finewine-standalone)** — a standalone menu bar app with its own Wine. It needs no CrossOver and no Rosetta 2.
-- **[FineWine Patcher](#finewine-patcher)** — an app that patches a copy of your licensed CrossOver so the game's protection and the **ACE anti-cheat** run on macOS as they do on Windows.
+- **[FineWine](#finewine-standalone)** — a standalone menu bar app with its own Wine. It needs no CrossOver and no Rosetta 2, and it runs many games: tested with Arknights: Endfield, Control Resonant, Zenless Zone Zero, Genshin Impact, Cities: Skylines II and more.
+- **[FineWine Patcher](#finewine-patcher)** — an app that patches a copy of your licensed CrossOver so Endfield's protection and the **ACE anti-cheat** run on macOS as they do on Windows. It supports **Arknights: Endfield only**.
 
 Project website: **[endfield-finewine.web.app](https://endfield-finewine.web.app)**
 
@@ -18,6 +18,7 @@ Project website: **[endfield-finewine.web.app](https://endfield-finewine.web.app
 | | FineWine (standalone) | FineWine Patcher |
 |---|---|---|
 | What it is | Its own app and Wine runtime | Patches for a CrossOver you own |
+| Games | Many; tested: Arknights: Endfield, Control Resonant, Zenless Zone Zero, Genshin Impact, Cities: Skylines II and more | Arknights: Endfield only |
 | Needs CrossOver | No | Yes, 26.3 (or the ARM preview), licensed |
 | Needs Rosetta 2 | No (x64 code runs through FEX) | Yes for the x64 variant |
 | macOS | 26 or newer | 15 or newer |
@@ -29,6 +30,8 @@ Project website: **[endfield-finewine.web.app](https://endfield-finewine.web.app
 ## FineWine (standalone)
 
 A menu bar app that manages Wine prefixes, runs the programs installed in them and makes a Mac app for each one. Its Wine runtime is built from this repository: native ARM64 Wine, FEX for x64 and 32-bit programs, DXMT for Direct3D 10/11 on Metal and MoltenVK for Vulkan and Direct3D 12.
+
+It is not limited to Endfield. Games tested with it so far: **Arknights: Endfield**, **Control Resonant**, **Zenless Zone Zero**, **Genshin Impact**, **Cities: Skylines II**, and more.
 
 How to build it, how it is put together, and the licences and upstream projects of everything inside it: **[finewine-app/README.md](finewine-app/README.md)**.
 
@@ -50,6 +53,8 @@ Already have the game in a CrossOver bottle? **Import CrossOver Bottle…** make
 ## FineWine Patcher
 
 An app that turns a copy of **CrossOver 26.3** into a patched build that runs Arknights: Endfield. Your original CrossOver is never changed.
+
+The patcher supports **Arknights: Endfield only**. For other games, use [FineWine (standalone)](#finewine-standalone).
 
 How to build it, how the patches work, and the licences and upstream projects of everything inside it: **[patcher-app/README.md](patcher-app/README.md)**.
 
@@ -82,7 +87,10 @@ Full requirements, a manual (auditable) deployment, the bottle setup and launch 
 
 ## Performance
 
-**Patched CrossOver.** Tested on an Apple **M4 Pro** (MacBook Pro 12-core, 24 GB), macOS 27.0, CrossOver 26.2/26.3: **120 FPS on Max settings** with **DXMT + `-force-d3d11`**, about 8–12 GB of RAM. A base M1–M4 with 16 GB reaches about 45–60 FPS on Medium/Low. ⚠️ A **MacBook Air is not recommended** (no active cooling). Expect about 90 °C; performance is bound by CPU and RAM more than by the GPU.
+**Patched CrossOver.** Tested on an Apple **M4 Pro** (MacBook Pro 12-core, 24 GB), macOS 27.0, CrossOver 26.2/26.3: **120 FPS on Max settings** with **DXMT + `-force-d3d11`**, about 8–12 GB of RAM. A base M1–M4 with 16 GB reaches about 45–60 FPS on Medium/Low. Performance is bound by CPU and RAM more than by the GPU.
+
+> [!NOTE]
+> **MacBook Air is supported**, with **16 GB of RAM or more recommended**. It has no fan, so it throttles under sustained load: expect about 90 °C, and frame rates that start high and drop after several minutes of play. Lower settings, a frame-rate cap or MetalFX upscaling help it hold a steadier rate. A cooling pad or a hard, flat surface helps too. This applies to both FineWine and the patched CrossOver.
 
 > [!IMPORTANT]
 > **GPTK4 is not a DXMT dependency.** DXMT has its own D3D11→Metal implementation and does not load D3DMetal; GPTK4 only changes the separate D3DMetal path.
