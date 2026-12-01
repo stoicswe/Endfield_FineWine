@@ -20,5 +20,5 @@ fi
 DEST="$OUT/lib/finewine/paradox-dowser/aarch64-windows"
 mkdir -p "$DEST"
 "$MINGW/aarch64-w64-mingw32-clang" -O2 -s -municode -mwindows -Wall -Wextra \
-  -o "$DEST/finewine-paradox-dowser.exe" "$SRC/paradox-dowser.c" -luser32
+  -o "$DEST/finewine-paradox-dowser.exe" "$SRC/paradox-dowser.c" -luser32 -ladvapi32
 echo "Paradox dowser stand-in: $DEST"

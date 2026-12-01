@@ -1,0 +1,54 @@
+kernelbase: recognise Electron 43 and ask newer Chromium for ANGLE on SwiftShader
+
+Runtime patch 0015 gives Chromium launchers --in-process-gpu --disable-gpu
+--disable-gpu-compositing, found by libcef.dll, or for Electron by ffmpeg.dll among the
+program's imports with chrome_100_percent.pak beside it. Electron 43 (Chromium 150; the
+Paradox Launcher 2026.15) no longer imports ffmpeg.dll, so nothing was added: Chromium started
+a separate GPU process and the window stayed white. Electron is now also recognised by the
+napi_module_register export every Electron (Node) program has; the .pak file is still required,
+so node.exe and the launcher's own tools (cpatch.exe) are left alone.
+
+With the switches, Chromium 150 never showed its window ("Main window did not initialize
+properly") until also given --use-angle=swiftshader --use-gl=angle; those are now in the
+default. Tried on the Paradox Launcher 2026.15: window shown and drawn (user confirmed). Not
+yet retried with HoYoPlay; FINEWINE_CHROMIUM_FLAGS still overrides the whole set.
+
+--- a/dlls/kernelbase/process.c
++++ b/dlls/kernelbase/process.c
+@@ -1339,11 +1339,14 @@
+  * The window stays blank. So Chromium is asked for both things that avoid it: to do that work
+  * inside the main process (--in-process-gpu) and to draw in software (--disable-gpu,
+  * --disable-gpu-compositing). A launcher's pages do not need more. The main process passes
+- * what is needed on to the processes it starts.
++ * what is needed on to the processes it starts. Newer Chromium (Electron 43, Chromium 150: the
++ * Paradox Launcher 2026.15) never shows its window in that mode unless also told to use ANGLE
++ * on SwiftShader (--use-angle=swiftshader --use-gl=angle); older ones are not affected by it.
+  *
+  * The switches are added to this process's own command line, once Chromium is in it: when
+- * libcef.dll has been loaded, or for Electron when the program imports ffmpeg.dll and has
+- * Chromium's resources beside it. Chromium reads the command line when it is initialised,
++ * libcef.dll has been loaded, or for Electron when the program imports ffmpeg.dll or exports
++ * Node's napi_module_register (Electron 43 no longer imports ffmpeg.dll: the Paradox Launcher
++ * 2026.15) and has Chromium's resources beside it. Chromium reads the command line when it is initialised,
+  * which is later. Chromium's own child processes (started with --type=) are left alone.
+  * It must be done here and not by whoever starts the program: other programs live in the same
+  * folder (the launcher's 7z.exe, updaters, crash reporters) and choke on the switches.
+@@ -1363,7 +1366,8 @@
+      * disappear, so chrome_elf.dll, which would catch them, is deliberately not looked for. */
+     if (!GetModuleHandleW( L"libcef.dll" ))
+     {
+-        if (!GetModuleHandleW( L"ffmpeg.dll" )) return;
++        if (!GetModuleHandleW( L"ffmpeg.dll" ) &&
++            !GetProcAddress( GetModuleHandleW( NULL ), "napi_module_register" )) return;
+         len = GetModuleFileNameW( NULL, path, ARRAY_SIZE(path) );
+         if (!len || len + 32 >= ARRAY_SIZE(path) || !(end = wcsrchr( path, '\\' ))) return;
+         wcscpy( end + 1, L"chrome_100_percent.pak" );
+@@ -1373,7 +1377,7 @@
+ 
+     if (wcsstr( command_lineW, L"--type=" ) || wcsstr( command_lineW, L"--disable-gpu-compositing" )) return;
+     len = GetEnvironmentVariableW( L"FINEWINE_CHROMIUM_FLAGS", flags, ARRAY_SIZE(flags) );
+-    if (!len || len >= ARRAY_SIZE(flags)) wcscpy( flags, L"--in-process-gpu --disable-gpu --disable-gpu-compositing" );
++    if (!len || len >= ARRAY_SIZE(flags)) wcscpy( flags, L"--in-process-gpu --disable-gpu --disable-gpu-compositing --use-angle=swiftshader --use-gl=angle" );
+     if (!wcsicmp( flags, L"none" )) return;
+ 
+     len = wcslen( command_lineW ) + wcslen( flags ) + 2;

@@ -70,4 +70,28 @@ final class ParadoxDowserTests: XCTestCase {
             XCTAssertFalse(plan.notes.contains(ParadoxDowser.note))
         }
     }
+
+    func testARuntimeWithWineMonoKeepsDotNetOnWhileAPrefixIsSetUp() throws {
+        let sandbox = Sandbox()
+        let root = sandbox.makeRuntime()
+        let runtime = WineRuntime(manifest: RuntimeManifest(id: "r", name: "R", version: "1", wineVersion: "11.21"),
+                                  root: root, kind: .managed)
+        let prefix = Prefix(metadata: PrefixMetadata(name: "P", runtimeID: "r"),
+                            directory: sandbox.root.appendingPathComponent("pfx"))
+        XCTAssertFalse(runtime.hasWineMono)
+        var planner = LaunchPlanner(runtime: runtime, prefix: prefix, baseEnvironment: [:])
+        XCTAssertEqual(planner.addonOverrides, "mscoree=d;mshtml=d")
+
+        // Only the layout Wine looks for counts: the ARM64 libmono in wine-mono-<version>.
+        sandbox.write(Data(), to: root.appendingPathComponent("share/wine/mono/wine-mono-11.3.0/lib/x.dll"))
+        XCTAssertFalse(runtime.hasWineMono)
+        sandbox.write(Data(), to: root.appendingPathComponent("share/wine/mono/wine-mono-11.3.0/bin/libmono-2.0-arm64.dll"))
+        XCTAssertTrue(runtime.hasWineMono)
+        planner = LaunchPlanner(runtime: runtime, prefix: prefix, baseEnvironment: [:])
+        XCTAssertEqual(planner.addonOverrides, "mshtml=d")
+        let boot = try planner.plan(for: .update)
+        XCTAssertFalse(boot.environment["WINEDLLOVERRIDES"]?.contains("mscoree") ?? false)
+        XCTAssertTrue(boot.environment["WINEDLLOVERRIDES"]?.contains("mshtml=d") ?? false)
+        XCTAssertFalse(try planner.warmUpPlan().environment["WINEDLLOVERRIDES"]?.contains("mscoree") ?? false)
+    }
 }

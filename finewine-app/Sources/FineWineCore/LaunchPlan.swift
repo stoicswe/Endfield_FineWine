@@ -595,12 +595,12 @@ public struct LaunchPlanner {
 
     /// Runs nothing, so that Wine starts its own background processes (and brings the prefix up
     /// to date after the runtime changed) before a program is started. As for an update, the
-    /// offer to download Wine Mono and Wine Gecko is skipped.
+    /// offer to download Wine Mono and Wine Gecko is skipped (`addonOverrides`).
     /// It is run to its end (the background processes keep its standard output and error, so
     /// it discards them), so that nothing of it is still starting when Wine is ended for a copy.
     public func warmUpPlan() throws -> LaunchPlan {
         var env = environment()
-        env["WINEDLLOVERRIDES"] = (env["WINEDLLOVERRIDES"].map { $0 + ";" } ?? "") + "mscoree=d;mshtml=d"
+        env["WINEDLLOVERRIDES"] = (env["WINEDLLOVERRIDES"].map { $0 + ";" } ?? "") + addonOverrides
         return LaunchPlan(executable: try wine(), arguments: ["cmd", "/c", "exit"], environment: env,
                           workingDirectory: prefix.directory, discardsOutput: true)
     }
@@ -685,13 +685,22 @@ public struct LaunchPlanner {
                    environment: environment(), workingDirectory: prefix.directory)
     }
 
+    /// The DLLs turned off while Wine sets a prefix up or brings it up to date, so that it does
+    /// not offer to download Wine Gecko or Wine Mono. A runtime that ships Wine Mono
+    /// (`WineRuntime.hasWineMono`) keeps mscoree on: Wine then installs Mono's support package
+    /// (the .NET registry and folders) from the runtime, with no dialog, which .NET programs and
+    /// installers' .NET custom actions need (the Paradox Launcher's installer).
+    public var addonOverrides: String {
+        runtime.hasWineMono ? "mshtml=d" : "mscoree=d;mshtml=d"
+    }
+
     public func plan(for action: WinebootAction) throws -> LaunchPlan {
         var env = environment()
         if action == .initialize || action == .update {
             // Setting a prefix up makes Wine offer to download Wine Mono (.NET) and Wine Gecko
             // (HTML) in dialogs that would sit behind FineWine's own progress display. Turning
-            // the two DLLs off for this one run skips the offer; nothing is installed or removed.
-            env["WINEDLLOVERRIDES"] = (env["WINEDLLOVERRIDES"].map { $0 + ";" } ?? "") + "mscoree=d;mshtml=d"
+            // the DLLs off for this one run skips the offer (`addonOverrides`).
+            env["WINEDLLOVERRIDES"] = (env["WINEDLLOVERRIDES"].map { $0 + ";" } ?? "") + addonOverrides
         }
         var arguments = ["wineboot", action.rawValue]
         if action == .initialize, let setup = runtime.manifest.prefixSetup, !setup.isEmpty {

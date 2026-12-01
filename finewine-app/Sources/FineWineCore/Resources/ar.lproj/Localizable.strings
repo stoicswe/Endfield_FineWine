@@ -298,11 +298,13 @@
 "config.appearance_card" = "المظهر";
 "config.appearance_footnote" = "ينطبق على أي شيء في هذه الحاوية يستخدم عناصر تحكم Windows القياسية، بما في ذلك أدوات Wine. يتم رسم إطارات النوافذ وأشرطة العناوين دائماً بواسطة macOS. لا تتأثر الألعاب التي ترسم واجهتها الخاصة.";
 "config.mac_appearance_title" = "مطابقة macOS";
-"config.mac_appearance_desc" = "تأخذ عناصر تحكم Windows ألوان Mac الفاتحة أو الداكنة، ولون التمييز وخط Mac. يتم تحديثه عند فتح أداة Wine بعد تغيير مظهر Mac.";
+"config.mac_appearance_desc" = "تأخذ عناصر تحكم Windows ألوان Mac الفاتحة أو الداكنة، ولون التمييز وخط Mac، وتُرسم الأزرار ومربعات الاختيار وأشرطة التقدم وأشرطة التمرير كما يرسمها Mac. يتم تحديثه عند فتح أداة Wine بعد تغيير مظهر Mac.";
 "config.mac_icons_title" = "أيقونات تطبيقات بنمط Mac";
 "config.mac_icons_desc" = "تظهر البرامج في الـ Dock وأيقونتها على المربع المستدير الحواف الخاص بأيقونات تطبيقات Mac، بأكبر حجم متوفر لدى البرنامج. تطبيقات الاختصارات التي تُنشأ من الآن فصاعداً تطابق ذلك.";
 "config.mac_file_dialogs_title" = "لوحات الفتح والحفظ في Mac";
 "config.mac_file_dialogs_desc" = "عندما يطلب برنامج ملفًا أو مجلدًا، تُعرض لوحة Mac نفسها بدلًا من لوحة Windows: مع الشريط الجانبي لـ Finder والأقراص الخارجية و iCloud والبحث. مربع الحوار الذي أضاف إليه البرنامج عناصر تحكم خاصة به يبقى مربع حوار Windows.";
+"config.mac_message_boxes_title" = "تنبيهات Mac للرسائل";
+"config.mac_message_boxes_desc" = "تُعرض مربعات رسائل البرنامج كتنبيهات Mac، بأزرار Mac ومفتاحي Return وEscape. يبقى مربع الرسالة الذي يحتوي على زر تعليمات أو أيقونة خاصة بالبرنامج كما هو في Windows.";
 "config.keyboard_card" = "لوحة المفاتيح والفأرة";
 "config.left_opt_alt" = "مفتاح Option الأيسر يعمل كـ Alt";
 "config.right_opt_alt" = "مفتاح Option الأيمن يعمل كـ Alt";

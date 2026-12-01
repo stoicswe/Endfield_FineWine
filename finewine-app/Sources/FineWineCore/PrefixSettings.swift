@@ -485,6 +485,10 @@ public struct PrefixSettings: Codable, Equatable, Sendable {
     /// iCloud and search, and no drive Z: to find one's way through. A dialog a program has
     /// put controls of its own into stays Wine's. On by default.
     public var macFileDialogs: Bool = true
+    /// Show a program's message boxes as Mac alerts, with the Mac's buttons, icon and Return
+    /// and Escape keys (runtime patch 0103). A message box with a Help button or an icon of
+    /// the program's own stays Wine's. On by default.
+    public var macMessageBoxes: Bool = true
     /// Honkai: Star Rail's first connection is refused and its first signature-catalogue
     /// lookup answered with success, without which it does not start (runtime patch 0057).
     public var starRailWorkarounds: Bool = true
@@ -558,7 +562,8 @@ public struct PrefixSettings: Codable, Equatable, Sendable {
     public static let reportedGPUName = "NVIDIA GeForce RTX 5080"
     /// Apple's PCI vendor id, which is what the GPU really is.
     public static let appleGPUVendorID: UInt16 = 0x106B
-    /// Give Windows controls macOS colours, fonts and the Mac's accent colour.
+    /// Give Windows controls macOS colours, fonts and the Mac's accent colour; with a runtime that
+    /// has `macControls`, the controls themselves are drawn by AppKit too.
     public var macAppearance: Bool = true
     /// Wine debug channels (`WINEDEBUG`). `-all` is silent and fastest.
     public var debugChannels: String = "-all"
@@ -628,6 +633,7 @@ public struct PrefixSettings: Codable, Equatable, Sendable {
         fullScreenMode = try c.decodeIfPresent(FullScreenMode.self, forKey: .fullScreenMode) ?? d.fullScreenMode
         macStyleIcons = try c.decodeIfPresent(Bool.self, forKey: .macStyleIcons) ?? d.macStyleIcons
         macFileDialogs = try c.decodeIfPresent(Bool.self, forKey: .macFileDialogs) ?? d.macFileDialogs
+        macMessageBoxes = try c.decodeIfPresent(Bool.self, forKey: .macMessageBoxes) ?? d.macMessageBoxes
         starRailWorkarounds = try c.decodeIfPresent(Bool.self, forKey: .starRailWorkarounds) ?? d.starRailWorkarounds
         gameFixes = try c.decodeIfPresent(Bool.self, forKey: .gameFixes) ?? d.gameFixes
         startWineAhead = try c.decodeIfPresent(Bool.self, forKey: .startWineAhead) ?? d.startWineAhead
@@ -807,6 +813,9 @@ public struct PrefixSettings: Codable, Equatable, Sendable {
         }
         if has(.macIcons), !macStyleIcons { out.append(("FINEWINE_MAC_ICONS", "0")) }
         if has(.macFileDialogs), !macFileDialogs { out.append(("FINEWINE_NATIVE_FILE_DIALOGS", "0")) }
+        // Controls drawn by AppKit are part of matching macOS; off, Wine draws them its way.
+        if has(.macControls), !macAppearance { out.append(("FINEWINE_MAC_CONTROLS", "0")) }
+        if has(.macMessageBoxes), !macMessageBoxes { out.append(("FINEWINE_NATIVE_MESSAGE_BOXES", "0")) }
         if has(.starRailWorkarounds), !starRailWorkarounds { out.append(("FINEWINE_STARRAIL_WORKAROUNDS", "0")) }
         if has(.compatSwitches), hideWineExports { out.append(("FINEWINE_HIDE_WINE_EXPORTS", "1")) }
         if has(.emulator), hideHypervisor { out.append(("FEX_HIDEHYPERVISORBIT", "1")) }

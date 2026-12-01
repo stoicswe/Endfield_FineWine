@@ -299,11 +299,13 @@
 "config.appearance_card" = "外观样式";
 "config.appearance_footnote" = "适用于使用标准 Windows 控件的界面（包括 Wine 工具）。游戏自绘界面不受影响。";
 "config.mac_appearance_title" = "匹配 macOS 风格";
-"config.mac_appearance_desc" = "Windows 原生控件自动应用 macOS 的明暗外观、主题强调色与系统字体。";
+"config.mac_appearance_desc" = "Windows 原生控件自动应用 macOS 的明暗外观、主题强调色与系统字体，按钮、复选框、进度条和滚动条也按 Mac 的方式绘制。";
 "config.mac_icons_title" = "Mac 风格的应用图标";
 "config.mac_icons_desc" = "程序在程序坞中以其最大尺寸的图标显示，并放在与 Mac 应用相同的圆角方形上。此后创建的快捷方式应用也会一致。";
 "config.mac_file_dialogs_title" = "Mac 打开与存储面板";
 "config.mac_file_dialogs_desc" = "程序请求选择文件或文件夹时，显示 Mac 自带的面板而不是 Windows 对话框：可使用访达边栏、外置磁盘、iCloud 和搜索。程序添加了自定控件的对话框仍使用 Windows 对话框。";
+"config.mac_message_boxes_title" = "用 Mac 提示框显示消息";
+"config.mac_message_boxes_desc" = "程序的消息框以 Mac 提示框显示，使用 Mac 的按钮以及 Return 和 Esc 键。带有帮助按钮或程序自带图标的消息框仍保持 Windows 样式。";
 "config.keyboard_card" = "键盘与鼠标";
 "config.left_opt_alt" = "左 Option 键映射为 Alt";
 "config.right_opt_alt" = "右 Option 键映射为 Alt";

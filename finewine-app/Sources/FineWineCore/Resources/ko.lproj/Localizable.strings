@@ -299,11 +299,13 @@
 "config.appearance_card" = "모양 및 스타일";
 "config.appearance_footnote" = "Wine 도구를 포함하여 표준 Windows 컨트롤을 사용하는 프로그램에 적용됩니다. 창 프레임은 macOS가 그리며, 자체 UI를 렌더링하는 게임은 영향받지 않습니다.";
 "config.mac_appearance_title" = "macOS 스타일 일치";
-"config.mac_appearance_desc" = "Windows 컨트롤에 Mac의 라이트/다크 모드 색상, 강조 색상 및 시스템 폰트를 적용합니다.";
+"config.mac_appearance_desc" = "Windows 컨트롤에 Mac의 라이트/다크 모드 색상, 강조 색상 및 시스템 폰트를 적용하고, 버튼·체크박스·진행 막대·스크롤 막대를 Mac 방식으로 그립니다.";
 "config.mac_icons_title" = "Mac 스타일 앱 아이콘";
 "config.mac_icons_desc" = "프로그램이 가진 가장 큰 크기의 아이콘을 Mac 앱 아이콘의 둥근 사각형 위에 Dock에 표시합니다. 앞으로 만드는 바로 가기 앱도 같게 표시됩니다.";
 "config.mac_file_dialogs_title" = "Mac 열기 및 저장 패널";
 "config.mac_file_dialogs_desc" = "프로그램이 파일이나 폴더를 물을 때 Windows 대화상자 대신 Mac의 패널을 표시합니다. Finder 사이드바, 외장 드라이브, iCloud, 검색을 쓸 수 있습니다. 프로그램이 자체 컨트롤을 추가한 대화상자는 Windows 대화상자로 유지됩니다.";
+"config.mac_message_boxes_title" = "메시지용 Mac 알림";
+"config.mac_message_boxes_desc" = "프로그램의 메시지 상자를 Mac 알림으로 표시하며, Mac 버튼과 Return 및 Esc 키를 사용합니다. 도움말 버튼이나 프로그램 고유 아이콘이 있는 메시지 상자는 Windows 방식 그대로 표시됩니다.";
 "config.keyboard_card" = "키보드 및 마우스";
 "config.left_opt_alt" = "왼쪽 Option 키를 Alt로 동작";
 "config.right_opt_alt" = "오른쪽 Option 키를 Alt로 동작";

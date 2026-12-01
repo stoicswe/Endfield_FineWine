@@ -50,6 +50,8 @@
 #      over a window partly past the screen's edge
 #      (tests/runtime/shader-overlay.c, shader-overlay-driver.m, shader-activity-protocol.c); and with
 #      real compiles through DXMT, MoltenVK and KosmicKrisp (tests/runtime/shader-overlay-compile.c)
+#   6f. answers message boxes through Mac alerts and draws controls with AppKit, classic and themed
+#      (tests/runtime/mac-look.c)
 #   7. boots a second prefix with MSync on
 # Wine writes .update-timestamp as soon as a prefix is set up; the registry files only appear
 # when its server exits, so they are not a usable marker. Some checks show a small window for a few
@@ -1661,6 +1663,48 @@ else
       *) fail "a real open panel (answer after a delay: '$one', closed by the program: '$two')" ;; esac
   else
     fail "could not build tests/runtime/file-dialogs.c"; tail -n 3 "$WORK/fd-build.log"
+  fi
+fi
+
+# Wine's own windows drawn as a Mac's (runtime patch 0103). Message boxes: the alert's answer is
+# set from outside (FINEWINE_ALERT_ANSWER, the index of the button, the default one first), no
+# alert appears, and MessageBox must return the Windows id of that button. Controls: a window of
+# controls is shown for a moment, classic and themed (comctl32 6), and its default push button
+# must be in the accent colour; with FINEWINE_MAC_CONTROLS=0 it must not be.
+if [ ! -x "$FDM/x86_64-w64-mingw32-clang" ]; then
+  echo "  - Mac look checks skipped: no llvm-mingw in build/ (scripts/build-fex.sh toolchain)"
+else
+  ml_ok=1
+  for pair in "x86_64:ml-x64" "aarch64:ml-arm64" "i686:ml-32"; do
+    "$FDM/${pair%%:*}-w64-mingw32-clang" -O1 -municode -o "$WORK/${pair##*:}.exe" "$REPO/tests/runtime/mac-look.c" \
+      -lcomctl32 -lgdi32 -luser32 >>"$WORK/ml-build.log" 2>&1 || ml_ok=0
+  done
+  if [ "$ml_ok" = 1 ]; then
+    mlbox(){   # <answer index> <program> <type> <expected id>
+      FINEWINE_ALERT_ANSWER="$1" "$RT/bin/wine" "$WORK/$2.exe" msgbox "$3" "$4" </dev/null 2>/dev/null | tr -d '\r' | tail -n 1
+    }
+    for exe in ml-x64 ml-arm64 ml-32; do
+      [ -f "$RT/lib/wine/i386-windows/ntdll.dll" ] || [ "$exe" != ml-32 ] || continue
+      bad=""
+      [ "$(mlbox 0 $exe 0 1)" = "mac-look msgbox: ok" ] || bad="$bad ok"
+      [ "$(mlbox 0 $exe 260 7)" = "mac-look msgbox: ok" ] || bad="$bad yesno-default-no"
+      [ "$(mlbox 1 $exe 260 6)" = "mac-look msgbox: ok" ] || bad="$bad yesno-second"
+      [ "$(mlbox 2 $exe 3 2)" = "mac-look msgbox: ok" ] || bad="$bad yesnocancel"
+      [ "$(mlbox 1 $exe 2 4)" = "mac-look msgbox: ok" ] || bad="$bad abortretryignore"
+      if [ -z "$bad" ]; then pass "message boxes answer through Mac alerts, $exe"
+      else fail "message boxes through Mac alerts, $exe, wrong in:$bad"; fi
+    done
+    for exe in ml-arm64 ml-x64; do
+      one="$("$RT/bin/wine" "$WORK/$exe.exe" controls 'C:\ml-classic.bmp' </dev/null 2>/dev/null | tr -d '\r' | tail -n 1)"
+      two="$("$RT/bin/wine" "$WORK/$exe.exe" controls 'C:\ml-v6.bmp' v6 </dev/null 2>/dev/null | tr -d '\r' | tail -n 1)"
+      case "$one|$two" in "mac-look controls: ok|mac-look controls: ok") pass "controls drawn by AppKit, classic and themed, $exe" ;;
+        *) fail "controls drawn by AppKit, $exe (classic: '$one', themed: '$two')" ;; esac
+    done
+    one="$(FINEWINE_MAC_CONTROLS=0 "$RT/bin/wine" "$WORK/ml-arm64.exe" controls 'C:\ml-off.bmp' v6 </dev/null 2>/dev/null | tr -d '\r' | tail -n 1)"
+    case "$one" in "mac-look controls: the default button is not in the accent colour"*) pass "FINEWINE_MAC_CONTROLS=0 hands the controls back to Wine's theme" ;;
+      *) fail "the switch for AppKit controls ('$one')" ;; esac
+  else
+    fail "could not build tests/runtime/mac-look.c"; tail -n 3 "$WORK/ml-build.log"
   fi
 fi
 

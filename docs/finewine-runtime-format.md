@@ -87,6 +87,8 @@ out and nothing is passed to the runtime for it.
 | `zeroPages` | Zero pages | `FINEWINE_ZERO_PAGES` |
 | `macIcons` | Mac-style icons | `FINEWINE_MAC_ICONS` |
 | `macFileDialogs` | Mac open and save panels | `FINEWINE_NATIVE_FILE_DIALOGS` |
+| `macControls` | Match macOS: controls drawn by AppKit | `FINEWINE_MAC_CONTROLS` |
+| `macMessageBoxes` | Mac alerts for messages | `FINEWINE_NATIVE_MESSAGE_BOXES` |
 | `starRailWorkarounds` | Start-up workarounds for Honkai: Star Rail | `FINEWINE_STARRAIL_WORKAROUNDS` |
 | `compatSwitches` | Known fixes for games; Hide Wine from programs | Proton's `WINE_HEAP_*`, `WINE_CPU_TOPOLOGY`, …; `FINEWINE_HIDE_WINE_EXPORTS` |
 | `rawMouse` | Raw mouse movement | `FINEWINE_RAW_MOUSE` |

@@ -362,6 +362,12 @@ struct ConfigurationTab: View {
                     Text(l10n.tr("config.mac_file_dialogs_desc"))
                 }
                 .disabled(lacks(.macFileDialogs))
+                Divider()
+                Toggle(isOn: $draft.macMessageBoxes) {
+                    Text(l10n.tr("config.mac_message_boxes_title"))
+                    Text(l10n.tr("config.mac_message_boxes_desc"))
+                }
+                .disabled(lacks(.macMessageBoxes))
             }
 
             Card(title: l10n.tr("config.keyboard_card"), symbol: "keyboard") {

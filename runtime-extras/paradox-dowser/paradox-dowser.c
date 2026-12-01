@@ -19,7 +19,13 @@
  *      waiting. The bootstrapper picks the newest launcher-v2.* and starts Paradox Launcher.exe.
  * dowser also sends telemetry and asks about custom install folders; this does neither.
  *
- * Usage: finewine-paradox-dowser.exe <path of the real dowser.exe> [dowser's arguments...]
+ * bootstrapper-v2.exe is the same kind of Go program, and the launcher starts it itself to
+ * restart after updating, so this does its job too: start the newest installed
+ * launcher-v2.<version>\Paradox Launcher.exe with --pdxlLauncherInvokedTimestamp <ms> and the
+ * bootstrapper's own arguments.
+ *
+ * Usage: finewine-paradox-dowser.exe <path of dowser.exe or bootstrapper-v2.exe> [its arguments...]
+ * or started by the runtime in place of either, with that program's own command line.
  * Writes what it does to standard output (FineWine's game log). Written for FineWine.
  */
 
@@ -231,21 +237,112 @@ static BOOL run_installer(const WCHAR *installer, const WCHAR *dir)
     return code == 0 || code == 3010 || code == 1641;
 }
 
-int wmain(int argc, WCHAR **argv)
+static const WCHAR *base_name(const WCHAR *path)
 {
-    WCHAR dir[MAX_PATH], installer[MAX_PATH * 2], launcher_dir[MAX_PATH], bootstrapper[MAX_PATH * 2];
-    version installer_ver = {0}, installed_ver = {0};
-    static WCHAR cmd[32768];
+    const WCHAR *a = wcsrchr(path, L'\\'), *b = wcsrchr(path, L'/');
+    const WCHAR *p = a > b ? a : b;
+    return p ? p + 1 : path;
+}
 
-    if (argc < 2) {
-        fail(L"FineWine's Paradox dowser stand-in was started without the game's dowser.exe.", NULL);
-        return 2;
-    }
-    /* The game folder dowser passes on is its own folder. */
-    if (!GetFullPathNameW(argv[1], ARRAYSIZE(dir), dir, NULL)) lstrcpynW(dir, argv[1], ARRAYSIZE(dir));
+static void parent_dir(const WCHAR *path, WCHAR *dir, size_t size)
+{
+    if (!GetFullPathNameW(path, (DWORD)size, dir, NULL)) lstrcpynW(dir, path, (int)size);
     WCHAR *slash = wcsrchr(dir, L'\\');
     if (slash) *slash = 0;
     strip_trailing_slashes(dir);
+}
+
+/* The newest launcher-v2.<version> folder in the launcher folder that holds Paradox Launcher.exe. */
+static BOOL newest_launcher(const WCHAR *launcher_dir, WCHAR *exe, size_t size)
+{
+    static const WCHAR prefix[] = L"launcher-v2.";
+    WCHAR pattern[MAX_PATH * 2], candidate[MAX_PATH * 2];
+    WIN32_FIND_DATAW fd;
+    version best = {0};
+    BOOL found = FALSE;
+    _snwprintf(pattern, ARRAYSIZE(pattern), L"%ls\\%ls*", launcher_dir, prefix);
+    pattern[ARRAYSIZE(pattern) - 1] = 0;
+    HANDLE h = FindFirstFileW(pattern, &fd);
+    if (h == INVALID_HANDLE_VALUE) return FALSE;
+    do {
+        version v;
+        if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) continue;
+        if (!parse_version(fd.cFileName + wcslen(prefix), &v)) continue;
+        _snwprintf(candidate, ARRAYSIZE(candidate), L"%ls\\%ls\\Paradox Launcher.exe", launcher_dir, fd.cFileName);
+        candidate[ARRAYSIZE(candidate) - 1] = 0;
+        if (!is_file(candidate)) continue;
+        if (found && compare_versions(&v, &best) <= 0) continue;
+        best = v;
+        lstrcpynW(exe, candidate, (int)size);
+        found = TRUE;
+    } while (FindNextFileW(h, &fd));
+    FindClose(h);
+    return found;
+}
+
+/* The launcher is Electron. Drawing in software, Chromium still sets up Vulkan through the
+ * vulkan-1.dll it ships, meant to reach SwiftShader (vk_swiftshader.dll beside it). Wine loads
+ * its own vulkan-1.dll in its place, so Chromium reaches the Mac's driver instead, which faults
+ * in vkCreateBuffer; the launcher then waits forever behind a hidden 500x500 window. Its own
+ * loader is used for this program only (Wine's per-program DllOverrides), so the game and
+ * everything else keep Wine's. */
+static void use_launchers_own_vulkan_loader(void)
+{
+    static const WCHAR key[] = L"Software\\Wine\\AppDefaults\\Paradox Launcher.exe\\DllOverrides";
+    static const WCHAR value[] = L"native,builtin";
+    LSTATUS status = RegSetKeyValueW(HKEY_CURRENT_USER, key, L"vulkan-1", REG_SZ, value, sizeof(value));
+    if (status) say(L"could not set the launcher's Vulkan loader (error %ld)", status);
+}
+
+/* bootstrapper-v2.exe's job: start the newest installed Paradox Launcher.exe with
+ * --pdxlLauncherInvokedTimestamp <ms since 1970> followed by the bootstrapper's own arguments. */
+static int bootstrap(const WCHAR *launcher_dir, WCHAR **args, int count)
+{
+    static WCHAR cmd[32768];
+    WCHAR exe[MAX_PATH * 2], work[MAX_PATH * 2], stamp[32];
+    FILETIME ft;
+    ULARGE_INTEGER now;
+
+    use_launchers_own_vulkan_loader();
+    if (!newest_launcher(launcher_dir, exe, ARRAYSIZE(exe))) {
+        fail(L"No installed Paradox Launcher (launcher-v2.*\\Paradox Launcher.exe) was found.", launcher_dir);
+        return 1;
+    }
+    GetSystemTimeAsFileTime(&ft);
+    now.LowPart = ft.dwLowDateTime;
+    now.HighPart = ft.dwHighDateTime;
+    _snwprintf(stamp, ARRAYSIZE(stamp), L"%llu", (now.QuadPart - 116444736000000000ULL) / 10000);
+    cmd[0] = 0;
+    append_arg(cmd, ARRAYSIZE(cmd), exe);
+    append_arg(cmd, ARRAYSIZE(cmd), L"--pdxlLauncherInvokedTimestamp");
+    append_arg(cmd, ARRAYSIZE(cmd), stamp);
+    for (int i = 0; i < count; i++) append_arg(cmd, ARRAYSIZE(cmd), args[i]);
+    parent_dir(exe, work, ARRAYSIZE(work));
+    say(L"starting %ls", cmd);
+    STARTUPINFOW si = { .cb = sizeof(si) };
+    PROCESS_INFORMATION pi;
+    if (!CreateProcessW(exe, cmd, NULL, NULL, FALSE, 0, NULL, work, &si, &pi)) {
+        WCHAR detail[MAX_PATH * 2 + 32];
+        _snwprintf(detail, ARRAYSIZE(detail), L"%ls (error %lu)", exe, GetLastError());
+        detail[ARRAYSIZE(detail) - 1] = 0;
+        fail(L"The Paradox Launcher could not be started.", detail);
+        return 1;
+    }
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    return 0;
+}
+
+/* dowser's job; see the top of this file. */
+static int dowse(const WCHAR *dowser, WCHAR **args, int count)
+{
+    WCHAR dir[MAX_PATH], installer[MAX_PATH * 2], launcher_dir[MAX_PATH], bootstrapper[MAX_PATH * 2] = L"";
+    WCHAR *forward[64];
+    int forwarded = 0;
+    version installer_ver = {0}, installed_ver = {0};
+
+    /* The game folder dowser passes on is its own folder. */
+    parent_dir(dowser, dir, ARRAYSIZE(dir));
     say(L"game folder %ls", dir);
 
     BOOL have_installer = find_installer(dir, installer, ARRAYSIZE(installer), &installer_ver);
@@ -273,38 +370,47 @@ int wmain(int argc, WCHAR **argv)
             fail(L"The Paradox Launcher installer did not say where it installed the launcher (launcherpath).", NULL);
             return 1;
         }
-        _snwprintf(bootstrapper, ARRAYSIZE(bootstrapper), L"%ls\\bootstrapper-v2.exe", launcher_dir);
-        bootstrapper[ARRAYSIZE(bootstrapper) - 1] = 0;
-    }
-    if (!is_file(bootstrapper)) {
-        fail(L"The Paradox Launcher's bootstrapper-v2.exe is missing.", bootstrapper);
-        return 1;
     }
 
-    append_arg(cmd, ARRAYSIZE(cmd), bootstrapper);
-    append_arg(cmd, ARRAYSIZE(cmd), L"--pdxlGameDir");
-    append_arg(cmd, ARRAYSIZE(cmd), dir);
-    append_arg(cmd, ARRAYSIZE(cmd), L"--gameDir");
-    append_arg(cmd, ARRAYSIZE(cmd), dir);
-    for (int i = 2; i < argc; i++) {
+    /* What dowser passes to bootstrapper-v2.exe, which passes it on to the launcher: the game
+     * folder twice, then dowser's own arguments without a --gameDir of their own. The
+     * bootstrapper (also fixed below 4 GB) is not started: its job is done here. */
+    forward[forwarded++] = L"--pdxlGameDir";
+    forward[forwarded++] = dir;
+    forward[forwarded++] = L"--gameDir";
+    forward[forwarded++] = dir;
+    for (int i = 0; i < count && forwarded < (int)ARRAYSIZE(forward); i++) {
         BOOL takes_value;
-        if (is_game_dir_flag(argv[i], &takes_value)) {
+        if (is_game_dir_flag(args[i], &takes_value)) {
             if (takes_value) i++;
             continue;
         }
-        append_arg(cmd, ARRAYSIZE(cmd), argv[i]);
+        forward[forwarded++] = args[i];
     }
-    say(L"starting %ls", cmd);
-    STARTUPINFOW si = { .cb = sizeof(si) };
-    PROCESS_INFORMATION pi;
-    if (!CreateProcessW(bootstrapper, cmd, NULL, NULL, FALSE, 0, NULL, launcher_dir, &si, &pi)) {
-        WCHAR detail[MAX_PATH * 2 + 32];
-        _snwprintf(detail, ARRAYSIZE(detail), L"%ls (error %lu)", bootstrapper, GetLastError());
-        detail[ARRAYSIZE(detail) - 1] = 0;
-        fail(L"The Paradox Launcher could not be started.", detail);
-        return 1;
+    return bootstrap(launcher_dir, forward, forwarded);
+}
+
+int wmain(int argc, WCHAR **argv)
+{
+    /* Started by FineWine as itself, the program it stands in for comes first; started by the
+     * runtime in place of that program (runtime patch: a Paradox program that only loads below
+     * 4 GB), the command line is that program's own, so argv[0] is it. */
+    int first = 1;
+    const WCHAR *original = argv[0];
+    if (!_wcsicmp(base_name(argv[0]), L"finewine-paradox-dowser.exe")) {
+        if (argc < 2) {
+            fail(L"FineWine's Paradox Launcher stand-in was started without the program it stands in for.", NULL);
+            return 2;
+        }
+        original = argv[1];
+        first = 2;
     }
-    CloseHandle(pi.hThread);
-    CloseHandle(pi.hProcess);
-    return 0;
+    if (!_wcsicmp(base_name(original), L"bootstrapper-v2.exe")) {
+        WCHAR launcher_dir[MAX_PATH];
+        parent_dir(original, launcher_dir, ARRAYSIZE(launcher_dir));
+        say(L"in place of %ls", original);
+        return bootstrap(launcher_dir, argv + first, argc - first);
+    }
+    say(L"in place of %ls", original);
+    return dowse(original, argv + first, argc - first);
 }

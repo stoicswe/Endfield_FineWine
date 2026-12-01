@@ -501,6 +501,26 @@ final class PrefixSettingsTests: XCTestCase {
                       "a prefix saved before the setting existed")
     }
 
+    func testMacMessageBoxesAreOnAndTurnOffWithAVariable() throws {
+        var settings = PrefixSettings()
+        XCTAssertTrue(settings.macMessageBoxes)
+        XCTAssertFalse(settings.environmentVariables().contains { $0.0 == "FINEWINE_NATIVE_MESSAGE_BOXES" })
+        settings.macMessageBoxes = false
+        XCTAssertTrue(settings.environmentVariables().contains { $0.0 == "FINEWINE_NATIVE_MESSAGE_BOXES" && $0.1 == "0" })
+        XCTAssertFalse(settings.environmentVariables(supporting: [.msync]).contains { $0.0 == "FINEWINE_NATIVE_MESSAGE_BOXES" },
+                       "a runtime without Mac alerts is not told about them")
+        XCTAssertTrue(try JSONDecoder().decode(PrefixSettings.self, from: Data("{}".utf8)).macMessageBoxes,
+                      "a prefix saved before the setting existed")
+    }
+
+    func testMacControlsFollowMatchMacOS() {
+        var settings = PrefixSettings()
+        XCTAssertFalse(settings.environmentVariables().contains { $0.0 == "FINEWINE_MAC_CONTROLS" })
+        settings.macAppearance = false
+        XCTAssertTrue(settings.environmentVariables().contains { $0.0 == "FINEWINE_MAC_CONTROLS" && $0.1 == "0" })
+        XCTAssertFalse(settings.environmentVariables(supporting: [.msync]).contains { $0.0 == "FINEWINE_MAC_CONTROLS" })
+    }
+
     func testRawMouseFastX87AudioPeriodAndGammaDefaults() {
         let settings = PrefixSettings()
         XCTAssertFalse(settings.rawMouse)
