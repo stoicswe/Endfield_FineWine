@@ -8,9 +8,19 @@ the prefix), the Metal 4 compilers record the GPU binaries of the pipelines they
 passes the archives earlier sessions wrote as MTL4CompilerTaskOptions.lookupArchives.
 
 A serializer empties itself when it writes, so every write is a chunk file of its own
-(<time>-<pid>-<n>.mtl4archive, written to .tmp and renamed): every FW_KK_PIPELINE_ARCHIVE_FLUSH_S
-seconds (default 120) while new pipelines were built, which also bounds the memory the serializer
-holds, when the last compiler is released, and at exit. At start, left-over .tmp files go, and
+(<time>-<pid>-<n>.mtl4archive, written to .tmp and renamed). Metal crashes when a serializer
+writes while pipelines are being built into it: Metal Gear Solid Delta's shader setup crashed in
+-[_MTLBinaryArchive newArchiverIdWithBinaryKey:...] (dispatch_data_create_map of NULL) while the
+archive was being written, and Metal alone does the same (six threads building pipelines through
+one compiler with a serializer, a write every 300 ms: SIGSEGV in materializeAirNTFromOnline).
+So writes happen only while no pipeline is being built. Every build through these compilers
+(compute and render pipelines, and MetalFX's scalers, which build through the compiler they are
+given) counts itself as running and waits while a write runs; a write starts only when no build
+runs: when nothing was built for FW_KK_PIPELINE_ARCHIVE_IDLE_S seconds (default 5) and the last
+write is FW_KK_PIPELINE_ARCHIVE_FLUSH_S seconds old (default 60), checked every 5 s; and when the
+last compiler is released and at exit, after waiting up to 3 s for builds still running (else
+that write is skipped and said so). At start, left-over .tmp files and Metal's .metallib working
+files go, and
 the oldest chunks are deleted beyond FW_KK_PIPELINE_ARCHIVE_MAX_FILES (default 128) or
 FW_KK_PIPELINE_ARCHIVE_MAX_MB (default 2048); a chunk Metal will not load (another macOS or GPU)
 is deleted. Pipelines found in an archive are recorded again, so what a game still uses moves
@@ -19,7 +29,11 @@ into the newest chunks and survives the limits. Unset, empty or "0": no change.
 Also FW_KK_MAX_CONCURRENT_COMPILATION=1 sets MTLDevice.shouldMaximizeConcurrentCompilation.
 On an M3 (8 cores) Metal uses 8 compiler threads either way; Macs with more cores get more.
 
-How it was checked: a native test (scratchpad) wrote an archive from a Control Resonant compute
+How it was checked: the gate in a stress harness built around this mtl_compiler.m (six threads
+building salted compute pipelines in 3 s bursts with 3 s pauses, FLUSH_S=1, IDLE_S=1): three
+48 s runs, about 35,000 pipelines, 15 writes in the pauses, no crash, no failed write, no stray
+file; the same load ungated with raw Metal crashed at once, and gated with a lock ran two 40 s
+runs clean. Before that, a native test (scratchpad) wrote an archive from a Control Resonant compute
 shader and a new process found the pipeline in it (0.5 ms against 54 ms); serializer writes hold
 only what was built since the previous write. tests/runtime/d3d12-dxil-draw.c on vkd3d-proton
 run twice with the variable set: run 1 wrote a 64-pipeline chunk (1.6 MB) at exit, run 2 read
@@ -28,23 +42,26 @@ it, both pass. The speed-up for a game on top of Metal's own cache is not measur
 Generated-by: LLM
 ---
 diff --git a/src/kosmickrisp/bridge/mtl_compiler.h b/src/kosmickrisp/bridge/mtl_compiler.h
-index 1a70778..07e663d 100644
+index 1a70778..4819520 100644
 --- a/src/kosmickrisp/bridge/mtl_compiler.h
 +++ b/src/kosmickrisp/bridge/mtl_compiler.h
-@@ -17,6 +17,8 @@ enum mtl_pixel_format;
+@@ -17,6 +17,11 @@ enum mtl_pixel_format;
  
  /* Compiler */
  mtl_compiler *mtl_new_compiler(mtl_device *device);
 +/* FineWine: writes what the pipeline archive recorded (FW_KK_PIPELINE_ARCHIVE_DIR). */
 +void mtl_fw_pipeline_archive_write(void);
++/* FineWine: around a build that goes through a compiler outside this file (MetalFX). */
++void mtl_fw_build_begin(void);
++void mtl_fw_build_end(void);
  
  /* Library */
  mtl_library *
 diff --git a/src/kosmickrisp/bridge/mtl_compiler.m b/src/kosmickrisp/bridge/mtl_compiler.m
-index ebdd9a9..6561798 100644
+index ebdd9a9..e08766b 100644
 --- a/src/kosmickrisp/bridge/mtl_compiler.m
 +++ b/src/kosmickrisp/bridge/mtl_compiler.m
-@@ -15,20 +15,211 @@
+@@ -15,20 +15,328 @@
  #include <Metal/MTL4RenderPipeline.h>
  #include <Metal/MTLDevice.h>
  
@@ -54,6 +71,7 @@ index ebdd9a9..6561798 100644
 +#include <Foundation/Foundation.h>
 +
 +#include <errno.h>
++#include <pthread.h>
  #include <limits.h>
 +#include <string.h>
 +#include <time.h>
@@ -69,9 +87,14 @@ index ebdd9a9..6561798 100644
 + * folder in the prefix), every Metal 4 compiler records the GPU binaries of the pipelines it
 + * builds (MTL4PipelineDataSetSerializer), and every pipeline build looks them up in the
 + * archives earlier sessions left (MTL4CompilerTaskOptions.lookupArchives). A serializer empties
-+ * itself when it writes, so each write is a "chunk" file of its own: every
-+ * FW_KK_PIPELINE_ARCHIVE_FLUSH_S seconds (default 120) while new pipelines were built, when the
-+ * last compiler is released and at exit. At start the oldest chunks are deleted beyond
++ * itself when it writes, so each write is a "chunk" file of its own. Metal crashes when a
++ * serializer writes while pipelines are being built into it (seen in Metal Gear Solid Delta's
++ * shader setup, and reproduced with Metal alone), so writes happen only when no build runs:
++ * when nothing has been built for FW_KK_PIPELINE_ARCHIVE_IDLE_S seconds (default 5) and the
++ * last write is FW_KK_PIPELINE_ARCHIVE_FLUSH_S seconds old (default 60), checked every 5 s;
++ * and when the last compiler is released and at exit, after waiting up to 3 s for builds still
++ * running (else that write is skipped). A build that starts during a write waits for it. At
++ * start left-over .tmp and .metallib files go, and the oldest chunks are deleted beyond
 + * FW_KK_PIPELINE_ARCHIVE_MAX_FILES (default 128) or FW_KK_PIPELINE_ARCHIVE_MAX_MB (default
 + * 2048), and chunks Metal will not load (another macOS or GPU) are deleted too. A pipeline that
 + * came from an archive is recorded again, so what a game still uses keeps moving into the
@@ -89,8 +112,61 @@ index ebdd9a9..6561798 100644
 +   uint32_t chunk;
 +   _Atomic uint32_t built;
 +   uint32_t written;
++   uint64_t last_write_ns;
 +   dispatch_source_t timer;
 +} fw_archive;
++
++/* Builds running now, and whether a write is: a write starts only with no build running, and
++ * a build waits while a write runs. */
++static pthread_mutex_t fw_gate_lock = PTHREAD_MUTEX_INITIALIZER;
++static pthread_cond_t fw_gate_cond = PTHREAD_COND_INITIALIZER;
++static unsigned fw_building;
++static bool fw_writing;
++static uint64_t fw_last_build_ns;
++
++static uint64_t
++fw_now_ns(void)
++{
++   return clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
++}
++
++/* Starts a write once no build has run for idle_ns, waiting up to wait_ns for that. */
++static bool
++fw_gate_begin_write(uint64_t idle_ns, uint64_t wait_ns)
++{
++   uint64_t deadline = fw_now_ns() + wait_ns;
++   pthread_mutex_lock(&fw_gate_lock);
++   for (;;) {
++      uint64_t now = fw_now_ns();
++      if (fw_building == 0 && now - fw_last_build_ns >= idle_ns)
++         break;
++      if (now >= deadline) {
++         pthread_mutex_unlock(&fw_gate_lock);
++         return false;
++      }
++      uint64_t until = deadline - now;
++      if (until > 100000000)
++         until = 100000000;   /* look again every 100 ms */
++      struct timespec ts;
++      clock_gettime(CLOCK_REALTIME, &ts);
++      uint64_t t = (uint64_t)ts.tv_nsec + until;
++      ts.tv_sec += t / 1000000000;
++      ts.tv_nsec = t % 1000000000;
++      pthread_cond_timedwait(&fw_gate_cond, &fw_gate_lock, &ts);
++   }
++   fw_writing = true;
++   pthread_mutex_unlock(&fw_gate_lock);
++   return true;
++}
++
++static void
++fw_gate_end_write(void)
++{
++   pthread_mutex_lock(&fw_gate_lock);
++   fw_writing = false;
++   pthread_cond_broadcast(&fw_gate_cond);
++   pthread_mutex_unlock(&fw_gate_lock);
++}
 +static dispatch_once_t fw_archive_once;
 +static dispatch_queue_t fw_archive_queue;
 +
@@ -105,13 +181,20 @@ index ebdd9a9..6561798 100644
 +   return (*end || n <= 0) ? fallback : n;
 +}
 +
-+/* Writes what was built since the last write into a new chunk. On fw_archive_queue. */
++/* Writes what was built since the last write into a new chunk, once no build is running (see
++ * fw_gate_begin_write). On fw_archive_queue. */
 +static void
-+fw_archive_write_locked(const char *why)
++fw_archive_write_locked(const char *why, uint64_t idle_ns, uint64_t wait_ns)
 +{
-+   uint32_t built = atomic_load(&fw_archive.built);
-+   if (!fw_archive.on || built == fw_archive.written)
++   if (!fw_archive.on || atomic_load(&fw_archive.built) == fw_archive.written)
 +      return;
++   if (!fw_gate_begin_write(idle_ns, wait_ns)) {
++      if (wait_ns)
++         mesa_logw("FineWine pipeline archive: builds still running at %s, not written", why);
++      return;
++   }
++   /* Read under the gate: nothing is built while it is held. */
++   uint32_t built = atomic_load(&fw_archive.built);
 +   @autoreleasepool {
 +      NSString *name = [NSString stringWithFormat:@"%@-%04u.mtl4archive", fw_archive.session, fw_archive.chunk++];
 +      NSString *final = [fw_archive.dir stringByAppendingPathComponent:name];
@@ -128,21 +211,34 @@ index ebdd9a9..6561798 100644
 +                   error ? error.localizedDescription.UTF8String : strerror(errno));
 +      }
 +      fw_archive.written = built;
++      fw_archive.last_write_ns = fw_now_ns();
 +   }
++   fw_gate_end_write();
++}
++
++/* The timer: a write when the builds have paused and the last write is old enough. */
++static void
++fw_archive_tick(void)
++{
++   uint64_t every = (uint64_t)fw_env_long("FW_KK_PIPELINE_ARCHIVE_FLUSH_S", 60) * NSEC_PER_SEC;
++   if (fw_now_ns() - fw_archive.last_write_ns < every)
++      return;
++   uint64_t idle = (uint64_t)fw_env_long("FW_KK_PIPELINE_ARCHIVE_IDLE_S", 5) * NSEC_PER_SEC;
++   fw_archive_write_locked("idle", idle, 0);
 +}
 +
 +void
 +mtl_fw_pipeline_archive_write(void)
 +{
 +   if (fw_archive.on)
-+      dispatch_sync(fw_archive_queue, ^{ fw_archive_write_locked("compiler released"); });
++      dispatch_sync(fw_archive_queue, ^{ fw_archive_write_locked("compiler released", 0, 3 * NSEC_PER_SEC); });
 +}
 +
 +static void
 +fw_archive_at_exit(void)
 +{
 +   if (fw_archive.on)
-+      dispatch_sync(fw_archive_queue, ^{ fw_archive_write_locked("exit"); });
++      dispatch_sync(fw_archive_queue, ^{ fw_archive_write_locked("exit", 0, 3 * NSEC_PER_SEC); });
 +}
 +
 +static void
@@ -163,8 +259,9 @@ index ebdd9a9..6561798 100644
 +      NSMutableArray<NSDictionary *> *chunks = [NSMutableArray array];
 +      for (NSString *name in [fm contentsOfDirectoryAtPath:path error:nil]) {
 +         NSString *file = [path stringByAppendingPathComponent:name];
-+         if ([name hasSuffix:@".tmp"]) {
-+            [fm removeItemAtPath:file error:nil];   /* a write that did not finish */
++         if ([name hasSuffix:@".tmp"] || [name hasSuffix:@".metallib"]) {
++            /* a write that did not finish, or Metal's own working file from one */
++            [fm removeItemAtPath:file error:nil];
 +            continue;
 +         }
 +         if (![name hasSuffix:@".mtl4archive"])
@@ -215,10 +312,11 @@ index ebdd9a9..6561798 100644
 +      fw_archive.on = fw_archive.serializer != nil;
 +      fw_archive_queue = dispatch_queue_create("FineWine pipeline archive", DISPATCH_QUEUE_SERIAL);
 +      if (fw_archive.on) {
-+         uint64_t every = (uint64_t)fw_env_long("FW_KK_PIPELINE_ARCHIVE_FLUSH_S", 120) * NSEC_PER_SEC;
++         uint64_t check = 5 * NSEC_PER_SEC;
++         fw_archive.last_write_ns = fw_now_ns();
 +         fw_archive.timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, fw_archive_queue);
-+         dispatch_source_set_timer(fw_archive.timer, dispatch_time(DISPATCH_TIME_NOW, every), every, every / 10);
-+         dispatch_source_set_event_handler(fw_archive.timer, ^{ fw_archive_write_locked("timer"); });
++         dispatch_source_set_timer(fw_archive.timer, dispatch_time(DISPATCH_TIME_NOW, check), check, check / 10);
++         dispatch_source_set_event_handler(fw_archive.timer, ^{ fw_archive_tick(); });
 +         dispatch_resume(fw_archive.timer);
 +         atexit(fw_archive_at_exit);
 +      }
@@ -227,12 +325,48 @@ index ebdd9a9..6561798 100644
 +   }
 +}
 +
-+static MTL4CompilerTaskOptions *
-+fw_archive_options(void)
++/* Around every pipeline build: waits while a write runs, and counts the build as running. */
++static MTL4CompilerTaskOptions *fw_build_begin(void);
++static void fw_build_end(void);
++
++/* The same for code elsewhere that builds through these compilers (MetalFX's scalers). */
++void
++mtl_fw_build_begin(void)
 +{
-+   if (fw_archive.serializer)
-+      atomic_fetch_add(&fw_archive.built, 1);
++   fw_build_begin();
++}
++
++void
++mtl_fw_build_end(void)
++{
++   fw_build_end();
++}
++
++static MTL4CompilerTaskOptions *
++fw_build_begin(void)
++{
++   if (!fw_archive.serializer)
++      return fw_archive.options;
++   pthread_mutex_lock(&fw_gate_lock);
++   while (fw_writing)
++      pthread_cond_wait(&fw_gate_cond, &fw_gate_lock);
++   fw_building++;
++   atomic_fetch_add(&fw_archive.built, 1);
++   pthread_mutex_unlock(&fw_gate_lock);
 +   return fw_archive.options;
++}
++
++static void
++fw_build_end(void)
++{
++   if (!fw_archive.serializer)
++      return;
++   pthread_mutex_lock(&fw_gate_lock);
++   fw_building--;
++   fw_last_build_ns = fw_now_ns();
++   if (!fw_building)
++      pthread_cond_broadcast(&fw_gate_cond);
++   pthread_mutex_unlock(&fw_gate_lock);
 +}
 +
  /* Compiler */
@@ -257,34 +391,102 @@ index ebdd9a9..6561798 100644
  
        NSError *error;
        id<MTL4Compiler> compiler = [dev newCompilerWithDescriptor:desc error:&error];
-@@ -116,7 +307,7 @@
+@@ -116,8 +424,9 @@
           desc.supportIndirectCommandBuffers = MTL4IndirectCommandBufferSupportStateEnabled;
  
        NSError *error;
 -      id<MTLComputePipelineState> pipeline = [comp newComputePipelineStateWithDescriptor:desc compilerTaskOptions:nil
-+      id<MTLComputePipelineState> pipeline = [comp newComputePipelineStateWithDescriptor:desc compilerTaskOptions:fw_archive_options()
++      id<MTLComputePipelineState> pipeline = [comp newComputePipelineStateWithDescriptor:desc compilerTaskOptions:fw_build_begin()
                                                                                     error:&error];
++      fw_build_end();
  
        if (pipeline == nil) {
-@@ -271,7 +462,7 @@
+          mesa_loge("Failed to create MTLComputePipelineState: %s", [error.localizedDescription UTF8String]);
+@@ -271,8 +580,9 @@
        MTL4RenderPipelineDescriptor *desc = (MTL4RenderPipelineDescriptor *)descriptor;
  
        NSError *error = nil;
 -      id<MTLRenderPipelineState> pipeline = [comp newRenderPipelineStateWithDescriptor:desc compilerTaskOptions:nil
-+      id<MTLRenderPipelineState> pipeline = [comp newRenderPipelineStateWithDescriptor:desc compilerTaskOptions:fw_archive_options()
++      id<MTLRenderPipelineState> pipeline = [comp newRenderPipelineStateWithDescriptor:desc compilerTaskOptions:fw_build_begin()
                                                                                   error:&error];
++      fw_build_end();
  
        if (pipeline == nil) {
+          mesa_loge("Failed to create MTLRenderPipelineState: %s", [error.localizedDescription UTF8String]);
+diff --git a/src/kosmickrisp/bridge/mtl_metalfx.m b/src/kosmickrisp/bridge/mtl_metalfx.m
+index 0859955..572dc88 100644
+--- a/src/kosmickrisp/bridge/mtl_metalfx.m
++++ b/src/kosmickrisp/bridge/mtl_metalfx.m
+@@ -4,6 +4,7 @@
+  */
+ 
+ #include "mtl_metalfx.h"
++#include "mtl_compiler.h"
+ 
+ #include <assert.h>
+ #include <math.h>
+@@ -256,7 +257,9 @@
+                desc.inputContentPropertiesEnabled = YES;
+                desc.inputContentMinScale = min_scale;
+                desc.inputContentMaxScale = max_scale;
++               mtl_fw_build_begin();
+                e->effect = [desc newTemporalScalerWithDevice:dev compiler:comp];
++               mtl_fw_build_end();
+                if (e->effect) {
+                   e->min_scale = min_scale;
+                   e->max_scale = max_scale;
+@@ -264,7 +267,9 @@
+             }
+             if (!e->effect) {
+                desc.inputContentPropertiesEnabled = NO;
++               mtl_fw_build_begin();
+                e->effect = [desc newTemporalScalerWithDevice:dev compiler:comp];
++               mtl_fw_build_end();
+             }
+          } else {
+             MTLFXFrameInterpolatorDescriptor *desc =
+@@ -278,8 +283,10 @@
+             desc.inputHeight = tex_h;
+             desc.outputWidth = e->out_w;
+             desc.outputHeight = e->out_h;
++            mtl_fw_build_begin();
+             e->effect = [desc newFrameInterpolatorWithDevice:dev
+                                                      compiler:comp];
++            mtl_fw_build_end();
+          }
+          e->made++;
+          if (!e->effect) {
+@@ -545,8 +552,10 @@
+                MTLFXSpatialScalerColorProcessingModePerceptual;
+             break;
+          }
++         mtl_fw_build_begin();
+          s->scaler = [desc newSpatialScalerWithDevice:dev
+                                              compiler:(id<MTL4Compiler>)compiler];
++         mtl_fw_build_end();
+          if (!s->scaler) {
+             if (error_size)
+                snprintf(error, error_size,
 diff --git a/src/kosmickrisp/bridge/stubs/mtl_compiler.c b/src/kosmickrisp/bridge/stubs/mtl_compiler.c
-index 514224c..12b8ace 100644
+index 514224c..4ba5380 100644
 --- a/src/kosmickrisp/bridge/stubs/mtl_compiler.c
 +++ b/src/kosmickrisp/bridge/stubs/mtl_compiler.c
-@@ -15,6 +15,11 @@ mtl_new_compiler(mtl_device *device)
+@@ -15,6 +15,21 @@ mtl_new_compiler(mtl_device *device)
     return NULL;
  }
  
 +void
 +mtl_fw_pipeline_archive_write(void)
++{
++}
++
++void
++mtl_fw_build_begin(void)
++{
++}
++
++void
++mtl_fw_build_end(void)
 +{
 +}
 +

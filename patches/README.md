@@ -1300,8 +1300,12 @@ Each patch says how it was checked; all four are FineWine's own.
 
 - `0036-kk-a-pipeline-archive-on-disk-per-prefix.patch`: FineWine's own. With
   `FW_KK_PIPELINE_ARCHIVE_DIR` (set by the app to a folder in the prefix) the Metal 4 compilers
-  record built pipelines' GPU binaries into chunk files there (every 2 minutes, at compiler
-  release and at exit), and every pipeline build looks them up as lookup archives. Oldest chunks
+  record built pipelines' GPU binaries into chunk files there, and every pipeline build looks
+  them up as lookup archives. Writes happen only while no pipeline is built (Metal crashes when
+  a serializer writes during builds: Metal Gear Solid Delta, reproduced with Metal alone): after
+  5 s without builds and at most once a minute (`FW_KK_PIPELINE_ARCHIVE_IDLE_S`, `_FLUSH_S`), at
+  compiler release and at exit (waiting up to 3 s); builds, MetalFX scalers included, wait for a
+  running write. Oldest chunks
   are dropped beyond 128 files / 2 GB (`FW_KK_PIPELINE_ARCHIVE_MAX_FILES`, `_MAX_MB`), unloadable
   ones (another macOS or GPU) are deleted. `FW_KK_MAX_CONCURRENT_COMPILATION=1` sets
   `shouldMaximizeConcurrentCompilation` (no change on an 8-core M3).
