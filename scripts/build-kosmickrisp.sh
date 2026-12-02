@@ -126,7 +126,7 @@ check_host(){
 deps_stamp(){
   printf '%s\n' "spirv-headers $MESA_SPIRV_HEADERS_COMMIT" "spirv-tools $MESA_SPIRV_TOOLS_COMMIT" \
     "spirv-llvm-translator $MESA_SPIRV_LLVM_TRANSLATOR_COMMIT" "llvm $LLVM_VERSION" \
-    "python $MESA_PYTHON_PACKAGES" "macos $MACOS_MIN arm64"
+    "python $MESA_PYTHON_PACKAGES" "macos $MACOS_MIN arm64" "licenses in deps"
 }
 
 fetch_commit(){   # <what> <url> <commit> <folder>
@@ -174,6 +174,12 @@ cmd_deps(){
   [ -f "$DEPS/lib/libSPIRV-Tools.a" ] && [ -f "$DEPS/lib/libLLVMSPIRVLib.a" ] \
     || die "the static libraries did not come out, see $TOP/deps-*.log"
   if ls "$DEPS"/lib/*.dylib >/dev/null 2>&1; then die "a shared library was installed into $DEPS/lib"; fi
+
+  # The licences `install` ships with the driver. Kept here and not read from the sources,
+  # because CI restores $DEPS from its cache and then never fetches the sources.
+  mkdir -p "$DEPS/licenses"
+  cp "$TOOLS_SRC/LICENSE" "$DEPS/licenses/LICENSE.SPIRV-Tools"
+  cp "$HEADERS_SRC/LICENSE" "$DEPS/licenses/LICENSE.SPIRV-Headers"
 
   deps_host_parts
   deps_stamp > "$DEPS/.finewine-built-from"
@@ -500,8 +506,9 @@ cmd_install(){
   # Mesa's licence overview and the MIT text most of it is under; SPIRV-Tools is linked in.
   cp "$MESA_SRC/docs/license.rst" "$work/licenses/LICENSE.Mesa.rst"
   cp "$MESA_SRC/licenses/MIT" "$work/licenses/LICENSE.Mesa.MIT"
-  cp "$TOOLS_SRC/LICENSE" "$work/licenses/LICENSE.SPIRV-Tools"
-  cp "$HEADERS_SRC/LICENSE" "$work/licenses/LICENSE.SPIRV-Headers"
+  # From $DEPS (see cmd_deps): with CI's cached dependencies there is no SPIRV source here.
+  cp "$DEPS/licenses/LICENSE.SPIRV-Tools" "$DEPS/licenses/LICENSE.SPIRV-Headers" "$work/licenses/" \
+    || die "no SPIRV licences in $DEPS/licenses; run 'deps' again"
   # Mesa's settings for single games. The driver looks for them in the prefix it was configured
   # with, which does not exist; it reads these when DRIRC_CONFIGDIR names this folder.
   cp "$MESA_SRC/src/util/00-mesa-defaults.conf" "$MESA_SRC/src/kosmickrisp/vulkan/00-kk-defaults.conf" "$work/drirc.d/" 2>/dev/null \
@@ -509,8 +516,8 @@ cmd_install(){
   {
     echo "KosmicKrisp, built by scripts/build-kosmickrisp.sh for arm64, macOS $MACOS_MIN and later"
     echo "Mesa $(cat "$MESA_SRC/VERSION") ${MESA_GIT%.git}/-/tree/$(git -C "$MESA_SRC" rev-parse HEAD)"
-    echo "SPIRV-Tools ${MESA_SPIRV_TOOLS_GIT%.git}/tree/$(git -C "$TOOLS_SRC" rev-parse HEAD) (linked in)"
-    echo "SPIRV-Headers ${MESA_SPIRV_HEADERS_GIT%.git}/tree/$(git -C "$HEADERS_SRC" rev-parse HEAD)"
+    echo "SPIRV-Tools ${MESA_SPIRV_TOOLS_GIT%.git}/tree/$MESA_SPIRV_TOOLS_COMMIT (linked in)"
+    echo "SPIRV-Headers ${MESA_SPIRV_HEADERS_GIT%.git}/tree/$MESA_SPIRV_HEADERS_COMMIT"
     echo "Patches (patches/kosmickrisp):"
     if [ -s "$TOP/applied-patches.txt" ]; then sed 's/^/  /' "$TOP/applied-patches.txt"; else echo "  none"; fi
   } > "$work/SOURCES"
