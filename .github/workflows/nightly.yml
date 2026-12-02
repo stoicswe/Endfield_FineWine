@@ -31,6 +31,11 @@
 #     (the "complete corresponding source" = this repo's patches + that tarball).
 #   - When BLUESKY_HANDLE + BLUESKY_APP_PASSWORD are configured, each NEW snapshot posts a
 #     Bluesky thread (template: Type / Version / Build time / Download; replies = commits).
+#   - When the Discord bot (DISCORD_BOT_TOKEN secret + DISCORD_CHANNEL_ID variable) or a
+#     DISCORD_WEBHOOK_URL secret is configured, each NEW snapshot is also announced on Discord
+#     (AI summary of the commits + the commit list). DISCORD_NIGHTLY_CHANNEL_ID (variable)
+#     posts nightlies to another channel; DISCORD_NIGHTLY_ROLE_ID (variable) pings another
+#     role than the release role (DISCORD_RELEASE_ROLE_ID).
 
 name: nightly
 
@@ -248,6 +253,10 @@ jobs:
       BLUESKY_HANDLE: ${{ vars.BLUESKY_HANDLE }}
       BLUESKY_APP_PASSWORD: ${{ secrets.BLUESKY_APP_PASSWORD }}
       BLUESKY_PDS: ${{ vars.BLUESKY_PDS }}
+      # Empty when not configured; step-level `if:` can read job env (not `secrets`).
+      DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+      DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
+      DISCORD_CHANNEL_ID: ${{ vars.DISCORD_NIGHTLY_CHANNEL_ID || vars.DISCORD_CHANNEL_ID }}
     steps:
       # The release job needs the repo's scripts (e.g. .github/scripts/post-bluesky-thread.py);
       # downloading build artifacts does not populate the workspace with them.
@@ -388,6 +397,8 @@ jobs:
           echo "RELEASE_TAG=$TAG" >> "$GITHUB_ENV"
           echo "RELEASE_TITLE=$TITLE" >> "$GITHUB_ENV"
           echo "NIGHTLY_STAMP=$STAMP" >> "$GITHUB_ENV"
+          # Shown to people (Discord): the stamp with a short commit.
+          echo "NIGHTLY_VERSION=${STAMP%_*}_${GITHUB_SHA:0:8}" >> "$GITHUB_ENV"
 
           if gh release view "$TAG" >/dev/null 2>&1; then
             # Same version+date+commit: a re-run of this exact snapshot (failed-job re-run,
@@ -423,6 +434,40 @@ jobs:
           DOWNLOAD_URL: ${{ github.server_url }}/${{ github.repository }}/releases/tag/${{ env.RELEASE_TAG }}
           BODY_FILE: commits.txt
         run: python3 .github/scripts/post-bluesky-thread.py
+
+      - name: Summarize the commits for Discord
+        # The friendly part of the Discord post: the same OpenRouter model full releases use.
+        # ai-summary.md stays empty when the model is down; the post then shows commits only.
+        if: ${{ success() && steps.publish.outputs.created == 'true' && (env.DISCORD_WEBHOOK_URL != '' || (env.DISCORD_BOT_TOKEN != '' && env.DISCORD_CHANNEL_ID != '')) }}
+        shell: bash
+        env:
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          NOTES_VERSION: ${{ env.NIGHTLY_VERSION }}
+          NOTES_SINCE: since the previous nightly build
+          NOTES_COMMITS: ${{ needs.changes.outputs.commits }}
+          NOTES_CX_VER: ${{ env.CX_VER }}
+          NOTES_SHA: ${{ github.sha }}
+          NOTES_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          MODEL="$(grep -E '^[[:space:]]+model:' .git-wiki-builder.yml | head -n1 | awk '{print $2}')"
+          export NOTES_MODEL="${MODEL:-openrouter/free}"
+          # Only ai-summary.md is used; the full-release body it also writes is thrown away.
+          python3 .github/scripts/generate-release-notes.py "$RUNNER_TEMP/unused-notes.md" "$RUNNER_TEMP/unused-summary.md" ai-summary.md >/dev/null
+
+      - name: Announce on Discord
+        # Only for a newly created nightly: re-running the same snapshot must not re-post.
+        if: ${{ success() && steps.publish.outputs.created == 'true' && (env.DISCORD_WEBHOOK_URL != '' || (env.DISCORD_BOT_TOKEN != '' && env.DISCORD_CHANNEL_ID != '')) }}
+        shell: bash
+        env:
+          DISCORD_ROLE_ID: ${{ vars.DISCORD_NIGHTLY_ROLE_ID || vars.DISCORD_RELEASE_ROLE_ID }}
+          ANNOUNCE_KIND: nightly
+          ANNOUNCE_URL: ${{ github.server_url }}/${{ github.repository }}/releases/tag/${{ env.RELEASE_TAG }}
+          ANNOUNCE_VERSION: ${{ env.NIGHTLY_VERSION }}
+          ANNOUNCE_SUMMARY_PATH: ai-summary.md
+          # multi-line: passed through the environment, never inlined into a script
+          ANNOUNCE_COMMITS: ${{ needs.changes.outputs.commits }}
+        run: python3 .github/scripts/announce-discord-release.py
 
       - name: Summary
         shell: bash

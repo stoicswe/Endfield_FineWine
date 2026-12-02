@@ -326,9 +326,10 @@ jobs:
           # Reuse the wiki generator's configured OpenRouter model.
           MODEL="$(grep -E '^[[:space:]]+model:' .git-wiki-builder.yml | head -n1 | awk '{print $2}')"
           export NOTES_MODEL="${MODEL:-openrouter/free}"
-          # notes.md is the release body; discord.md is the short, table-free
-          # summary the Discord announcement embeds.
-          python3 .github/scripts/generate-release-notes.py notes.md discord.md
+          # notes.md is the release body; discord.md is the short, table-free summary
+          # (the Bluesky thread's replies); ai-summary.md is the model's text alone,
+          # empty when the model was down (the Discord announcement's friendly part).
+          python3 .github/scripts/generate-release-notes.py notes.md discord.md ai-summary.md
 
       - name: Publish / refresh the release
         id: publish
@@ -372,12 +373,12 @@ jobs:
           DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
           DISCORD_CHANNEL_ID: ${{ vars.DISCORD_CHANNEL_ID }}
           DISCORD_ROLE_ID: ${{ vars.DISCORD_RELEASE_ROLE_ID }}
-          ANNOUNCE_TITLE: ${{ needs.version.outputs.title }}
+          ANNOUNCE_KIND: release
           ANNOUNCE_URL: ${{ github.server_url }}/${{ github.repository }}/releases/tag/${{ needs.version.outputs.tag }}
           ANNOUNCE_VERSION: ${{ needs.version.outputs.version }}
-          ANNOUNCE_CX_VER: ${{ env.CX_VER }}
-          ANNOUNCE_SHA: ${{ github.sha }}
-          ANNOUNCE_SUMMARY_PATH: discord.md
+          ANNOUNCE_SUMMARY_PATH: ai-summary.md
+          # multi-line: passed through the environment, never inlined into a script
+          ANNOUNCE_COMMITS: ${{ needs.version.outputs.commits }}
         run: python3 .github/scripts/announce-discord-release.py
 
       - name: Announce on Bluesky

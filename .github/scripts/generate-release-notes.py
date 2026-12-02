@@ -12,11 +12,17 @@ block a release. It never exits non-zero because of an LLM error.
 Inputs are read from the environment (NOTES_*), so multi-line commit logs can be
 passed through without shell quoting problems. Usage:
 
-    python3 .github/scripts/generate-release-notes.py [OUTPUT_PATH] [SUMMARY_PATH]
+    python3 .github/scripts/generate-release-notes.py [OUTPUT_PATH] [SUMMARY_PATH] [AI_PATH]
 
 Writes the assembled Markdown to OUTPUT_PATH (default: notes.md) and prints it.
 When SUMMARY_PATH is given, also writes just the LLM summary (or the commit-list
 fallback) there — a short, table-free version suitable for a Discord embed.
+When AI_PATH is given, writes only the model's summary there, and leaves it empty
+when the model was unavailable (the Discord announcement lists the commits itself,
+so it must not show the commit-list fallback twice).
+
+NOTES_SINCE, when set, replaces "since the previous release <tag>" in the prompt
+(nightly.yml uses it for "since the previous nightly build").
 """
 
 from __future__ import annotations
@@ -130,7 +136,9 @@ def fallback_summary(commits: str) -> str:
 
 
 def build_prompt(*, version: str, previous: str, commits: str, changed: str) -> str:
-    since = f"since the previous release {previous}" if previous else "for the initial release"
+    since = env("NOTES_SINCE").strip() or (
+        f"since the previous release {previous}" if previous else "for the initial release"
+    )
     parts = [
         f"Project: FineWine Patcher — a macOS app that patches a copy of CrossOver "
         f"(CodeWeavers) so Arknights: Endfield runs on Apple Silicon. It bundles patched "
@@ -220,6 +228,7 @@ def compose(
 def main() -> int:
     output_path = sys.argv[1] if len(sys.argv) > 1 else "notes.md"
     summary_path = sys.argv[2] if len(sys.argv) > 2 else ""
+    ai_path = sys.argv[3] if len(sys.argv) > 3 else ""
 
     version = env("NOTES_VERSION")
     previous = env("NOTES_PREVIOUS")
@@ -244,6 +253,9 @@ def main() -> int:
         print("::warning::OPENROUTER_API_KEY is not set; using the raw commit list.",
               file=sys.stderr)
 
+    if ai_path:
+        with open(ai_path, "w", encoding="utf-8") as handle:
+            handle.write((summary or "").strip() + "\n" if summary else "")
     if not summary:
         summary = fallback_summary(commits)
 
