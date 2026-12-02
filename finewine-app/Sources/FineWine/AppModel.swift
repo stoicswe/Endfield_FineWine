@@ -91,6 +91,8 @@ final class AppModel: ObservableObject {
         try? service.paths.ensureDirectories()
         reload()
         watchDrives()
+        // Shader preparation and the shared shader lists: does nothing while both are off.
+        DispatchQueue.main.async { ShaderPreparationScheduler.shared.start() }
     }
 
     // MARK: Drives
@@ -920,6 +922,8 @@ final class AppModel: ObservableObject {
     }
 
     func launch(_ program: Program, in prefix: Prefix, memoryTrace: Bool = false) {
+        // A program needs the Mac more than shader preparation does.
+        ShaderPreparationScheduler.shared.stop()
         let box = PIDBox()
         let prefixID = prefix.id
         // The icon of the program's shortcut app, when it has one: that is the program's own.

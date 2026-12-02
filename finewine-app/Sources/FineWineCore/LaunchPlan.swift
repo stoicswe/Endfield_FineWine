@@ -254,6 +254,11 @@ public struct LaunchPlanner {
         if vulkan.driver == .kosmickrisp, prefix.metadata.settings.metalPipelineArchive {
             env[Self.pipelineArchiveVariable] = ShaderCaches.kosmicKrispArchiveDirectory(inPrefix: prefix.directory).path
         }
+        // The lists of what KosmicKrisp builds (patch 0038), for shader preparation and the
+        // shared shader lists: only when one of those app-wide switches is on.
+        if vulkan.driver == .kosmickrisp, ShaderPreparation.records {
+            env[ShaderPreparation.recipesVariable] = ShaderPreparation.recipesDirectory(inPrefix: prefix.directory).path
+        }
         // As many Metal compiler threads as this Mac allows (patch 0036), for KosmicKrisp.
         if vulkan.driver == .kosmickrisp, prefix.metadata.settings.tuneShaderCompilation {
             env[Self.maximumCompilationVariable] = "1"

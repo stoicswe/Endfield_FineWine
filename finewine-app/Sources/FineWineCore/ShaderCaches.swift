@@ -168,6 +168,9 @@ public struct ShaderCaches {
         where (includingShared || kind != .metal) && fm.fileExists(atPath: url.path) {
             if (try? fm.removeItem(at: url)) != nil { removed.append(url) }
         }
+        // What shader preparation knew to be in Metal's caches is not there any more. The
+        // lists themselves stay: they say what to prepare again.
+        ShaderRecipeStore(root: ShaderPreparation.recipesDirectory(inPrefix: prefix.directory)).forgetWarm()
         return removed
     }
 }

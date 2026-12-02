@@ -465,6 +465,7 @@ struct SettingsView: View {
                 }
 
                 UpdatesCard()
+                ShaderPreparationCard()
                 DrivesCard()
                 SnapshotsSettingsCard()
 

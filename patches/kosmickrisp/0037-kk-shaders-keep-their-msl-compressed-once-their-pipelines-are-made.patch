@@ -1,0 +1,348 @@
+kk: shaders keep their MSL compressed once their pipelines are made
+
+FineWine's own. A shader keeps its MSL for its whole life: vk_shader serialization needs it
+(vkd3d-proton saves pipeline caches), FineWine's hang dumps read it, and the linked vertex shader
+keeps a copy of every stage (kk_msl_copy). It was kept as the string buffer nir_to_msl grew it in,
+which doubles as it fills, so up to twice the text. Metal Gear Solid Delta's shader setup builds
+thousands of pipelines from Unreal Engine shaders of hundreds of KB of MSL each: the game reached
+a 15 GB footprint with 0.6 GB resident, about 11 GB of it untyped malloc blocks of 2 MB, 1 MB,
+512 KB, ... plus 16 KB (the doubling buffers), and its workers spent most of their time in the
+kernel bringing pages back (about 140,000 faults a second).
+
+What changes: once a shader's pipelines are made (kk_compile_shaders, and kk_deserialize_shader
+for shaders from a cache), every stage's MSL is compressed with zlib (util_compress, which this
+build has) and the text is freed (kk_msl_pack). The later readers unpack a copy for the time they
+need it and free it (kk_msl_text): pipeline creation from a deserialized shader, serialization
+(the blob format is unchanged, so caches stay readable either way), linking copies (which now copy
+the packed bytes) and the hang dumps. Text that does not get smaller is kept, cut to its own
+size. FW_KK_PACK_MSL=0 keeps the text (cut to size) and packs nothing, for A/B tests.
+
+Cost: a deflate per stage on the compiling thread at the end of a pipeline build (Mesa's helper
+uses the best compression level), and an inflate when a pipeline cache is written.
+
+How it was checked: built; tests/runtime/d3d12-dxil-draw.c (vkd3d-proton, run twice with a
+shader cache) and d3d12-timestamps.c pass on it. zlib at this level on 146 unique MSL shaders
+dumped from Control Resonant: 31.5 MB to 4.0 MB (12.7%), about 11 ms per shader. The saving in
+a game is not measured yet.
+
+Generated-by: LLM
+---
+diff --git a/src/kosmickrisp/vulkan/kk_fw_hang.c b/src/kosmickrisp/vulkan/kk_fw_hang.c
+index c206444..be55865 100644
+--- a/src/kosmickrisp/vulkan/kk_fw_hang.c
++++ b/src/kosmickrisp/vulkan/kk_fw_hang.c
+@@ -1086,13 +1086,13 @@ fw_shader_sources(const struct kk_shader *sh,
+ {
+    uint32_t n = 0;
+    for (unsigned s = 0; s < MESA_SHADER_STAGES; s++)
+-      if (sh->msl_data[s].code)
++      if (sh->msl_data[s].code || sh->msl_data[s].packed)
+          list[n++] = (struct fw_stage_src){&sh->msl_data[s], fw_stage_name(s)};
+-   if (sh->gs_main.code)
++   if (sh->gs_main.code || sh->gs_main.packed)
+       list[n++] = (struct fw_stage_src){&sh->gs_main, "gs-main"};
+-   if (sh->gs_count.code)
++   if (sh->gs_count.code || sh->gs_count.packed)
+       list[n++] = (struct fw_stage_src){&sh->gs_count, "gs-count"};
+-   if (sh->gs_pre.code)
++   if (sh->gs_pre.code || sh->gs_pre.packed)
+       list[n++] = (struct fw_stage_src){&sh->gs_pre, "gs-pre"};
+    return n;
+ }
+@@ -1127,7 +1127,12 @@ fw_pipe_stages(struct fw_report *r, uint32_t id)
+    size_t len = 0;
+    pi->stages[0] = 0;
+    for (uint32_t i = 0; i < n; i++) {
+-      uint64_t h = fw_hash(list[i].d->code);
++      /* FineWine: the MSL is kept packed once its pipelines are made. */
++      char *unpacked;
++      const char *code = kk_msl_text(list[i].d, &unpacked);
++      if (!code)
++         continue;
++      uint64_t h = fw_hash(code);
+       if (len < sizeof(pi->stages))
+          len += snprintf(pi->stages + len, sizeof(pi->stages) - len,
+                          " %s=%016llx", list[i].stage, (unsigned long long)h);
+@@ -1139,7 +1144,8 @@ fw_pipe_stages(struct fw_report *r, uint32_t id)
+                list[i].stage,
+                list[i].d->entrypoint_name ? list[i].d->entrypoint_name : "?",
+                p->name ? p->name : "");
+-      fw_dump(h, file, header, list[i].d->code);
++      fw_dump(h, file, header, code);
++      free(unpacked);
+    }
+    if (!n)
+       snprintf(pi->stages, sizeof(pi->stages), " no MSL kept");
+@@ -1883,7 +1889,12 @@ fw_shader_skip(struct kk_shader *sh)
+    struct fw_stage_src list[MESA_SHADER_STAGES + 3];
+    uint32_t n = fw_shader_sources(sh, list);
+    for (uint32_t i = 0; i < n && v == KK_FW_SKIP_NONE; i++) {
+-      uint64_t h = fw_hash(list[i].d->code);
++      char *unpacked;
++      const char *code = kk_msl_text(list[i].d, &unpacked);
++      if (!code)
++         continue;
++      uint64_t h = fw_hash(code);
++      free(unpacked);
+       for (uint32_t k = 0; k < fw_cfg.nskip; k++)
+          if (fw_cfg.skip_hash[k] == h) {
+             v = (uint8_t)(k + 1);
+diff --git a/src/kosmickrisp/vulkan/kk_shader.c b/src/kosmickrisp/vulkan/kk_shader.c
+index 9c5608e..df66698 100644
+--- a/src/kosmickrisp/vulkan/kk_shader.c
++++ b/src/kosmickrisp/vulkan/kk_shader.c
+@@ -34,6 +34,7 @@
+ #include "vk_nir_convert_ycbcr.h"
+ #include "vk_pipeline.h"
+ 
++#include "util/compress.h"
+ #include "util/simple_mtx.h"
+ #include "util/u_dynarray.h"
+ 
+@@ -1278,6 +1279,87 @@ kk_msl_free(struct msl_compile_data *data)
+ {
+    ralloc_free((void *)data->entrypoint_name);
+    ralloc_free((void *)data->code);
++   free(data->packed);
++   memset(data, 0, sizeof(*data));
++}
++
++/* FineWine: a shader keeps its MSL after its pipelines are made, for
++ * serialization (vkd3d-proton saves pipeline caches) and FineWine's hang
++ * dumps, and the linked vertex shader keeps a copy of every stage. Kept as the
++ * string buffer nir_to_msl grew it in (up to twice the text) this came to
++ * gigabytes in a game that builds thousands of pipelines (Metal Gear Solid
++ * Delta's shader setup: 15 GB footprint, mostly swapped out). Once the
++ * pipelines are made the text is replaced by its zlib-compressed form, which
++ * the few later readers unpack for the time they need it (kk_msl_text).
++ * FW_KK_PACK_MSL=0 keeps the text, only cut to its own size. */
++static bool
++kk_msl_packing(void)
++{
++   static int on = -1;
++   if (on < 0) {
++      const char *v = getenv("FW_KK_PACK_MSL");
++      on = !(v && !strcmp(v, "0"));
++   }
++   return on;
++}
++
++static void
++kk_msl_pack(struct msl_compile_data *data)
++{
++   if (!data->code)
++      return;
++   size_t size = strlen(data->code) + 1;
++   if (kk_msl_packing()) {
++      size_t bound = util_compress_max_compressed_len(size);
++      uint8_t *buf = malloc(bound);
++      size_t n = buf ? util_compress_deflate((const uint8_t *)data->code, size, buf, bound) : 0;
++      if (n && n < size) {
++         uint8_t *fit = realloc(buf, n);
++         data->packed = fit ? fit : buf;
++         data->packed_size = n;
++         data->code_size = size;
++         ralloc_free(data->code);
++         data->code = NULL;
++         return;
++      }
++      free(buf);
++   }
++   /* Not packed: at least not the grown buffer, only the text. */
++   char *fit = ralloc_strdup(NULL, data->code);
++   if (fit) {
++      ralloc_free(data->code);
++      data->code = fit;
++   }
++}
++
++static void
++kk_shader_pack_msl(struct kk_shader *shader)
++{
++   for (unsigned i = 0; i < MESA_SHADER_STAGES; i++)
++      kk_msl_pack(&shader->msl_data[i]);
++   kk_msl_pack(&shader->gs_main);
++   kk_msl_pack(&shader->gs_count);
++   kk_msl_pack(&shader->gs_pre);
++}
++
++const char *
++kk_msl_text(const struct msl_compile_data *data, char **to_free)
++{
++   *to_free = NULL;
++   if (data->code)
++      return data->code;
++   if (!data->packed)
++      return NULL;
++   char *text = malloc(data->code_size);
++   if (!text)
++      return NULL;
++   if (!util_compress_inflate(data->packed, data->packed_size, (uint8_t *)text, data->code_size)) {
++      free(text);
++      return NULL;
++   }
++   text[data->code_size - 1] = '\0';
++   *to_free = text;
++   return text;
+ }
+ 
+ static void
+@@ -1336,16 +1418,11 @@ kk_shader_destroy(struct vk_device *vk_dev, struct kk_shader *shader,
+       pipe->gfx.gs_pre = NULL;
+ 
+       /* Serialization data. */
+-      u_foreach_bit(i, shader->info.vs.additional_stages_bits) {
+-         struct msl_compile_data *data = &shader->msl_data[i];
+-         ralloc_free((void *)data->entrypoint_name);
+-         ralloc_free((void *)data->code);
+-      }
++      u_foreach_bit(i, shader->info.vs.additional_stages_bits)
++         kk_msl_free(&shader->msl_data[i]);
+    }
+ 
+-   struct msl_compile_data *data = &shader->msl_data[shader->info.stage];
+-   ralloc_free((void *)data->entrypoint_name);
+-   ralloc_free((void *)data->code);
++   kk_msl_free(&shader->msl_data[shader->info.stage]);
+ 
+    kk_msl_free(&shader->gs_main);
+    kk_msl_free(&shader->gs_count);
+@@ -1812,11 +1889,16 @@ kk_compile_compute_pipeline(struct kk_device *device,
+ {
+    struct kk_physical_device *pdev = kk_device_physical(device);
+ 
++   char *unpacked;
++   const char *code = kk_msl_text(data, &unpacked);
++   if (code == NULL)
++      return VK_ERROR_OUT_OF_HOST_MEMORY;
+    struct finewine_shader_activity *fw = kk_shader_compile_begin();
+    mtl_library *library = mtl_new_library(
+-      device->mtl_compiler_handle, data->code, pdev->info.msl_version,
++      device->mtl_compiler_handle, code, pdev->info.msl_version,
+       MTL_MATH_MODE_FAST, MTL_MATH_FLOATING_POINT_FUNCTIONS_FAST);
+    kk_shader_compile_end(fw);
++   free(unpacked);
+    if (library == NULL)
+       return VK_ERROR_INVALID_SHADER_NV;
+ 
+@@ -1941,8 +2023,15 @@ kk_compile_depth_stencil_state(struct kk_device *device,
+ static void
+ kk_msl_copy(struct msl_compile_data *dst, const struct msl_compile_data *src)
+ {
+-   dst->code = ralloc_strdup(NULL, src->code);
++   dst->code = src->code ? ralloc_strdup(NULL, src->code) : NULL;
+    dst->entrypoint_name = ralloc_strdup(NULL, src->entrypoint_name);
++   if (src->packed) {
++      dst->packed = malloc(src->packed_size);
++      if (dst->packed)
++         memcpy(dst->packed, src->packed, src->packed_size);
++      dst->packed_size = dst->packed ? src->packed_size : 0;
++      dst->code_size = src->code_size;
++   }
+ }
+ 
+ /* Copies all msl shader data to the vertex and gathers information for pipeline
+@@ -2126,11 +2215,16 @@ kk_compile_graphics_pipeline(struct kk_device *device, struct kk_shader *vs)
+    }
+ 
+    const struct msl_compile_data *vs_data = &vs->msl_data[vs_stage];
++   char *unpacked;
++   const char *code = kk_msl_text(vs_data, &unpacked);
++   if (code == NULL)
++      return VK_ERROR_OUT_OF_HOST_MEMORY;
+    struct finewine_shader_activity *fw = kk_shader_compile_begin();
+    pipe->gfx.vertex_library = mtl_new_library(
+-      device->mtl_compiler_handle, vs_data->code, pdev->info.msl_version,
++      device->mtl_compiler_handle, code, pdev->info.msl_version,
+       MTL_MATH_MODE_FAST, MTL_MATH_FLOATING_POINT_FUNCTIONS_FAST);
+    kk_shader_compile_end(fw);
++   free(unpacked);
+    if (pipe->gfx.vertex_library == NULL)
+       return VK_ERROR_INVALID_SHADER_NV;
+ 
+@@ -2138,11 +2232,15 @@ kk_compile_graphics_pipeline(struct kk_device *device, struct kk_shader *vs)
+       pipe->gfx.vertex_library, vs_data->entrypoint_name);
+ 
+    const struct msl_compile_data *fs_data = &vs->msl_data[MESA_SHADER_FRAGMENT];
++   code = kk_msl_text(fs_data, &unpacked);
++   if (code == NULL)
++      return VK_ERROR_OUT_OF_HOST_MEMORY;
+    fw = kk_shader_compile_begin();
+    pipe->gfx.fragment_library = mtl_new_library(
+-      device->mtl_compiler_handle, fs_data->code, pdev->info.msl_version,
++      device->mtl_compiler_handle, code, pdev->info.msl_version,
+       MTL_MATH_MODE_FAST, MTL_MATH_FLOATING_POINT_FUNCTIONS_FAST);
+    kk_shader_compile_end(fw);
++   free(unpacked);
+    if (pipe->gfx.fragment_library == NULL)
+       return VK_ERROR_INVALID_SHADER_NV;
+    pipe->gfx.fragment_function = mtl_new_library_function_descriptor(
+@@ -2642,6 +2740,9 @@ kk_compile_shaders(struct vk_device *device, uint32_t shader_count,
+       /* Memset the output array */
+       memset(shaders_out, 0, shader_count * sizeof(*shaders_out));
+    } else {
++      /* FineWine: the pipelines are made; keep the MSL packed from here on. */
++      for (uint32_t i = 0; i < shader_count; i++)
++         kk_shader_pack_msl(shaders[i]);
+       memcpy(shaders_out, shaders, shader_count * sizeof(*shaders_out));
+    }
+ 
+@@ -2661,12 +2762,21 @@ kk_has_gs_main(const struct kk_shader_info *info)
+ static void
+ kk_msl_serialize(const struct msl_compile_data *data, struct blob *blob)
+ {
++   /* The text as before, unpacked for the time it takes: a cache written by
++    * this driver stays readable by one that keeps the text. */
++   char *unpacked;
++   const char *code = kk_msl_text(data, &unpacked);
++   if (code == NULL) {
++      blob->out_of_memory = true;
++      return;
++   }
+    uint32_t entrypoint_length = strlen(data->entrypoint_name) + 1;
+-   uint32_t code_length = strlen(data->code) + 1;
++   uint32_t code_length = strlen(code) + 1;
+    blob_write_uint32(blob, entrypoint_length);
+    blob_write_uint32(blob, code_length);
+    blob_write_bytes(blob, data->entrypoint_name, entrypoint_length);
+-   blob_write_bytes(blob, data->code, code_length);
++   blob_write_bytes(blob, code, code_length);
++   free(unpacked);
+ }
+ 
+ static bool
+@@ -2782,6 +2892,7 @@ kk_deserialize_shader(struct vk_device *vk_dev, struct blob_reader *blob,
+    if (result != VK_SUCCESS)
+       goto fail;
+ 
++   kk_shader_pack_msl(shader);
+    *shader_out = &shader->vk;
+ 
+    return VK_SUCCESS;
+diff --git a/src/kosmickrisp/vulkan/kk_shader.h b/src/kosmickrisp/vulkan/kk_shader.h
+index f1db410..2135ce6 100644
+--- a/src/kosmickrisp/vulkan/kk_shader.h
++++ b/src/kosmickrisp/vulkan/kk_shader.h
+@@ -157,10 +157,22 @@ struct kk_pipeline_handles {
+ };
+ 
+ struct msl_compile_data {
++   /* The MSL text while the shader's pipelines are being made; NULL once it
++    * is packed (FineWine, kk_msl_pack). Read it with kk_msl_text. */
+    char *code;
+    char *entrypoint_name;
++   /* FineWine: the text compressed (zlib), kept instead of it, and its size
++    * with the terminating zero. */
++   uint8_t *packed;
++   uint32_t packed_size;
++   uint32_t code_size;
+ };
+ 
++/* FineWine: the MSL of data: its own text while it has one, else an unpacked
++ * copy that *to_free holds and the caller frees with free(). NULL when there
++ * is none or it cannot be unpacked. */
++const char *kk_msl_text(const struct msl_compile_data *data, char **to_free);
++
+ struct kk_shader {
+    struct vk_shader vk;
+ 
