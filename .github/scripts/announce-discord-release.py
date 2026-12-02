@@ -12,13 +12,31 @@ Two transports are supported; the bot is preferred when configured:
 
 Message content (environment):
 
-    DISCORD_ROLE_ID        role to ping, e.g. 123456789012345678 (optional)
-    ANNOUNCE_TITLE         release title, e.g. "Endfield FineWine 1.0.1"
-    ANNOUNCE_URL           release page URL
-    ANNOUNCE_VERSION       version string
-    ANNOUNCE_CX_VER        required CrossOver version
-    ANNOUNCE_SHA           commit the release was built from
-    ANNOUNCE_SUMMARY_PATH  Markdown summary (written by generate-release-notes.py)
+    DISCORD_ROLE_ID        role to greet and ping, e.g. 123456789012345678 (optional)
+    ANNOUNCE_KIND          "release" or "nightly" (default: release)
+    ANNOUNCE_VERSION       version string shown in the message
+    ANNOUNCE_URL           release page URL (the downloads)
+    ANNOUNCE_SUMMARY_PATH  the AI model's friendly summary (generate-release-notes.py's
+                           AI_PATH output); empty or missing when the model was down,
+                           and then the post leaves the summary part out
+    ANNOUNCE_COMMITS       commit list, one "<short sha> <subject>" per line
+
+The post is plain message text in this shape (see build_content):
+
+    Hey @Role!
+
+    There's a new <nightly/release> build! The latest version is: <VERSION> and
+    contains the following fixes and improvements:
+
+    <AI summary>
+
+    And here is the more technical stuff:
+    <commit list>
+
+    You can find the latest downloadable(s) here: <URL>
+
+Discord caps a message at 2000 characters: the commit list is cut first (with an
+"…and N more" line), then the summary; the greeting and the link always stay.
 
 With a bot, a message posted to an Announcement channel (type 5) is also
 crossposted, so it notifies every channel following it. With a webhook that is
@@ -44,10 +62,8 @@ import urllib.request
 
 ATTEMPTS = 3
 BACKOFF_SECONDS = (5, 15, 30)
-EMBED_DESCRIPTION_LIMIT = 3900  # Discord hard limit is 4096; leave headroom
-CONTENT_LIMIT = 1900
-COLOR_WINE = 0x7B2D3B
-DEFAULT_SUMMARY = "A new Endfield FineWine build is available."
+CONTENT_LIMIT = 1990  # Discord rejects content over 2000 characters
+SUMMARY_SHARE = 1100  # room the summary keeps even when the commit list is long
 DISCORD_API = "https://discord.com/api/v10"
 ANNOUNCEMENT_CHANNEL_TYPE = 5
 
@@ -58,57 +74,94 @@ def env(name: str, default: str = "") -> str:
 
 def read_summary(path: str) -> str:
     if not path:
-        return DEFAULT_SUMMARY
+        return ""
     try:
         with open(path, encoding="utf-8") as handle:
-            text = handle.read().strip()
+            return handle.read().strip()
     except OSError as error:
         print(f"::warning::could not read {path}: {error}", file=sys.stderr)
-        return DEFAULT_SUMMARY
-    return text or DEFAULT_SUMMARY
+        return ""
 
 
 def truncate(text: str, limit: int) -> str:
     if len(text) <= limit:
         return text
-    return text[: limit - 1].rstrip() + "…"
+    return text[: max(limit - 1, 0)].rstrip() + "…"
+
+
+def commit_lines(commits: str) -> list[str]:
+    """"abc1234 subject" lines -> Discord bullets with the hash as code."""
+    out = []
+    for line in commits.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        sha, _, subject = line.partition(" ")
+        out.append(f"- `{sha}` {subject.strip()}" if subject else f"- {line}")
+    return out
+
+
+def fit_commits(bullets: list[str], budget: int) -> str:
+    """As many bullets as fit in budget, then "…and N more commits"."""
+    if not bullets:
+        return "- (no commits recorded)"
+    kept: list[str] = []
+    for index, bullet in enumerate(bullets):
+        rest = len(bullets) - index - 1
+        more = f"\n…and {rest} more commits (see the release page)" if rest else ""
+        candidate = "\n".join(kept + [bullet])
+        if len(candidate) + len(more) > budget:
+            break
+        kept.append(bullet)
+    omitted = len(bullets) - len(kept)
+    text = "\n".join(kept)
+    if omitted:
+        more = f"…and {omitted} more commits (see the release page)"
+        text = f"{text}\n{more}" if text else more
+    return text
+
+
+def build_content() -> str:
+    role_id = env("DISCORD_ROLE_ID")
+    kind = (env("ANNOUNCE_KIND") or "release").lower()
+    version = env("ANNOUNCE_VERSION") or "(unknown)"
+    url = env("ANNOUNCE_URL")
+    summary = read_summary(env("ANNOUNCE_SUMMARY_PATH"))
+    bullets = commit_lines(os.environ.get("ANNOUNCE_COMMITS", ""))
+
+    greeting = f"Hey <@&{role_id}>!" if role_id else "Hey everyone!"
+    tail = f"\n\nYou can find the latest downloadable(s) here: {url}" if url else ""
+    if not summary:
+        # No AI text (model down or no API key): leave that part out entirely.
+        head = (
+            f"{greeting}\n\n"
+            f"There's a new {kind} build! The latest version is: **{version}**\n\n"
+            f"Here is what changed:\n"
+        )
+        room = CONTENT_LIMIT - len(head) - len(tail)
+        return head + fit_commits(bullets, room) + tail
+
+    head = (
+        f"{greeting}\n\n"
+        f"There's a new {kind} build! The latest version is: **{version}** and contains "
+        f"the following fixes and improvements:\n\n"
+    )
+    middle = "\n\nAnd here is the more technical stuff:\n"
+
+    room = CONTENT_LIMIT - len(head) - len(middle) - len(tail)
+    # The summary gets what the commits leave over, but at least SUMMARY_SHARE.
+    commits_full = "\n".join(bullets) or "- (no commits recorded)"
+    summary_room = max(SUMMARY_SHARE, room - len(commits_full))
+    summary = truncate(summary, min(summary_room, room - 80))
+    commits = fit_commits(bullets, room - len(summary))
+    return head + summary + middle + commits + tail
 
 
 def build_payload() -> dict:
     role_id = env("DISCORD_ROLE_ID")
-    title = env("ANNOUNCE_TITLE") or "Endfield FineWine"
-    url = env("ANNOUNCE_URL")
-    version = env("ANNOUNCE_VERSION")
-    cx_ver = env("ANNOUNCE_CX_VER")
-    sha = env("ANNOUNCE_SHA")
-
-    mention = f"<@&{role_id}> " if role_id else ""
-    content = truncate(f"{mention}🍷 **{title}** is out!", CONTENT_LIMIT)
-
-    fields = []
-    if version:
-        fields.append({"name": "Version", "value": f"`{version}`", "inline": True})
-    if cx_ver:
-        fields.append(
-            {"name": "Requires CrossOver", "value": f"`{cx_ver}`", "inline": True}
-        )
-
-    embed = {
-        "title": title,
-        "description": truncate(read_summary(env("ANNOUNCE_SUMMARY_PATH")),
-                                EMBED_DESCRIPTION_LIMIT),
-        "color": COLOR_WINE,
-        "fields": fields,
-    }
-    if url:
-        embed["url"] = url
-    if sha:
-        embed["footer"] = {"text": f"Built from {sha[:8]}"}
-
     return {
-        "content": content,
-        "embeds": [embed],
-        # Explicit allowlist: ping only the release role, never @everyone/@here.
+        "content": build_content(),
+        # Explicit allowlist: ping only the announcement role, never @everyone/@here.
         "allowed_mentions": {"parse": [], "roles": [role_id]} if role_id else {"parse": []},
     }
 
@@ -171,6 +224,79 @@ def send_with_webhook(*, webhook_url: str, payload: dict) -> dict:
     )
     print(f"[discord] posted message {message.get('id', '<unknown>')}")
     return message
+
+
+# Channel permission bits the announcement needs (Discord "Permissions" docs).
+PERMISSIONS = {
+    "View Channel": 1 << 10,
+    "Send Messages": 1 << 11,
+    "Embed Links": 1 << 14,
+    "Read Message History": 1 << 16,
+    "Mention @everyone, @here, and All Roles": 1 << 17,
+}
+ADMINISTRATOR = 1 << 3
+
+
+def missing_bot_permissions(*, token: str, channel_id: str, role_id: str) -> str:
+    """Work out which channel permissions the bot lacks, for the failure message.
+
+    Discord's 403 only says "Missing Permissions" (code 50013), not which one, so
+    compute the bot's effective permissions in the channel the way Discord does:
+    @everyone + its roles, then the channel's @everyone, role and member overwrites.
+    """
+    channel = request_json("GET", f"{DISCORD_API}/channels/{channel_id}", token=token)
+    guild_id = channel.get("guild_id", "")
+    me = request_json("GET", f"{DISCORD_API}/users/@me", token=token)
+    member = request_json(
+        "GET", f"{DISCORD_API}/guilds/{guild_id}/members/{me['id']}", token=token
+    )
+    roles = {
+        r["id"]: r
+        for r in request_json("GET", f"{DISCORD_API}/guilds/{guild_id}/roles", token=token)
+    }
+    member_roles = set(member.get("roles", []))
+
+    perms = int(roles.get(guild_id, {}).get("permissions", "0"))
+    for rid in member_roles:
+        perms |= int(roles.get(rid, {}).get("permissions", "0"))
+    if perms & ADMINISTRATOR:
+        return ""
+
+    overwrites = {o["id"]: o for o in channel.get("permission_overwrites", [])}
+    everyone = overwrites.get(guild_id)
+    if everyone:
+        perms = (perms & ~int(everyone["deny"])) | int(everyone["allow"])
+    allow = deny = 0
+    for rid in member_roles:
+        if rid in overwrites:
+            allow |= int(overwrites[rid]["allow"])
+            deny |= int(overwrites[rid]["deny"])
+    perms = (perms & ~deny) | allow
+    mine = overwrites.get(me["id"])
+    if mine:
+        perms = (perms & ~int(mine["deny"])) | int(mine["allow"])
+
+    needed = dict(PERMISSIONS)
+    mention_role = roles.get(role_id) if role_id else None
+    if not mention_role or mention_role.get("mentionable"):
+        needed.pop("Mention @everyone, @here, and All Roles")
+    missing = [name for name, bit in needed.items() if not perms & bit]
+    where = f"#{channel.get('name', channel_id)}"
+    if not missing:
+        return f"none found in {where} (check the server's AutoMod / onboarding rules)"
+    return f"{', '.join(missing)} in {where} for bot {me.get('username', me['id'])}"
+
+
+def report_failure(message: str) -> None:
+    """Make a failed announcement visible on the run page, not only in the log."""
+    print(f"::warning title=Discord announcement not posted::{message}", file=sys.stderr)
+    summary = env("GITHUB_STEP_SUMMARY")
+    if summary:
+        try:
+            with open(summary, "a", encoding="utf-8") as handle:
+                handle.write(f"### ⚠️ Discord announcement not posted\n\n{message}\n")
+        except OSError:
+            pass
 
 
 def describe(error: Exception) -> str:
@@ -246,11 +372,21 @@ def post(payload: dict) -> None:
             )
             time.sleep(wait)
 
-    print(
-        f"::warning::discord announcement was not posted after {ATTEMPTS} attempts: "
-        f"{describe(last_error) if last_error else 'unknown error'}",
-        file=sys.stderr,
-    )
+    detail = describe(last_error) if last_error else "unknown error"
+    if (
+        transport == "bot"
+        and isinstance(last_error, urllib.error.HTTPError)
+        and last_error.code == 403
+    ):
+        try:
+            missing = missing_bot_permissions(
+                token=token, channel_id=channel_id, role_id=env("DISCORD_ROLE_ID")
+            )
+            if missing:
+                detail += f" — missing permission(s): {missing}"
+        except Exception as error:  # noqa: BLE001 — the diagnosis is best-effort
+            detail += f" — could not work out which permission is missing: {describe(error)}"
+    report_failure(f"not posted after {ATTEMPTS} attempts: {detail}")
 
 
 def main() -> int:

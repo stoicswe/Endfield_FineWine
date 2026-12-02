@@ -1310,6 +1310,27 @@ Each patch says how it was checked; all four are FineWine's own.
   ones (another macOS or GPU) are deleted. `FW_KK_MAX_CONCURRENT_COMPILATION=1` sets
   `shouldMaximizeConcurrentCompilation` (no change on an 8-core M3).
 
+- `0037-kk-shaders-keep-their-msl-compressed-once-their-pipelines-are-made.patch`: FineWine's
+  own. Shaders kept their MSL for life in nir_to_msl's doubling string buffer, plus a copy per
+  stage in the linked vertex shader: gigabytes in Metal Gear Solid Delta's shader setup (15 GB
+  footprint, mostly swapped out). Once a shader's pipelines are made the MSL is zlib-compressed
+  and the text freed; serialization, linking copies and hang dumps unpack a temporary copy.
+  `FW_KK_PACK_MSL=0` keeps the text (cut to size). Built and tested; MSL compresses to about 13%; the saving in a game is not measured yet.
+- `0038-kk-pipeline-recipes-for-shader-preparation.patch`: FineWine's own. With
+  `FW_KK_RECIPES_DIR` set (the app sets it when "Prepare shaders in the background" or
+  "Share shader lists with your other Macs" is on, both off by default), the Metal bridge writes
+  down every library (MSL + compile options, zlib) and pipeline it asks Metal for, plus which are
+  already in Metal's cache on this macOS build and GPU, so FineWine can build the same while the
+  Mac is idle. Each pipeline also records Metal's cache folder, the main bundle's resource folder
+  and Metal's modules cache path: Metal passes the last two to its compiler as
+  `-working-directory` and `-fmodules-cache-path`, and the length of that option text is part of
+  every library's cache key, so a replay must show the same lengths or the game finds nothing
+  (measured: with them matched, a test program sent no library builds after preparation; before,
+  all 67). Pipelines match as recorded: after preparation the program sent 3 small requests
+  (cold: 67 library builds, 123 function builds, ~224 others). What is left on a fresh cache is
+  the same for every program (Apple's OpenGL renderer warming its own shaders at process start),
+  warm after any first run.
+
 ## `vkd3d-proton/` — vkd3d-proton, Direct3D 12 on KosmicKrisp
 
 Applied by `scripts/build-vkd3d-proton.sh` to vkd3d-proton at the commit in
