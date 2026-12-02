@@ -59,23 +59,67 @@ int main(int argc, char **argv)
         while (PeekMessageA(&msg, NULL, 0, 0, PM_REMOVE)) { TranslateMessage(&msg); DispatchMessageA(&msg); }
         ID3D11DeviceContext_OMSetRenderTargets(ctx, 1, &rtv, NULL);
         ID3D11DeviceContext_ClearRenderTargetView(ctx, rtv, colour);
-        if (i == 19)
-        {
-            ID3D11Texture2D_GetDesc(back, &tex_desc);
-            tex_desc.Usage = D3D11_USAGE_STAGING; tex_desc.BindFlags = 0; tex_desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ; tex_desc.MiscFlags = 0;
-            if (SUCCEEDED(ID3D11Device_CreateTexture2D(device, &tex_desc, NULL, &copy)))
-            {
-                ID3D11DeviceContext_CopyResource(ctx, (ID3D11Resource *)copy, (ID3D11Resource *)back);
-                if (SUCCEEDED(ID3D11DeviceContext_Map(ctx, (ID3D11Resource *)copy, 0, D3D11_MAP_READ, 0, &map)))
-                {
-                    p = map.pData;
-                    ok = p[0] == 0 && p[1] >= 126 && p[1] <= 129 && p[2] == 255;
-                    if (!ok) printf("d3d11-window: back buffer is %u,%u,%u\n", p[0], p[1], p[2]);
-                    ID3D11DeviceContext_Unmap(ctx, (ID3D11Resource *)copy, 0);
-                }
-            }
-        }
         if (FAILED(hr = IDXGISwapChain_Present(swap, 1, 0))) { printf("d3d11-window: present failed (%#lx)\n", hr); return 1; }
+    }
+    if (getenv("D3D11_WINDOW_RECREATE"))
+    {
+        IDXGIDevice *dxgi_dev = NULL;
+        IDXGIAdapter *adapter = NULL;
+        IDXGIFactory *factory = NULL;
+        IDXGISwapChain *swap2 = NULL;
+        ID3D11Texture2D *back2 = NULL;
+        ID3D11RenderTargetView *rtv2 = NULL;
+
+        if (FAILED(hr = ID3D11Device_QueryInterface(device, &IID_IDXGIDevice, (void **)&dxgi_dev)) ||
+            FAILED(hr = IDXGIDevice_GetAdapter(dxgi_dev, &adapter)) ||
+            FAILED(hr = IDXGIAdapter_GetParent(adapter, &IID_IDXGIFactory, (void **)&factory)))
+        {
+            printf("d3d11-window: no dxgi factory (%#lx)\n", hr);
+            return 1;
+        }
+        desc.BufferDesc.Width = 640;
+        desc.BufferDesc.Height = 480;
+        hr = IDXGIFactory_CreateSwapChain(factory, (IUnknown *)device, &desc, &swap2);
+        IDXGIFactory_Release(factory);
+        IDXGIAdapter_Release(adapter);
+        IDXGIDevice_Release(dxgi_dev);
+        if (FAILED(hr)) { printf("d3d11-window: second swap chain failed (%#lx)\n", hr); return 1; }
+        if (FAILED(hr = IDXGISwapChain_GetBuffer(swap2, 0, &IID_ID3D11Texture2D, (void **)&back2))) { printf("d3d11-window: no second back buffer (%#lx)\n", hr); return 1; }
+        if (FAILED(hr = ID3D11Device_CreateRenderTargetView(device, (ID3D11Resource *)back2, NULL, &rtv2))) { printf("d3d11-window: no second render target (%#lx)\n", hr); return 1; }
+
+        for (i = 0; i < 5; i++)
+        {
+            while (PeekMessageA(&msg, NULL, 0, 0, PM_REMOVE)) { TranslateMessage(&msg); DispatchMessageA(&msg); }
+            ID3D11DeviceContext_OMSetRenderTargets(ctx, 1, &rtv2, NULL);
+            ID3D11DeviceContext_ClearRenderTargetView(ctx, rtv2, colour);
+            if (FAILED(hr = IDXGISwapChain_Present(swap2, 1, 0))) { printf("d3d11-window: second present failed (%#lx)\n", hr); return 1; }
+        }
+        ID3D11RenderTargetView_Release(rtv);
+        ID3D11Texture2D_Release(back);
+        IDXGISwapChain_Release(swap);
+        swap = swap2;
+        back = back2;
+        rtv = rtv2;
+        for (i = 0; i < 5; i++)
+        {
+            while (PeekMessageA(&msg, NULL, 0, 0, PM_REMOVE)) { TranslateMessage(&msg); DispatchMessageA(&msg); }
+            ID3D11DeviceContext_OMSetRenderTargets(ctx, 1, &rtv, NULL);
+            ID3D11DeviceContext_ClearRenderTargetView(ctx, rtv, colour);
+            if (FAILED(hr = IDXGISwapChain_Present(swap, 1, 0))) { printf("d3d11-window: post-release present failed (%#lx)\n", hr); return 1; }
+        }
+    }
+    ID3D11Texture2D_GetDesc(back, &tex_desc);
+    tex_desc.Usage = D3D11_USAGE_STAGING; tex_desc.BindFlags = 0; tex_desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ; tex_desc.MiscFlags = 0;
+    if (SUCCEEDED(ID3D11Device_CreateTexture2D(device, &tex_desc, NULL, &copy)))
+    {
+        ID3D11DeviceContext_CopyResource(ctx, (ID3D11Resource *)copy, (ID3D11Resource *)back);
+        if (SUCCEEDED(ID3D11DeviceContext_Map(ctx, (ID3D11Resource *)copy, 0, D3D11_MAP_READ, 0, &map)))
+        {
+            p = map.pData;
+            ok = p[0] == 0 && p[1] >= 126 && p[1] <= 129 && p[2] == 255;
+            if (!ok) printf("d3d11-window: back buffer is %u,%u,%u\n", p[0], p[1], p[2]);
+            ID3D11DeviceContext_Unmap(ctx, (ID3D11Resource *)copy, 0);
+        }
     }
     /* stays up long enough to be looked at, still presenting when asked to for longer */
     if (argc > 5)

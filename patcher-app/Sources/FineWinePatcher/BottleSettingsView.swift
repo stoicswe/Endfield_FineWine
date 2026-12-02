@@ -31,6 +31,7 @@ struct BottleSettingsView: View {
 
     // Status
     @State private var saved = false
+    @State private var vsyncRepairStatus: String?
     @State private var errorMessage: String?
 
     var body: some View {
@@ -39,6 +40,7 @@ struct BottleSettingsView: View {
             bottlePicker
             if selected != nil {
                 settingsBox
+                vsyncRepairBox
                 aliasBox
                 gptkUpgradeBox
             }
@@ -156,6 +158,37 @@ struct BottleSettingsView: View {
                 Text(l10n.tr("bottle.restart_notice"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
+            }
+            .padding(4)
+        }
+    }
+
+    // MARK: - Endfield V-Sync Repair
+
+    private var vsyncRepairBox: some View {
+        GroupBox {
+            VStack(alignment: .leading, spacing: 8) {
+                Label(l10n.tr("bottle.vsync_repair.title"), systemImage: "wrench.and.screwdriver")
+                    .font(.callout.weight(.medium))
+
+                Text(l10n.tr("bottle.vsync_repair.desc"))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                HStack {
+                    Button(l10n.tr("bottle.vsync_repair.btn")) {
+                        repairVSync()
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(selected == nil)
+
+                    if let status = vsyncRepairStatus {
+                        Label(status, systemImage: "checkmark.circle.fill")
+                            .font(.caption)
+                            .foregroundStyle(.green)
+                    }
+                }
             }
             .padding(4)
         }
@@ -279,6 +312,7 @@ struct BottleSettingsView: View {
 
     private func loadSettings() {
         saved = false
+        vsyncRepairStatus = nil
         errorMessage = nil
         guard let bottle = selected else { return }
         guard let settings = BottleSettings.read(from: bottle.url) else {
@@ -313,6 +347,19 @@ struct BottleSettingsView: View {
             saved = true
             // Clear the saved indicator after a few seconds
             DispatchQueue.main.asyncAfter(deadline: .now() + 3) { saved = false }
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    private func repairVSync() {
+        guard let bottle = selected else { return }
+        vsyncRepairStatus = nil
+        errorMessage = nil
+        engine.stopBottle(bottle: bottle.url)
+        do {
+            let changed = try BottleSettings.repairEndfieldVSync(in: bottle.url)
+            vsyncRepairStatus = l10n.tr(changed ? "bottle.vsync_repair.done" : "bottle.vsync_repair.already_ok")
         } catch {
             errorMessage = error.localizedDescription
         }

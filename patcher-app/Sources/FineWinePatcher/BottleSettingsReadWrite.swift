@@ -117,5 +117,80 @@ extension BottleSettings {
 
         try text.write(to: conf, atomically: true, encoding: .utf8)
     }
+
+    // MARK: - Endfield V-Sync Repair
+
+    static let endfieldRegistrySectionPrefix = "[Software\\\\Hypergryph\\\\Endfield]"
+    static let endfieldVSyncKey = "\"video_quality_vsync_v2_2_h1194426206\""
+
+    /// Resets Endfield's persisted V-Sync setting to `1` (`dword:00000001`) in `user.reg`.
+    ///
+    /// On CrossOver's Wine 11.0 / DXMT, turning V-Sync off persists `0` in the registry and
+    /// causes a swap chain recreation during startup, leaving a permanent white screen on every
+    /// launch until V-Sync is restored.
+    @discardableResult
+    static func repairEndfieldVSync(in bottleDir: URL) throws -> Bool {
+        let regURL = bottleDir.appendingPathComponent("user.reg")
+        guard FileManager.default.fileExists(atPath: regURL.path) else {
+            throw PatchError("Bottle registry not found at \(regURL.path)")
+        }
+        let text = try String(contentsOf: regURL, encoding: .utf8)
+        let (updated, changed) = repairEndfieldVSync(inUserRegText: text)
+        guard changed else { return false }
+
+        let backup = regURL.appendingPathExtension("finewine-vsync.bak")
+        if !FileManager.default.fileExists(atPath: backup.path) {
+            try FileManager.default.copyItem(at: regURL, to: backup)
+        }
+        try updated.write(to: regURL, atomically: true, encoding: .utf8)
+        return true
+    }
+
+    /// Pure text transform for `repairEndfieldVSync(in:)`.
+    static func repairEndfieldVSync(inUserRegText text: String) -> (updated: String, changed: Bool) {
+        let lineSep = text.contains("\r\n") ? "\r\n" : "\n"
+        var lines = text.components(separatedBy: lineSep)
+        // Strip trailing empty element from final newline so we preserve it cleanly.
+        let hadTrailingNewline = text.hasSuffix(lineSep)
+        if hadTrailingNewline, lines.last == "" { lines.removeLast() }
+
+        let targetValue = "\(endfieldVSyncKey)=dword:00000001"
+        let prefixLower = endfieldRegistrySectionPrefix.lowercased()
+        let keyLower = endfieldVSyncKey.lowercased()
+
+        if let secIdx = lines.firstIndex(where: {
+            let t = $0.trimmingCharacters(in: .whitespaces).lowercased()
+            return t == prefixLower || t.hasPrefix(prefixLower + "]") == false && t.hasPrefix(prefixLower + " ")
+        }) {
+            var endIdx = secIdx + 1
+            var timeIdx: Int?
+            while endIdx < lines.count {
+                let trimmed = lines[endIdx].trimmingCharacters(in: .whitespaces)
+                if trimmed.hasPrefix("[") { break }
+                if trimmed.lowercased().hasPrefix("#time=") { timeIdx = endIdx }
+                if trimmed.lowercased().hasPrefix(keyLower + "=") {
+                    if trimmed.lowercased() == targetValue.lowercased() {
+                        return (text, false)
+                    }
+                    lines[endIdx] = targetValue
+                    let joined = lines.joined(separator: lineSep) + (hadTrailingNewline ? lineSep : "")
+                    return (joined, true)
+                }
+                endIdx += 1
+            }
+            let insertAt = (timeIdx ?? secIdx) + 1
+            lines.insert(targetValue, at: insertAt)
+            let joined = lines.joined(separator: lineSep) + (hadTrailingNewline ? lineSep : "")
+            return (joined, true)
+        }
+
+        if !lines.isEmpty && !lines.last!.isEmpty {
+            lines.append("")
+        }
+        lines.append(endfieldRegistrySectionPrefix)
+        lines.append(targetValue)
+        let joined = lines.joined(separator: lineSep) + lineSep
+        return (joined, true)
+    }
 }
 
