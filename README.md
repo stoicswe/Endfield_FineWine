@@ -1,8 +1,8 @@
 [![build](https://github.com/stoicswe/Endfield_FineWine/actions/workflows/build.yml/badge.svg)](https://github.com/stoicswe/Endfield_FineWine/actions/workflows/build.yml) [![nightly](https://github.com/stoicswe/Endfield_FineWine/actions/workflows/nightly.yml/badge.svg)](https://github.com/stoicswe/Endfield_FineWine/actions/workflows/nightly.yml) [![Generate Wiki Documentation](https://github.com/stoicswe/Endfield_FineWine/actions/workflows/update-wiki.yml/badge.svg)](https://github.com/stoicswe/Endfield_FineWine/actions/workflows/update-wiki.yml)
 
-# Endfield_FineWine — Arknights: Endfield on Apple Silicon
+# FineWine — Gaming Compatibility on Apple Silicon (ARM)
 
-[![Watch on YouTube](./docs/screenshot_2026.09.28.png)](https://www.youtube.com/watch?v=baokvOArBKc)
+![fine_wine_ui](./docs/images/fine_wine_ui.png)
 
 Run **Arknights: Endfield** and other Windows games on an Apple Silicon Mac. This repository holds two projects that share that goal:
 
@@ -51,6 +51,8 @@ Already have the game in a CrossOver bottle? **Import CrossOver Bottle…** make
 ---
 
 ## FineWine Patcher
+
+[![Watch on YouTube](./docs/images/screenshot_2026.09.28.png)](https://www.youtube.com/watch?v=baokvOArBKc)
 
 An app that turns a copy of **CrossOver 26.3** into a patched build that runs Arknights: Endfield. Your original CrossOver is never changed.
 
