@@ -1,0 +1,51 @@
+server: don't report a driver host's own process and thread opens to it
+
+0018 has the server report every successful open_process/open_thread to the
+device managers that registered for handle-operation notifications. ntoskrnl's
+dispatch_ob() handles such a notification by opening the process or thread it
+is about (OpenProcess/OpenThread with full access) to get the kernel object for
+the driver's callbacks. That open was reported back to the same manager, so
+each notification queued the next one: once the first one arrived, the driver
+host (the winedevice running ACE-CORE) received an endless stream of "a
+full-access handle to process X was created" notifications and called ACE's
+pre-operation callback for each, keeping its request loop busy for the rest of
+the session.
+
+The manager now remembers the process that registered it, and opens made by
+that process are not reported to it. Handles the driver host opens itself are
+kernel handles on Windows, which ObCallbacks report with KernelHandle set and
+drivers normally ignore.
+
+Found by reading the code for issue 132 (the game starts only with
+WINEDEBUG=+module,+process or a CrossOver log file); not tested with the game.
+
+--- a/server/device.c
++++ b/server/device.c
+@@ -93,6 +93,7 @@
+     struct list            devices;        /* list of devices */
+     struct list            requests;       /* list of pending irps across all devices */
+     struct list            ob_entry;       /* entry in the ob_managers list */
++    process_id_t           ob_host;        /* process that registered for the notifications */
+     struct irp_call       *current_call;   /* call currently executed on client side */
+     struct wine_rb_tree    kernel_objects; /* map of objects that have client side pointer associated */
+ };
+@@ -903,6 +904,8 @@
+ {
+     if (enable)
+     {
++        /* the driver host that asks; its own handle opens are not reported to it (see below) */
++        manager->ob_host = get_process_id( current->process );
+         if (list_empty( &manager->ob_entry )) list_add_tail( &ob_managers, &manager->ob_entry );
+     }
+     else if (!list_empty( &manager->ob_entry )) list_remove( &manager->ob_entry );
+@@ -929,6 +932,10 @@
+ 
+     LIST_FOR_EACH_ENTRY( manager, &ob_managers, struct device_manager, ob_entry )
+     {
++        /* Not a handle the driver host opened itself: ntoskrnl opens the process or thread a
++         * notification is about to hand it to the driver's callbacks, and reporting that open
++         * would queue the next notification, endlessly. */
++        if (current && get_process_id( current->process ) == manager->ob_host) continue;
+         if ((irp = create_irp( NULL, &params, NULL )))
+         {
+             add_irp_to_queue( manager, irp, NULL );
