@@ -135,5 +135,49 @@ final class BottleSettingsTests: XCTestCase {
         // NSPrincipalClass must be CXFBHelperApp for Menu Helper to work
         XCTAssertEqual(plist?["NSPrincipalClass"] as? String, "CXFBHelperApp")
     }
+
+    func testRepairEndfieldVSyncResetsZeroToOne() {
+        let reg = """
+        WINE REGISTRY Version 2
+        ;; All keys relative to \\\\User\\\\S-1-5-21
+
+        [Software\\\\Hypergryph\\\\Endfield] 1733173317
+        #time=1db4000
+        "video_quality_vsync_v2_2_h1194426206"=dword:00000000
+        "other_setting"=dword:00000002
+
+        [Software\\\\Wine] 1733173317
+        "Version"="win11"
+        """
+        let (updated, changed) = BottleSettings.repairEndfieldVSync(inUserRegText: reg)
+        XCTAssertTrue(changed)
+        XCTAssertTrue(updated.contains("\"video_quality_vsync_v2_2_h1194426206\"=dword:00000001"))
+        XCTAssertFalse(updated.contains("dword:00000000"))
+        XCTAssertTrue(updated.contains("\"other_setting\"=dword:00000002"))
+
+        // Second pass is a no-op
+        let (again, changedAgain) = BottleSettings.repairEndfieldVSync(inUserRegText: updated)
+        XCTAssertFalse(changedAgain)
+        XCTAssertEqual(again, updated)
+    }
+
+    func testRepairEndfieldVSyncCreatesMissingSectionAndBacksUpFile() throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("fw-vsync-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+
+        let regURL = tmp.appendingPathComponent("user.reg")
+        try "WINE REGISTRY Version 2\n".write(to: regURL, atomically: true, encoding: .utf8)
+
+        let changed = try BottleSettings.repairEndfieldVSync(in: tmp)
+        XCTAssertTrue(changed)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: regURL.appendingPathExtension("finewine-vsync.bak").path))
+        let content = try String(contentsOf: regURL, encoding: .utf8)
+        XCTAssertTrue(content.contains("[Software\\\\Hypergryph\\\\Endfield]"))
+        XCTAssertTrue(content.contains("\"video_quality_vsync_v2_2_h1194426206\"=dword:00000001"))
+
+        let changedAgain = try BottleSettings.repairEndfieldVSync(in: tmp)
+        XCTAssertFalse(changedAgain)
+    }
 }
 

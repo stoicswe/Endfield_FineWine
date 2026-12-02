@@ -106,6 +106,11 @@
 "bottle.btn.stop" = "Stop Bottle";
 "bottle.stop_help" = "Stops running Wine processes so settings take effect.";
 "bottle.restart_notice" = "Restart the bottle after applying for changes to take effect.";
+"bottle.vsync_repair.title" = "Repair Endfield White Screen";
+"bottle.vsync_repair.desc" = "If Endfield opens to a blank white screen after turning V-Sync off in DXMT, reset its saved V-Sync registry key back to on.";
+"bottle.vsync_repair.btn" = "Reset V-Sync to On";
+"bottle.vsync_repair.done" = "V-Sync reset to On in user.reg.";
+"bottle.vsync_repair.already_ok" = "V-Sync is already On.";
 "bottle.alias.title" = "Dock Shortcut";
 "bottle.alias.desc" = "Creates a standalone Arknights Endfield.app in ~/Applications that opens the Gryphline launcher through the patched CrossOver. One clean Dock icon — Wine sub-processes share its tile.";
 "bottle.alias.create" = "Create App Alias";

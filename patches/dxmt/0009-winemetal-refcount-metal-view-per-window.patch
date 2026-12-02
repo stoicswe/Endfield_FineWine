@@ -1,0 +1,153 @@
+From: FineWine
+Subject: [PATCH] winemetal: Refcount Metal views per client Cocoa view.
+
+winemac.drv's newMetalViewWithDevice: returns a per-view singleton without retaining it, while
+macdrv_view_release_metal_view removes the view from its superview and releases it. When an
+application recreates its DXGI swap chain on the same HWND before releasing the previous one
+(e.g. on resolution change, fullscreen/windowed toggle, V-Sync change, or focus loss), the
+old swap chain's teardown detaches and frees the Metal view that the new swap chain is
+presenting into, leaving a blank white screen.
+
+Refcount the Metal view and layer per client_cocoa_view in winemetal_unix.c so the underlying
+WineMetalView is only released when the last swap chain using it is destroyed.
+
+diff --git a/src/winemetal/unix/winemetal_unix.c b/src/winemetal/unix/winemetal_unix.c
+index fd355b8..a49b3be 100644
+--- a/src/winemetal/unix/winemetal_unix.c
++++ b/src/winemetal/unix/winemetal_unix.c
+@@ -1751,6 +1751,21 @@ struct macdrv_functions_t {
+   void (*on_main_thread)(dispatch_block_t b);
+ };
+ 
++#include <pthread.h>
++#include <stdlib.h>
++
++struct dxmt_metal_view_entry {
++  macdrv_view client_view;
++  macdrv_metal_view metal_view;
++  macdrv_metal_layer metal_layer;
++  unsigned int refcount;
++};
++
++static pthread_mutex_t dxmt_metal_view_mutex = PTHREAD_MUTEX_INITIALIZER;
++static struct dxmt_metal_view_entry *dxmt_metal_views = NULL;
++static size_t dxmt_metal_view_count = 0;
++static size_t dxmt_metal_view_cap = 0;
++
+ static NTSTATUS
+ _CreateMetalViewFromHWND(void *obj) {
+   struct unixcall_create_metal_view_from_hwnd *params = obj;
+@@ -1776,13 +1791,70 @@ _CreateMetalViewFromHWND(void *obj) {
+   if (pfn_get_win_data && pfn_release_win_data && pfn_macdrv_view_create_metal_view &&
+       pfn_macdrv_view_get_metal_layer) {
+     struct macdrv_win_data *win_data = pfn_get_win_data((HWND)params->hwnd);
+-    macdrv_metal_view view =
+-        pfn_macdrv_view_create_metal_view(win_data->client_cocoa_view, (macdrv_metal_device)params->device);
+-    params->ret_view = (obj_handle_t)view;
+-    if (view) {
+-      params->ret_layer = (obj_handle_t)pfn_macdrv_view_get_metal_layer(view);
++    if (win_data && win_data->client_cocoa_view) {
++      macdrv_view client_view = win_data->client_cocoa_view;
++      macdrv_metal_view view = NULL;
++      macdrv_metal_layer layer = NULL;
++
++      /* winemac.drv's newMetalViewWithDevice: returns a per-view singleton without retaining
++       * it, while macdrv_view_release_metal_view detaches and releases it. Refcount by
++       * client_cocoa_view so swapchain recreation on the same window does not orphan the
++       * live swapchain's Metal view. */
++      pthread_mutex_lock(&dxmt_metal_view_mutex);
++      for (size_t i = 0; i < dxmt_metal_view_count; i++) {
++        if (dxmt_metal_views[i].client_view == client_view) {
++          dxmt_metal_views[i].refcount++;
++          view = dxmt_metal_views[i].metal_view;
++          layer = dxmt_metal_views[i].metal_layer;
++          break;
++        }
++      }
++      pthread_mutex_unlock(&dxmt_metal_view_mutex);
++
++      if (!view) {
++        view = pfn_macdrv_view_create_metal_view(client_view, (macdrv_metal_device)params->device);
++        if (view) {
++          layer = pfn_macdrv_view_get_metal_layer(view);
++          pthread_mutex_lock(&dxmt_metal_view_mutex);
++          size_t existing = dxmt_metal_view_count;
++          for (size_t i = 0; i < dxmt_metal_view_count; i++) {
++            if (dxmt_metal_views[i].client_view == client_view || dxmt_metal_views[i].metal_view == view) {
++              existing = i;
++              break;
++            }
++          }
++          if (existing < dxmt_metal_view_count) {
++            dxmt_metal_views[existing].refcount++;
++            view = dxmt_metal_views[existing].metal_view;
++            layer = dxmt_metal_views[existing].metal_layer;
++          } else {
++            if (dxmt_metal_view_count == dxmt_metal_view_cap) {
++              size_t new_cap = dxmt_metal_view_cap ? dxmt_metal_view_cap * 2 : 16;
++              struct dxmt_metal_view_entry *grown =
++                  realloc(dxmt_metal_views, new_cap * sizeof(*dxmt_metal_views));
++              if (grown) {
++                dxmt_metal_views = grown;
++                dxmt_metal_view_cap = new_cap;
++              }
++            }
++            if (dxmt_metal_view_count < dxmt_metal_view_cap) {
++              dxmt_metal_views[dxmt_metal_view_count++] = (struct dxmt_metal_view_entry){
++                  .client_view = client_view,
++                  .metal_view = view,
++                  .metal_layer = layer,
++                  .refcount = 1,
++              };
++            }
++          }
++          pthread_mutex_unlock(&dxmt_metal_view_mutex);
++        }
++      }
++
++      params->ret_view = (obj_handle_t)view;
++      params->ret_layer = (obj_handle_t)layer;
+     }
+-    pfn_release_win_data(win_data);
++    if (win_data)
++      pfn_release_win_data(win_data);
+   }
+ 
+   return STATUS_SUCCESS;
+@@ -1791,6 +1863,27 @@ _CreateMetalViewFromHWND(void *obj) {
+ static NTSTATUS
+ _ReleaseMetalView(void *obj) {
+   struct unixcall_generic_obj_noret *params = obj;
++  macdrv_metal_view view = (macdrv_metal_view)params->handle;
++  if (!view)
++    return STATUS_SUCCESS;
++
++  bool should_release = true;
++  pthread_mutex_lock(&dxmt_metal_view_mutex);
++  for (size_t i = 0; i < dxmt_metal_view_count; i++) {
++    if (dxmt_metal_views[i].metal_view == view) {
++      if (dxmt_metal_views[i].refcount > 1) {
++        dxmt_metal_views[i].refcount--;
++        should_release = false;
++      } else {
++        dxmt_metal_views[i] = dxmt_metal_views[--dxmt_metal_view_count];
++      }
++      break;
++    }
++  }
++  pthread_mutex_unlock(&dxmt_metal_view_mutex);
++
++  if (!should_release)
++    return STATUS_SUCCESS;
+ 
+   void (*pfn_macdrv_view_release_metal_view)(macdrv_metal_view v) = NULL;
+ 
+@@ -1802,7 +1895,7 @@ _ReleaseMetalView(void *obj) {
+   }
+ 
+   if (pfn_macdrv_view_release_metal_view)
+-    pfn_macdrv_view_release_metal_view((macdrv_metal_view)params->handle);
++    pfn_macdrv_view_release_metal_view(view);
+ 
+   return STATUS_SUCCESS;
+ }
