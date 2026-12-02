@@ -1,0 +1,235 @@
+winemac: a game's overlay program is shown in the game's full-screen Space
+
+Some games show part of their interface from a program of its own: Hypergryph's games
+(Arknights, Arknights: Endfield) start PlatformProcess.exe with the game's pid, and it finds
+the game's window and makes it the owner of its own (SetWindowLongPtrW(GWLP_HWNDPARENT)), so
+that its announcements and notices sit over the game. On Windows an owned window stays above
+its owner. The Mac driver makes an owned window a Cocoa child of its owner, but an owner in
+another process has no Cocoa window in this one, so the window was an ordinary window of a
+second app. With the game full screen in a Space of its own (FINEWINE_FULLSCREEN=space), the
+announcements opened on the desktop instead of over the game (issue 135).
+
+A window whose owner is a window of another process that covers its display, in space mode,
+is now:
+- shown in every Space and allowed into another app's full-screen Space
+  (NSWindowCollectionBehaviorCanJoinAllSpaces | FullScreenAuxiliary), and never given a Space
+  of its own;
+- kept at the floating level at least, so it stays above the game;
+- the window of an accessory app, when its process has shown no ordinary window before: macOS
+  keeps an ordinary app's windows out of another app's full-screen Space unless that app is in
+  front, and an accessory app has no Dock icon or menu bar of its own either.
+
+The owner may be shorter than the display by the menu bar (the Space is the part below the
+camera housing while this process may see the whole display). Anything else, other modes
+included, is unchanged. Test: tests/runtime/foreign-owner.c with fullscreen.c, checked with
+tests/runtime/onscreen.swift (FINEWINE_TEST_FULLSCREEN=1 step in the runtime test script).
+
+diff -ru a/dlls/winemac.drv/cocoa_window.h b/dlls/winemac.drv/cocoa_window.h
+--- a/dlls/winemac.drv/cocoa_window.h
++++ b/dlls/winemac.drv/cocoa_window.h
+@@ -84,6 +84,7 @@
+     BOOL autoFullScreenSuppressed;  /* the user took it out again; leave it out until it stops covering the screen */
+     BOOL autoFullScreenExitPending; /* it stopped covering the screen while it was still on its way in */
+     BOOL roundedCorners;            /* FineWine: a window without a Mac title bar is given a Mac window's corners */
++    BOOL foreignOwned;              /* FineWine: owned by a full-screen window of another process; shown in its Space */
+ 
+     int draggingPhase;
+     NSPoint dragStartPosition;
+diff -ru a/dlls/winemac.drv/cocoa_window.m b/dlls/winemac.drv/cocoa_window.m
+--- a/dlls/winemac.drv/cocoa_window.m
++++ b/dlls/winemac.drv/cocoa_window.m
+@@ -1124,10 +1124,37 @@
+             [self setMovable:[self allowsMovingWithMaximized:maximized]];
+     }
+ 
++    - (void) wine_setForeignOwned:(BOOL)value
++    {
++        if (foreignOwned == value) return;
++        foreignOwned = value;
++        [self adjustFullScreenBehavior:[self collectionBehavior] & ~(NSWindowCollectionBehaviorFullScreenAuxiliary |
++                                                                     NSWindowCollectionBehaviorCanJoinAllSpaces)];
++        [[WineApplicationController sharedController] adjustWindowLevels];
++    }
++
+     - (void) adjustFullScreenBehavior:(NSWindowCollectionBehavior)behavior
+     {
+         NSUInteger style = [self styleMask];
+ 
++        /* FineWine: a window owned by a window of another process (a game's overlay that is a
++         * program of its own, such as Hypergryph's PlatformProcess) cannot be made a Cocoa child
++         * of its owner, which lives in the other process. On Windows it stays with its owner;
++         * here, while the owner is full screen in a Space of its own (window.c), it is shown in
++         * every Space, the game's included, instead of only on the desktop. */
++        if (foreignOwned)
++        {
++            behavior &= ~(NSWindowCollectionBehaviorFullScreenPrimary | NSWindowCollectionBehaviorMoveToActiveSpace |
++                          NSWindowCollectionBehaviorStationary);
++            behavior |= NSWindowCollectionBehaviorFullScreenAuxiliary | NSWindowCollectionBehaviorCanJoinAllSpaces;
++            if (behavior != [self collectionBehavior])
++            {
++                [self setCollectionBehavior:behavior];
++                [self adjustFeaturesForState];
++            }
++            return;
++        }
++
+         if (autoFullScreen ||
+             (behavior & NSWindowCollectionBehaviorParticipatesInCycle &&
+             style & NSWindowStyleMaskResizable && !(style & NSWindowStyleMaskUtilityWindow) && !maximized &&
+@@ -1225,6 +1252,11 @@
+         else
+             level = NSNormalWindowLevel;
+ 
++        /* FineWine: a window owned by a window of another process stays above that window, as
++         * an owned window does on Windows (see adjustFullScreenBehavior:). */
++        if (foreignOwned && level < NSFloatingWindowLevel)
++            level = NSFloatingWindowLevel;
++
+         if (active)
+         {
+             BOOL captured;
+@@ -1716,7 +1748,17 @@
+             WineWindow* parent;
+             WineWindow* child;
+ 
+-            [controller transformProcessToForeground:!self.preventsAppActivation];
++            /* FineWine: a process that only shows windows owned by another process's window (a
++             * game's overlay program) stays an accessory app: no Dock icon and menu bar of its own,
++             * and macOS lets an accessory app's windows into the game's full-screen Space, which
++             * it does not do for an ordinary app that is not in front. */
++            if (foreignOwned && [NSApp activationPolicy] != NSApplicationActivationPolicyRegular)
++            {
++                if ([NSApp activationPolicy] != NSApplicationActivationPolicyAccessory)
++                    [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
++            }
++            else
++                [controller transformProcessToForeground:!self.preventsAppActivation];
+             if ([NSApp isHidden])
+             {
+                 /* FineWine: unhide: also activates the app. A program that the user hid (or
+@@ -1799,6 +1841,10 @@
+                 next = [controller frontWineWindow];
+                 if (next && [self level] < [next level])
+                     [self setLevel:[next level]];
++                /* FineWine: see minimumLevelForActive:. Set before the window is ordered in:
++                 * the level pass only reaches windows already in the active Space. */
++                if (foreignOwned && [self level] < NSFloatingWindowLevel)
++                    [self setLevel:NSFloatingWindowLevel];
+                 [self orderFront:nil];
+                 needAdjustWindowLevels = TRUE;
+             }
+@@ -1961,7 +2007,7 @@
+         static NSInteger spaceWindowNumber;
+         WineWindow* other = spaceWindowNumber ? (WineWindow*)[NSApp windowWithWindowNumber:spaceWindowNumber] : nil;
+ 
+-        if (!covers || autoFullScreen || autoFullScreenSuppressed) return FALSE;
++        if (!covers || autoFullScreen || autoFullScreenSuppressed || foreignOwned) return FALSE;
+         if ([self styleMask] & NSWindowStyleMaskFullScreen) return FALSE;
+         if (enteringFullScreen || exitingFullScreen) return FALSE;
+         if (![self isVisible] || [self parentWindow] || self.latentParentWindow || self.disabled) return FALSE;
+@@ -3629,6 +3675,19 @@
+ {
+     OnMainThread(^{
+         [window setMacDrvParentWindow:parent];
++    });
++}
++
++/***********************************************************************
++ *              macdrv_set_cocoa_window_foreign_owned
++ *
++ * FineWine: marks a Cocoa window as owned by a window of another process, which it then
++ * follows into the active Space (see adjustFullScreenBehavior:).
++ */
++void macdrv_set_cocoa_window_foreign_owned(WineWindow *window, int foreign_owned)
++{
++    OnMainThread(^{
++        [window wine_setForeignOwned:!!foreign_owned];
+     });
+ }
+ 
+diff -ru a/dlls/winemac.drv/macdrv.h b/dlls/winemac.drv/macdrv.h
+--- a/dlls/winemac.drv/macdrv.h
++++ b/dlls/winemac.drv/macdrv.h
+@@ -256,6 +256,7 @@
+     unsigned int        minimized : 1;          /* is window minimized? */
+     unsigned int        fullscreen : 1;         /* is the window visible rect fullscreen? (unrelated to native AppKit/Cocoa fullscreen) */
+     unsigned int        menu_bar_known : 1;     /* FineWine: has its Cocoa window been given its menu bar? */
++    unsigned int        foreign_owned : 1;      /* FineWine: owned by a full-screen window of another process? */
+     unsigned int        menu_bar_hash;          /* FineWine: of the menu bar it was given (nativemenu.c) */
+ };
+ 
+diff -ru a/dlls/winemac.drv/macdrv_cocoa.h b/dlls/winemac.drv/macdrv_cocoa.h
+--- a/dlls/winemac.drv/macdrv_cocoa.h
++++ b/dlls/winemac.drv/macdrv_cocoa.h
+@@ -509,6 +509,7 @@
+ extern void macdrv_set_cocoa_window_frame(WineWindow *window, const CGRect* new_frame);
+ extern void macdrv_get_cocoa_window_frame(WineWindow *window, CGRect* out_frame);
+ extern void macdrv_set_cocoa_parent_window(WineWindow *window, WineWindow *parent);
++extern void macdrv_set_cocoa_window_foreign_owned(WineWindow *window, int foreign_owned);
+ 
+ /* file panels (FineWine), see cocoa_filepanel.m */
+ struct macdrv_file_panel_request;
+diff -ru a/dlls/winemac.drv/window.c b/dlls/winemac.drv/window.c
+--- a/dlls/winemac.drv/window.c
++++ b/dlls/winemac.drv/window.c
+@@ -225,6 +225,43 @@
+ 
+ 
+ /***********************************************************************
++ *              finewine_owner_in_fullscreen_space
++ *
++ * FineWine: whether a window's owner is a window of another process that is full screen in a
++ * Space of its own (FINEWINE_FULLSCREEN=space, which the owner's process passes on to the
++ * programs it starts): a game, and the window an overlay program of the game's shows over it.
++ * Such an owner has no Cocoa window in this process to be the window's parent, and the window
++ * would open on the desktop instead of over the game (see adjustFullScreenBehavior:).
++ */
++static BOOL finewine_owner_in_fullscreen_space(HWND owner)
++{
++    const char *mode = getenv("FINEWINE_FULLSCREEN");
++    MONITORINFO info = { .cbSize = sizeof(info) };
++    HMONITOR monitor;
++    DWORD pid = 0, style;
++    RECT rect;
++    LONG menu_bar;
++
++    if (!owner || !mode || strcmp(mode, "space")) return FALSE;
++    NtUserGetWindowThread(owner, &pid);
++    if (!pid || pid == GetCurrentProcessId()) return FALSE;
++    style = NtUserGetWindowLongW(owner, GWL_STYLE);
++    if (!(style & WS_VISIBLE) || (style & WS_MINIMIZE)) return FALSE;
++    if (!NtUserGetWindowRect(owner, &rect, NtUserGetWinMonitorDpi(owner, MDT_DEFAULT))) return FALSE;
++    if (!(monitor = NtUserMonitorFromWindow(owner, MONITOR_DEFAULTTONULL)) ||
++        !NtUserGetMonitorInfo(monitor, &info)) return FALSE;
++    TRACE("owner %p rect %s monitor %s work %s\n", owner, wine_dbgstr_rect(&rect),
++          wine_dbgstr_rect(&info.rcMonitor), wine_dbgstr_rect(&info.rcWork));
++    /* A window in a full-screen Space has the display's height less the menu bar's (the part
++     * below the camera housing), and this process may see the display at its whole height, with
++     * the menu bar as the top of its work area: the owner may be shorter by that much. */
++    menu_bar = max(0, info.rcWork.top - info.rcMonitor.top);
++    return rect.left <= info.rcMonitor.left && rect.top <= info.rcMonitor.top &&
++           rect.right >= info.rcMonitor.right && rect.bottom >= info.rcMonitor.bottom - menu_bar;
++}
++
++
++/***********************************************************************
+  *              set_cocoa_window_properties
+  *
+  * Set the window properties for a Cocoa window based on its Windows
+@@ -246,6 +283,16 @@
+         owner = NtUserGetAncestor(owner, GA_ROOT);
+     owner_win = macdrv_get_cocoa_window(owner, TRUE);
+     macdrv_set_cocoa_parent_window(data->cocoa_window, owner_win);
++    if (!owner_win && finewine_owner_in_fullscreen_space(owner) != data->foreign_owned)
++    {
++        data->foreign_owned = !data->foreign_owned;
++        macdrv_set_cocoa_window_foreign_owned(data->cocoa_window, data->foreign_owned);
++    }
++    else if (owner_win && data->foreign_owned)
++    {
++        data->foreign_owned = FALSE;
++        macdrv_set_cocoa_window_foreign_owned(data->cocoa_window, FALSE);
++    }
+ 
+     wf = get_cocoa_window_features(data, style, ex_style);
+     macdrv_set_cocoa_window_features(data->cocoa_window, &wf);

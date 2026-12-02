@@ -710,6 +710,7 @@
 "steam.err_no_program" = "Steam 沒有說明要啟動哪個程式。";
 "steam.err_no_app_id" = "Steam 沒有說明這是哪個遊戲。";
 "steam.err_no_runtime" = "FineWine 的執行階段都不包含 Steam 橋接。請更新 FineWine 後再試一次。";
+"steam.err_open_steam" = "此遊戲由 Steam 啟動。無法開啟 Steam：請確認已安裝 Steam 後再試一次。";
 "steam.err_valve_download" = "無法從 Valve 下載 Steam 的 Windows 用戶端檔案（%@）。請檢查網路連線後再試一次。";
 "steam.err_valve_checksum" = "來自 Valve 的「%@」不是 FineWine 預期的檔案，因此未使用。";
 "steam.prefix_pill" = "Steam 前置環境";

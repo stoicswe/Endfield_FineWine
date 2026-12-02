@@ -710,6 +710,7 @@
 "steam.err_no_program" = "Steam이 시작할 프로그램을 알려 주지 않았습니다.";
 "steam.err_no_app_id" = "Steam이 어떤 게임인지 알려 주지 않았습니다.";
 "steam.err_no_runtime" = "FineWine의 런타임에 Steam 브리지가 없습니다. FineWine을 업데이트한 뒤 다시 시도하세요.";
+"steam.err_open_steam" = "이 게임은 Steam이 실행합니다. Steam을 열 수 없습니다. Steam이 설치되어 있는지 확인한 뒤 다시 시도하세요.";
 "steam.err_valve_download" = "Valve에서 Steam의 Windows 클라이언트 파일을 다운로드할 수 없습니다(%@). 인터넷 연결을 확인하고 다시 시도하세요.";
 "steam.err_valve_checksum" = "Valve에서 받은 “%@”은(는) FineWine이 예상한 파일이 아니어서 사용하지 않았습니다.";
 "steam.prefix_pill" = "Steam 프리픽스";

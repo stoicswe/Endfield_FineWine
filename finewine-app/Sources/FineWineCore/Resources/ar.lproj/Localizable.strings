@@ -705,6 +705,7 @@
 "steam.err_no_program" = "لم يحدّد Steam البرنامج المطلوب تشغيله.";
 "steam.err_no_app_id" = "لم يحدّد Steam أي لعبة هذه.";
 "steam.err_no_runtime" = "لا تحتوي أي من بيئات تشغيل FineWine على جسر Steam. حدّث FineWine ثم حاول مرة أخرى.";
+"steam.err_open_steam" = "يبدأ Steam هذه اللعبة. تعذّر فتح Steam: تأكد من تثبيته ثم حاول مرة أخرى.";
 "steam.err_valve_download" = "تعذّر تنزيل ملفات عميل Steam لنظام Windows من Valve (%@). تحقق من اتصال الإنترنت وحاول مرة أخرى.";
 "steam.err_valve_checksum" = "الملف «%@» من Valve ليس الملف الذي يتوقعه FineWine، لذلك لم يُستخدم.";
 "steam.prefix_pill" = "حاوية Steam";

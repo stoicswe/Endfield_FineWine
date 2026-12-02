@@ -710,6 +710,7 @@
 "steam.err_no_program" = "Steam から起動するプログラムが指定されませんでした。";
 "steam.err_no_app_id" = "Steam からどのゲームかが伝えられませんでした。";
 "steam.err_no_runtime" = "FineWine のランタイムに Steam ブリッジがありません。FineWine をアップデートしてからもう一度お試しください。";
+"steam.err_open_steam" = "このゲームは Steam から起動します。Steam を開けませんでした。Steam がインストールされているか確認してから、もう一度お試しください。";
 "steam.err_valve_download" = "Steam の Windows クライアントファイルを Valve からダウンロードできませんでした（%@）。インターネット接続を確認してもう一度お試しください。";
 "steam.err_valve_checksum" = "Valve から取得した“%@”は FineWine が想定するファイルではないため、使用しませんでした。";
 "steam.prefix_pill" = "Steam プレフィックス";

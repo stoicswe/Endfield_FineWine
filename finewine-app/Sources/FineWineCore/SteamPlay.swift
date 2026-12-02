@@ -500,6 +500,46 @@ public struct SteamRun: Equatable, Sendable {
         }
     }
 
+    /// Whether what Steam asked to run is one of Steam's own helpers rather than the game:
+    /// the install-script evaluator Steam runs before each start (`legacycompat/iscriptevaluator.exe`
+    /// in the client), or a shared redistributable installer. Those run in the game's prefix
+    /// but are not listed in it: listed under the game's name, they were a second entry that
+    /// started nothing anyone could see.
+    public static func isSteamHelper(_ executable: URL, installPath: URL?) -> Bool {
+        let components = executable.standardizedFileURL.pathComponents.map { $0.lowercased() }
+        if components.last == "iscriptevaluator.exe" || components.contains("legacycompat") { return true }
+        if components.contains("_commonredist") || components.contains("steamworks shared") { return true }
+        if let installPath {
+            // As written, or with links resolved: Steam may name either form.
+            // (A path that does not exist yet keeps /var where an existing one becomes /private/var.)
+            func plain(_ url: URL) -> String {
+                let path = url.path.lowercased()
+                return path.hasPrefix("/private/") ? String(path.dropFirst("/private".count)) : path
+            }
+            func inside(_ exe: URL, _ folder: URL) -> Bool {
+                let base = plain(folder)
+                return plain(exe).hasPrefix(base.hasSuffix("/") ? base : base + "/")
+            }
+            let exe = executable.standardizedFileURL, folder = installPath.standardizedFileURL
+            if !inside(exe, folder), !inside(exe.resolvingSymlinksInPath(), folder.resolvingSymlinksInPath()) { return true }
+        }
+        return false
+    }
+
+    /// Whether the program a Steam prefix lists is one of Steam's helpers (`isSteamHelper`),
+    /// for entries listed before helpers were left out.
+    static func isListedSteamHelper(_ program: Program, inPrefix prefix: URL) -> Bool {
+        guard let exe = WindowsPath.macURL(for: program.windowsPath, inPrefix: prefix) else { return false }
+        return isSteamHelper(exe, installPath: nil)
+    }
+
+    /// The link that has the Mac Steam client start a game, which then comes back to FineWine
+    /// through the Steam tool with Steam's bridge in place.
+    public static func steamLaunchURL(appID: String) -> URL? {
+        guard !appID.isEmpty, appID.allSatisfy(\.isNumber) else { return nil }
+        return URL(string: "steam://rungameid/\(appID)")
+    }
+
     /// A prefix name for the game that the store accepts and that is free.
     static func prefixName(for game: String?, appID: String, taken: [String]) -> String {
         let cleaned = (game ?? "").components(separatedBy: CharacterSet(charactersIn: "/:\\\n\r")).joined(separator: " ")
@@ -539,7 +579,12 @@ extension PrefixService {
             prefix.metadata.steamAppID = run.appID
             try prefixes.save(prefix)
         }
+        prefix = try removeSteamHelperPrograms(from: prefix)
         let windowsPath = WindowsPath.windowsPath(for: run.executable, inPrefix: prefix.directory)
+        // Steam's own helpers run in the prefix but are not listed in it.
+        if SteamRun.isSteamHelper(run.executable, installPath: run.installPath) {
+            return (prefix, Program(name: run.executable.deletingPathExtension().lastPathComponent, windowsPath: windowsPath))
+        }
         if let program = prefix.metadata.programs.first(where: {
             $0.windowsPath.caseInsensitiveCompare(windowsPath) == .orderedSame }) {
             return (prefix, program)
@@ -549,6 +594,29 @@ extension PrefixService {
         let program = Program(name: name, windowsPath: windowsPath)
         prefix = try addProgram(program, to: prefix)
         return (prefix, prefix.metadata.programs.first { $0.id == program.id } ?? program)
+    }
+
+    /// Takes Steam's helpers out of a Steam prefix's list, with their shortcut apps: FineWine
+    /// before this listed each one under the game's name. Changes nothing in other prefixes.
+    @discardableResult
+    public func removeSteamHelperPrograms(from prefix: Prefix) throws -> Prefix {
+        guard prefix.isSteamPrefix else { return prefix }
+        let helpers = prefix.metadata.programs.filter { SteamRun.isListedSteamHelper($0, inPrefix: prefix.directory) }
+        guard !helpers.isEmpty else { return prefix }
+        var updated = prefix
+        for helper in helpers { updated = try removeProgram(id: helper.id, from: updated) }
+        return updated
+    }
+
+    /// How FineWine starts a program of a Steam prefix: through the Mac Steam client, which
+    /// hands the game back to the Steam tool with its bridge (a game started any other way has
+    /// no Steam to talk to). `nil` for a program that is not the prefix's game.
+    public func steamLaunchURL(for program: Program, in prefix: Prefix) -> URL? {
+        guard prefix.isSteamPrefix, let appID = prefix.metadata.steamAppID,
+              !SteamRun.isListedSteamHelper(program, inPrefix: prefix.directory),
+              let exe = WindowsPath.macURL(for: program.windowsPath, inPrefix: prefix.directory),
+              exe.standardizedFileURL.pathComponents.contains(where: { $0.lowercased() == "steamapps" }) else { return nil }
+        return SteamRun.steamLaunchURL(appID: appID)
     }
 
     /// Puts what the game needs to find Steam into the prefix's Steam folder: the bridge's

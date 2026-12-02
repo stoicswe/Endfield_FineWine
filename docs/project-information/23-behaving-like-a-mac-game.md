@@ -188,3 +188,28 @@ Checked with Portal (its main menu fills the Space at 3024x1898, seen in a captu
 window) and with `tests/runtime/d3d9-fullscreen.c` (in the test script with
 `FINEWINE_TEST_FULLSCREEN=1`). Not checked: a window being resized by hand while a game draws,
 and switching away from a game and back.
+
+## A game's overlay program in the game's Space (runtime patch 0113)
+
+Hypergryph's games (Arknights, Arknights: Endfield) show announcements from a program of its
+own, `PlatformProcess.exe`. The game starts it with `-parentpid=<game>`; it finds the game's
+window with `EnumWindows` and makes it the owner of its own window with
+`SetWindowLongPtrW(GWLP_HWNDPARENT)`. On Windows an owned window stays above its owner. The Mac
+driver makes an owned window a Cocoa child of its owner, which only works within one process,
+so the announcements were an ordinary window of a second app. With the game in its full-screen
+Space they opened on the desktop instead (issue 135).
+
+macOS keeps an ordinary app's windows out of another app's full-screen Space unless that app is
+in front; neither "move to active Space" nor "join all Spaces" changed that, nor did a raised
+level. An accessory app's windows are let in. So a window whose owner is a full-screen window of
+another process, in space mode, now makes its process an accessory app (when the process had
+shown no ordinary window before: no Dock icon or menu bar of its own), joins all Spaces as a
+full-screen auxiliary window, and stays at the floating level, above the game. The check allows
+the owner to be shorter than the display by the menu bar, because the two processes can see the
+display at different heights while the Space is made.
+
+Checked with `tests/runtime/foreign-owner.c` beside `fullscreen.c`, with
+`tests/runtime/onscreen.swift` reading which windows are on screen
+(`FINEWINE_TEST_FULLSCREEN=1`). Not checked: the real games; clicking and typing in the overlay;
+that while the game is full screen the overlay also shows on the desktop if the user swipes
+there.

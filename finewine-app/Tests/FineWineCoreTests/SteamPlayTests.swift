@@ -244,6 +244,52 @@ final class SteamPlayTests: XCTestCase {
         XCTAssertEqual(SteamRun.prefixName(for: "Game", appID: "5", taken: ["Game", "Game (Steam)"]), "Game (Steam 2)")
     }
 
+    func testSteamsHelpersAreNotListedAndTheGameIsStartedThroughSteam() throws {
+        let sandbox = Sandbox()
+        let store = RuntimeStore(paths: sandbox.paths, bundledRoot: nil)
+        _ = try store.installManaged(from: bridgedRuntime(sandbox))
+        let service = PrefixService(paths: sandbox.paths, runner: EndingRunner(), runtimes: store)
+        let client = client(sandbox)
+        let gameFolder = client.root.appendingPathComponent("steamapps/common/Palworld")
+        let game = gameFolder.appendingPathComponent("Palworld.exe")
+        sandbox.write("MZ", to: game)
+        sandbox.write("\"AppState\"\n{\n\t\"name\"\t\t\"Palworld\"\n}\n", to: client.root.appendingPathComponent("steamapps/appmanifest_1623730.acf"))
+        let evaluator = client.root.appendingPathComponent("Steam.AppBundle/Steam/Contents/MacOS/legacycompat/iscriptevaluator.exe")
+        sandbox.write("MZ", to: evaluator)
+        let env = ["SteamAppId": "1623730", "STEAM_COMPAT_INSTALL_PATH": gameFolder.path]
+
+        XCTAssertTrue(SteamRun.isSteamHelper(evaluator, installPath: gameFolder))
+        XCTAssertTrue(SteamRun.isSteamHelper(evaluator, installPath: nil))
+        XCTAssertTrue(SteamRun.isSteamHelper(client.root.appendingPathComponent("steamapps/common/Steamworks Shared/_CommonRedist/vcredist/2022/VC_redist.x64.exe"), installPath: gameFolder))
+        XCTAssertFalse(SteamRun.isSteamHelper(game, installPath: gameFolder))
+        XCTAssertFalse(SteamRun.isSteamHelper(gameFolder.appendingPathComponent("Pal/Binaries/Win64/Palworld-Win64-Shipping.exe"), installPath: gameFolder))
+
+        // Steam runs its install-script evaluator before the game: it runs, but is not listed
+        let first = try XCTUnwrap(SteamRun.parse(arguments: ["run", evaluator.path, "--get-current-step", "1623730"], environment: env))
+        let (prefix, helper) = try service.prepareSteamPrefix(for: first, client: client)
+        XCTAssertEqual(prefix.name, "Palworld")
+        XCTAssertTrue(prefix.metadata.programs.isEmpty)
+        XCTAssertEqual(helper.name, "iscriptevaluator")
+        let second = try XCTUnwrap(SteamRun.parse(arguments: ["waitforexitandrun", game.path], environment: env))
+        let (listed, program) = try service.prepareSteamPrefix(for: second, client: client)
+        XCTAssertEqual(listed.metadata.programs.map(\.name), ["Palworld"])
+
+        // an entry for the evaluator listed by an earlier FineWine is taken out again
+        var old = listed
+        old.metadata.programs.insert(Program(name: "Palworld", windowsPath: helper.windowsPath), at: 0)
+        try service.prefixes.save(old)
+        let again = try service.prepareSteamPrefix(for: second, client: client)
+        XCTAssertEqual(again.prefix.metadata.programs.map(\.id), [program.id])
+
+        // FineWine starts the game through Steam; other prefixes' programs as before
+        XCTAssertEqual(service.steamLaunchURL(for: program, in: again.prefix)?.absoluteString, "steam://rungameid/1623730")
+        XCTAssertNil(service.steamLaunchURL(for: helper, in: again.prefix))
+        var plain = again.prefix
+        plain.metadata.steamAppID = nil
+        XCTAssertNil(service.steamLaunchURL(for: program, in: plain))
+        XCTAssertNil(SteamRun.steamLaunchURL(appID: "12; rm"))
+    }
+
     func testAGameGetsAPrefixOfItsOwnAndIsStartedThroughTheBridge() throws {
         let sandbox = Sandbox()
         let store = RuntimeStore(paths: sandbox.paths, bundledRoot: nil)
