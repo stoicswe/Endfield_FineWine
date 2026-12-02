@@ -245,6 +245,18 @@ struct ConfigurationTab: View {
                     .labelsHidden().fixedSize()
                 }
                 if let problem = vkd3dProtonProblem { settingNote(problem) }
+                Toggle(isOn: $draft.metalPipelineArchive) {
+                    Text(l10n.tr("config.pipeline_archive_title"))
+                    Text(l10n.tr("config.pipeline_archive_desc"))
+                }
+                Toggle(isOn: $draft.tuneShaderCompilation) {
+                    Text(l10n.tr("config.tune_compile_title"))
+                    Text(l10n.tr("config.tune_compile_desc", "\(HostMachine.performanceCores)"))
+                }
+                Toggle(isOn: $draft.skipUnrealShaderSetup) {
+                    Text(l10n.tr("config.skip_unreal_setup_title"))
+                    Text(l10n.tr("config.skip_unreal_setup_desc"))
+                }
                 Row(label: l10n.tr("config.fullscreen_label"), detail: l10n.tr("config.fullscreen_detail")) {
                     Picker(l10n.tr("config.fullscreen_label"), selection: $draft.fullScreenMode) {
                         ForEach(FullScreenMode.allCases, id: \.self) { Text($0.displayName).tag($0) }
@@ -303,6 +315,8 @@ struct ConfigurationTab: View {
                 }
                 .disabled(lacks(.metalHUD))
             }
+
+            ShaderCacheCard(prefix: prefix)
 
             Card(title: l10n.tr("config.perf_card"), symbol: "speedometer", footnote: syncNote) {
                 Row(label: l10n.tr("config.sync_label"), detail: l10n.tr("config.sync_detail")) {
@@ -652,4 +666,83 @@ private func renderSizeLabel(_ percent: Int) -> String {
     let width = Int((screen.frame.width * scale * Double(percent) / 100).rounded())
     let height = Int((screen.frame.height * scale * Double(percent) / 100).rounded())
     return LanguageManager.shared.tr("config.render_size_value", percent, width, height)
+}
+
+
+/// The compiled shaders kept for a prefix, with their sizes, and a way to remove them.
+struct ShaderCacheCard: View {
+    @EnvironmentObject private var model: AppModel
+    @ObservedObject private var l10n = LanguageManager.shared
+    let prefix: Prefix
+    @State private var entries: [ShaderCaches.Entry]?
+    @State private var busy = false
+    @State private var confirmShared = false
+
+    private func size(_ bytes: Int64) -> String { ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file) }
+    private var own: [ShaderCaches.Entry] { (entries ?? []).filter { !$0.shared } }
+    private var shared: [ShaderCaches.Entry] { (entries ?? []).filter(\.shared) }
+
+    private func name(_ kind: ShaderCaches.Kind) -> String { l10n.tr("shadercache.kind.\(kind.rawValue)") }
+
+    private func reload() async {
+        entries = await model.shaderCacheEntries(for: prefix)
+    }
+
+    var body: some View {
+        Card(title: l10n.tr("shadercache.card"), symbol: "cpu", footnote: l10n.tr("shadercache.footnote")) {
+            if let entries {
+                if entries.isEmpty {
+                    Text(l10n.tr("shadercache.none")).foregroundStyle(.secondary)
+                }
+                ForEach(own) { row($0) }
+                if !shared.isEmpty {
+                    Divider()
+                    Text(l10n.tr("shadercache.shared_header")).font(.footnote).foregroundStyle(.secondary)
+                    ForEach(shared) { row($0) }
+                }
+                Divider()
+                HStack {
+                    Text(l10n.tr("shadercache.total", size(own.reduce(0) { $0 + $1.bytes })))
+                        .font(.callout.monospacedDigit()).foregroundStyle(.secondary)
+                    Spacer()
+                    Button(l10n.tr("shadercache.clear")) {
+                        Task { busy = true; await model.clearShaderCaches(for: prefix, includingShared: false); await reload(); busy = false }
+                    }
+                    .fwButton().disabled(own.isEmpty || busy || model.isRunning(prefix))
+                    Button(l10n.tr("shadercache.clear_all")) { confirmShared = true }
+                        .fwButton().disabled(entries.isEmpty || busy || model.isRunning(prefix))
+                }
+                if model.isRunning(prefix) {
+                    Label(l10n.tr("shadercache.running"), systemImage: "info.circle")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+            } else {
+                ProgressView().controlSize(.small)
+            }
+        }
+        .task(id: prefix.id) { await reload() }
+        .confirmationDialog(l10n.tr("shadercache.clear_all_title"), isPresented: $confirmShared) {
+            Button(l10n.tr("shadercache.clear_all"), role: .destructive) {
+                Task { busy = true; await model.clearShaderCaches(for: prefix, includingShared: true); await reload(); busy = false }
+            }
+        } message: {
+            Text(l10n.tr("shadercache.clear_all_message"))
+        }
+    }
+
+    private func row(_ entry: ShaderCaches.Entry) -> some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(name(entry.kind))
+                Text(entry.url.lastPathComponent).font(.footnote).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+            }
+            Spacer()
+            Text(size(entry.bytes)).font(.callout.monospacedDigit()).foregroundStyle(.secondary)
+            Button {
+                NSWorkspace.shared.activateFileViewerSelecting([entry.url])
+            } label: { Image(systemName: "magnifyingglass") }
+            .buttonStyle(.borderless)
+            .help(l10n.tr("shadercache.show"))
+        }
+    }
 }

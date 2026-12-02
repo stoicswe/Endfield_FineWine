@@ -265,6 +265,18 @@ final class AppModel: ObservableObject {
     func prefix(_ id: UUID?) -> Prefix? { prefixes.first { $0.id == id } }
     func runtime(for prefix: Prefix) -> WineRuntime? { runtimes.first { $0.id == prefix.metadata.runtimeID } }
     func profile(for prefix: Prefix) -> GameProfile? { profiles.first { $0.id == prefix.metadata.profileID } }
+    /// The prefix's shader caches on disk, with their sizes (read off the main thread).
+    func shaderCacheEntries(for prefix: Prefix) async -> [ShaderCaches.Entry] {
+        let caches = service.shaderCaches
+        return await Task.detached(priority: .utility) { caches.entries(for: prefix) }.value
+    }
+
+    /// Removes the prefix's shader caches; Metal's shared ones too when asked.
+    func clearShaderCaches(for prefix: Prefix, includingShared: Bool) async {
+        let caches = service.shaderCaches
+        _ = await Task.detached(priority: .utility) { caches.clear(for: prefix, includingShared: includingShared) }.value
+    }
+
     func isRunning(_ prefix: Prefix) -> Bool { !(running[prefix.id] ?? []).isEmpty || alive.contains(prefix.id) }
 
     /// Whether MetalFX upscaling is on in a prefix's running programs, as far as FineWine

@@ -655,13 +655,17 @@ public struct PrefixService {
         if planner.usesVkd3dProtonCache(plan) { ShaderCaches.prepareVkd3dProtonDirectory(inPrefix: prefix.directory) }
     }
 
-    /// Writes the Unreal Engine settings a game gets by itself (`GameFixes.unrealEngine`) into
-    /// its user Engine.ini, before it starts. Returns a line for the game's log, or none.
+    /// Writes what FineWine sets for an Unreal Engine game into its Engine.ini before it
+    /// starts (`LaunchPlanner.unrealEngineEdits`): the game's own fix and the prefix's shader
+    /// settings, and takes out what FineWine set for a setting that is now off. Returns lines
+    /// for the game's log.
     func applyUnrealEngineSettings(for program: Program, planner: LaunchPlanner, in prefix: Prefix) -> [String] {
-        guard let settings = planner.unrealEngineSettings(for: program) else { return [] }
-        UnrealEngineConfig.apply(settings, inPrefix: prefix.directory)
-        let list = settings.systemSettings.map { "\($0.name)=\($0.value)" }.joined(separator: ", ")
-        return ["FineWine: game fix: Unreal Engine setting \(list) in the game's Engine.ini"]
+        guard let edits = planner.unrealEngineEdits(for: program) else { return [] }
+        UnrealEngineConfig.edit(project: edits.project, inPrefix: prefix.directory,
+                                set: edits.set, removeIfFineWines: edits.remove)
+        guard !edits.set.isEmpty else { return [] }
+        let list = edits.set.map { "\($0.name)=\($0.value)" }.joined(separator: ", ")
+        return ["FineWine: Unreal Engine game \(edits.project): \(list) in its Engine.ini"]
     }
 
     @discardableResult

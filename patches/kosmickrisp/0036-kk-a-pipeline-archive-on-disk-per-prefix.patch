@@ -1,0 +1,314 @@
+kk: a pipeline archive on disk per prefix
+
+FineWine's own. Metal keeps what it compiles in a per-program cache by itself, but that cache
+is shared, limited in size and outside the prefix: FineWine can neither show it per prefix nor
+be sure it is still there. With FW_KK_PIPELINE_ARCHIVE_DIR set (the app sets it to a folder in
+the prefix), the Metal 4 compilers record the GPU binaries of the pipelines they build
+(MTL4PipelineDataSetSerializer, capture binaries), and every compute and render pipeline build
+passes the archives earlier sessions wrote as MTL4CompilerTaskOptions.lookupArchives.
+
+A serializer empties itself when it writes, so every write is a chunk file of its own
+(<time>-<pid>-<n>.mtl4archive, written to .tmp and renamed): every FW_KK_PIPELINE_ARCHIVE_FLUSH_S
+seconds (default 120) while new pipelines were built, which also bounds the memory the serializer
+holds, when the last compiler is released, and at exit. At start, left-over .tmp files go, and
+the oldest chunks are deleted beyond FW_KK_PIPELINE_ARCHIVE_MAX_FILES (default 128) or
+FW_KK_PIPELINE_ARCHIVE_MAX_MB (default 2048); a chunk Metal will not load (another macOS or GPU)
+is deleted. Pipelines found in an archive are recorded again, so what a game still uses moves
+into the newest chunks and survives the limits. Unset, empty or "0": no change.
+
+Also FW_KK_MAX_CONCURRENT_COMPILATION=1 sets MTLDevice.shouldMaximizeConcurrentCompilation.
+On an M3 (8 cores) Metal uses 8 compiler threads either way; Macs with more cores get more.
+
+How it was checked: a native test (scratchpad) wrote an archive from a Control Resonant compute
+shader and a new process found the pipeline in it (0.5 ms against 54 ms); serializer writes hold
+only what was built since the previous write. tests/runtime/d3d12-dxil-draw.c on vkd3d-proton
+run twice with the variable set: run 1 wrote a 64-pipeline chunk (1.6 MB) at exit, run 2 read
+it, both pass. The speed-up for a game on top of Metal's own cache is not measured.
+
+Generated-by: LLM
+---
+diff --git a/src/kosmickrisp/bridge/mtl_compiler.h b/src/kosmickrisp/bridge/mtl_compiler.h
+index 1a70778..07e663d 100644
+--- a/src/kosmickrisp/bridge/mtl_compiler.h
++++ b/src/kosmickrisp/bridge/mtl_compiler.h
+@@ -17,6 +17,8 @@ enum mtl_pixel_format;
+ 
+ /* Compiler */
+ mtl_compiler *mtl_new_compiler(mtl_device *device);
++/* FineWine: writes what the pipeline archive recorded (FW_KK_PIPELINE_ARCHIVE_DIR). */
++void mtl_fw_pipeline_archive_write(void);
+ 
+ /* Library */
+ mtl_library *
+diff --git a/src/kosmickrisp/bridge/mtl_compiler.m b/src/kosmickrisp/bridge/mtl_compiler.m
+index ebdd9a9..6561798 100644
+--- a/src/kosmickrisp/bridge/mtl_compiler.m
++++ b/src/kosmickrisp/bridge/mtl_compiler.m
+@@ -15,20 +15,211 @@
+ #include <Metal/MTL4RenderPipeline.h>
+ #include <Metal/MTLDevice.h>
+ 
++#include <Metal/MTL4Archive.h>
++#include <Metal/MTL4Compiler.h>
++#include <Metal/MTL4PipelineDataSetSerializer.h>
++#include <Foundation/Foundation.h>
++
++#include <errno.h>
+ #include <limits.h>
++#include <string.h>
++#include <time.h>
+ #include <stdatomic.h>
+ #include <stdio.h>
+ #include <stdlib.h>
+ #include <unistd.h>
+ 
++/* FineWine: a pipeline archive kept on disk, for one prefix.
++ *
++ * Metal caches what it compiles by itself, per program, but the cache is shared, limited and
++ * not under the prefix's control. With FW_KK_PIPELINE_ARCHIVE_DIR set (the app sets it to a
++ * folder in the prefix), every Metal 4 compiler records the GPU binaries of the pipelines it
++ * builds (MTL4PipelineDataSetSerializer), and every pipeline build looks them up in the
++ * archives earlier sessions left (MTL4CompilerTaskOptions.lookupArchives). A serializer empties
++ * itself when it writes, so each write is a "chunk" file of its own: every
++ * FW_KK_PIPELINE_ARCHIVE_FLUSH_S seconds (default 120) while new pipelines were built, when the
++ * last compiler is released and at exit. At start the oldest chunks are deleted beyond
++ * FW_KK_PIPELINE_ARCHIVE_MAX_FILES (default 128) or FW_KK_PIPELINE_ARCHIVE_MAX_MB (default
++ * 2048), and chunks Metal will not load (another macOS or GPU) are deleted too. A pipeline that
++ * came from an archive is recorded again, so what a game still uses keeps moving into the
++ * newest chunks. FW_KK_PIPELINE_ARCHIVE_DIR unset, empty or "0" leaves Metal as it was.
++ *
++ * Also FW_KK_MAX_CONCURRENT_COMPILATION=1: MTLDevice.shouldMaximizeConcurrentCompilation, more
++ * compiler threads for this process.
++ */
++static struct {
++   bool on;
++   id<MTL4PipelineDataSetSerializer> serializer;
++   MTL4CompilerTaskOptions *options;
++   NSString *dir;
++   NSString *session;
++   uint32_t chunk;
++   _Atomic uint32_t built;
++   uint32_t written;
++   dispatch_source_t timer;
++} fw_archive;
++static dispatch_once_t fw_archive_once;
++static dispatch_queue_t fw_archive_queue;
++
++static long
++fw_env_long(const char *name, long fallback)
++{
++   const char *v = getenv(name);
++   if (!v || !*v)
++      return fallback;
++   char *end;
++   long n = strtol(v, &end, 10);
++   return (*end || n <= 0) ? fallback : n;
++}
++
++/* Writes what was built since the last write into a new chunk. On fw_archive_queue. */
++static void
++fw_archive_write_locked(const char *why)
++{
++   uint32_t built = atomic_load(&fw_archive.built);
++   if (!fw_archive.on || built == fw_archive.written)
++      return;
++   @autoreleasepool {
++      NSString *name = [NSString stringWithFormat:@"%@-%04u.mtl4archive", fw_archive.session, fw_archive.chunk++];
++      NSString *final = [fw_archive.dir stringByAppendingPathComponent:name];
++      NSString *tmp = [final stringByAppendingString:@".tmp"];
++      NSError *error = nil;
++      if ([fw_archive.serializer serializeAsArchiveAndFlushToURL:[NSURL fileURLWithPath:tmp] error:&error] &&
++          rename(tmp.UTF8String, final.UTF8String) == 0) {
++         NSDictionary *a = [[NSFileManager defaultManager] attributesOfItemAtPath:final error:nil];
++         mesa_logi("FineWine pipeline archive: wrote %s (%u pipelines, %llu KB, %s)", name.UTF8String,
++                   built - fw_archive.written, [a fileSize] / 1024, why);
++      } else {
++         unlink(tmp.UTF8String);
++         mesa_logw("FineWine pipeline archive: could not write %s: %s", final.UTF8String,
++                   error ? error.localizedDescription.UTF8String : strerror(errno));
++      }
++      fw_archive.written = built;
++   }
++}
++
++void
++mtl_fw_pipeline_archive_write(void)
++{
++   if (fw_archive.on)
++      dispatch_sync(fw_archive_queue, ^{ fw_archive_write_locked("compiler released"); });
++}
++
++static void
++fw_archive_at_exit(void)
++{
++   if (fw_archive.on)
++      dispatch_sync(fw_archive_queue, ^{ fw_archive_write_locked("exit"); });
++}
++
++static void
++fw_archive_init(id<MTLDevice> dev)
++{
++   const char *dir = getenv("FW_KK_PIPELINE_ARCHIVE_DIR");
++   if (!dir || !*dir || !strcmp(dir, "0"))
++      return;
++   @autoreleasepool {
++      NSFileManager *fm = [NSFileManager defaultManager];
++      NSString *path = [NSString stringWithUTF8String:dir];
++      if (![fm createDirectoryAtPath:path withIntermediateDirectories:YES attributes:nil error:nil]) {
++         mesa_logw("FineWine pipeline archive: cannot use %s", dir);
++         return;
++      }
++
++      /* The chunks there, newest first; the oldest go beyond the limits. */
++      NSMutableArray<NSDictionary *> *chunks = [NSMutableArray array];
++      for (NSString *name in [fm contentsOfDirectoryAtPath:path error:nil]) {
++         NSString *file = [path stringByAppendingPathComponent:name];
++         if ([name hasSuffix:@".tmp"]) {
++            [fm removeItemAtPath:file error:nil];   /* a write that did not finish */
++            continue;
++         }
++         if (![name hasSuffix:@".mtl4archive"])
++            continue;
++         NSDictionary *a = [fm attributesOfItemAtPath:file error:nil];
++         if (a)
++            [chunks addObject:@{ @"file": file, @"date": a.fileModificationDate, @"size": @(a.fileSize) }];
++      }
++      [chunks sortUsingComparator:^NSComparisonResult(NSDictionary *x, NSDictionary *y) {
++         return [y[@"date"] compare:x[@"date"]];
++      }];
++      long max_files = fw_env_long("FW_KK_PIPELINE_ARCHIVE_MAX_FILES", 128);
++      unsigned long long max_bytes = (unsigned long long)fw_env_long("FW_KK_PIPELINE_ARCHIVE_MAX_MB", 2048) << 20;
++      unsigned long long kept_bytes = 0, dropped = 0;
++      NSMutableArray<id<MTL4Archive>> *archives = [NSMutableArray array];
++      for (NSDictionary *c in chunks) {
++         unsigned long long size = [c[@"size"] unsignedLongLongValue];
++         if ((long)archives.count >= max_files || kept_bytes + size > max_bytes) {
++            [fm removeItemAtPath:c[@"file"] error:nil];
++            dropped++;
++            continue;
++         }
++         NSError *error = nil;
++         id<MTL4Archive> archive = [dev newArchiveWithURL:[NSURL fileURLWithPath:c[@"file"]] error:&error];
++         if (!archive) {
++            /* Made by another macOS or for another GPU. */
++            [fm removeItemAtPath:c[@"file"] error:nil];
++            dropped++;
++            continue;
++         }
++         [archives addObject:archive];
++         [archive release];
++         kept_bytes += size;
++      }
++
++      MTL4PipelineDataSetSerializerDescriptor *sd = [[MTL4PipelineDataSetSerializerDescriptor new] autorelease];
++      sd.configuration = MTL4PipelineDataSetSerializerConfigurationCaptureBinaries;
++      fw_archive.serializer = [dev newPipelineDataSetSerializerWithDescriptor:sd];
++      if (!fw_archive.serializer) {
++         mesa_logw("FineWine pipeline archive: Metal made no serializer; archives are only read");
++      }
++      if (archives.count) {
++         fw_archive.options = [MTL4CompilerTaskOptions new];
++         fw_archive.options.lookupArchives = archives;
++      }
++      fw_archive.dir = [path retain];
++      fw_archive.session = [[NSString stringWithFormat:@"%ld-%d", (long)time(NULL), getpid()] retain];
++      fw_archive.on = fw_archive.serializer != nil;
++      fw_archive_queue = dispatch_queue_create("FineWine pipeline archive", DISPATCH_QUEUE_SERIAL);
++      if (fw_archive.on) {
++         uint64_t every = (uint64_t)fw_env_long("FW_KK_PIPELINE_ARCHIVE_FLUSH_S", 120) * NSEC_PER_SEC;
++         fw_archive.timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, fw_archive_queue);
++         dispatch_source_set_timer(fw_archive.timer, dispatch_time(DISPATCH_TIME_NOW, every), every, every / 10);
++         dispatch_source_set_event_handler(fw_archive.timer, ^{ fw_archive_write_locked("timer"); });
++         dispatch_resume(fw_archive.timer);
++         atexit(fw_archive_at_exit);
++      }
++      mesa_logi("FineWine pipeline archive: %s, %lu archives read (%llu MB), %llu dropped",
++                dir, (unsigned long)archives.count, kept_bytes >> 20, dropped);
++   }
++}
++
++static MTL4CompilerTaskOptions *
++fw_archive_options(void)
++{
++   if (fw_archive.serializer)
++      atomic_fetch_add(&fw_archive.built, 1);
++   return fw_archive.options;
++}
++
+ /* Compiler */
+ mtl_compiler *
+ mtl_new_compiler(mtl_device *device)
+ {
+    @autoreleasepool {
+       id<MTLDevice> dev = (id<MTLDevice>)device;
+-
++      dispatch_once(&fw_archive_once, ^{
++         const char *c = getenv("FW_KK_MAX_CONCURRENT_COMPILATION");
++         if (c && !strcmp(c, "1") && [dev respondsToSelector:@selector(setShouldMaximizeConcurrentCompilation:)]) {
++            dev.shouldMaximizeConcurrentCompilation = YES;
++            mesa_logi("FineWine: Metal compiles with up to %lu threads for this process",
++                      (unsigned long)dev.maximumConcurrentCompilationTaskCount);
++         }
++         fw_archive_init(dev);
++      });
+       MTL4CompilerDescriptor *desc = [[MTL4CompilerDescriptor new] autorelease];
++      if (fw_archive.serializer)
++         desc.pipelineDataSetSerializer = fw_archive.serializer;
+ 
+       NSError *error;
+       id<MTL4Compiler> compiler = [dev newCompilerWithDescriptor:desc error:&error];
+@@ -116,7 +307,7 @@
+          desc.supportIndirectCommandBuffers = MTL4IndirectCommandBufferSupportStateEnabled;
+ 
+       NSError *error;
+-      id<MTLComputePipelineState> pipeline = [comp newComputePipelineStateWithDescriptor:desc compilerTaskOptions:nil
++      id<MTLComputePipelineState> pipeline = [comp newComputePipelineStateWithDescriptor:desc compilerTaskOptions:fw_archive_options()
+                                                                                    error:&error];
+ 
+       if (pipeline == nil) {
+@@ -271,7 +462,7 @@
+       MTL4RenderPipelineDescriptor *desc = (MTL4RenderPipelineDescriptor *)descriptor;
+ 
+       NSError *error = nil;
+-      id<MTLRenderPipelineState> pipeline = [comp newRenderPipelineStateWithDescriptor:desc compilerTaskOptions:nil
++      id<MTLRenderPipelineState> pipeline = [comp newRenderPipelineStateWithDescriptor:desc compilerTaskOptions:fw_archive_options()
+                                                                                  error:&error];
+ 
+       if (pipeline == nil) {
+diff --git a/src/kosmickrisp/bridge/stubs/mtl_compiler.c b/src/kosmickrisp/bridge/stubs/mtl_compiler.c
+index 514224c..12b8ace 100644
+--- a/src/kosmickrisp/bridge/stubs/mtl_compiler.c
++++ b/src/kosmickrisp/bridge/stubs/mtl_compiler.c
+@@ -15,6 +15,11 @@ mtl_new_compiler(mtl_device *device)
+    return NULL;
+ }
+ 
++void
++mtl_fw_pipeline_archive_write(void)
++{
++}
++
+ /* Library */
+ mtl_library *
+ mtl_new_library(mtl_compiler *compiler, const char *src,
+diff --git a/src/kosmickrisp/vulkan/kk_device.c b/src/kosmickrisp/vulkan/kk_device.c
+index aaf2416..b098136 100644
+--- a/src/kosmickrisp/vulkan/kk_device.c
++++ b/src/kosmickrisp/vulkan/kk_device.c
+@@ -99,6 +99,7 @@ kk_release_compiler(struct kk_device *dev)
+    struct kk_physical_device *pdev = kk_device_physical(dev);
+    if (pdev->settings.disabled_workarounds & BITFIELD64_BIT(11)) {
+       mtl_release(dev->mtl_compiler_handle);
++      mtl_fw_pipeline_archive_write();
+       return;
+    }
+ 
+@@ -114,6 +115,8 @@ kk_release_compiler(struct kk_device *dev)
+          _mesa_hash_table_remove(&compilers_ht, ent);
+          mtl_release(compiler->handle);
+          ralloc_free(compiler);
++         /* FineWine: the device is going, keep what its pipelines were built into. */
++         mtl_fw_pipeline_archive_write();
+       }
+    }
+ 

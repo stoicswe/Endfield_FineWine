@@ -1298,6 +1298,14 @@ Each patch says how it was checked; all four are FineWine's own.
   now spans ceil(count / 4096) heaps. Checked with `tests/runtime/d3d12-timestamps.c`. Seen and
   not changed: only the first four timestamp writes of a command list with no other GPU work land.
 
+- `0036-kk-a-pipeline-archive-on-disk-per-prefix.patch`: FineWine's own. With
+  `FW_KK_PIPELINE_ARCHIVE_DIR` (set by the app to a folder in the prefix) the Metal 4 compilers
+  record built pipelines' GPU binaries into chunk files there (every 2 minutes, at compiler
+  release and at exit), and every pipeline build looks them up as lookup archives. Oldest chunks
+  are dropped beyond 128 files / 2 GB (`FW_KK_PIPELINE_ARCHIVE_MAX_FILES`, `_MAX_MB`), unloadable
+  ones (another macOS or GPU) are deleted. `FW_KK_MAX_CONCURRENT_COMPILATION=1` sets
+  `shouldMaximizeConcurrentCompilation` (no change on an 8-core M3).
+
 ## `vkd3d-proton/` — vkd3d-proton, Direct3D 12 on KosmicKrisp
 
 Applied by `scripts/build-vkd3d-proton.sh` to vkd3d-proton at the commit in

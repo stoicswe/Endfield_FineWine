@@ -249,6 +249,15 @@ public struct LaunchPlanner {
         if vulkan.driver == .kosmickrisp, let settings = runtime.kosmicKrispSettingsFolder {
             env[Self.mesaSettingsFolderVariable] = settings.path
         }
+        // KosmicKrisp's pipeline archive (patch 0036) in the prefix, where FineWine can show
+        // and clear it. A KosmicKrisp without the patch ignores the variable.
+        if vulkan.driver == .kosmickrisp, prefix.metadata.settings.metalPipelineArchive {
+            env[Self.pipelineArchiveVariable] = ShaderCaches.kosmicKrispArchiveDirectory(inPrefix: prefix.directory).path
+        }
+        // As many Metal compiler threads as this Mac allows (patch 0036), for KosmicKrisp.
+        if vulkan.driver == .kosmickrisp, prefix.metadata.settings.tuneShaderCompilation {
+            env[Self.maximumCompilationVariable] = "1"
+        }
         // Debug logging: the layers that write files of their own write them into the launch's
         // folder. After DXVK's variables (its "none" is replaced) and before the settings and
         // the program's variables, so that the user's own still win (KosmicKrisp's file is set
@@ -344,6 +353,10 @@ public struct LaunchPlanner {
 
     /// The folder vkd3d-proton keeps its shader cache in, as a Windows path.
     public static let vkd3dProtonCacheVariable = "VKD3D_SHADER_CACHE_PATH"
+    /// The folder KosmicKrisp keeps its pipeline archive in (a Mac path).
+    public static let pipelineArchiveVariable = "FW_KK_PIPELINE_ARCHIVE_DIR"
+    /// Asks Metal for as many compiler threads as it can use, in KosmicKrisp.
+    public static let maximumCompilationVariable = "FW_KK_MAX_CONCURRENT_COMPILATION"
     /// The folder Mesa reads its per-game settings from.
     public static let mesaSettingsFolderVariable = "DRIRC_CONFIGDIR"
 
@@ -545,6 +558,28 @@ public struct LaunchPlanner {
         guard prefix.metadata.settings.gameFixes, let id = realSteamAppID(for: program) else { return nil }
         return GameFixes.fixes(forSteamAppID: id).unrealEngine
     }
+
+    /// What FineWine writes into, and takes out of, an Unreal Engine game's Engine.ini before
+    /// it starts: the game's own fix and the prefix's shader settings. Nil for other programs.
+    public func unrealEngineEdits(for program: Program, performanceCores: Int = HostMachine.performanceCores)
+        -> (project: String, set: [(name: String, value: String)], remove: [(name: String, value: String)])? {
+        guard let exe = WindowsPath.macURL(for: program.windowsPath, inPrefix: prefix.directory) else { return nil }
+        let fix = unrealEngineSettings(for: program)
+        guard let project = fix?.project ?? UnrealEngineProject.name(forProgramAt: exe) else { return nil }
+        let settings = prefix.metadata.settings
+        var set = fix?.systemSettings ?? []
+        var remove: [(name: String, value: String)] = []
+        let skip = (name: Self.unrealSetupVariable, value: "0")
+        if settings.skipUnrealShaderSetup { set.append(skip) } else { remove.append(skip) }
+        let threads = (name: Self.unrealCompileThreadsVariable, value: String(max(1, performanceCores)))
+        if settings.tuneShaderCompilation { set.append(threads) } else { remove.append(threads) }
+        return (project, set, remove)
+    }
+
+    /// Unreal Engine's switch for its up-front pipeline compilation ("Setup in progress").
+    public static let unrealSetupVariable = "r.ShaderPipelineCache.Enabled"
+    /// Unreal Engine's thread count for compiling pipelines ahead of time.
+    public static let unrealCompileThreadsVariable = "r.pso.PrecompileThreadPoolSize"
 
     /// Starts the runtime's dialog answerer beside a game whose start-up questions it answers
     /// (`GameFixes.startupDialogExecutables`): nil for every other program, and when the runtime

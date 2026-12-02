@@ -9,9 +9,9 @@ import Foundation
 /// FineWine starts it and, as DXVK does by itself, next to the executable otherwise. mtld3d
 /// (Direct3D 9 on Metal) keeps `mtld3d_shaders.bin` next to the executable, with no setting to
 /// move it. vkd3d-proton (Direct3D 12 on KosmicKrisp) keeps one file per program name, in the
-/// prefix when FineWine starts it. KosmicKrisp itself keeps nothing on disk: its Mesa is built
-/// with the shader cache, but the driver never opens one, and what Metal compiles for it is in
-/// Metal's own caches. GLDirect (OpenGL on Direct3D 9, chosen per program) keeps its compiled effects in
+/// prefix when FineWine starts it. KosmicKrisp keeps the GPU code of the pipelines it built in
+/// an archive in the prefix (patch 0036, the `metalPipelineArchive` setting); what Metal
+/// compiles for it is also in Metal's own caches. GLDirect (OpenGL on Direct3D 9, chosen per program) keeps its compiled effects in
 /// the prefix, and they are also cleared when the runtime changes (`GLDirect.prepareCache`).
 ///
 /// A cache is only ever a shortcut: removing one costs a recompilation the next time a game
@@ -50,6 +50,12 @@ public struct ShaderCaches {
         try? FileManager.default.createDirectory(at: vkd3dProtonDirectory(inPrefix: prefix), withIntermediateDirectories: true)
     }
 
+    /// Where KosmicKrisp keeps its pipeline archive for a prefix (`FW_KK_PIPELINE_ARCHIVE_DIR`).
+    /// KosmicKrisp makes the folder itself.
+    public static func kosmicKrispArchiveDirectory(inPrefix prefix: URL) -> URL {
+        prefix.appendingPathComponent(".finewine-metal-pipelines", isDirectory: true)
+    }
+
     /// The file mtld3d keeps its shaders and pipelines in, in the executable's folder.
     public static let mtld3dCacheName = "mtld3d_shaders.bin"
 
@@ -72,40 +78,94 @@ public struct ShaderCaches {
         return used.driver != next.driver || used.direct3D12 != next.direct3D12
     }
 
-    /// Everything that would be removed for `prefix`, whether or not it exists.
-    public func locations(for prefix: Prefix) -> [URL] {
-        // GLDirect's compiled effects (GLD_SHADER_CACHE), for programs that have it on.
-        var out = [Self.dxvkDirectory(inPrefix: prefix.directory), GLDirect.cacheDirectory(inPrefix: prefix.directory),
-                   Self.vkd3dProtonDirectory(inPrefix: prefix.directory)]
+    /// What keeps a cache, as the app shows it.
+    public enum Kind: String, CaseIterable, Sendable {
+        case kosmicKrispArchive, vkd3dProton, dxvk, dxmt, mtld3d, glDirect, metal
+    }
+
+    /// One cache on disk, for the app to show.
+    public struct Entry: Identifiable, Equatable, Sendable {
+        public var kind: Kind
+        public var url: URL
+        public var bytes: Int64
+        /// Kept for every program the runtime starts, not this prefix's only (Metal's caches
+        /// under FineWine's loaders): clearing it costs other prefixes a recompilation too.
+        public var shared: Bool
+        public var id: String { url.path }
+    }
+
+    /// Everything that would be removed for `prefix`, whether or not it exists, with what keeps it.
+    public func labeledLocations(for prefix: Prefix) -> [(kind: Kind, url: URL)] {
+        var out: [(kind: Kind, url: URL)] = [
+            (.kosmicKrispArchive, Self.kosmicKrispArchiveDirectory(inPrefix: prefix.directory)),
+            (.dxvk, Self.dxvkDirectory(inPrefix: prefix.directory)),
+            // GLDirect's compiled effects (GLD_SHADER_CACHE), for programs that have it on.
+            (.glDirect, GLDirect.cacheDirectory(inPrefix: prefix.directory)),
+            (.vkd3dProton, Self.vkd3dProtonDirectory(inPrefix: prefix.directory)),
+        ]
+        func add(_ kind: Kind, _ url: URL) { if !out.contains(where: { $0.url == url }) { out.append((kind, url)) } }
         for program in prefix.metadata.programs {
             guard let exe = WindowsPath.macURL(for: program.windowsPath, inPrefix: prefix.directory) else { continue }
             // DXVK by itself: <name without .exe>.dxvk-cache beside the executable
-            out.append(exe.deletingPathExtension().appendingPathExtension("dxvk-cache"))
+            add(.dxvk, exe.deletingPathExtension().appendingPathExtension("dxvk-cache"))
             // mtld3d: mtld3d_shaders.bin beside the executable, once per folder
-            let mtld3d = exe.deletingLastPathComponent().appendingPathComponent(Self.mtld3dCacheName)
-            if !out.contains(mtld3d) { out.append(mtld3d) }
-            // DXMT: dxmt/<executable name>/
+            add(.mtld3d, exe.deletingLastPathComponent().appendingPathComponent(Self.mtld3dCacheName))
+            // DXMT: dxmt/<executable name>/, which also holds Metal's caches for everything
+            // else in that process. For an Unreal Engine game that is the shipping program the
+            // start-up program starts, not the one in the list.
             if let system = systemCacheDirectory {
-                out.append(system.appendingPathComponent("dxmt/\(exe.lastPathComponent)", isDirectory: true))
+                for name in [exe.lastPathComponent] + UnrealEngineProject.drawingExecutables(forProgramAt: exe) {
+                    add(.dxmt, system.appendingPathComponent("dxmt/\(name)", isDirectory: true))
+                }
             }
         }
         if let system = systemCacheDirectory {
             for id in Self.loaderIdentifiers {
                 for folder in Self.metalFolders {
-                    out.append(system.appendingPathComponent("\(id)/\(folder)", isDirectory: true))
+                    add(.metal, system.appendingPathComponent("\(id)/\(folder)", isDirectory: true))
                 }
             }
         }
         return out
     }
 
+    /// Everything that would be removed for `prefix`, whether or not it exists.
+    public func locations(for prefix: Prefix) -> [URL] { labeledLocations(for: prefix).map(\.url) }
+
+    /// The caches of `prefix` that exist, with their sizes on disk. Reads the disk: call it off
+    /// the main thread.
+    public func entries(for prefix: Prefix, fileManager: FileManager = .default) -> [Entry] {
+        labeledLocations(for: prefix).compactMap { item in
+            guard fileManager.fileExists(atPath: item.url.path) else { return nil }
+            let bytes = Self.size(of: item.url, fileManager: fileManager)
+            guard bytes > 0 else { return nil }
+            return Entry(kind: item.kind, url: item.url, bytes: bytes, shared: item.kind == .metal)
+        }
+    }
+
+    /// The space a file or folder takes on disk.
+    static func size(of url: URL, fileManager: FileManager) -> Int64 {
+        let keys: Set<URLResourceKey> = [.totalFileAllocatedSizeKey, .isRegularFileKey]
+        if let v = try? url.resourceValues(forKeys: keys), v.isRegularFile == true {
+            return Int64(v.totalFileAllocatedSize ?? 0)
+        }
+        var total: Int64 = 0
+        guard let e = fileManager.enumerator(at: url, includingPropertiesForKeys: Array(keys)) else { return 0 }
+        for case let file as URL in e {
+            guard let v = try? file.resourceValues(forKeys: keys), v.isRegularFile == true else { continue }
+            total += Int64(v.totalFileAllocatedSize ?? 0)
+        }
+        return total
+    }
+
     /// Removes the caches of `prefix`'s programs, and Metal's, which every prefix shares.
     /// Returns what was there and is gone.
     @discardableResult
-    public func clear(for prefix: Prefix) -> [URL] {
+    public func clear(for prefix: Prefix, includingShared: Bool = true) -> [URL] {
         let fm = FileManager.default
         var removed: [URL] = []
-        for url in locations(for: prefix) where fm.fileExists(atPath: url.path) {
+        for (kind, url) in labeledLocations(for: prefix)
+        where (includingShared || kind != .metal) && fm.fileExists(atPath: url.path) {
             if (try? fm.removeItem(at: url)) != nil { removed.append(url) }
         }
         return removed
