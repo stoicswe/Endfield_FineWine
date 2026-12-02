@@ -1291,6 +1291,25 @@ Each patch says how it was checked; all four are FineWine's own.
   case 173 MB -> 5-23 MB; 300 used per call, batched: 5.7-7.9 -> 2.3-2.8 ms per frame. Driver
   `build/kk-release/libvulkan_kosmickrisp-demand.dylib` (0001-0034). Not checked in the game.
 
+- `0035-kk-timestamp-query-pools-above-4096-span-several-counter-heaps.patch`: FineWine's own fix.
+  Metal gives a timestamp counter heap at most 4096 entries, and a timestamp query pool was one
+  heap, so Unreal Engine 5's 8192-entry D3D12 timestamp heap failed (vkd3d-proton: E_OUTOFMEMORY;
+  Metal Gear Solid Delta: "Out of video memory trying to allocate a rendering resource"). A pool
+  now spans ceil(count / 4096) heaps. Checked with `tests/runtime/d3d12-timestamps.c`. Seen and
+  not changed: only the first four timestamp writes of a command list with no other GPU work land.
+
+- `0036-kk-a-pipeline-archive-on-disk-per-prefix.patch`: FineWine's own. With
+  `FW_KK_PIPELINE_ARCHIVE_DIR` (set by the app to a folder in the prefix) the Metal 4 compilers
+  record built pipelines' GPU binaries into chunk files there, and every pipeline build looks
+  them up as lookup archives. Writes happen only while no pipeline is built (Metal crashes when
+  a serializer writes during builds: Metal Gear Solid Delta, reproduced with Metal alone): after
+  5 s without builds and at most once a minute (`FW_KK_PIPELINE_ARCHIVE_IDLE_S`, `_FLUSH_S`), at
+  compiler release and at exit (waiting up to 3 s); builds, MetalFX scalers included, wait for a
+  running write. Oldest chunks
+  are dropped beyond 128 files / 2 GB (`FW_KK_PIPELINE_ARCHIVE_MAX_FILES`, `_MAX_MB`), unloadable
+  ones (another macOS or GPU) are deleted. `FW_KK_MAX_CONCURRENT_COMPILATION=1` sets
+  `shouldMaximizeConcurrentCompilation` (no change on an 8-core M3).
+
 ## `vkd3d-proton/` — vkd3d-proton, Direct3D 12 on KosmicKrisp
 
 Applied by `scripts/build-vkd3d-proton.sh` to vkd3d-proton at the commit in
@@ -1358,3 +1377,10 @@ later, as vkd3d-proton), applied with no change to the code; 0009 and 0010 are F
   Resonant: 63,216 "larger than limit" lines in 3.5 minutes, about 1.7 GB a second). On
   KosmicKrisp the pool now has 32 MB blocks, at most 32 kept. `FW_VKD3D_KK_PREPROCESS_POOL=0`
   turns it off.
+
+- `0011-vkd3d-kosmickrisp-reports-feature-level-12-0-without-tiled-resources.patch`:
+  FineWine's. vkd3d-proton gives 12_0 only with tiled resources tier 2 (sparse), which
+  KosmicKrisp lacks, so the level stopped at 11_1 and Unreal Engine 5 games that ship only SM6
+  shaders refused to start ("DirectX 12 is not supported on your system", Metal Gear Solid
+  Delta). On KosmicKrisp the level is now 12_0 when the rest of 12_0 is there; tiled resources
+  stay at tier 0. `FW_VKD3D_KK_FEATURE_LEVEL_12_0=0` turns it off.

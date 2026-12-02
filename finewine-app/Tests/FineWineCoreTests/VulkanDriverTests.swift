@@ -261,9 +261,14 @@ final class VulkanDriverTests: XCTestCase {
         XCTAssertNil(env["VKD3D_SHADER_CACHE_PATH"])
         // Mesa's shader cache variable is not set: KosmicKrisp opens no cache on disk
         XCTAssertNil(env["MESA_SHADER_CACHE_DIR"])
+        // KosmicKrisp's pipeline archive in the prefix, and Metal's compiler threads (patch 0036)
+        XCTAssertEqual(env["FW_KK_PIPELINE_ARCHIVE_DIR"], f.prefix.directory.appendingPathComponent(".finewine-metal-pipelines").path)
+        XCTAssertEqual(env["FW_KK_MAX_CONCURRENT_COMPILATION"], "1")
         // and nothing else differs from a prefix on MoltenVK
         var rest = env
-        for name in ["FINEWINE_VULKAN_DRIVER", "DRIRC_CONFIGDIR"] { rest.removeValue(forKey: name) }
+        for name in ["FINEWINE_VULKAN_DRIVER", "DRIRC_CONFIGDIR", "FW_KK_PIPELINE_ARCHIVE_DIR", "FW_KK_MAX_CONCURRENT_COMPILATION"] {
+            rest.removeValue(forKey: name)
+        }
         var expected = before
         expected.removeValue(forKey: "FINEWINE_DLSS")
         for name in ["PATH", "WINEPREFIX", "WINESERVER", "DYLD_FALLBACK_LIBRARY_PATH", "WINEDLLPATH"] {

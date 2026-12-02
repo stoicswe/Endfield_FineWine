@@ -553,7 +553,7 @@ public struct PrefixService {
         let glDirect = try GLDirect.sync(program, in: prefix, runtime: planner.runtime)
         if planner.usesGLDirect(program) { GLDirect.prepareCache(inPrefix: prefix.directory, runtime: planner.runtime) }
         var plan = try planner.plan(for: program, memoryTraceFolder: traceFolder)
-        plan.notes = glDirect.notes + plan.notes
+        plan.notes = glDirect.notes + plan.notes + applyUnrealEngineSettings(for: program, planner: planner, in: prefix)
         if let debugFolder { plan.notes.append(Self.debugLoggingNote(folder: debugFolder)) }
         prepareToStart(plan, planner: planner, in: prefix)
         if planner.startsWineAhead {
@@ -653,6 +653,19 @@ public struct PrefixService {
     /// here: programs, Steam's starts, files run from the Mac, Wine's tools.
     func prepareToStart(_ plan: LaunchPlan, planner: LaunchPlanner, in prefix: Prefix) {
         if planner.usesVkd3dProtonCache(plan) { ShaderCaches.prepareVkd3dProtonDirectory(inPrefix: prefix.directory) }
+    }
+
+    /// Writes what FineWine sets for an Unreal Engine game into its Engine.ini before it
+    /// starts (`LaunchPlanner.unrealEngineEdits`): the game's own fix and the prefix's shader
+    /// settings, and takes out what FineWine set for a setting that is now off. Returns lines
+    /// for the game's log.
+    func applyUnrealEngineSettings(for program: Program, planner: LaunchPlanner, in prefix: Prefix) -> [String] {
+        guard let edits = planner.unrealEngineEdits(for: program) else { return [] }
+        UnrealEngineConfig.edit(project: edits.project, inPrefix: prefix.directory,
+                                set: edits.set, removeIfFineWines: edits.remove)
+        guard !edits.set.isEmpty else { return [] }
+        let list = edits.set.map { "\($0.name)=\($0.value)" }.joined(separator: ", ")
+        return ["FineWine: Unreal Engine game \(edits.project): \(list) in its Engine.ini"]
     }
 
     @discardableResult

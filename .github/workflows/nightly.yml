@@ -10,7 +10,10 @@
 #      (.github/scripts/nightly-components.sh says which files those are). So a change to
 #      the app alone builds the app alone, a change to the patcher alone the patcher alone,
 #      and one that failed to build is tried again the next night, because the snapshot it
-#      is compared with is still the old one. A manual dispatch builds what it is asked for
+#      is compared with is still the old one. Each is also compared with the newest published
+#      release (the highest `release/<version>` branch with a `<version>` tag): when main
+#      has no build-affecting changes since that release, it is not built, because the
+#      release already ships it. A manual dispatch builds what it is asked for
 #      (both by default). Days without changes produce no build and no release.
 #   2. `build`    — the patcher: the build-wine reusable workflow (fresh build at HEAD).
 #      `finewine` — the app: build-finewine-full.yml, in parallel.
@@ -136,11 +139,39 @@ jobs:
           [ -n "$PATCHER_BASE" ] || PATCHER_BASE="$BASE"
           echo "patcher is compared with ${PATCHER_BASE:-nothing}; app with ${APP_BASE:-nothing (never in a nightly)}"
 
-          needs_build() { # component, baseline commit -> true|false
+          # The newest full release: the highest release/<version> branch whose release was
+          # published (release.yml tags it <version> at the commit it built). A branch whose
+          # release failed or is still building has no tag yet and is passed over. Both apps
+          # ship in every release, so neither is built again for a nightly when main has no
+          # build-affecting changes since that release.
+          RELEASE_BASE=""
+          while read -r branch; do
+            [ -n "$branch" ] || continue
+            version="${branch#origin/release/}"
+            if RELEASE_BASE="$(git rev-parse -q --verify "refs/tags/${version}^{commit}")"; then
+              echo "newest release: $version ($RELEASE_BASE)"
+              break
+            fi
+            RELEASE_BASE=""
+          done < <(git for-each-ref 'refs/remotes/origin/release/*' --sort=-version:refname --format='%(refname:short)')
+          [ -n "$RELEASE_BASE" ] || echo "no published release/* branch -> compared with nightlies only"
+
+          changed_since() { # component, baseline commit -> true|false
             local component="$1" base="$2" changed
             if [ -z "$base" ]; then echo true; return; fi
-            changed="$(git diff --name-only "$base"..HEAD || true)"
+            changed="$(git diff --name-only "$base" HEAD || true)"
             printf '%s\n' "$changed" | .github/scripts/nightly-components.sh | sed -n "s/^$component=//p"
+          }
+          needs_build() { # component, nightly baseline commit -> true|false
+            # Built only when it changed since the last nightly that carries it AND since the
+            # newest release: what a release already shipped is not built again as a nightly.
+            local component="$1"
+            [ "$(changed_since "$component" "$2")" = true ] || { echo false; return; }
+            if [ -n "$RELEASE_BASE" ] && [ "$(changed_since "$component" "$RELEASE_BASE")" != true ]; then
+              echo "$component: no changes since the newest release" >&2
+              echo false; return
+            fi
+            echo true
           }
 
           if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
@@ -174,7 +205,7 @@ jobs:
           if [ "$PATCHER" = "true" ] || [ "$APP" = "true" ]; then
             echo "✅ Building a snapshot — FineWine Patcher: ${PATCHER:-false} · FineWine.app: ${APP:-false}." >> "$GITHUB_STEP_SUMMARY"
           else
-            echo "🌙 No build-affecting changes since the last nightly snapshot — skipping build & release." >> "$GITHUB_STEP_SUMMARY"
+            echo "🌙 No build-affecting changes since the last nightly snapshot or the newest release — skipping build & release." >> "$GITHUB_STEP_SUMMARY"
           fi
 
   build:

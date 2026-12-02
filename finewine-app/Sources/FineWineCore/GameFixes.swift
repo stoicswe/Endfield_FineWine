@@ -16,8 +16,14 @@ public struct GameFixes: Equatable, Sendable {
     /// `runtime-extras/dialog-answerer`). The app starts the runtime's dialog answerer beside
     /// the game, watching these programs. Empty for games without such questions.
     public var startupDialogExecutables: [String] = []
+    /// Unreal Engine console variables written into the game's own user settings before it
+    /// starts (`UnrealEngineConfig`). Not from Proton's table: FineWine's own, for games that
+    /// need a setting because something here is slower or different than on a Windows PC.
+    public var unrealEngine: UnrealEngineSettings?
 
-    public var isEmpty: Bool { environment.isEmpty && dllOverrides.isEmpty && startupDialogExecutables.isEmpty }
+    public var isEmpty: Bool {
+        environment.isEmpty && dllOverrides.isEmpty && startupDialogExecutables.isEmpty && unrealEngine == nil
+    }
 
     /// The fixes for a Steam app id, or none.
     public static func fixes(forSteamAppID appID: String) -> GameFixes {
@@ -29,8 +35,20 @@ public struct GameFixes: Equatable, Sendable {
         if noSHAInOpenSSL.contains(appID) { fixes.environment["OPENSSL_ia32cap"] = "~0x20000000" }
         if let overrides = dllOverridesByApp[appID] { fixes.dllOverrides = overrides }
         if let programs = startupDialogsByApp[appID] { fixes.startupDialogExecutables = programs }
+        fixes.unrealEngine = unrealEngineByApp[appID]
         return fixes
     }
+
+    /// Unreal Engine games that need a console variable set (FineWine's own entries).
+    static let unrealEngineByApp: [String: UnrealEngineSettings] = [
+        // METAL GEAR SOLID Δ: SNAKE EATER. Its start-up "Setup in progress" compiles about
+        // 17,600 pipelines. Here each one takes seconds (D3D12 -> Vulkan -> Metal), and around
+        // the 520th Unreal's pipeline cache evicts entries whose compile tasks are still queued:
+        // the tasks then call through freed memory and the game stops with "Fatal error!"
+        // (PipelineStateCache.cpp; seen 2026-12-01 on KosmicKrisp + vkd3d-proton). With
+        // eviction off, setup and the game run.
+        "2417610": UnrealEngineSettings(project: "MGSDelta", systemSettings: [("r.pso.evictiontime", "0")]),
+    ]
 
     // Programs that read memory they have just freed.
     static let heapDelayFree: Set<String> = [

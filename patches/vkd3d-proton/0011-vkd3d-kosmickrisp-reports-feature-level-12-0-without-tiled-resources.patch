@@ -1,0 +1,54 @@
+vkd3d: KosmicKrisp reports feature level 12_0 without tiled resources
+
+vkd3d-proton gives feature level 12_0 only with tiled resources tier 2, which needs sparse
+binding and residency. KosmicKrisp has no sparse resources, so on it the level stopped at 11_1
+although everything else 12_0 needs is there (resource binding tier 3, typed UAV loads of the
+additional formats). Unreal Engine 5 offers its Direct3D 12 renderer (SM6) only at 12_0 and
+above, with Shader Model 6.6, binding tier 3, wave ops and 64-bit atomics on typed resources,
+all of which vkd3d-proton on KosmicKrisp has; below that, a game that ships only SM6 shaders
+stops at start with "DirectX 12 is not supported on your system. Try running without the
+-dx12 or -d3d12 command line argument." (Metal Gear Solid Delta: Snake Eater).
+
+On KosmicKrisp, the level is now 12_0 when the rest of 12_0 is there. TiledResourcesTier stays
+what the driver has (0), so a game that looks for tiled resources still finds none.
+VKD3D_FEATURE_LEVEL=12_0 would also raise the level, but claims tiled resources tier 2 too.
+FW_VKD3D_KK_FEATURE_LEVEL_12_0=0 turns this off. Other drivers are not changed.
+
+Tested with tests/runtime/d3d12-caps.c (x64, KosmicKrisp): maximum feature level 12_0, tiled
+resources tier 0, SM 6.6, binding tier 3, wave ops, 64-bit typed atomics; 11_1 with the switch
+at 0.
+
+Origin: FineWine. LGPL 2.1 or later, as vkd3d-proton.
+
+diff --git a/libs/vkd3d/device.c b/libs/vkd3d/device.c
+index 51fa926..e5c5596 100644
+--- a/libs/vkd3d/device.c
++++ b/libs/vkd3d/device.c
+@@ -9764,6 +9764,27 @@ static void d3d12_device_caps_init_feature_level(struct d3d12_device *device)
+             caps->options.TypedUAVLoadAdditionalFormats)
+         caps->max_feature_level = D3D_FEATURE_LEVEL_12_0;
+ 
++    /* FineWine: KosmicKrisp has no sparse resources, so tiled resources tier 2 is missing and
++     * the level would stop at 11_1, although everything else 12_0 needs is there. Unreal
++     * Engine 5 and other games refuse Direct3D 12 below 12_0 ("DirectX 12 is not supported on
++     * your system"). Report 12_0 while keeping TiledResourcesTier honest (0), so a game that
++     * looks for tiled resources still sees there are none. FW_VKD3D_KK_FEATURE_LEVEL_12_0=0
++     * turns this off. */
++    if (caps->max_feature_level == D3D_FEATURE_LEVEL_11_1 &&
++            device->device_info.vulkan_1_2_properties.driverID == VK_DRIVER_ID_MESA_KOSMICKRISP &&
++            caps->options.ResourceBindingTier >= D3D12_RESOURCE_BINDING_TIER_2 &&
++            caps->options.TypedUAVLoadAdditionalFormats)
++    {
++        char fw_env[16];
++
++        if (!vkd3d_get_env_var("FW_VKD3D_KK_FEATURE_LEVEL_12_0", fw_env, sizeof(fw_env)) || strcmp(fw_env, "0"))
++        {
++            INFO("KosmicKrisp: reporting feature level 12_0 without tiled resources (tier %u).\n",
++                    caps->options.TiledResourcesTier);
++            caps->max_feature_level = D3D_FEATURE_LEVEL_12_0;
++        }
++    }
++
+     if (caps->max_feature_level >= D3D_FEATURE_LEVEL_12_0 && caps->options.ROVsSupported &&
+             caps->options.ConservativeRasterizationTier >= D3D12_CONSERVATIVE_RASTERIZATION_TIER_1)
+         caps->max_feature_level = D3D_FEATURE_LEVEL_12_1;

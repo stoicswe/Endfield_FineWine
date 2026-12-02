@@ -404,6 +404,20 @@ public struct PrefixSettings: Codable, Equatable, Sendable {
     /// each piece of translated code each thread has run, gigabytes in a large game with many
     /// threads. On by default since v2.1; can be turned off if a game stutters more or misbehaves.
     public var compactBlockRecords: Bool = true
+    /// Keep the GPU code of the pipelines KosmicKrisp builds in an archive in the prefix
+    /// (KosmicKrisp patch 0036, `FW_KK_PIPELINE_ARCHIVE_DIR`), so that the next start finds it
+    /// there instead of having Metal compile it again. Beside Metal's own cache, which is shared
+    /// and limited. Only programs on KosmicKrisp use it. Cleared with the prefix's shader caches.
+    public var metalPipelineArchive: Bool = true
+    /// Fit shader compilation to this Mac: Metal may use as many compiler threads as it can
+    /// (`FW_KK_MAX_CONCURRENT_COMPILATION`, KosmicKrisp), and Unreal Engine games compile their
+    /// pipelines ahead of time with one thread per performance core
+    /// (`r.pso.PrecompileThreadPoolSize` in the game's Engine.ini).
+    public var tuneShaderCompilation: Bool = true
+    /// Have Unreal Engine games skip their up-front shader setup ("compiling shaders",
+    /// `r.ShaderPipelineCache.Enabled=0` in the game's Engine.ini): they start sooner, and
+    /// build each pipeline when it is first needed instead, which stutters while playing.
+    public var skipUnrealShaderSetup: Bool = false
     /// Let games that offer NVIDIA DLSS use Apple's MetalFX instead: super resolution as
     /// MetalFX upscaling, frame generation as MetalFX frame interpolation. Direct3D 10 and 11
     /// games get it from DXMT; Direct3D 12 and Vulkan games from the runtime's MoltenVK. FSR
@@ -625,6 +639,9 @@ public struct PrefixSettings: Codable, Equatable, Sendable {
         hideHypervisor = try c.decodeIfPresent(Bool.self, forKey: .hideHypervisor) ?? d.hideHypervisor
         zeroPages = try c.decodeIfPresent(Bool.self, forKey: .zeroPages) ?? d.zeroPages
         compactBlockRecords = try c.decodeIfPresent(Bool.self, forKey: .compactBlockRecords) ?? d.compactBlockRecords
+        metalPipelineArchive = try c.decodeIfPresent(Bool.self, forKey: .metalPipelineArchive) ?? d.metalPipelineArchive
+        tuneShaderCompilation = try c.decodeIfPresent(Bool.self, forKey: .tuneShaderCompilation) ?? d.tuneShaderCompilation
+        skipUnrealShaderSetup = try c.decodeIfPresent(Bool.self, forKey: .skipUnrealShaderSetup) ?? d.skipUnrealShaderSetup
         debugChannels = try c.decodeIfPresent(String.self, forKey: .debugChannels) ?? d.debugChannels
         streamlineLog = try c.decodeIfPresent(Bool.self, forKey: .streamlineLog) ?? d.streamlineLog
         debugLogging = try c.decodeIfPresent(Bool.self, forKey: .debugLogging) ?? d.debugLogging
