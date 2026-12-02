@@ -1151,6 +1151,26 @@ if [ "${FINEWINE_TEST_FULLSCREEN:-0}" = 1 ] && [ -x "$GAME_LOADER" ]; then
   else
     fail "could not build tests/runtime/fullscreen.c"; tail -n 3 "$WORK/gfx-build.log"
   fi
+  # A game's overlay program (patches/runtime/0113): a window of another process owned by the
+  # game's window is shown over the game in its full-screen Space, not on the desktop.
+  if [ -f "$WORK/fullscreen.exe" ] && build_arm64 "$WORK/foreign-owner.exe" "$REPO/tests/runtime/foreign-owner.c" -luser32 -lgdi32 \
+     && swiftc -O -o "$WORK/onscreen" "$REPO/tests/runtime/onscreen.swift" >>"$WORK/gfx-build.log" 2>&1; then
+    FINEWINE_FULLSCREEN=space "$RT/bin/wine" "$WORK/fullscreen.exe" 12 </dev/null >"$WORK/fo-game.txt" 2>/dev/null &
+    fo_game=$!
+    perl -e 'select(undef, undef, undef, 5)'
+    FINEWINE_FULLSCREEN=space "$RT/bin/wine" "$WORK/foreign-owner.exe" 4 </dev/null >"$WORK/fo-overlay.txt" 2>/dev/null &
+    fo_overlay=$!
+    perl -e 'select(undef, undef, undef, 2.5)'
+    "$WORK/onscreen" >"$WORK/fo-onscreen.txt"
+    wait "$fo_overlay" "$fo_game" 2>/dev/null
+    if grep -q "800x500 .*foreign-owner" "$WORK/fo-onscreen.txt" && grep -q " fullscreen$" "$WORK/fo-onscreen.txt"; then
+      pass "a game's overlay program is shown over the game in its full-screen Space"
+    else
+      fail "the overlay window of another process was not on screen with the full-screen game:"; tail -n 6 "$WORK/fo-onscreen.txt"
+    fi
+  else
+    fail "could not build tests/runtime/foreign-owner.c or onscreen.swift"; tail -n 3 "$WORK/gfx-build.log"
+  fi
   # A Direct3D 9 game in exclusive full screen at a small mode (Portal: 960x600), 32-bit and x64
   # (patches/runtime/0047): the Mac's own display mode must stay as it is, the program's window
   # and screen must agree, and the pointer put in the middle of its screen must be in the

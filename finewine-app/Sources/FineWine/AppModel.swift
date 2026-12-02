@@ -924,6 +924,14 @@ final class AppModel: ObservableObject {
     func launch(_ program: Program, in prefix: Prefix, memoryTrace: Bool = false) {
         // A program needs the Mac more than shader preparation does.
         ShaderPreparationScheduler.shared.stop()
+        // A game of a prefix the Steam tool made is started by Steam, which hands it back to
+        // FineWine with its bridge: started here directly, it has no Steam to talk to.
+        if !memoryTrace, let url = service.steamLaunchURL(for: program, in: prefix) {
+            if !NSWorkspace.shared.open(url) {
+                show(FineWineError(tr("steam.err_open_steam")), title: tr("dialog.err_prog_start", program.name))
+            }
+            return
+        }
         let box = PIDBox()
         let prefixID = prefix.id
         // The icon of the program's shortcut app, when it has one: that is the program's own.
