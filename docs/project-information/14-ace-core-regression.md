@@ -899,3 +899,11 @@ VMProtect-virtualized, timing/consistency watchdog inside `ACE-CORE*.sys` that c
 by delivering kernel events to it. It remains **cosmetic**: the kernel component is non-functional
 but the user-mode ACE path keeps the game fully playable. `0019` is kept as a correctness feature
 (`PsSetLoadImageNotifyRoutineEx` now behaves like Windows for registered drivers), not a fix.
+
+> **Later finding (`0020`, issue #132, static analysis only).** The ~18k `0018` deliveries were
+> very likely not 18k real handle opens. `dispatch_ob` in ntoskrnl opens the process or thread a
+> notification is about (`OpenProcess`/`OpenThread`, full access), and the server reported that
+> open back to the same driver host as a new notification: an endless echo loop that kept ACE's
+> pre-operation callback and the driver host busy for the whole session. `0020` records which
+> process registered each manager and no longer reports that process's own opens. Not tested with
+> the game; whether it changes `Tace` or the flash-and-close start in #132 is unknown.
