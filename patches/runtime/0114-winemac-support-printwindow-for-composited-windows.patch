@@ -1,0 +1,456 @@
+diff --git a/dlls/win32u/dce.c b/dlls/win32u/dce.c
+index 67d3dc8..1734114 100644
+--- a/dlls/win32u/dce.c
++++ b/dlls/win32u/dce.c
+@@ -2242,9 +2242,6 @@ BOOL WINAPI NtUserPrintWindow( HWND hwnd, HDC hdc, UINT flags )
+
+     TRACE( "hwnd %p, hdc %p, flags %#x\n", hwnd, hdc, flags );
+
+-    if (flags & PW_RENDERFULLCONTENT)
+-        WARN( "PW_RENDERFULLCONTENT is unsupported.\n" );
+-
+     if (!is_window( hwnd ) || flags & ~(PW_CLIENTONLY | PW_RENDERFULLCONTENT))
+         return FALSE;
+
+@@ -2253,6 +2250,12 @@ BOOL WINAPI NtUserPrintWindow( HWND hwnd, HDC hdc, UINT flags )
+     else
+         NtUserGetWindowRect( hwnd, &rect, NtUserGetDpiForWindow( hwnd ) );
+
++    if ((flags & PW_RENDERFULLCONTENT) && user_driver->pPrintWindow( hwnd, hdc, flags, &rect ))
++        return TRUE;
++
++    if (flags & PW_RENDERFULLCONTENT)
++        WARN( "PW_RENDERFULLCONTENT is unsupported by the window driver.\n" );
++
+     if (is_window_visible( hwnd ))
+     {
+         NtUserRedrawWindow( hwnd, NULL, NULL, RDW_INVALIDATE | RDW_FRAME | RDW_ERASE | RDW_ALLCHILDREN | RDW_UPDATENOW );
+diff --git a/dlls/win32u/driver.c b/dlls/win32u/driver.c
+index 3f6cc4e..a8859c9 100644
+--- a/dlls/win32u/driver.c
++++ b/dlls/win32u/driver.c
+@@ -930,6 +930,11 @@ static void nulldrv_WindowPosChanged( HWND hwnd, HWND insert_after, HWND owner_h
+ {
+ }
+
++static BOOL nulldrv_PrintWindow( HWND hwnd, HDC hdc, UINT flags, const RECT *rect )
++{
++    return FALSE;
++}
++
+ static LRESULT nulldrv_NativeMenu( UINT op, void *params )
+ {
+     return 0;  /* no native menus: Wine's own are shown */
+@@ -1285,6 +1290,11 @@ static UINT loaderdrv_OpenGLInit( UINT version, const struct opengl_funcs *openg
+     return load_driver()->pOpenGLInit( version, opengl_funcs, driver_funcs );
+ }
+
++static BOOL loaderdrv_PrintWindow( HWND hwnd, HDC hdc, UINT flags, const RECT *rect )
++{
++    return load_driver()->pPrintWindow( hwnd, hdc, flags, rect );
++}
++
+ static const struct user_driver_funcs lazy_load_driver =
+ {
+     { NULL },
+@@ -1365,6 +1375,7 @@ static const struct user_driver_funcs lazy_load_driver =
+     nulldrv_ThreadDetach,
+     /* FineWine: native menus */
+     nulldrv_NativeMenu,
++    loaderdrv_PrintWindow,
+ };
+
+ const struct user_driver_funcs *user_driver = &lazy_load_driver;
+@@ -1462,6 +1473,7 @@ void __wine_set_user_driver( const struct user_driver_funcs *funcs, UINT version
+     SET_USER_FUNC(OpenGLInit);
+     SET_USER_FUNC(ThreadDetach);
+     SET_USER_FUNC(NativeMenu);
++    SET_USER_FUNC(PrintWindow);
+ #undef SET_USER_FUNC
+
+     prev = InterlockedCompareExchangePointer( (void **)&user_driver, driver, (void *)&lazy_load_driver );
+diff --git a/dlls/winemac.drv/Makefile.in b/dlls/winemac.drv/Makefile.in
+index 0da9d85..f9098df 100644
+--- a/dlls/winemac.drv/Makefile.in
++++ b/dlls/winemac.drv/Makefile.in
+@@ -11,6 +11,7 @@ UNIX_LIBS    = \
+ 	-framework Metal \
+ 	-framework OpenGL \
+ 	-framework QuartzCore \
++	-framework ScreenCaptureKit \
+ 	-framework Security \
+ 	-framework UniformTypeIdentifiers \
+
+@@ -29,6 +30,7 @@ SOURCES = \
+ 	cocoa_nativemenu.m \
+ 	cocoa_main.m \
+ 	cocoa_opengl.m \
++	cocoa_printwindow.m \
+ 	cocoa_shell.m \
+ 	cocoa_shaderoverlay.m \
+ 	cocoa_status_item.m \
+diff --git a/dlls/winemac.drv/cocoa_printwindow.m b/dlls/winemac.drv/cocoa_printwindow.m
+new file mode 100644
+index 0000000..f8d0ba8
+--- /dev/null
++++ b/dlls/winemac.drv/cocoa_printwindow.m
+@@ -0,0 +1,181 @@
++/*
++ * ScreenCaptureKit support for PrintWindow
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ */
++
++#import "config.h"
++#import "macdrv.h"
++
++#import <ScreenCaptureKit/ScreenCaptureKit.h>
++#import <unistd.h>
++#import "cocoa_event.h"
++#import "cocoa_window.h"
++
++WINE_DEFAULT_DEBUG_CHANNEL(macdrv);
++
++@interface WinePrintWindowCapture : NSObject
++{
++@public
++    dispatch_semaphore_t done;
++    CGImageRef image;
++}
++@end
++
++@implementation WinePrintWindowCapture
++- (instancetype)init
++{
++    if ((self = [super init]))
++        done = dispatch_semaphore_create(0);
++    return self;
++}
++- (void)dealloc
++{
++    if (image) CGImageRelease(image);
++    dispatch_release(done);
++    [super dealloc];
++}
++@end
++
++/* A pair of normalized 16-bit edges fits in a Wine message result on both 32 and 64 bit. */
++static uint32_t pack_edges(double low, double high)
++{
++    uint32_t first, last;
++
++    first = lround(fmax(0, fmin(1, low)) * UINT16_MAX);
++    last = lround(fmax(0, fmin(1, high)) * UINT16_MAX);
++    return first < last ? first | (last << 16) : 0;
++}
++
++uint32_t macdrv_get_window_capture_info(WineWindow *window, enum macdrv_window_capture_info info,
++                                       CGRect relative_client)
++{
++    __block uint32_t result = 0;
++
++    OnMainThread(^{
++        NSRect frame, content;
++        NSView *view;
++        CGFloat low, high;
++
++        switch (info)
++        {
++        case MACDRV_CAPTURE_WINDOW_ID:
++            if ([window windowNumber] > 0) result = [window windowNumber];
++            return;
++        case MACDRV_CAPTURE_OWNER_PID:
++            result = getpid();
++            return;
++        default:
++            break;
++        }
++
++        frame = [window frame];
++        view = [window contentView];
++        content = [window convertRectToScreen:[view convertRect:[view bounds] toView:nil]];
++        if (NSIsEmptyRect(frame) || NSIsEmptyRect(content)) return;
++
++        if (info == MACDRV_CAPTURE_HORIZONTAL_BOUNDS)
++        {
++            low = NSMinX(content) - NSMinX(frame);
++            high = low;
++            low += CGRectGetMinX(relative_client) * NSWidth(content);
++            high += CGRectGetMaxX(relative_client) * NSWidth(content);
++            result = pack_edges(low / NSWidth(frame), high / NSWidth(frame));
++        }
++        else if (info == MACDRV_CAPTURE_VERTICAL_BOUNDS)
++        {
++            low = NSMaxY(frame) - NSMaxY(content);
++            high = low;
++            low += CGRectGetMinY(relative_client) * NSHeight(content);
++            high += CGRectGetMaxY(relative_client) * NSHeight(content);
++            result = pack_edges(low / NSHeight(frame), high / NSHeight(frame));
++        }
++    });
++    return result;
++}
++
++static CGRect client_crop(CGImageRef image, uint32_t horizontal, uint32_t vertical)
++{
++    double width = CGImageGetWidth(image), height = CGImageGetHeight(image);
++    double left = round((horizontal & UINT16_MAX) * width / UINT16_MAX);
++    double top = round((vertical & UINT16_MAX) * height / UINT16_MAX);
++    double right = round((horizontal >> 16) * width / UINT16_MAX);
++    double bottom = round((vertical >> 16) * height / UINT16_MAX);
++
++    return CGRectMake(left, top, right - left, bottom - top);
++}
++
++bool macdrv_capture_window(uint32_t window_id, uint32_t owner_pid, uint32_t horizontal_bounds,
++                          uint32_t vertical_bounds, unsigned int width, unsigned int height, void *pixels)
++{
++    @autoreleasepool
++    {
++        WinePrintWindowCapture *capture = [[WinePrintWindowCapture alloc] init];
++        CGColorSpaceRef colorspace;
++        CGContextRef bitmap;
++        CGImageRef cropped = NULL;
++
++        [SCShareableContent getShareableContentExcludingDesktopWindows:YES onScreenWindowsOnly:NO
++            completionHandler:^(SCShareableContent *content, NSError *error) {
++                for (SCWindow *window in [content windows])
++                {
++                    SCContentFilter *filter;
++                    SCStreamConfiguration *config;
++                    CGFloat scale;
++
++                    if ([window windowID] != window_id || [[window owningApplication] processID] != (pid_t)owner_pid)
++                        continue;
++
++                    filter = [[[SCContentFilter alloc] initWithDesktopIndependentWindow:window] autorelease];
++                    config = [[[SCStreamConfiguration alloc] init] autorelease];
++                    scale = [filter pointPixelScale];
++                    config.width = lround(NSWidth([filter contentRect]) * scale);
++                    config.height = lround(NSHeight([filter contentRect]) * scale);
++                    config.ignoreShadowsSingleWindow = YES;
++                    config.showsCursor = NO;
++                    [SCScreenshotManager captureImageWithFilter:filter configuration:config
++                        completionHandler:^(CGImageRef image, NSError *error) {
++                            if (image) capture->image = CGImageRetain(image);
++                            if (error) TRACE("ScreenCaptureKit capture failed: %s\n", [[error localizedDescription] UTF8String]);
++                            dispatch_semaphore_signal(capture->done);
++                        }];
++                    return;
++                }
++
++                if (error) TRACE("ScreenCaptureKit window enumeration failed: %s\n", [[error localizedDescription] UTF8String]);
++                dispatch_semaphore_signal(capture->done);
++            }];
++
++        if (!dispatch_semaphore_wait(capture->done, dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC)) && capture->image)
++            cropped = CGImageCreateWithImageInRect(capture->image,
++                                                   client_crop(capture->image, horizontal_bounds, vertical_bounds));
++        [capture release];
++        if (!cropped)
++        {
++            TRACE("No ScreenCaptureKit image for window %u (pid %u).\n", window_id, owner_pid);
++            return false;
++        }
++        TRACE("Captured window %u client image %zux%zu, DIB %ux%u.\n", window_id,
++              CGImageGetWidth(cropped), CGImageGetHeight(cropped), width, height);
++
++        colorspace = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
++        bitmap = CGBitmapContextCreate(pixels, width, height, 8, (size_t)width * 4, colorspace,
++                                       kCGBitmapByteOrder32Little | kCGImageAlphaNoneSkipFirst);
++        if (bitmap)
++        {
++            CGContextDrawImage(bitmap, CGRectMake(0, 0, width, height), cropped);
++            CGContextRelease(bitmap);
++        }
++        CGColorSpaceRelease(colorspace);
++        CGImageRelease(cropped);
++        return bitmap != NULL;
++    }
++}
+diff --git a/dlls/winemac.drv/gdi.c b/dlls/winemac.drv/gdi.c
+index 4b25b82..a9fe25e 100644
+--- a/dlls/winemac.drv/gdi.c
++++ b/dlls/winemac.drv/gdi.c
+@@ -24,6 +24,7 @@
+ #endif
+
+ #include "config.h"
++#include <limits.h>
+ #include "macdrv.h"
+
+ WINE_DEFAULT_DEBUG_CHANNEL(macdrv);
+@@ -241,6 +242,58 @@ static INT macdrv_GetDeviceCaps(PHYSDEV dev, INT cap)
+ }
+
+
++static uint32_t request_window_capture_info(HWND hwnd, enum macdrv_window_capture_info info)
++{
++    struct send_message_timeout_params params = { SMTO_ABORTIFHUNG | SMTO_BLOCK, 200, 0 };
++    DWORD_PTR result;
++
++    result = NtUserMessageCall(hwnd, WM_MACDRV_GET_WINDOW_CAPTURE_INFO, info, 0,
++                               &params, NtUserSendMessageTimeout, FALSE);
++    return params.result ? result : 0;
++}
++
++static BOOL macdrv_PrintWindow(HWND hwnd, HDC hdc, UINT flags, const RECT *rect)
++{
++    BITMAPINFO bmi = {0};
++    unsigned int width = rect->right - rect->left, height = rect->bottom - rect->top;
++    uint32_t window_id, owner_pid, horizontal_bounds, vertical_bounds;
++    UINT ret = 0, size;
++    void *bits;
++
++    if (flags != (PW_CLIENTONLY | PW_RENDERFULLCONTENT) ||
++        NtUserGetAncestor(hwnd, GA_ROOT) != hwnd ||
++        (NtUserGetWindowLongW(hwnd, GWL_STYLE) & WS_MINIMIZE) ||
++        !width || !height || UINT_MAX / 4 / height < width)
++        return FALSE;
++
++    if (!CGPreflightScreenCaptureAccess())
++    {
++        TRACE("Screen Recording permission is unavailable for PrintWindow.\n");
++        return FALSE;
++    }
++
++    if (!(window_id = request_window_capture_info(hwnd, MACDRV_CAPTURE_WINDOW_ID)) ||
++        !(owner_pid = request_window_capture_info(hwnd, MACDRV_CAPTURE_OWNER_PID)) ||
++        !(horizontal_bounds = request_window_capture_info(hwnd, MACDRV_CAPTURE_HORIZONTAL_BOUNDS)) ||
++        !(vertical_bounds = request_window_capture_info(hwnd, MACDRV_CAPTURE_VERTICAL_BOUNDS)))
++        return FALSE;
++
++    size = width * height * 4;
++    if (!(bits = malloc(size))) return FALSE;
++
++    bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
++    bmi.bmiHeader.biWidth = width;
++    bmi.bmiHeader.biHeight = -(int)height;
++    bmi.bmiHeader.biPlanes = 1;
++    bmi.bmiHeader.biBitCount = 32;
++
++    if (macdrv_capture_window(window_id, owner_pid, horizontal_bounds, vertical_bounds, width, height, bits))
++        ret = NtGdiSetDIBitsToDeviceInternal(hdc, 0, 0, width, height, 0, 0, 0, height, bits, &bmi,
++                                            DIB_RGB_COLORS, size, sizeof(BITMAPINFOHEADER), FALSE, NULL);
++    free(bits);
++    return ret == height;
++}
++
+ static const struct user_driver_funcs macdrv_funcs =
+ {
+     .dc_funcs.pCreateCompatibleDC = macdrv_CreateCompatibleDC,
+@@ -283,6 +336,7 @@ static const struct user_driver_funcs macdrv_funcs =
+     .pSysCommand =macdrv_SysCommand,
+     .pSystemParametersInfo = macdrv_SystemParametersInfo,
+     .pNativeMenu = macdrv_NativeMenu,
++    .pPrintWindow = macdrv_PrintWindow,
+     .pThreadDetach = macdrv_ThreadDetach,
+     .pToUnicodeEx = macdrv_ToUnicodeEx,
+     .pUnregisterHotKey = macdrv_UnregisterHotKey,
+diff --git a/dlls/winemac.drv/macdrv.h b/dlls/winemac.drv/macdrv.h
+index 55152de..d1cb9ee 100644
+--- a/dlls/winemac.drv/macdrv.h
++++ b/dlls/winemac.drv/macdrv.h
+@@ -136,6 +136,7 @@ static inline RECT rect_from_cgrect(CGRect cgrect)
+     WM_MACDRV_ACTIVATE_ON_FOLLOWING_FOCUS,
+     WM_MACDRV_CREATE_REMOTE_LAYER,
+     WM_MACDRV_RELEASE_REMOTE_LAYER,
++    WM_MACDRV_GET_WINDOW_CAPTURE_INFO,
+ };
+
+ struct macdrv_thread_data
+diff --git a/dlls/winemac.drv/macdrv_cocoa.h b/dlls/winemac.drv/macdrv_cocoa.h
+index 6aa91ca..3927e21 100644
+--- a/dlls/winemac.drv/macdrv_cocoa.h
++++ b/dlls/winemac.drv/macdrv_cocoa.h
+@@ -493,6 +493,18 @@ extern int macdrv_register_hot_key(WineEventQueue *queue, unsigned int vkey, uns
+
+ struct window_surface;
+
++enum macdrv_window_capture_info
++{
++    MACDRV_CAPTURE_WINDOW_ID,
++    MACDRV_CAPTURE_OWNER_PID,
++    MACDRV_CAPTURE_HORIZONTAL_BOUNDS,
++    MACDRV_CAPTURE_VERTICAL_BOUNDS,
++};
++
++extern uint32_t macdrv_get_window_capture_info(WineWindow *window, enum macdrv_window_capture_info info,
++                                              CGRect relative_client);
++extern bool macdrv_capture_window(uint32_t window_id, uint32_t owner_pid, uint32_t horizontal_bounds,
++                                 uint32_t vertical_bounds, unsigned int width, unsigned int height, void *pixels);
+ extern WineWindow *macdrv_create_cocoa_window(const struct macdrv_window_features* wf,
+         CGRect frame, void* hwnd, WineEventQueue *queue);
+ extern void macdrv_destroy_cocoa_window(WineWindow *window);
+diff --git a/dlls/winemac.drv/window.c b/dlls/winemac.drv/window.c
+index 60af554..d0385b0 100644
+--- a/dlls/winemac.drv/window.c
++++ b/dlls/winemac.drv/window.c
+@@ -1676,6 +1676,29 @@ void macdrv_UpdateLayeredWindow(HWND hwnd, BYTE alpha, UINT flags)
+ /**********************************************************************
+  *              WindowMessage   (MACDRV.@)
+  */
++/* Resolve window handles in their owning process, which owns the matching NSWindow. */
++static LRESULT get_window_capture_info(HWND hwnd, enum macdrv_window_capture_info info)
++{
++    struct macdrv_win_data *data;
++    RECT visible, client;
++    CGRect relative_client;
++    uint32_t result = 0;
++
++    if (!(data = get_win_data(hwnd))) return 0;
++    visible = data->rects.visible;
++    client = data->rects.client;
++    if (data->cocoa_window && !IsRectEmpty(&visible) && !IsRectEmpty(&client))
++    {
++        double width = visible.right - visible.left, height = visible.bottom - visible.top;
++
++        relative_client = CGRectMake((client.left - visible.left) / width, (client.top - visible.top) / height,
++                                     (client.right - client.left) / width, (client.bottom - client.top) / height);
++        result = macdrv_get_window_capture_info(data->cocoa_window, info, relative_client);
++    }
++    release_win_data(data);
++    return result;
++}
++
+ LRESULT macdrv_WindowMessage(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
+ {
+     struct macdrv_win_data *data;
+@@ -1703,6 +1726,8 @@ LRESULT macdrv_WindowMessage(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
+             release_win_data(data);
+         }
+         return 0;
++    case WM_MACDRV_GET_WINDOW_CAPTURE_INFO:
++        return get_window_capture_info(hwnd, wp);
+     case WM_MACDRV_RELEASE_REMOTE_LAYER:
+         if ((data = get_win_data(hwnd)))
+         {
+diff --git a/include/wine/gdi_driver.h b/include/wine/gdi_driver.h
+index 2fcb5e1..775ba1d 100644
+--- a/include/wine/gdi_driver.h
++++ b/include/wine/gdi_driver.h
+@@ -224,7 +224,7 @@ struct gdi_dc_funcs
+ };
+
+ /* increment this when you change the DC function table */
+-#define WINE_GDI_DRIVER_VERSION 112
++#define WINE_GDI_DRIVER_VERSION 113
+
+ #define GDI_PRIORITY_NULL_DRV        0  /* null driver */
+ #define GDI_PRIORITY_FONT_DRV      100  /* any font driver */
+@@ -516,6 +516,7 @@ struct user_driver_funcs
+     void    (*pThreadDetach)(void);
+     /* FineWine: menus shown with the host's own toolkit */
+     LRESULT (*pNativeMenu)(UINT,void*);
++    BOOL    (*pPrintWindow)(HWND,HDC,UINT,const RECT *);
+ };
+
+ W32KAPI void __wine_set_user_driver( const struct user_driver_funcs *funcs, UINT version );
