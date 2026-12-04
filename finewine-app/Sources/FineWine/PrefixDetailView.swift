@@ -78,7 +78,12 @@ struct PrefixDetailView: View {
                         } else {
                             Pill(text: l10n.tr("detail.no_runtime"), symbol: "exclamationmark.triangle", tint: .orange)
                         }
-                        if let profile = model.profile(for: prefix) { Pill(text: profile.name, symbol: "gamecontroller") }
+                        if let profile = model.profile(for: prefix) {
+                            Pill(text: profile.settings == prefix.metadata.settings
+                                    ? profile.name : l10n.tr("profile.pill_changed", profile.name),
+                                 symbol: "square.stack.3d.up")
+                                .help(l10n.tr("profile.pill_help"))
+                        }
                         if prefix.isSteamPrefix, let appID = prefix.metadata.steamAppID {
                             // made by the Steam tool for a game in the Steam library
                             Pill(text: l10n.tr("steam.prefix_pill"), symbol: "gamecontroller.fill", tint: Look.accent)

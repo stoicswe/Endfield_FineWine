@@ -39,7 +39,7 @@ How to build it, how it is put together, and the licences and upstream projects 
 
 1. Download the newest **FineWine** zip from the [releases page](https://github.com/stoicswe/Endfield_FineWine/releases), unzip it and move `FineWine.app` to `/Applications`.
 2. Open it. FineWine lives in the menu bar; its manager window opens from there.
-3. Choose **New Prefix**, pick a profile (Standard, or Arknights: Endfield) and give it a name.
+3. Choose **New Prefix** and give it a name. Keep **FineWine Defaults**, or pick one of your own profiles. What a game needs (Arknights: Endfield's included) is applied by itself.
 4. Right-click the prefix, choose **Run Installer…** and select the game's Windows installer. The programs it installs appear in the prefix's list.
 5. Start a program from the list or from the menu bar. **Make Shortcut App** puts it in `~/Applications/FineWine` for Finder, Launchpad and the Dock.
 

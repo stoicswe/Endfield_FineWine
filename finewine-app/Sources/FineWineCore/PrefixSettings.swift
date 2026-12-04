@@ -5,6 +5,27 @@ import Foundation
 public enum WindowsVersion: String, Codable, CaseIterable, Sendable {
     case win11, win10, win81, win8, win7, vista, winxp64, winxp
 
+    /// The build number Wine itself reports for this version (dlls/ntdll/version.c).
+    public var wineBuild: String {
+        switch self {
+        case .win11: return "22000"
+        case .win10: return "19045"
+        case .win81: return "9600"
+        case .win8: return "9200"
+        case .win7: return "7601"
+        case .vista: return "6002"
+        case .winxp64: return "3790"
+        case .winxp: return "2600"
+        }
+    }
+
+    /// The build reported when the prefix gives none: Windows 11 as 24H2 (26100), the version
+    /// current Windows PCs run and games and their anti-cheat expect (Arknights: Endfield's
+    /// does); Wine's own 22000 is the first Windows 11. Every other version keeps Wine's.
+    public var defaultBuild: String? {
+        self == .win11 ? "26100" : nil
+    }
+
     public var displayName: String {
         switch self {
         case .win11: return "Windows 11"
@@ -364,7 +385,8 @@ public struct VirtualDesktop: Codable, Equatable, Sendable {
 /// and turned into registry edits and environment variables when they are applied.
 public struct PrefixSettings: Codable, Equatable, Sendable {
     public var windowsVersion: WindowsVersion = .win11
-    /// Overrides the build number Windows reports (e.g. `26100`); empty leaves Wine's own.
+    /// Overrides the build number Windows reports (e.g. `26100`); empty reports the version's
+    /// default (`effectiveWindowsBuild`).
     public var windowsBuild: String = ""
     public var graphicsBackend: GraphicsBackend = .dxmt
     /// MSync by default: Windows events, mutexes and semaphores are Mach semaphores inside the
@@ -769,6 +791,12 @@ public struct PrefixSettings: Codable, Equatable, Sendable {
         return Int((96 * scale).rounded())
     }
 
+    /// The build number written for the prefix: its own, or its Windows version's default
+    /// (`WindowsVersion.defaultBuild`), or nil to leave Wine's.
+    public var effectiveWindowsBuild: String? {
+        windowsBuild.isEmpty ? windowsVersion.defaultBuild : windowsBuild
+    }
+
     /// `appearance` is the Mac's current look; with it and `macAppearance` on, the edits also
     /// style Windows controls to match. `displayScale` is the main display's backing scale
     /// factor (2 on a Retina display), used for automatic DPI.
@@ -777,9 +805,12 @@ public struct PrefixSettings: Codable, Equatable, Sendable {
                               displayScale: Double = 1) -> [RegistryEdit] {
         var edits: [RegistryEdit] = [.string(Self.wineKey, "Version", windowsVersion.rawValue)]
 
-        if !windowsBuild.isEmpty {
-            edits.append(.string(Self.currentVersionKey, "CurrentBuild", windowsBuild))
-            edits.append(.string(Self.currentVersionKey, "CurrentBuildNumber", windowsBuild))
+        // The build the prefix reports. With none of its own and no default for the version,
+        // Wine's own is written back if an earlier one was written, so that switching from
+        // Windows 11 (or clearing a typed build) does not leave the old number behind.
+        if let build = effectiveWindowsBuild ?? (previous?.effectiveWindowsBuild != nil ? windowsVersion.wineBuild : nil) {
+            edits.append(.string(Self.currentVersionKey, "CurrentBuild", build))
+            edits.append(.string(Self.currentVersionKey, "CurrentBuildNumber", build))
         }
 
         let current = Set(dllOverrides.map { DLLOverride.normalizedName($0.name) })

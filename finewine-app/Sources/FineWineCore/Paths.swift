@@ -32,13 +32,14 @@ public struct FineWinePaths: Equatable, Sendable {
 
     public var prefixes: URL { root.appendingPathComponent("Prefixes", isDirectory: true) }
     public var runtimes: URL { root.appendingPathComponent("Runtimes", isDirectory: true) }
+    /// The user's profiles (`ProfileStore`).
     public var profiles: URL { root.appendingPathComponent("Profiles", isDirectory: true) }
     public var logs: URL { root.appendingPathComponent("Logs", isDirectory: true) }
     /// The list of runtimes that live outside `runtimes` (added by the user from a folder).
     public var externalRuntimes: URL { root.appendingPathComponent("external-runtimes.json") }
 
     public func ensureDirectories() throws {
-        for dir in [root, prefixes, runtimes, profiles, logs] {
+        for dir in [root, prefixes, runtimes, logs] {
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         }
     }

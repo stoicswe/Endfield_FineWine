@@ -99,7 +99,7 @@ final class MacIconStyleTests: XCTestCase {
         let sandbox = Sandbox()
         let service = PrefixService(paths: sandbox.paths, runner: RecordingRunner())
         XCTAssertTrue(sandbox.paths.shortcuts.path.hasPrefix(sandbox.root.path))
-        var prefix = try service.prefixes.create(name: "Icons", runtimeID: "none", profile: nil)
+        var prefix = try service.prefixes.create(name: "Icons", runtimeID: "none")
         sandbox.write("not a program", to: prefix.directory.appendingPathComponent("drive_c/Game/game.exe"))
         let picture = sandbox.root.appendingPathComponent("art/logo.png")
         try FileManager.default.createDirectory(at: picture.deletingLastPathComponent(), withIntermediateDirectories: true)

@@ -16,14 +16,14 @@ which patches a CrossOver install instead.
 
 Contents: [What it does](#what-it-does) · [Build](#build) ·
 [Technical architecture](#technical-architecture) · [Runtimes](#runtimes) ·
-[Game profiles](#game-profiles) · [Development](#development) ·
+[Profiles](#profiles) · [Development](#development) ·
 [Licences](#licences) · [Credits](#credits)
 
 ## What it does
 
 - **Menu bar item.** Lists every prefix and its programs; one click starts a program. FineWine
   has no Dock icon unless its manager window is open.
-- **Prefixes.** Create (from a game profile), rename, duplicate and delete. Each prefix is a
+- **Prefixes.** Create (with FineWine's defaults or from one of your profiles), rename, duplicate and delete. Each prefix is a
   separate Windows environment under `~/Library/Application Support/FineWine/Prefixes`.
 - **Programs.** Run an installer in a prefix; FineWine then lists the programs it installed by
   reading the shortcuts it left. Programs can also be added by hand, and each can have its own
@@ -100,7 +100,7 @@ Contents: [What it does](#what-it-does) · [Build](#build) ·
   Direct3D 12 backend in use clears the shader caches); a change of the stored setting that the
   prefix does not follow does neither. A `FINEWINE_VULKAN_DRIVER` in the runtime's description
   counts as the setting would. Arknights: Endfield stays on MoltenVK: a prefix with the game in
-  it uses MoltenVK whatever the setting or the runtime's description says. A
+  its program list uses MoltenVK whatever the setting or the runtime's description says. A
   `FINEWINE_VULKAN_DRIVER` among the prefix's own variables has the last word; a program's own
   variables may not set it (the program editor refuses it, and a launch leaves it out and says
   so in its log). Each launch log starts with the
@@ -195,7 +195,7 @@ CI builds and tests the app in `.github/workflows/build-finewine.yml`, and the w
 
 | Path | What it holds |
 |---|---|
-| `Sources/FineWineCore` | Everything that isn't interface: prefixes, runtimes, profiles, registry files, launch plans, shortcut apps, icon extraction, bottle import, updates. Unit-tested. |
+| `Sources/FineWineCore` | Everything that isn't interface: prefixes, runtimes, the user's profiles, game fixes, registry files, launch plans, shortcut apps, icon extraction, bottle import, updates. Unit-tested. |
 | `Sources/FineWine` | The SwiftUI app: menu bar panel, manager window, settings, update window. |
 | `Tests/FineWineCoreTests` | Unit tests for the core library. |
 | `Resources/FW_Icon` | The app icon: the Icon Composer document and its PNG exports. |
@@ -276,20 +276,34 @@ greyed out. CrossOver's folder is refused as it is, because its `bin/wine` only 
 CrossOver's bottles. The whole format:
 [docs/finewine-runtime-format.md](../docs/finewine-runtime-format.md).
 
-## Game profiles
+## Profiles
 
-A profile is the starting configuration for a game: settings, plus arguments for its main
-executable. Two are built in (Standard and Arknights: Endfield). More can be added as JSON files
-in `~/Library/Application Support/FineWine/Profiles`:
+A profile is a set of prefix settings saved under a name. None are built in: what a particular
+game needs is not a profile's job but a game fix (`GameFixes.swift`), applied by itself in any
+prefix while **Game fixes** is on. For example, `Endfield.exe` gets `-force-d3d11` and keeps
+its prefix on MoltenVK. Defaults that suit games in general are FineWine's own: a new prefix is
+Windows 11 reporting build 26100 (24H2), with DXMT and the hypervisor flag hidden.
+
+- **Make one** from a prefix that is set up: **Save Settings as Profile…** in its context menu,
+  or **Save These Settings as a Profile…** in its Configuration (which takes the settings as
+  they are in the editor, applied or not).
+- **Use one** when making a prefix (the New Prefix sheet), or switch a prefix to one in its
+  Configuration: the profile's settings go into the editor, and **Apply** stores them. A prefix
+  remembers its profile and shows it, marked "(changed)" once its settings differ.
+- **Share one** as a `.finewine` file (Configuration → Profile → Export Profile). Opening a
+  `.finewine` file, or **Import Profile…**, adds it. An imported profile gets an id of its own
+  and, if the name is taken, a number after it. A profile carries every setting, the prefix's
+  environment variables and DLL overrides included, so check those before sharing.
+
+Profiles are stored one JSON file each in `~/Library/Application Support/FineWine/Profiles`
+(files from older versions still load; their game-specific fields are ignored). A `.finewine`
+file is the same profile wrapped with a marker and a format version:
 
 ```json
 {
-  "id": "my-game",
-  "name": "My Game",
-  "summary": "Windows 10 with DXMT.",
-  "settings": { "windowsVersion": "win10", "graphicsBackend": "dxmt" },
-  "executables": ["Game.exe"],
-  "launchArguments": ["-dx11"]
+  "kind" : "finewine-profile",
+  "version" : 1,
+  "profile" : { "id" : "…", "name" : "My Settings", "settings" : { "windowsVersion" : "win10" } }
 }
 ```
 

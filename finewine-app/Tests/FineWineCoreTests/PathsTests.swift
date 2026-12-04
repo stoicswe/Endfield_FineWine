@@ -26,7 +26,7 @@ final class PathsTests: XCTestCase {
     func testEnsureDirectoriesCreatesTheTree() throws {
         let sandbox = Sandbox()
         try sandbox.paths.ensureDirectories()
-        for dir in [sandbox.paths.prefixes, sandbox.paths.runtimes, sandbox.paths.profiles, sandbox.paths.logs] {
+        for dir in [sandbox.paths.prefixes, sandbox.paths.runtimes, sandbox.paths.logs] {
             var isDir: ObjCBool = false
             XCTAssertTrue(FileManager.default.fileExists(atPath: dir.path, isDirectory: &isDir) && isDir.boolValue)
         }

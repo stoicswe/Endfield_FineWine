@@ -187,7 +187,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             for url in urls {
                 // Files come from Finder ("Open With", or a double-click once FineWine is the
                 // default app for them); finewine:// links come from shortcut apps.
-                if url.isFileURL { AppModel.shared.open(executable: url) } else { AppModel.shared.handle(url) }
+                // A .finewine file is a shared profile: it is added to the profiles.
+                if url.isFileURL, url.pathExtension.lowercased() == ProfileStore.fileExtension {
+                    AppModel.shared.importProfile(from: url)
+                } else if url.isFileURL { AppModel.shared.open(executable: url) } else { AppModel.shared.handle(url) }
             }
         }
     }

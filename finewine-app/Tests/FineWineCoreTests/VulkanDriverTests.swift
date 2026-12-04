@@ -95,8 +95,8 @@ final class VulkanDriverTests: XCTestCase {
             prefix = Prefix(metadata: PrefixMetadata(name: "P", runtimeID: "r"), directory: dir)
         }
 
-        func planner(macOS: Int = 26, profile: GameProfile? = nil) -> LaunchPlanner {
-            LaunchPlanner(runtime: runtime, prefix: prefix, profile: profile,
+        func planner(macOS: Int = 26) -> LaunchPlanner {
+            LaunchPlanner(runtime: runtime, prefix: prefix,
                           baseEnvironment: ["PATH": "/usr/bin", "HOME": "/Users/me"], macOSMajorVersion: macOS)
         }
 
@@ -623,11 +623,9 @@ final class VulkanDriverTests: XCTestCase {
         XCTAssertEqual(f.planner().vulkanChoice().driverReason, .pinnedGame("Arknights: Endfield"))
         XCTAssertNil(f.planner().environment()["FINEWINE_VULKAN_DRIVER"], "Wine's own tools in the prefix too")
 
-        // A prefix made for the game's installer, before the game has an entry: by its profile.
+        // A prefix made for the game's installer, before the game has an entry: the setting.
         f.prefix.metadata.programs = [launcher]
         XCTAssertEqual(f.planner().vulkanChoice().driver, .kosmickrisp)
-        XCTAssertEqual(f.planner(profile: .endfield).vulkanChoice().driver, .moltenvk)
-        XCTAssertEqual(f.planner(profile: .generic).vulkanChoice().driver, .kosmickrisp)
 
         // The user's own variable still has the last word, as with every fix.
         f.prefix.metadata.programs = [endfield]
@@ -696,7 +694,7 @@ final class VulkanDriverTests: XCTestCase {
         let runtime = try service.runtimes.installManaged(from: source)
         try XCTSkipIf(!runtime.offers(.kosmickrisp), "this Mac runs a macOS older than 26")
 
-        var prefix = try service.createPrefix(name: "P", runtime: runtime, profile: nil)
+        var prefix = try service.createPrefix(name: "P", runtime: runtime)
         sandbox.write("MZ", to: prefix.driveC.appendingPathComponent("Game/Game.exe"))
         prefix = try service.addProgram(Program(name: "Game", windowsPath: #"C:\Game\Game.exe"#), to: prefix)
         let cache = ShaderCaches.vkd3dProtonDirectory(inPrefix: prefix.directory)
@@ -794,7 +792,7 @@ final class VulkanDriverTests: XCTestCase {
         for dll in WineRuntime.vkd3dProtonFiles { sandbox.write("MZ", to: source.appendingPathComponent("lib/vkd3d-proton/\(dll)")) }
         let runtime = try service.runtimes.installManaged(from: source)
         try XCTSkipIf(!runtime.offers(.kosmickrisp), "this Mac runs a macOS older than 26")
-        var prefix = try service.createPrefix(name: "P", runtime: runtime, profile: nil)
+        var prefix = try service.createPrefix(name: "P", runtime: runtime)
         let cache = ShaderCaches.vkd3dProtonDirectory(inPrefix: prefix.directory)
         func stopped() -> Bool { runner.ran.contains { $0.arguments == ["-k"] } }
 

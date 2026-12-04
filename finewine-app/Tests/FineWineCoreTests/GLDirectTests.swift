@@ -33,7 +33,7 @@ final class GLDirectTests: XCTestCase {
             sandbox.write("GLDirect opengl32 v1", to: source.appendingPathComponent("lib/gldirect/i386-windows/opengl32.dll"))
             sandbox.write("[gldirect]\nsplash=0\n", to: source.appendingPathComponent("lib/gldirect/i386-windows/gldirect.ini"))
             runtime = try! service.runtimes.installManaged(from: source)
-            prefix = try! service.createPrefix(name: "CoD", runtime: runtime, profile: nil)
+            prefix = try! service.createPrefix(name: "CoD", runtime: runtime)
             sandbox.write(exe, to: prefix.driveC.appendingPathComponent("CoD/CoDSP.exe"))
             prefix = try! service.addProgram(Program(name: "Call of Duty", windowsPath: #"C:\CoD\CoDSP.exe"#,
                                                      openGLThroughDirect3D9: true), to: prefix)

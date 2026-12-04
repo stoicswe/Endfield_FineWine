@@ -188,7 +188,7 @@ final class RealDriveCycleTests: XCTestCase {
             try service.prefixes.drives.setDefault(place)
             let runtimeRoot = URL(fileURLWithPath: try XCTUnwrap(env["FINEWINE_TEST_RUNTIME"]))
             let runtime = try service.runtimes.addExternal(runtimeRoot)
-            let prefix = try service.createPrefix(name: "On The Drive", runtime: runtime, profile: nil,
+            let prefix = try service.createPrefix(name: "On The Drive", runtime: runtime,
                                                   place: service.prefixes.drives.defaultPlace)
             XCTAssertEqual(prefix.place, place)
             XCTAssertTrue(prefix.directory.path.hasPrefix(volume.root.path + "/FineWine/Prefixes/"), prefix.directory.path)

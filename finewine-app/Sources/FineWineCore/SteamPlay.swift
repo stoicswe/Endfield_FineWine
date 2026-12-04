@@ -591,7 +591,7 @@ extension PrefixService {
             guard let runtime = steamRuntime() else { throw FineWineError(tr("steam.err_no_runtime")) }
             let game = client.appName(appID: run.appID, installPath: run.installPath)
             let name = SteamRun.prefixName(for: game, appID: run.appID, taken: prefixes.list().map(\.name))
-            prefix = try createPrefix(name: name, runtime: runtime, profile: nil, progress: progress)
+            prefix = try createPrefix(name: name, runtime: runtime, progress: progress)
             prefix.metadata.steamAppID = run.appID
             try prefixes.save(prefix)
         }

@@ -94,7 +94,7 @@ extension PrefixService {
         let size = FolderCopy.measure(bottle.driveC)
         progress.setTotal(size.bytes)
 
-        let prefix = try prefixes.create(name: name, runtimeID: runtime.id, profile: nil, place: place)
+        let prefix = try prefixes.create(name: name, runtimeID: runtime.id, place: place)
         do {
             // A clone needs no room; a copy to another volume needs all of it.
             let volumes = prefixes.drives.volumes

@@ -90,7 +90,7 @@ final class StartupDialogTests: XCTestCase {
         }
 
         func prefix(withGameAt windowsPath: String, steamAppID: String?, name: String = "CoD") throws -> Prefix {
-            var prefix = try service.createPrefix(name: name, runtime: runtime, profile: nil)
+            var prefix = try service.createPrefix(name: name, runtime: runtime)
             let path = windowsPath.dropFirst(3).replacingOccurrences(of: "\\", with: "/")
             sandbox.write("MZ", to: prefix.driveC.appendingPathComponent(path))
             if let steamAppID {
@@ -155,5 +155,11 @@ final class StartupDialogTests: XCTestCase {
         service.endDialogAnswerer(gone)
         service.endDialogAnswerer(nil)
         XCTAssertEqual(ended.get(), [501])
+    }
+
+    func testLaunchArgumentsGoByTheProgramsFileName() {
+        XCTAssertEqual(GameFixes.launchArguments(forWindowsPath: #"C:\Program Files\GRYPHLINK\games\EndField Game\endfield.EXE"#),
+                       ["-force-d3d11"])
+        XCTAssertEqual(GameFixes.launchArguments(forWindowsPath: #"C:\Program Files\GRYPHLINK\Launcher.exe"#), [])
     }
 }

@@ -140,7 +140,7 @@ final class RuntimeTests: XCTestCase {
     func testLaunchPlanFollowsTheDescription() throws {
         let sandbox = Sandbox()
         let (runtime, build) = describedRuntime(sandbox) { m, _ in m.prefixSetup = ["setup-tool", "--into", "${prefix}"] }
-        var prefix = try PrefixStore(paths: sandbox.paths).create(name: "P", runtimeID: runtime.id, profile: nil)
+        var prefix = try PrefixStore(paths: sandbox.paths).create(name: "P", runtimeID: runtime.id)
         prefix.metadata.settings.syncMode = .msync
         prefix.metadata.settings.metalFXUpscaling = false
         prefix.metadata.settings.environment = [EnvironmentVariable(name: "OTHER_PREFIX", value: "mine")]

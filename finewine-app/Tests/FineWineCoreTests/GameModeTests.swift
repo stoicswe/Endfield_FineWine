@@ -83,7 +83,7 @@ final class GameModeLaunchTests: XCTestCase {
             sandbox.write(ImportingPE.make(imports: imports), to: dir.appendingPathComponent("drive_c/Game/Game.exe"))
         }
 
-        var planner: LaunchPlanner { LaunchPlanner(runtime: runtime, prefix: prefix, profile: nil, baseEnvironment: ["PATH": "/usr/bin"]) }
+        var planner: LaunchPlanner { LaunchPlanner(runtime: runtime, prefix: prefix, baseEnvironment: ["PATH": "/usr/bin"]) }
     }
 
     func testAProgramThatImportsDirect3DRunsWithTheGameLoader() throws {
