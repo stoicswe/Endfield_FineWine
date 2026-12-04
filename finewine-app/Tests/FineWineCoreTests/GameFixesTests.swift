@@ -10,6 +10,8 @@ final class GameFixesTests: XCTestCase {
         XCTAssertEqual(GameFixes.fixes(forSteamAppID: "1237970").environment, ["OPENSSL_ia32cap": "~0x20000000"])
         XCTAssertEqual(GameFixes.fixes(forSteamAppID: "500810").dllOverrides, ["ddraw": "n,b"])
         XCTAssertTrue(GameFixes.fixes(forSteamAppID: "1").isEmpty)
+        // DEATH STRANDING 2 needs the depth-bounds test, faked on KosmicKrisp below Apple GPU family 10.
+        XCTAssertEqual(GameFixes.fixes(forSteamAppID: "3280350").environment, ["kk_fake_depth_bounds": "true"])
         // Imperiums: Greek Wars is in one list only here; a game in two gets both.
         XCTAssertEqual(GameFixes.fixes(forSteamAppID: "1183470").environment, ["WINE_HEAP_DELAY_FREE": "1"])
     }
