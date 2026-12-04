@@ -915,6 +915,53 @@ for t in vulkan-device d3d12-clear d3d12-guards; do
   if [ -z "$bad" ]; then pass "$label through MoltenVK: $archs, with and without DXMT selected"
   else fail "$label failed for:$bad"; fi
 done
+# HDR output (docs/project-information/46-hdr.md): on a Mac screen with EDR, a game sees an HDR10
+# output, and HDR10 (R10G10B10A2 + PQ) and scRGB (R16G16B16A16_FLOAT) swapchains reach the
+# Mac's layer tagged PQ / extended linear sRGB with EDR on and HDR10 metadata attached (Vulkan
+# drivers) — through DXMT (Direct3D 11), Wine's DXGI with vkd3d on MoltenVK and vkd3d-proton
+# on KosmicKrisp (Direct3D 12). WineD3D's Direct3D 11 must say it presents SDR only. The layers
+# print what they did with FINEWINE_HDR_LOG=1. Two small windows appear for a moment each.
+if ! build_arm64 "$WORK/hdr-arm64.exe" "$REPO/tests/runtime/hdr-swapchain.c" -ld3d11 -ld3d12 -ldxgi -ldxguid -luuid; then
+  fail "could not build tests/runtime/hdr-swapchain.c for ARM64"
+else
+  hdr_exes="$WORK/hdr-arm64.exe"
+  if [ "$have_x64" = 1 ] && "$MINGW" -O1 -o "$WORK/hdr-x64.exe" "$REPO/tests/runtime/hdr-swapchain.c" -ld3d11 -ld3d12 -ldxgi -ldxguid -luuid >>"$WORK/gfx-build.log" 2>&1; then
+    hdr_exes="$hdr_exes $WORK/hdr-x64.exe"
+  fi
+  hdr_run(){ # exe api env...
+    local exe="$1" api="$2"; shift 2
+    env FINEWINE_HDR_LOG=1 WINEDEBUG=-all "$@" perl -e 'alarm 90; exec @ARGV' "$RT/bin/wine" "$exe" "$api" </dev/null 2>&1 | tr -d '\r'
+  }
+  out="$(hdr_run "$WORK/hdr-arm64.exe" d3d12)"
+  case "$out" in
+    *"hdr-swapchain: sdr output"*)
+      echo "  - HDR checks skipped: this Mac's screen has no EDR headroom (an external SDR display?)" ;;
+    *)
+      bad=""
+      for exe in $hdr_exes; do
+        n="$(basename "$exe" .exe)"
+        if [ -f "$RT/lib/dxmt/aarch64-windows/d3d11.dll" ]; then
+          out="$(hdr_run "$exe" d3d11 WINEDLLPATH="$RT/lib/dxmt")"
+          case "$out" in *"hdr10: presented hdr"*"scrgb: presented hdr"*"hdr-swapchain: ok"*) ;; *) bad="$bad $n/dxmt" ;; esac
+          case "$out" in *"dxmt layer colorspace 4 format 90 edr 1"*) ;; *) bad="$bad $n/dxmt(layer)" ;; esac
+        fi
+        out="$(hdr_run "$exe" d3d11)"
+        case "$out" in *"hdr10: sdr swapchain"*"hdr-swapchain: ok"*) ;; *) bad="$bad $n/wined3d" ;; esac
+        out="$(hdr_run "$exe" d3d12)"
+        case "$out" in *"output: colour space 12"*"hdr10: presented hdr"*"scrgb: presented hdr"*"hdr-swapchain: ok"*) ;; *) bad="$bad $n/vkd3d" ;; esac
+        case "$out" in *"moltenvk swapchain colorspace 1000104008 format 90 edr 1 metadata 1 scale 10000"*) ;; *) bad="$bad $n/vkd3d(pq layer)" ;; esac
+        case "$out" in *"moltenvk swapchain colorspace 1000104002 format 115 edr 1 metadata 1 scale 80"*) ;; *) bad="$bad $n/vkd3d(scrgb layer)" ;; esac
+        if [ -f "$RT/lib/kosmickrisp/libvulkan_kosmickrisp.dylib" ] && [ -f "$RT/lib/vkd3d-proton/aarch64-windows/d3d12.dll" ] \
+           && [ "$(sw_vers -productVersion | cut -d. -f1)" -ge 26 ]; then
+          out="$(hdr_run "$exe" d3d12 WINEDLLPATH="$RT/lib/vkd3d-proton:$RT/lib/dxmt" FINEWINE_VULKAN_DRIVER=kosmickrisp)"
+          case "$out" in *"hdr10: presented hdr"*"scrgb: presented hdr"*"hdr-swapchain: ok"*) ;; *) bad="$bad $n/vkd3d-proton" ;; esac
+          case "$out" in *"kosmickrisp swapchain colorspace 1000104008 format 90 edr 1 metadata 1"*) ;; *) bad="$bad $n/vkd3d-proton(pq layer)" ;; esac
+        fi
+      done
+      if [ -z "$bad" ]; then pass "HDR10 and scRGB reach the Mac's layer as EDR through DXMT, vkd3d on MoltenVK and vkd3d-proton on KosmicKrisp; WineD3D says SDR only"
+      else fail "HDR output failed for:$bad"; fi ;;
+  esac
+fi
 # Ray tracing: acceleration structures and ray queries (patches/moltenvk). A triangle is put in a
 # bottom-level structure, instanced in a top-level one, and a compute shader traces two rays.
 VKH="$REPO/build/vulkan-headers-finewine-src/include"; [ -d "$VKH" ] || VKH="$REPO/build/vulkan-headers-src/include"

@@ -71,7 +71,7 @@ diff -ru a/dlls/d3d12/d3d12_main.c b/dlls/d3d12/d3d12_main.c
 diff -ru a/dlls/dxgi/output.c b/dlls/dxgi/output.c
 --- a/dlls/dxgi/output.c
 +++ b/dlls/dxgi/output.c
-@@ -591,6 +591,47 @@
+@@ -591,6 +591,51 @@
  }
  
  /* IDXGIOutput6 methods */
@@ -86,7 +86,10 @@ diff -ru a/dlls/dxgi/output.c b/dlls/dxgi/output.c
 +    BOOL enabled = FALSE;
 +
 +    if (GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &path_count, &mode_count) != ERROR_SUCCESS)
++    {
++        WARN("No display config.\n");
 +        return FALSE;
++    }
 +    if (!(paths = calloc(path_count, sizeof(*paths))) || !(modes = calloc(mode_count, sizeof(*modes))))
 +        goto done;
 +    if (QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, &path_count, paths, &mode_count, modes, NULL) != ERROR_SUCCESS)
@@ -111,6 +114,7 @@ diff -ru a/dlls/dxgi/output.c b/dlls/dxgi/output.c
 +            enabled = colour.advancedColorSupported && colour.advancedColorEnabled;
 +        break;
 +    }
++    TRACE("%s: advanced colour %d.\n", debugstr_w(device_name), enabled);
 +done:
 +    free(paths);
 +    free(modes);
@@ -119,7 +123,7 @@ diff -ru a/dlls/dxgi/output.c b/dlls/dxgi/output.c
  
  static HRESULT STDMETHODCALLTYPE dxgi_output_GetDesc1(IDXGIOutput6 *iface,
          DXGI_OUTPUT_DESC1 *desc)
-@@ -639,6 +680,23 @@
+@@ -639,6 +684,23 @@
      /* FIXME: fill this from monitor EDID */
      desc->BitsPerColor = 0;
      desc->ColorSpace = DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709;

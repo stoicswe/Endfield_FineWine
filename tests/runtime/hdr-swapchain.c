@@ -10,8 +10,10 @@
  * checks.
  *
  * Usage: hdr-swapchain.exe d3d11|d3d12 [seconds]   (seconds: keep the HDR10 window up to be
- * looked at). Prints "hdr-swapchain: ok" when every step a game relies on worked, and
- * "hdr-swapchain: sdr output" (also a pass) when the screen is not an HDR one. */
+ * looked at). Prints "<mode>: presented hdr|sdr" for each (sdr: the output is not HDR, or the
+ * swapchain said it cannot present the colour space, as WineD3D's does), then
+ * "hdr-swapchain: ok" when every step a game relies on worked, or "hdr-swapchain: sdr output"
+ * (also a pass) when the screen is not an HDR one. */
 #define COBJMACROS
 #define WIDL_C_INLINE_WRAPPERS
 #include <windows.h>
@@ -84,12 +86,18 @@ static int set_hdr(IDXGISwapChain1 *swap, DXGI_COLOR_SPACE_TYPE cs, const char *
         printf("hdr-swapchain: %s: no IDXGISwapChain4 (%#lx)\n", what, hr);
         return 0;
     }
-    if (FAILED(hr = IDXGISwapChain4_CheckColorSpaceSupport(swap4, cs, &support))
-            || !(support & DXGI_SWAP_CHAIN_COLOR_SPACE_SUPPORT_FLAG_PRESENT))
+    if (FAILED(hr = IDXGISwapChain4_CheckColorSpaceSupport(swap4, cs, &support)))
     {
-        printf("hdr-swapchain: %s: colour space %u not supported (%#lx, flags %#x)\n", what, cs, hr, support);
+        printf("hdr-swapchain: %s: CheckColorSpaceSupport failed (%#lx)\n", what, hr);
         IDXGISwapChain4_Release(swap4);
         return 0;
+    }
+    /* A swapchain that cannot present HDR must say so; the game then stays SDR (WineD3D). */
+    if (!(support & DXGI_SWAP_CHAIN_COLOR_SPACE_SUPPORT_FLAG_PRESENT))
+    {
+        printf("%s: sdr swapchain\n", what);
+        IDXGISwapChain4_Release(swap4);
+        return 2;
     }
     if (FAILED(hr = IDXGISwapChain4_SetColorSpace1(swap4, cs)))
     {
@@ -158,6 +166,7 @@ static int run_d3d11(int seconds)
         ID3D11RenderTargetView *rtv = NULL;
         HWND hwnd = make_window(120 + m * 340);
         float grey = 0, colour[4];
+        int on;
         DWORD end;
         int i;
 
@@ -170,9 +179,10 @@ static int run_d3d11(int seconds)
         if (FAILED(hr = IDXGIFactory2_CreateSwapChainForHwnd(factory, (IUnknown *)device, hwnd, &desc, NULL, NULL, &swap)))
         { printf("hdr-swapchain: %s: no swap chain (%#lx)\n", modes[m].name, hr); ok = 0; continue; }
         if (m == 0 && (hdr = check_output(swap, &max_nits)) < 0) ok = 0;
-        if (hdr == 1 && !set_hdr(swap, modes[m].cs, modes[m].name, max_nits)) ok = 0;
+        on = hdr == 1 ? set_hdr(swap, modes[m].cs, modes[m].name, max_nits) : 2;
+        if (!on) ok = 0;
         /* 100 nits: SDR white on the Mac, in either encoding */
-        grey = m == 0 ? (hdr == 1 ? pq_from_nits(100.0f) : 0.5f) : (hdr == 1 ? 1.25f : 0.5f);
+        grey = m == 0 ? (on == 1 ? pq_from_nits(100.0f) : 0.5f) : (on == 1 ? 1.25f : 0.5f);
         colour[0] = colour[1] = colour[2] = grey; colour[3] = 1.0f;
         IDXGISwapChain1_GetBuffer(swap, 0, &IID_ID3D11Texture2D, (void **)&back);
         ID3D11Device_CreateRenderTargetView(device, (ID3D11Resource *)back, NULL, &rtv);
@@ -185,7 +195,7 @@ static int run_d3d11(int seconds)
             if (FAILED(hr = IDXGISwapChain1_Present(swap, 1, 0)))
             { printf("hdr-swapchain: %s: present failed (%#lx)\n", modes[m].name, hr); ok = 0; break; }
         }
-        printf("%s: presented, grey %.4f\n", modes[m].name, grey);
+        printf("%s: presented %s, grey %.4f\n", modes[m].name, on == 1 ? "hdr" : "sdr", grey);
         ID3D11RenderTargetView_Release(rtv);
         ID3D11Texture2D_Release(back);
         IDXGISwapChain1_Release(swap);
@@ -249,6 +259,7 @@ static int run_d3d12(int seconds)
         HWND hwnd = make_window(120 + m * 340);
         D3D12_CPU_DESCRIPTOR_HANDLE rtv = ID3D12DescriptorHeap_GetCPUDescriptorHandleForHeapStart(heap);
         float grey, colour[4];
+        int on;
         DWORD end;
         int i;
 
@@ -262,8 +273,9 @@ static int run_d3d12(int seconds)
         { printf("hdr-swapchain: %s: no swap chain (%#lx)\n", modes[m].name, hr); ok = 0; continue; }
         IDXGISwapChain1_QueryInterface(swap, &IID_IDXGISwapChain3, (void **)&swap3);
         if (m == 0 && (hdr = check_output(swap, &max_nits)) < 0) ok = 0;
-        if (hdr == 1 && !set_hdr(swap, modes[m].cs, modes[m].name, max_nits)) ok = 0;
-        grey = m == 0 ? (hdr == 1 ? pq_from_nits(100.0f) : 0.5f) : (hdr == 1 ? 1.25f : 0.5f);
+        on = hdr == 1 ? set_hdr(swap, modes[m].cs, modes[m].name, max_nits) : 2;
+        if (!on) ok = 0;
+        grey = m == 0 ? (on == 1 ? pq_from_nits(100.0f) : 0.5f) : (on == 1 ? 1.25f : 0.5f);
         colour[0] = colour[1] = colour[2] = grey; colour[3] = 1.0f;
         end = GetTickCount() + (m == 0 && seconds > 0 ? seconds * 1000 : 0);
         for (i = 0; i < 10 || GetTickCount() < end; i++)
@@ -294,7 +306,7 @@ static int run_d3d12(int seconds)
             ID3D12Resource_Release(back);
             if (FAILED(hr)) { printf("hdr-swapchain: %s: present failed (%#lx)\n", modes[m].name, hr); ok = 0; break; }
         }
-        printf("%s: presented, grey %.4f\n", modes[m].name, grey);
+        printf("%s: presented %s, grey %.4f\n", modes[m].name, on == 1 ? "hdr" : "sdr", grey);
         IDXGISwapChain3_Release(swap3);
         IDXGISwapChain1_Release(swap);
         DestroyWindow(hwnd);
