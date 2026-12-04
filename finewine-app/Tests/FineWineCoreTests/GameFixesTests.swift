@@ -14,6 +14,10 @@ final class GameFixesTests: XCTestCase {
         XCTAssertEqual(GameFixes.fixes(forSteamAppID: "3280350").environment, ["kk_fake_depth_bounds": "true"])
         // Imperiums: Greek Wars is in one list only here; a game in two gets both.
         XCTAssertEqual(GameFixes.fixes(forSteamAppID: "1183470").environment, ["WINE_HEAP_DELAY_FREE": "1"])
+        // From Proton's table after 11.0-2e (2026-12 bleeding-edge).
+        XCTAssertEqual(GameFixes.fixes(forSteamAppID: "1361210").environment, ["WINE_IGNORE_STARTUP_SHOW_WINDOW": "1"])
+        XCTAssertEqual(GameFixes.fixes(forSteamAppID: "607890").environment, ["WINE_CPU_TOPOLOGY": "16"])
+        XCTAssertEqual(GameFixes.fixes(forSteamAppID: "522020").environment, ["OPENSSL_ia32cap": "~0x20000000"])
     }
 
     func testAppIDIsFoundFromTheGamesOwnFiles() throws {

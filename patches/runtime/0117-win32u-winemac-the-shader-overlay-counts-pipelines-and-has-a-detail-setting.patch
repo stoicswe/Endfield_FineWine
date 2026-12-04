@@ -1,0 +1,385 @@
+win32u, winemac: the shader overlay counts whole pipelines and has a detail setting
+
+The overlay of patch 0098 counted Metal compiles only, and always showed. Two things were
+missing in a big Direct3D 12 game (Death Stranding 2 on KosmicKrisp): a pipeline served from
+the driver's shader cache makes no Metal compile, so a warm start looked idle or slow while
+thousands of pipelines came back, and there was no way to turn the capsule off or ask it for
+more.
+
+- include/wine/finewine_shader_activity.h: the block grows from 48 to 72 bytes (ABI version
+  stays 1; readers already check `size`): pipelines_started, pipelines_finished and
+  pipelines_cached, with finewine_shader_pipeline_begin() (which wakes the overlay like a
+  compile does) and finewine_shader_pipeline_end(a, cached). A layer built with the old header
+  works as before; one built with the new header finds an old block too small and reports
+  nothing. KosmicKrisp reports pipelines (patches/kosmickrisp); DXMT, MoltenVK and mtld3d
+  carry the new header unchanged otherwise.
+- winemac: three detail levels. Compact is the old capsule. Detailed shows whole pipelines
+  when the layer reports them: "Building pipelines… 3,412 · 6/s · 1,204 from cache · 7 in
+  progress" (the rate over the last 5 s of ticks), and "Compiling shaders… N · r/s · M
+  waiting" otherwise. Off shows nothing; the counting, the stuck guard and going to sleep go
+  on as before. A program starts with FINEWINE_SHADER_OVERLAY=off|compact|detailed (compact
+  when unset); the state of the Darwin notification "finewine.shaderoverlay" (1 off, 2
+  compact, 3 detailed, 0 not said) overrides it and is read on every tick, so FineWine's
+  switch reaches running games at once.
+- Pipelines in flight keep the overlay up like compiles do, with the same stuck guard, and
+  the idle decision uses compiles plus pipelines begun.
+- +fwoverlay traces the capsule's text whenever it changes, shown or not.
+
+Test: tests/runtime/shader-overlay-compile.c vulkan on KosmicKrisp with
+FINEWINE_SHADER_OVERLAY=detailed: the first run builds 20 pipelines ("Building pipelines… 20 ·
+6/s"), a second run with the same MESA_SHADER_CACHE_DIR gets all 20 from the cache ("· 20 from
+cache"); notifyutil -s finewine.shaderoverlay 1/2 turns a running capsule off and back on.
+
+diff -ru a/dlls/winemac.drv/cocoa_shaderoverlay.m b/dlls/winemac.drv/cocoa_shaderoverlay.m
+--- a/dlls/winemac.drv/cocoa_shaderoverlay.m
++++ b/dlls/winemac.drv/cocoa_shaderoverlay.m
+@@ -8,9 +8,15 @@
+  * While that count moves, a capsule saying "Compiling shaders… N" (and "(M waiting)" when
+  * work is known to be pending), with a thin progress bar under the text, sits in the
+  * top-right corner of the program's window; it fades out 1.5 s after the last compile.
+- * There is no setting: it shows whenever shaders are compiled in a process that has a window
+- * to show it on.
+  *
++ * How much it shows is FineWine's choice (the Metal HUD window of its menu bar app): off,
++ * compact (the line above) or detailed: whole pipelines when the layer reports them
++ * (KosmicKrisp), how many a second, how many came from its shader cache and how many are
++ * being built, e.g. "Building pipelines… 3,412 · 6/s · 1,204 from cache · 7 in progress".
++ * A program starts with FINEWINE_SHADER_OVERLAY=off|compact|detailed (compact when unset);
++ * the state of the Darwin notification "finewine.shaderoverlay" (1 off, 2 compact,
++ * 3 detailed, 0 not said) changes it while the program runs, read on every tick.
++ *
+  * Cost. A compile costs its layer two atomic adds and one atomic load. Only the first compile
+  * after the overlay went to sleep does more: it signals a run loop source of this file's own
+  * (CFRunLoopSourceSignal and CFRunLoopWakeUp, which are thread-safe, allocate nothing and
+@@ -57,6 +63,8 @@
+ #import "cocoa_app.h"
+ #import "cocoa_window.h"
+ #include "wine/finewine_shader_activity.h"
++#include <notify.h>
++#include <strings.h>
+ 
+ #pragma GCC diagnostic ignored "-Wdeclaration-after-statement"
+ 
+@@ -292,6 +300,14 @@
+ static WineWindow* attached;            /* retained while the panel is its child */
+ static uint64_t seen_started, seen_finished;
+ static int64_t seen_queued;
++static uint64_t seen_p_started, seen_p_finished, seen_p_cached;   /* whole pipelines */
++static uint64_t p_stuck_allowance, p_stuck_mark;  /* the stuck guard, for pipelines */
++enum { mode_off = 1, mode_compact = 2, mode_detailed = 3 };
++static int shown_mode;                  /* the detail level on the last tick */
++#define RATE_SAMPLES 50                 /* 5 s of ticks */
++static NSTimeInterval rate_t[RATE_SAMPLES];
++static uint64_t rate_n[RATE_SAMPLES];
++static unsigned int rate_count, rate_next;
+ static uint64_t stuck_allowance;        /* in-flight compiles given up on (see the stuck guard) */
+ static int64_t stuck_queue_allowance;
+ static uint64_t stuck_finished_mark;    /* `finished` when the allowance was last lowered or set */
+@@ -335,8 +351,9 @@
+     }
+ }
+ 
+-/* The overlay goes idle. Returns TRUE if it must stay awake after all: a compile began
+- * after `basis`, the started count the decision to go idle was made on, and its thread
++/* The overlay goes idle. Returns TRUE if it must stay awake after all: a compile or pipeline
++ * began after `basis`, the started counts (compiles plus pipelines) the decision to go idle
++ * was made on, and its thread
+  * may have seen `sleeping` still 0 and not woken anyone. If a compiling thread wins the
+  * exchange instead, it has signalled the source, and the source starts the burst. */
+ static BOOL go_to_sleep(uint64_t basis)
+@@ -344,7 +361,8 @@
+     struct finewine_shader_activity* a = &finewine_shader_activity;
+ 
+     __atomic_store_n(&a->sleeping, 1, __ATOMIC_SEQ_CST);
+-    if (__atomic_load_n(&a->started, __ATOMIC_SEQ_CST) != basis &&
++    if (__atomic_load_n(&a->started, __ATOMIC_SEQ_CST) +
++        __atomic_load_n(&a->pipelines_started, __ATOMIC_SEQ_CST) != basis &&
+         __atomic_exchange_n(&a->sleeping, 0, __ATOMIC_SEQ_CST) == 1)
+         return TRUE;
+     return FALSE;
+@@ -361,7 +379,74 @@
+     if (*started < *finished) *started = *finished;
+ }
+ 
++static void read_pipelines(uint64_t* started, uint64_t* finished, uint64_t* cached)
++{
++    struct finewine_shader_activity* a = &finewine_shader_activity;
+ 
++    *cached = __atomic_load_n(&a->pipelines_cached, __ATOMIC_RELAXED);
++    *finished = __atomic_load_n(&a->pipelines_finished, __ATOMIC_ACQUIRE);
++    *started = __atomic_load_n(&a->pipelines_started, __ATOMIC_ACQUIRE);
++    if (*started < *finished) *started = *finished;
++    if (*cached > *finished) *cached = *finished;
++}
++
++/* The detail level: the live switch when FineWine has said something, else how the program
++ * was started. Main thread only. */
++static int overlay_mode(void)
++{
++    static int start_mode;
++    static int token = NOTIFY_TOKEN_INVALID;
++    static BOOL registered;
++    uint64_t state = 0;
++
++    if (!start_mode)
++    {
++        const char* e = getenv("FINEWINE_SHADER_OVERLAY");
++        if (e && (!strcasecmp(e, "off") || !strcmp(e, "0"))) start_mode = mode_off;
++        else if (e && !strcasecmp(e, "detailed")) start_mode = mode_detailed;
++        else start_mode = mode_compact;
++    }
++    if (!registered)
++    {
++        registered = TRUE;
++        if (notify_register_check("finewine.shaderoverlay", &token) != NOTIFY_STATUS_OK)
++            token = NOTIFY_TOKEN_INVALID;
++    }
++    if (token != NOTIFY_TOKEN_INVALID && notify_get_state(token, &state) == NOTIFY_STATUS_OK &&
++        state >= mode_off && state <= mode_detailed)
++        return (int)state;
++    return start_mode;
++}
++
++static NSString* grouped(uint64_t n)
++{
++    static NSNumberFormatter* f;
++    if (!f)
++    {
++        f = [[NSNumberFormatter alloc] init];
++        [f setNumberStyle:NSNumberFormatterDecimalStyle];
++    }
++    return [f stringFromNumber:@(n)];
++}
++
++/* Things done a second over the last few seconds of ticks; -1 while there is too little. */
++static double rate_add(NSTimeInterval t, uint64_t n)
++{
++    unsigned int oldest;
++
++    /* the count went back (another counter now): start over */
++    if (rate_count && n < rate_n[(rate_next + RATE_SAMPLES - 1) % RATE_SAMPLES]) rate_count = 0;
++    rate_t[rate_next] = t;
++    rate_n[rate_next] = n;
++    rate_next = (rate_next + 1) % RATE_SAMPLES;
++    if (rate_count < RATE_SAMPLES) rate_count++;
++    oldest = (rate_next + RATE_SAMPLES - rate_count) % RATE_SAMPLES;
++    if (rate_count < 10 || t - rate_t[oldest] < 0.9) return -1;
++    return (double)(n - rate_n[oldest]) / (t - rate_t[oldest]);
++}
++static double shown_rate = -1;
++
++
+ /***********************************************************************
+  *              macdrv_shader_overlay_start
+  *
+@@ -372,7 +457,7 @@
+ {
+     struct finewine_shader_activity* a = &finewine_shader_activity;
+     CFRunLoopSourceContext context = { 0 };
+-    uint64_t started, finished;
++    uint64_t started, finished, p_started, p_finished, p_cached;
+     int64_t queued;
+ 
+     if (fw_src) return;
+@@ -390,14 +475,18 @@
+     __atomic_store_n(&a->wake, fw_overlay_wake, __ATOMIC_RELEASE);
+ 
+     read_counters(&started, &finished, &queued);
++    read_pipelines(&p_started, &p_finished, &p_cached);
+     /* what was compiled before now is not part of the first burst: without these the first
+      * tick would count it all as done and start the bar near full */
+     seen_started = started;
+     seen_finished = finished;
+     seen_queued = queued;
++    seen_p_started = p_started;
++    seen_p_finished = p_finished;
++    seen_p_cached = p_cached;
+     TRACE("started, compiles so far: started %llu finished %llu queued %lld\n",
+           (unsigned long long)started, (unsigned long long)finished, (long long)queued);
+-    if (started != finished || queued > 0 || go_to_sleep(started))
++    if (started != finished || queued > 0 || p_started != p_finished || go_to_sleep(started + p_started))
+         [FWShaderOverlay burstBegan];
+ }
+ 
+@@ -566,6 +655,27 @@
+         uint64_t waiting = (in_flight > stuck_allowance ? in_flight - stuck_allowance : 0) +
+                            (seen_queued > stuck_queue_allowance ? (uint64_t)(seen_queued - stuck_queue_allowance) : 0);
+ 
++        if (shown_mode == mode_detailed)
++        {
++            NSMutableString* s;
++
++            if (seen_p_started)
++            {
++                uint64_t p_live = seen_p_started - seen_p_finished;
++
++                if (p_live > p_stuck_allowance) p_live -= p_stuck_allowance;
++                else p_live = 0;
++                s = [NSMutableString stringWithFormat:@"Building pipelines… %@", grouped(seen_p_finished)];
++                if (shown_rate >= 0) [s appendFormat:@" · %@/s", grouped((uint64_t)llround(shown_rate))];
++                if (seen_p_cached) [s appendFormat:@" · %@ from cache", grouped(seen_p_cached)];
++                if (p_live) [s appendFormat:@" · %@ in progress", grouped(p_live)];
++                return s;
++            }
++            s = [NSMutableString stringWithFormat:@"Compiling shaders… %@", grouped(seen_finished)];
++            if (shown_rate >= 0) [s appendFormat:@" · %@/s", grouped((uint64_t)llround(shown_rate))];
++            if (waiting) [s appendFormat:@" · %@ waiting", grouped(waiting)];
++            return s;
++        }
+         if (waiting)
+             return [NSString stringWithFormat:@"Compiling shaders… %llu (%llu waiting)",
+                     (unsigned long long)seen_finished, (unsigned long long)waiting];
+@@ -691,7 +801,7 @@
+ 
+     + (void) hideAndSleep
+     {
+-        uint64_t basis = seen_started;
++        uint64_t basis = seen_started + seen_p_started;
+ 
+         fading_out = FALSE;
+         fade_generation++;
+@@ -703,6 +813,8 @@
+         [bar stop];
+         width_floor = 0;
+         shown_frame = NSZeroRect;
++        rate_count = rate_next = 0;
++        shown_rate = -1;
+         TRACE("hidden after %llu ms, finished %llu\n",
+               (unsigned long long)((now() - burst_start) * 1000), (unsigned long long)seen_finished);
+         if (go_to_sleep(basis))
+@@ -730,13 +842,29 @@
+ 
+     + (void) tick:(NSTimer*)timer
+     {
+-        uint64_t started, finished, in_flight;
++        uint64_t started, finished, in_flight, p_started, p_finished, p_cached, p_in_flight;
+         int64_t queued, queued_pos;
+         NSTimeInterval t = now();
+         WineWindow* target;
+         BOOL busy;
++        int mode = overlay_mode();
+ 
+         read_counters(&started, &finished, &queued);
++        read_pipelines(&p_started, &p_finished, &p_cached);
++        if (mode != shown_mode)
++        {
++            TRACE("detail level %d\n", mode);
++            shown_mode = mode;
++            width_floor = 0;    /* the capsule fits the new text, smaller or not */
++        }
++        if (p_started != seen_p_started || p_finished != seen_p_finished || p_cached != seen_p_cached)
++        {
++            seen_p_started = p_started;
++            seen_p_finished = p_finished;
++            seen_p_cached = p_cached;
++            last_change = t;
++        }
++        shown_rate = rate_add(t, p_started ? p_finished : finished);
+         /* new work after the bar was shown full: a new run of the bar, from what was done then */
+         if (prog_full && started != prog_full_started)
+             [self resetProgress:prog_full_finished];
+@@ -767,7 +895,16 @@
+         stuck_queue_mark = queued_pos;
+         if (stuck_allowance > in_flight) stuck_allowance = in_flight;
+         if (stuck_queue_allowance > queued_pos) stuck_queue_allowance = queued_pos;
+-        busy = in_flight > stuck_allowance || queued_pos > stuck_queue_allowance;
++        /* pipelines the same way: one that never ends stops keeping the overlay up */
++        p_in_flight = p_started - p_finished;
++        if (p_finished > p_stuck_mark)
++        {
++            uint64_t ended = p_finished - p_stuck_mark;
++            p_stuck_allowance = p_stuck_allowance > ended ? p_stuck_allowance - ended : 0;
++            p_stuck_mark = p_finished;
++        }
++        if (p_stuck_allowance > p_in_flight) p_stuck_allowance = p_in_flight;
++        busy = in_flight > stuck_allowance || queued_pos > stuck_queue_allowance || p_in_flight > p_stuck_allowance;
+ 
+         /* Stuck guard: compiles that began and never ended, or a queue that never empties,
+          * and nothing else moving for a minute. They no longer keep the overlay up. */
+@@ -779,6 +916,8 @@
+             stuck_finished_mark = finished;
+             stuck_queue_allowance = queued_pos;
+             stuck_queue_mark = queued_pos;
++            p_stuck_allowance = p_in_flight;
++            p_stuck_mark = p_finished;
+             busy = FALSE;
+         }
+ 
+@@ -788,13 +927,28 @@
+                                 live:(in_flight > stuck_allowance ? in_flight - stuck_allowance : 0)
+                              waiting:(uint64_t)(queued_pos > stuck_queue_allowance ? queued_pos - stuck_queue_allowance : 0)];
+ 
+-        target = [self chooseTarget];
++        if (TRACE_ON(fwoverlay))
++        {
++            /* what the capsule says (or would say with a window to show it on), when it changes */
++            static NSString* traced;
++            NSString* text = [self text];
++            if (![text isEqualToString:traced])
++            {
++                [traced release];
++                traced = [text copy];
++                TRACE("text %s\n", [text UTF8String]);
++            }
++        }
++
++        /* off: nothing on screen, but the counting and going to sleep stay as they are */
++        target = mode == mode_off ? nil : [self chooseTarget];
+         if (!target)
+         {
+             [self takeDown];
+             if (!logged_no_window)
+             {
+-                TRACE("burst with no window, finished %llu\n", (unsigned long long)finished);
++                TRACE("burst with %s, finished %llu\n", mode == mode_off ? "the overlay off" : "no window",
++                      (unsigned long long)finished);
+                 logged_no_window = TRUE;
+             }
+         }
+diff -ru a/include/wine/finewine_shader_activity.h b/include/wine/finewine_shader_activity.h
+--- a/include/wine/finewine_shader_activity.h
++++ b/include/wine/finewine_shader_activity.h
+@@ -1,4 +1,4 @@
+-/* finewine_shader_activity.h - FineWine shader-compile activity, ABI version 1.
++/* finewine_shader_activity.h - FineWine shader-compile activity, ABI version 1 (size 72 adds pipelines).
+  * The block is defined and exported by Wine's win32u.so; winemac.drv draws an overlay from it.
+  * Graphics layers (DXMT, mtld3d, MoltenVK, KosmicKrisp) copy this file verbatim.
+  * Per compile: two atomic adds and one atomic load. No locks, no allocation, no syscalls.
+@@ -24,6 +24,11 @@
+     uint32_t reserved;     /* 0 */
+     void   (*wake)(void);  /* atomic: set by winemac once Cocoa runs, NULL before.
+                               Only signals a CFRunLoopSource: thread-safe, no allocation, never blocks. */
++    /* Since size 72 (48 before). Whole pipelines, for layers that build them from a shader cache too
++     * (KosmicKrisp): a pipeline served from the cache makes no Metal compile at all. */
++    uint64_t pipelines_started;   /* atomic: pipeline creations begun */
++    uint64_t pipelines_finished;  /* atomic: pipeline creations ended */
++    uint64_t pipelines_cached;    /* atomic: of those ended, served whole from a shader cache */
+ };
+ static inline struct finewine_shader_activity *finewine_shader_activity_get(void)
+ {
+@@ -53,6 +58,25 @@
+ static inline void finewine_shader_compile_end(struct finewine_shader_activity *a)
+ {
+     if (a) __atomic_fetch_add(&a->finished, 1, __ATOMIC_RELEASE);
++}
++static inline struct finewine_shader_activity *finewine_shader_pipeline_begin(void)
++{
++    struct finewine_shader_activity *a = finewine_shader_activity_get();
++    if (!a) return NULL;
++    __atomic_fetch_add(&a->pipelines_started, 1, __ATOMIC_SEQ_CST);
++    if (__atomic_load_n(&a->sleeping, __ATOMIC_SEQ_CST) &&
++        __atomic_exchange_n(&a->sleeping, 0, __ATOMIC_SEQ_CST))
++    {
++        void (*wake)(void) = __atomic_load_n(&a->wake, __ATOMIC_ACQUIRE);
++        if (wake) wake();
++    }
++    return a;
++}
++static inline void finewine_shader_pipeline_end(struct finewine_shader_activity *a, int cached)
++{
++    if (!a) return;
++    if (cached) __atomic_fetch_add(&a->pipelines_cached, 1, __ATOMIC_RELAXED);
++    __atomic_fetch_add(&a->pipelines_finished, 1, __ATOMIC_RELEASE);
+ }
+ static inline void finewine_shader_queue_add(int64_t delta)
+ {

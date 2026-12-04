@@ -346,6 +346,8 @@ final class SteamPlayTests: XCTestCase {
         XCTAssertEqual(plan.arguments, [SteamRun.helperWindowsPath, program.windowsPath, "-windowed"])
         XCTAssertEqual(plan.environment[SteamRun.bridgeVariable], "1")
         XCTAssertEqual(plan.environment["SteamAppId"], "2739990")
+        // Steam left SteamGameId out: the game gets it anyway, for the runtime's single-game cases
+        XCTAssertEqual(plan.environment["SteamGameId"], "2739990")
         XCTAssertEqual(plan.environment["STEAM_COMPAT_CLIENT_INSTALL_PATH"], "/steam/client")
         XCTAssertEqual(plan.environment["WINEPREFIX"], prefix.directory.path)
         // A Steam game gets the prefix's own settings like any other program: the Metal HUD

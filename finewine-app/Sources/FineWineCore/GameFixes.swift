@@ -33,6 +33,7 @@ public struct GameFixes: Equatable, Sendable {
         if heapTopDown.contains(appID) { fixes.environment["WINE_HEAP_TOP_DOWN"] = "1" }
         if let limit = processorLimit[appID] { fixes.environment["WINE_CPU_TOPOLOGY"] = String(limit) }
         if noSHAInOpenSSL.contains(appID) { fixes.environment["OPENSSL_ia32cap"] = "~0x20000000" }
+        if ignoreStartupShowWindow.contains(appID) { fixes.environment["WINE_IGNORE_STARTUP_SHOW_WINDOW"] = "1" }
         if let options = kosmicKrispOptionsByApp[appID] {
             for (name, value) in options { fixes.environment[name] = value }
         }
@@ -112,6 +113,13 @@ public struct GameFixes: Equatable, Sendable {
         "70000": 28,    // Dino D-Day
         "115320": 8,    // Prototype 2
         "65540": 16,    // Gothic 1 Classic
+        "607890": 16,   // Sword Art Online: Hollow Realization Deluxe Edition
+    ]
+
+    /// Games whose first window must not take the show state their launcher started them with
+    /// (runtime patch 0122; Proton's table, newer than Proton 11.0-2e).
+    static let ignoreStartupShowWindow: Set<String> = [
+        "1361210",  // Warhammer 40,000: Darktide
     ]
 
     // Games whose bundled OpenSSL crashes when it uses the processor's SHA instructions.
@@ -122,7 +130,7 @@ public struct GameFixes: Equatable, Sendable {
         "535850", "711750", "882020", "824280", "775900", "415200", "748360", "1058450", "556180",
         "561600", "798290", "366870", "485030", "469610", "759740", "1342260", "425670", "1096570",
         "492230", "996580", "437630", "442780", "433100", "406970", "451520", "1237970", "1051200",
-        "285190", "1133320",
+        "285190", "1133320", "522020",
     ]
 
     // Games that bring their own copy of a system library and need it used first.

@@ -1,0 +1,27 @@
+The overlay block mirror has the pipeline counters
+
+Runtime patch 0117 grows `finewine_shader_activity` from 48 to 72 bytes with whole-pipeline
+counters. mtld3d keeps counting Metal compiles only; its Rust mirror gets the three new
+fields so that it stays the C header field for field (the size check then asks for a block
+of at least 72 bytes, which the runtime it ships with has).
+
+Generated-by: LLM
+
+diff --git a/unix/unix/src/shader_activity.rs b/unix/unix/src/shader_activity.rs
+--- a/unix/unix/src/shader_activity.rs
++++ b/unix/unix/src/shader_activity.rs
+@@ -39,9 +39,13 @@
+     _reserved: u32,
+     /// `void (*wake)(void)`: signals a run-loop source, never blocks or allocates.
+     wake: AtomicPtr<c_void>,
++    /// Whole pipelines (runtime patch 0117), for layers that report them; mtld3d does not.
++    _pipelines_started: AtomicU64,
++    _pipelines_finished: AtomicU64,
++    _pipelines_cached: AtomicU64,
+ }
+ 
+-const _: () = assert!(core::mem::size_of::<ShaderActivity>() == 48);
++const _: () = assert!(core::mem::size_of::<ShaderActivity>() == 72);
+ 
+ static CACHED: AtomicPtr<ShaderActivity> = AtomicPtr::new(ptr::null_mut());
+ static MISSES: AtomicU32 = AtomicU32::new(0);

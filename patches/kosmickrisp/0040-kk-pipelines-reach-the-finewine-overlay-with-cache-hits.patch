@@ -1,0 +1,181 @@
+kk: whole pipelines reach the FineWine overlay, with the ones served from a cache
+
+The overlay (patch 0025, runtime 0098) counted Metal compiles. A pipeline that Mesa finds in
+its pipeline cache, the disk cache across runs included, is made without NIR or MSL work, so
+a game rebuilding thousands of pipelines from the cache looked idle or slow. Now each
+vkCreateGraphicsPipelines and vkCreateComputePipelines call counts its pipelines into the
+block's pipeline counters (finewine_shader_activity.h, size 72, runtime 0117), and a pipeline
+counts as "from cache" when no shader set was compiled on its thread while it was made
+(kk_fw_thread_compiles, raised in kk_compile_shaders). vk_meta's own pipelines are not
+counted. The header is the runtime's new copy; DXMT, MoltenVK and mtld3d carry it too.
+
+Test: tests/runtime/shader-overlay-compile.c vulkan 20 on KosmicKrisp with
+FINEWINE_SHADER_OVERLAY=detailed: "Building pipelines… 20 · 6/s" on the first run, and
+"… 20 · 6/s · 20 from cache" on a second run with the same MESA_SHADER_CACHE_DIR (with the
+disk cache patch); +fwoverlay traces the text.
+
+Generated-by: LLM
+
+diff --git a/src/kosmickrisp/vulkan/finewine_shader_activity.h b/src/kosmickrisp/vulkan/finewine_shader_activity.h
+--- a/src/kosmickrisp/vulkan/finewine_shader_activity.h
++++ b/src/kosmickrisp/vulkan/finewine_shader_activity.h
+@@ -1,4 +1,4 @@
+-/* finewine_shader_activity.h - FineWine shader-compile activity, ABI version 1.
++/* finewine_shader_activity.h - FineWine shader-compile activity, ABI version 1 (size 72 adds pipelines).
+  * The block is defined and exported by Wine's win32u.so; winemac.drv draws an overlay from it.
+  * Graphics layers (DXMT, mtld3d, MoltenVK, KosmicKrisp) copy this file verbatim.
+  * Per compile: two atomic adds and one atomic load. No locks, no allocation, no syscalls.
+@@ -24,6 +24,11 @@
+     uint32_t reserved;     /* 0 */
+     void   (*wake)(void);  /* atomic: set by winemac once Cocoa runs, NULL before.
+                               Only signals a CFRunLoopSource: thread-safe, no allocation, never blocks. */
++    /* Since size 72 (48 before). Whole pipelines, for layers that build them from a shader cache too
++     * (KosmicKrisp): a pipeline served from the cache makes no Metal compile at all. */
++    uint64_t pipelines_started;   /* atomic: pipeline creations begun */
++    uint64_t pipelines_finished;  /* atomic: pipeline creations ended */
++    uint64_t pipelines_cached;    /* atomic: of those ended, served whole from a shader cache */
+ };
+ static inline struct finewine_shader_activity *finewine_shader_activity_get(void)
+ {
+@@ -53,6 +58,25 @@
+ static inline void finewine_shader_compile_end(struct finewine_shader_activity *a)
+ {
+     if (a) __atomic_fetch_add(&a->finished, 1, __ATOMIC_RELEASE);
++}
++static inline struct finewine_shader_activity *finewine_shader_pipeline_begin(void)
++{
++    struct finewine_shader_activity *a = finewine_shader_activity_get();
++    if (!a) return NULL;
++    __atomic_fetch_add(&a->pipelines_started, 1, __ATOMIC_SEQ_CST);
++    if (__atomic_load_n(&a->sleeping, __ATOMIC_SEQ_CST) &&
++        __atomic_exchange_n(&a->sleeping, 0, __ATOMIC_SEQ_CST))
++    {
++        void (*wake)(void) = __atomic_load_n(&a->wake, __ATOMIC_ACQUIRE);
++        if (wake) wake();
++    }
++    return a;
++}
++static inline void finewine_shader_pipeline_end(struct finewine_shader_activity *a, int cached)
++{
++    if (!a) return;
++    if (cached) __atomic_fetch_add(&a->pipelines_cached, 1, __ATOMIC_RELAXED);
++    __atomic_fetch_add(&a->pipelines_finished, 1, __ATOMIC_RELEASE);
+ }
+ static inline void finewine_shader_queue_add(int64_t delta)
+ {
+diff --git a/src/kosmickrisp/vulkan/kk_fw_pipelines.c b/src/kosmickrisp/vulkan/kk_fw_pipelines.c
+new file mode 100644
+--- /dev/null
++++ b/src/kosmickrisp/vulkan/kk_fw_pipelines.c
+@@ -0,0 +1,73 @@
++/*
++ * FineWine: whole pipelines for the shader-compile overlay (finewine_shader_activity.h).
++ *
++ * The overlay counts Metal compiles, but a pipeline that Mesa finds in its pipeline cache
++ * (the disk cache) is made without the NIR and MSL work, and a game builds thousands of
++ * them: counted here, each creation of a graphics or compute pipeline is one pipeline,
++ * and one is "from cache" when no shader set was compiled on this thread while it was
++ * made. Pipelines KosmicKrisp makes for itself (vk_meta) are not counted.
++ */
++
++#include "kk_device.h"
++#include "kk_entrypoints.h"
++#include "kk_shader_activity.h"
++
++#include "vk_common_entrypoints.h"
++#include "vk_meta.h"
++
++_Thread_local unsigned kk_fw_thread_compiles;
++
++static void
++kk_fw_pipelines_end(struct finewine_shader_activity *a, uint32_t count,
++                    unsigned compiles_before)
++{
++   bool cached = kk_fw_thread_compiles == compiles_before;
++   for (uint32_t i = 0; i < count; i++)
++      finewine_shader_pipeline_end(a, cached);
++}
++
++VKAPI_ATTR VkResult VKAPI_CALL
++kk_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pipelineCache,
++                           uint32_t createInfoCount,
++                           const VkGraphicsPipelineCreateInfo *pCreateInfos,
++                           const VkAllocationCallbacks *pAllocator,
++                           VkPipeline *pPipelines)
++{
++   if (vk_meta_pipeline_depth || !createInfoCount)
++      return vk_common_CreateGraphicsPipelines(device, pipelineCache,
++                                               createInfoCount, pCreateInfos,
++                                               pAllocator, pPipelines);
++
++   struct finewine_shader_activity *a = NULL;
++   for (uint32_t i = 0; i < createInfoCount; i++)
++      a = finewine_shader_pipeline_begin();
++   unsigned before = kk_fw_thread_compiles;
++   VkResult result = vk_common_CreateGraphicsPipelines(
++      device, pipelineCache, createInfoCount, pCreateInfos, pAllocator,
++      pPipelines);
++   kk_fw_pipelines_end(a, createInfoCount, before);
++   return result;
++}
++
++VKAPI_ATTR VkResult VKAPI_CALL
++kk_CreateComputePipelines(VkDevice device, VkPipelineCache pipelineCache,
++                          uint32_t createInfoCount,
++                          const VkComputePipelineCreateInfo *pCreateInfos,
++                          const VkAllocationCallbacks *pAllocator,
++                          VkPipeline *pPipelines)
++{
++   if (vk_meta_pipeline_depth || !createInfoCount)
++      return vk_common_CreateComputePipelines(device, pipelineCache,
++                                              createInfoCount, pCreateInfos,
++                                              pAllocator, pPipelines);
++
++   struct finewine_shader_activity *a = NULL;
++   for (uint32_t i = 0; i < createInfoCount; i++)
++      a = finewine_shader_pipeline_begin();
++   unsigned before = kk_fw_thread_compiles;
++   VkResult result = vk_common_CreateComputePipelines(
++      device, pipelineCache, createInfoCount, pCreateInfos, pAllocator,
++      pPipelines);
++   kk_fw_pipelines_end(a, createInfoCount, before);
++   return result;
++}
+diff --git a/src/kosmickrisp/vulkan/kk_shader.c b/src/kosmickrisp/vulkan/kk_shader.c
+--- a/src/kosmickrisp/vulkan/kk_shader.c
++++ b/src/kosmickrisp/vulkan/kk_shader.c
+@@ -2572,6 +2572,9 @@
+                    const VkAllocationCallbacks *pAllocator,
+                    struct vk_shader **shaders_out)
+ {
++   /* FineWine: a pipeline that came here was not found whole in a cache (kk_fw_pipelines.c) */
++   kk_fw_thread_compiles++;
++
+    VkResult result = VK_SUCCESS;
+    struct kk_device *dev = container_of(device, struct kk_device, vk);
+    struct kk_physical_device *pdev = kk_device_physical(dev);
+diff --git a/src/kosmickrisp/vulkan/kk_shader_activity.h b/src/kosmickrisp/vulkan/kk_shader_activity.h
+--- a/src/kosmickrisp/vulkan/kk_shader_activity.h
++++ b/src/kosmickrisp/vulkan/kk_shader_activity.h
+@@ -22,6 +22,10 @@
+ 
+ #include "vk_meta.h"
+ 
++/* FineWine: shader sets compiled on this thread (kk_compile_shaders), so that a pipeline
++ * creation can tell whether it was served whole from a cache (kk_fw_pipelines.c). */
++extern _Thread_local unsigned kk_fw_thread_compiles;
++
+ static inline struct finewine_shader_activity *
+ kk_shader_compile_begin(void)
+ {
+diff --git a/src/kosmickrisp/vulkan/meson.build b/src/kosmickrisp/vulkan/meson.build
+--- a/src/kosmickrisp/vulkan/meson.build
++++ b/src/kosmickrisp/vulkan/meson.build
+@@ -63,6 +63,7 @@
+   'kk_cmd_dgc.c',
+   'kk_dgc_icb.c',
+   'kk_fw_hang.c',
++  'kk_fw_pipelines.c',
+   'kk_fw_hang.h',
+   'kk_cmd_xfb.c',
+   'kk_cmd_dispatch.c',

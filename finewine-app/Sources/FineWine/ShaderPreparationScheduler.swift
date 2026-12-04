@@ -18,7 +18,7 @@ import FineWineCore
 /// another Mac that this one does not have, made with the same driver build, are offered (a
 /// notification, and in Settings) and only taken in when the user says so.
 @MainActor
-final class ShaderPreparationScheduler: NSObject, ObservableObject, UNUserNotificationCenterDelegate {
+final class ShaderPreparationScheduler: NSObject, ObservableObject {
     static let shared = ShaderPreparationScheduler()
 
     /// What preparing is doing, for Settings.
@@ -38,10 +38,12 @@ final class ShaderPreparationScheduler: NSObject, ObservableObject, UNUserNotifi
 
     func start() {
         guard timer == nil else { return }
-        let center = UNUserNotificationCenter.current()
-        center.delegate = self
         let take = UNNotificationAction(identifier: Self.importAction, title: tr("shaderprep.notify_import"))
-        center.setNotificationCategories([UNNotificationCategory(identifier: Self.category, actions: [take], intentIdentifiers: [])])
+        AppNotifications.shared.register(UNNotificationCategory(identifier: Self.category, actions: [take], intentIdentifiers: [])) { response in
+            guard let id = (response.notification.request.content.userInfo["prefix"] as? String).flatMap(UUID.init) else { return }
+            if response.actionIdentifier == Self.importAction { ShaderPreparationScheduler.shared.takeOffer(for: id) }
+            else { AppModel.shared.openMainWindow() }
+        }
         timer = Timer.scheduledTimer(withTimeInterval: 120, repeats: true) { _ in
             Task { @MainActor in ShaderPreparationScheduler.shared.tick() }
         }
@@ -205,23 +207,5 @@ final class ShaderPreparationScheduler: NSObject, ObservableObject, UNUserNotifi
         let taken = sync.take(offer, into: store, game: sync.gameFolder(for: prefix))
         if taken == offer.files.count { offers[prefixID] = nil }
         status = tr("shaderprep.status_taken", "\(offer.pipelines)", prefix.metadata.name)
-    }
-
-    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
-                                            withCompletionHandler completionHandler: @escaping () -> Void) {
-        let action = response.actionIdentifier
-        let id = (response.notification.request.content.userInfo["prefix"] as? String).flatMap(UUID.init)
-        Task { @MainActor in
-            if let id {
-                if action == ShaderPreparationScheduler.importAction { ShaderPreparationScheduler.shared.takeOffer(for: id) }
-                else { AppModel.shared.openMainWindow() }
-            }
-            completionHandler()
-        }
-    }
-
-    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
-                                            withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
-        completionHandler([.banner])
     }
 }

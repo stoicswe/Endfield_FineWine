@@ -1,0 +1,262 @@
+mmdevapi: spatial audio objects go inactive, from Proton
+
+Four commits from Valve's Wine (CW bug 28119, 2026-12-03, newer than the DWProton 11.0-16
+tree): 724ff1b6 "Track SAO active state", 75f1c050 "Don't mix inactive SAOs", 546bca0a
+"Implement SAO_SetEndOfStream()", 66fd96e3 "Return an error from SAO_GetBuffer() for inactive
+SAO", with their tests (95bfa8a8).
+
+Games that play sound through Windows' spatial audio (ISpatialAudioObjectRenderStream) end a
+sound object with SetEndOfStream, or stop updating it, and then expect IsActive to say FALSE
+and GetBuffer to fail with SPTLAUDCLNT_E_RESOURCES_INVALIDATED, so they release it. Wine
+answered E_NOTIMPL and kept mixing such objects. The code is shared by every audio driver, the
+Mac's CoreAudio one included.
+
+Test: Wine's own mmdevapi spatialaudio test, built standalone with llvm-mingw against this
+tree (dlls/mmdevapi/tests/spatialaudio.c with a STANDALONE winetest main): 482 tests, 0
+failures, 2 todo, x64 on the runtime.
+
+Generated-by: LLM
+
+diff -ru a/dlls/mmdevapi/spatialaudio.c b/dlls/mmdevapi/spatialaudio.c
+--- a/dlls/mmdevapi/spatialaudio.c
++++ b/dlls/mmdevapi/spatialaudio.c
+@@ -94,6 +94,9 @@
+     float *buf;
+ 
+     struct list entry;
++    BOOL is_active;
++    BOOL started;
++    BOOL updated;
+ };
+ 
+ struct SpatialAudioStreamImpl {
+@@ -209,9 +212,17 @@
+         return SPTLAUDCLNT_E_OUT_OF_ORDER;
+     }
+ 
++    if(!This->is_active){
++        LeaveCriticalSection(&This->sa_stream->lock);
++        WARN("%p is not active.\n", This);
++        return SPTLAUDCLNT_E_RESOURCES_INVALIDATED;
++    }
++
+     *buffer = (BYTE *)This->buf;
+     *bytes = This->sa_stream->update_frames *
+         This->sa_stream->sa_client->object_fmtex.Format.nBlockAlign;
++    This->started = TRUE;
++    This->updated = TRUE;
+ 
+     LeaveCriticalSection(&This->sa_stream->lock);
+ 
+@@ -221,15 +232,30 @@
+ static HRESULT WINAPI SAO_SetEndOfStream(ISpatialAudioObject *iface, UINT32 frames)
+ {
+     SpatialAudioObjectImpl *This = impl_from_ISpatialAudioObject(iface);
+-    FIXME("(%p)->(%u)\n", This, frames);
+-    return E_NOTIMPL;
++
++    TRACE("(%p)->(%u)\n", This, frames);
++
++    if (frames) FIXME("frames %d.\n", frames);
++    EnterCriticalSection(&This->sa_stream->lock);
++    if(This->sa_stream->update_frames == ~0){
++        LeaveCriticalSection(&This->sa_stream->lock);
++        return SPTLAUDCLNT_E_OUT_OF_ORDER;
++    }
++    This->is_active = FALSE;
++    LeaveCriticalSection(&This->sa_stream->lock);
++    return S_OK;
+ }
+ 
+ static HRESULT WINAPI SAO_IsActive(ISpatialAudioObject *iface, BOOL *active)
+ {
+     SpatialAudioObjectImpl *This = impl_from_ISpatialAudioObject(iface);
+-    FIXME("(%p)->(%p)\n", This, active);
+-    return E_NOTIMPL;
++
++    TRACE("(%p)->(%p)\n", This, active);
++
++    EnterCriticalSection(&This->sa_stream->lock);
++    *active = This->is_active;
++    LeaveCriticalSection(&This->sa_stream->lock);
++    return S_OK;
+ }
+ 
+ static HRESULT WINAPI SAO_GetAudioObjectType(ISpatialAudioObject *iface,
+@@ -419,6 +445,7 @@
+ 
+         LIST_FOR_EACH_ENTRY(object, &This->objects, SpatialAudioObjectImpl, entry){
+             memset(object->buf, 0, This->update_frames * This->sa_client->object_fmtex.Format.nBlockAlign);
++            object->updated = FALSE;
+         }
+     }else if (!fixme_once){
+         fixme_once = TRUE;
+@@ -467,10 +494,23 @@
+ 
+     if(This->update_frames > 0){
+         LIST_FOR_EACH_ENTRY(object, &This->objects, SpatialAudioObjectImpl, entry){
+-            if(object->type != AudioObjectType_Dynamic)
++            if (object->started && !object->updated)
++            {
++                TRACE("SAO %p was not updated, deactivating.\n", object);
++                object->is_active = FALSE;
++            }
++            else if (!(object->is_active && object->updated))
++            {
++                TRACE("SAO %p active %d, updated %d.\n", object, object->is_active, object->updated);
++            }
++            else if (object->type != AudioObjectType_Dynamic)
++            {
+                 mix_static_object(This, object);
++            }
+             else
++            {
+                 WARN("Don't know how to mix dynamic object yet. %p\n", object);
++            }
+         }
+ 
+         hr = IAudioRenderClient_ReleaseBuffer(This->render, This->update_frames, 0);
+@@ -508,6 +548,7 @@
+     obj->ISpatialAudioObject_iface.lpVtbl = &ISpatialAudioObject_vtbl;
+     obj->ref = 1;
+     obj->type = type;
++    obj->is_active = TRUE;
+     if(type == AudioObjectType_None){
+         FIXME("AudioObjectType_None not implemented yet!\n");
+         obj->static_idx = ~0;
+diff -ru a/dlls/mmdevapi/tests/spatialaudio.c b/dlls/mmdevapi/tests/spatialaudio.c
+--- a/dlls/mmdevapi/tests/spatialaudio.c
++++ b/dlls/mmdevapi/tests/spatialaudio.c
+@@ -259,9 +259,8 @@
+     hr = ISpatialAudioObjectRenderStream_ActivateSpatialAudioObject(sas, AudioObjectType_FrontLeft, &sao1);
+     ok(hr == S_OK, "Failed to activate spatial audio object: 0x%08lx\n", hr);
+     hr = ISpatialAudioObject_IsActive(sao1, &is_active);
+-    todo_wine ok(hr == S_OK, "Failed to check if spatial audio object is active: 0x%08lx\n", hr);
+-    if (hr == S_OK)
+-        ok(is_active, "Expected spatial audio object to be active\n");
++    ok(hr == S_OK, "Failed to check if spatial audio object is active: 0x%08lx\n", hr);
++    ok(is_active, "Expected spatial audio object to be active\n");
+ 
+     hr = ISpatialAudioObjectRenderStream_ActivateSpatialAudioObject(sas, AudioObjectType_FrontLeft, &sao2);
+     ok(hr == SPTLAUDCLNT_E_OBJECT_ALREADY_ACTIVE, "Expected audio object to be already active: 0x%08lx\n", hr);
+@@ -296,6 +295,7 @@
+     ISpatialAudioObjectRenderStream *sas = NULL;
+     PROPVARIANT activation_params_prop;
+     ISpatialAudioObject *sao[4];
++    BOOL is_active;
+     BYTE *buffer;
+     INT i, j, k;
+     HRESULT hr;
+@@ -431,21 +431,25 @@
+ 
+     /* ending the stream */
+     hr = ISpatialAudioObject_SetEndOfStream(sao[0], 0);
+-    todo_wine ok(hr == SPTLAUDCLNT_E_OUT_OF_ORDER, "Expected that ending the stream at this point won't be allowed: 0x%08lx\n", hr);
++    ok(hr == SPTLAUDCLNT_E_OUT_OF_ORDER, "Expected that ending the stream at this point won't be allowed: 0x%08lx\n", hr);
+ 
+     hr = WaitForSingleObject(event, 200);
+     ok(hr == WAIT_OBJECT_0, "Expected event to be flagged: 0x%08lx\n", hr);
+ 
+     hr = ISpatialAudioObject_SetEndOfStream(sao[0], 0);
+-    todo_wine ok(hr == SPTLAUDCLNT_E_OUT_OF_ORDER, "Expected that ending the stream at this point won't be allowed: 0x%08lx\n", hr);
++    ok(hr == SPTLAUDCLNT_E_OUT_OF_ORDER, "Expected that ending the stream at this point won't be allowed: 0x%08lx\n", hr);
+ 
++    hr = ISpatialAudioObject_IsActive(sao[0], &is_active);
++    ok(hr == S_OK, "got hr %#lx.\n", hr);
++    ok(is_active, "got %d.\n", is_active);
++
+     hr = ISpatialAudioObjectRenderStream_BeginUpdatingAudioObjects(sas, &dyn_object_count, &frame_count);
+     ok(hr == S_OK, "Failed to begin updating audio objects: 0x%08lx\n", hr);
+     ok(dyn_object_count == 0, "Unexpected dynamic objects\n");
+ 
+     /* expect the object that was not updated last cycle to be invalidated */
+     hr = ISpatialAudioObject_GetBuffer(sao[ARRAYSIZE(sao) - 1], &buffer, &buffer_length);
+-    todo_wine ok(hr == SPTLAUDCLNT_E_RESOURCES_INVALIDATED, "Expected audio object to be invalidated: 0x%08lx\n", hr);
++    ok(hr == SPTLAUDCLNT_E_RESOURCES_INVALIDATED, "Expected audio object to be invalidated: 0x%08lx\n", hr);
+ 
+     for (i = 0; i < ARRAYSIZE(sao) - 1; i++)
+     {
+@@ -453,10 +457,14 @@
+         ok(hr == S_OK, "Expected to be able to get buffers for audio object: 0x%08lx\n", hr);
+ 
+         hr = ISpatialAudioObject_SetEndOfStream(sao[i], 0);
+-        todo_wine ok(hr == S_OK, "Failed to end the stream: 0x%08lx\n", hr);
++        ok(hr == S_OK, "Failed to end the stream: 0x%08lx\n", hr);
++
++        hr = ISpatialAudioObject_IsActive(sao[i], &is_active);
++        ok(hr == S_OK, "got hr %#lx.\n", hr);
++        ok(!is_active, "got %d.\n", is_active);
+ 
+         hr = ISpatialAudioObject_GetBuffer(sao[i], &buffer, &buffer_length);
+-        todo_wine ok(hr == SPTLAUDCLNT_E_RESOURCES_INVALIDATED, "Expected audio object to be invalidated: 0x%08lx\n", hr);
++        ok(hr == SPTLAUDCLNT_E_RESOURCES_INVALIDATED, "Expected audio object to be invalidated: 0x%08lx\n", hr);
+     }
+ 
+     hr = ISpatialAudioObjectRenderStream_EndUpdatingAudioObjects(sas);
+@@ -477,6 +485,10 @@
+     hr = ISpatialAudioObjectRenderStream_Reset(sas);
+     todo_wine ok(hr == S_OK, "got %#lx.\n", hr);
+ 
++    hr = ISpatialAudioObject_IsActive(sao[0], &is_active);
++    ok(hr == S_OK, "got hr %#lx.\n", hr);
++    ok(!is_active, "got %d.\n", is_active);
++
+     hr = ISpatialAudioObjectRenderStream_EndUpdatingAudioObjects(sas);
+     ok(hr == S_OK, "got %#lx.\n", hr);
+ 
+@@ -488,6 +500,55 @@
+         ISpatialAudioObject_Release(sao[i]);
+     }
+ 
++    hr = ISpatialAudioObjectRenderStream_ActivateSpatialAudioObject(sas, AudioObjectType_FrontLeft, &sao[0]);
++    ok(hr == S_OK, "Failed to activate spatial audio object: 0x%08lx\n", hr);
++
++    hr = ISpatialAudioObject_IsActive(sao[0], &is_active);
++    ok(hr == S_OK, "got hr %#lx.\n", hr);
++    ok(is_active, "got %d.\n", is_active);
++
++    hr = ISpatialAudioObjectRenderStream_Start(sas);
++    ok(hr == S_OK, "Failed to activate spatial audio render stream: 0x%08lx\n", hr);
++
++    hr = ISpatialAudioObjectRenderStream_BeginUpdatingAudioObjects(sas, &dyn_object_count, &frame_count);
++    ok(hr == S_OK, "got %#lx.\n", hr);
++    hr = ISpatialAudioObject_IsActive(sao[0], &is_active);
++    ok(hr == S_OK, "got hr %#lx.\n", hr);
++    ok(is_active, "got %d.\n", is_active);
++    hr = ISpatialAudioObjectRenderStream_EndUpdatingAudioObjects(sas);
++    ok(hr == S_OK, "got %#lx.\n", hr);
++    hr = ISpatialAudioObject_IsActive(sao[0], &is_active);
++    ok(hr == S_OK, "got hr %#lx.\n", hr);
++    ok(is_active, "got %d.\n", is_active);
++
++    ResetEvent(event);
++
++    hr = ISpatialAudioObjectRenderStream_BeginUpdatingAudioObjects(sas, &dyn_object_count, &frame_count);
++    ok(hr == S_OK, "got %#lx.\n", hr);
++    hr = ISpatialAudioObject_GetBuffer(sao[0], &buffer, &buffer_length);
++    ok(hr == S_OK, "Expected to be able to get buffers for audio object: 0x%08lx\n", hr);
++    hr = ISpatialAudioObjectRenderStream_EndUpdatingAudioObjects(sas);
++    ok(hr == S_OK, "got %#lx.\n", hr);
++
++    hr = ISpatialAudioObject_IsActive(sao[0], &is_active);
++    ok(hr == S_OK, "got hr %#lx.\n", hr);
++    ok(is_active, "got %d.\n", is_active);
++
++    hr = WaitForSingleObject(event, 200);
++    ok(hr == WAIT_OBJECT_0, "Expected event to be flagged: 0x%08lx, j %u.\n", hr, j);
++
++    /* No _GetBuffer() between _BeginUpdatingAudioObjects() and _EndUpdatingAudioObjects() causes implicit
++     * SAO deactivation, but only if _GetBuffer() was ever called for the SAO. */
++    hr = ISpatialAudioObjectRenderStream_BeginUpdatingAudioObjects(sas, &dyn_object_count, &frame_count);
++    ok(hr == S_OK, "got %#lx.\n", hr);
++    hr = ISpatialAudioObjectRenderStream_EndUpdatingAudioObjects(sas);
++    ok(hr == S_OK, "got %#lx.\n", hr);
++    hr = ISpatialAudioObject_IsActive(sao[0], &is_active);
++    ok(hr == S_OK, "got hr %#lx.\n", hr);
++    ok(!is_active, "got %d.\n", is_active);
++
++    ISpatialAudioObject_Release(sao[0]);
++
+     ISpatialAudioObjectRenderStream_Release(sas);
+ }
+ 

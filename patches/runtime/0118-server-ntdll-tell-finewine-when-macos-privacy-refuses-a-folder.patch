@@ -1,0 +1,155 @@
+server, ntdll: tell FineWine when macOS privacy refuses a folder
+
+macOS privacy (TCC) guards Documents, Desktop, Downloads and removable and network volumes.
+The permission belongs to the app that started Wine: FineWine.app for a game started from
+FineWine, Steam for one started by Steam. Without it, opening an existing file or listing a
+folder there fails with EPERM, while creating a new file still works (checked 2026-12-04). A
+Windows program sees "access denied" or "not found" and usually carries on as if it had no
+saved data: settings, saves and shader databases are written once and never read back.
+
+- server/fd.c open_fd: an open or mkdir failing with EPERM appends the full path to
+  <prefix>/.finewine-privacy-refused and posts the Darwin notification
+  "finewine.privacy-refused". At most 32 reports per wineserver, none twice in a row for the
+  same folder.
+- ntdll find_file_in_dir: listing a folder to find a name in another case does the same (16
+  per process).
+- errno is kept, so the Windows status is unchanged. EACCES (ordinary Unix permissions) is not
+  reported; on macOS EPERM on open means a privacy or system refusal.
+
+FineWine watches the notification, reads the file, works out which Mac folder it was and offers
+the user the two ways out: allowing access in System Settings, or keeping that Windows folder
+inside the prefix.
+
+Test: from a process macOS keeps out of ~/Documents, `wine cmd /c dir` of a folder under the
+prefix's Documents link writes the path and posts the notification (notifyutil -1
+finewine.privacy-refused); `cmd /c type` of a file there writes the file's path.
+
+Generated-by: LLM
+
+diff -ru a/dlls/ntdll/unix/file.c b/dlls/ntdll/unix/file.c
+--- a/dlls/ntdll/unix/file.c	2026-12-04 15:54:56
++++ b/dlls/ntdll/unix/file.c	2026-12-04 15:54:56
+@@ -2667,6 +2667,37 @@
+  * The file found is appended to unix_name at pos.
+  * There must be at least MAX_DIR_ENTRY_LEN+2 chars available at pos.
+  */
++#ifdef __APPLE__
++#include <notify.h>
++
++/* FineWine: a folder macOS privacy (TCC) keeps this program out of cannot be listed (EPERM),
++ * so a name differing in case cannot be found in it. Reported like the server's open_fd does:
++ * the path is appended to <prefix>/.finewine-privacy-refused and "finewine.privacy-refused"
++ * is posted. At most 16 reports per process; errno is kept. */
++static void finewine_note_refused( int root_fd, const char *name )
++{
++    static LONG reported;
++    char full[PATH_MAX], root[PATH_MAX], *file;
++    int saved = errno, out, len;
++
++    if (!config_dir || InterlockedIncrement( &reported ) > 16) goto done;
++    if (name[0] == '/' || root_fd == AT_FDCWD) len = snprintf( full, sizeof(full), "%s", name );
++    else if (fcntl( root_fd, F_GETPATH, root ) != -1) len = snprintf( full, sizeof(full), "%s/%s", root, name );
++    else goto done;
++    if (len <= 0 || len >= (int)sizeof(full) - 1) goto done;
++    if (asprintf( &file, "%s/.finewine-privacy-refused", config_dir ) == -1) goto done;
++    out = open( file, O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC, 0644 );
++    free( file );
++    if (out == -1) goto done;
++    full[len] = '\n';
++    write( out, full, len + 1 );
++    close( out );
++    notify_post( "finewine.privacy-refused" );
++done:
++    errno = saved;
++}
++#endif
++
+ static NTSTATUS find_file_in_dir( int root_fd, char *unix_name, int pos, const WCHAR *name, int length,
+                                   BOOLEAN check_case )
+ {
+@@ -2750,7 +2781,13 @@
+     }
+ #endif /* VFAT_IOCTL_READDIR_BOTH */
+ 
+-    if ((fd = openat( root_fd, unix_name, O_RDONLY )) == -1) return errno_to_status( errno );
++    if ((fd = openat( root_fd, unix_name, O_RDONLY )) == -1)
++    {
++#ifdef __APPLE__
++        if (errno == EPERM) finewine_note_refused( root_fd, unix_name );
++#endif
++        return errno_to_status( errno );
++    }
+     if (!(dir = fdopendir( fd )))
+     {
+         close( fd );
+diff -ru a/server/fd.c b/server/fd.c
+--- a/server/fd.c	2026-12-04 15:54:56
++++ b/server/fd.c	2026-12-04 15:54:56
+@@ -1869,6 +1869,48 @@
+ }
+ 
+ /* open() wrapper that returns a struct fd with no fd user set */
++#ifdef __APPLE__
++#include <notify.h>
++
++/* FineWine: macOS privacy (TCC) guards Documents, Desktop, Downloads and removable and network
++ * volumes. Where the app that started Wine is not allowed in, opening an existing file or a
++ * folder there fails with EPERM (creating a new file still works), which a Windows program
++ * sees as "access denied" and often treats as "no saved data". The refused path is appended
++ * to <prefix>/.finewine-privacy-refused and the Darwin notification "finewine.privacy-refused"
++ * is posted, so FineWine can tell the user which folder needs permission. At most 32 reports
++ * per wineserver, and none twice in a row for the same folder. errno is kept. */
++static void finewine_note_refused( const char *name )
++{
++    static unsigned int reported;
++    static char last_dir[PATH_MAX];
++    char full[PATH_MAX], cwd[PATH_MAX], *slash;
++    int saved = errno, out, len;
++
++    if (reported >= 32 || config_dir_fd == -1) goto done;
++    if (name[0] == '/') len = snprintf( full, sizeof(full), "%s", name );
++    else if (getcwd( cwd, sizeof(cwd) )) len = snprintf( full, sizeof(full), "%s/%s", cwd, name );
++    else goto done;
++    if (len <= 0 || len >= (int)sizeof(full) - 1) goto done;
++    if ((slash = strrchr( full, '/' )) && slash != full)
++    {
++        *slash = 0;
++        if (!strcmp( full, last_dir )) goto done;
++        strcpy( last_dir, full );
++        *slash = '/';
++    }
++    if ((out = openat( config_dir_fd, ".finewine-privacy-refused",
++                       O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC, 0644 )) == -1) goto done;
++    full[len] = '\n';
++    if (write( out, full, len + 1 ) == len + 1) reported++;
++    close( out );
++    notify_post( "finewine.privacy-refused" );
++done:
++    errno = saved;
++}
++#else
++static inline void finewine_note_refused( const char *name ) { }
++#endif
++
+ struct fd *open_fd( struct fd *root, const char *name, struct unicode_str nt_name,
+                     int flags, mode_t *mode, unsigned int access,
+                     unsigned int sharing, unsigned int options )
+@@ -1914,6 +1956,7 @@
+         {
+             if (errno != EEXIST || (flags & O_EXCL))
+             {
++                if (errno == EPERM) finewine_note_refused( name );
+                 file_set_error();
+                 goto error;
+             }
+@@ -1943,7 +1986,10 @@
+             if ((errno == ENOENT || (errno == ENOTDIR && !(options & FILE_DIRECTORY_FILE))) && name[strlen(name) - 1] == '/')
+                 set_error( STATUS_OBJECT_NAME_INVALID );
+             else
++            {
++                if (errno == EPERM) finewine_note_refused( name );
+                 file_set_error();
++            }
+             goto error;
+         }
+     }

@@ -1,0 +1,35 @@
+win32u: WINE_IGNORE_STARTUP_SHOW_WINDOW, from Proton
+
+Valve's Wine (CW bug 27969, newer than the DWProton 11.0-16 tree the earlier port used) has a
+switch that makes a program ignore the show state it was started with
+(STARTF_USESHOWWINDOW/wShowWindow): with WINE_IGNORE_STARTUP_SHOW_WINDOW=1 its first
+ShowWindow does what the program asks rather than what its starter asked. Proton sets it for
+Warhammer 40,000: Darktide (1361210), whose launcher starts the game minimised or hidden.
+FineWine sets it for the same game (GameFixes) and reads it under Proton's name.
+
+Test: tests/runtime/startup-show-window.c in the runtime test script: a child started with
+SW_SHOWMINNOACTIVE is minimised without the switch and not with it (ARM64 and x64).
+
+Generated-by: LLM
+
+diff -ru a/dlls/win32u/window.c b/dlls/win32u/window.c
+--- a/dlls/win32u/window.c
++++ b/dlls/win32u/window.c
+@@ -71,10 +71,16 @@
+ 
+ void init_startup_info(void)
+ {
++    /* FineWine, from Proton (CW bug 27969): WINE_IGNORE_STARTUP_SHOW_WINDOW=1 ignores the show
++     * state the program was started with (STARTF_USESHOWWINDOW), for games whose first window
++     * otherwise starts minimised or hidden when a launcher starts them. */
++    const char *env = getenv( "WINE_IGNORE_STARTUP_SHOW_WINDOW" );
++    unsigned int ignore_flags = 0;
+     RTL_USER_PROCESS_PARAMETERS *p = RtlGetCurrentPeb()->ProcessParameters;
+ 
+     startup_show_window = p->wShowWindow;
+-    set_startup_info_flags( ~0u, p->dwFlags );
++    if (env && *env && *env != '0') ignore_flags = STARTF_USESHOWWINDOW;
++    set_startup_info_flags( ~0u, p->dwFlags & ~ignore_flags );
+ }
+ 
+ /***********************************************************************

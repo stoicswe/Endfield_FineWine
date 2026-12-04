@@ -722,6 +722,8 @@ public struct LaunchPlanner {
         // The program's own variables keep the last word, as everywhere else.
         for (name, value) in gameModeEnvironment(for: program) where env[name] == nil { env[name] = value }
         for (name, value) in dpiAwareEnvironment(for: program) where env[name] == nil { env[name] = value }
+        // How much the shader-compile overlay shows: the app-wide choice (Metal HUD window).
+        for (name, value) in ShaderOverlay.environment where env[name] == nil { env[name] = value }
         if let memoryTraceFolder { env[Self.memoryTraceVariable] = memoryTraceFolder.path }
         // Nothing added above may bring DLSS requests back to KosmicKrisp.
         if Self.droppingDLSSUnderKosmicKrisp(&env, driverTakesRequests: runtime.kosmicKrispTakesMetalFXRequests) { droppedDLSS = true }

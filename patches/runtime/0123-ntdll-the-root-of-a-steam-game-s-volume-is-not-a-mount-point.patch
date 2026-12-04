@@ -1,0 +1,39 @@
+ntdll: the root of a Steam game's volume is not a mount point, from Proton
+
+Wine reports a folder as a reparse point (IO_REPARSE_TAG_MOUNT_POINT) when it is the root of a
+volume. Valve's Wine (CW bug 28091, newer than the DWProton 11.0-16 tree) stops doing that for
+the volume the Steam game is installed on (STEAM_COMPAT_INSTALL_PATH's device): some games walk
+up from their folder and stop, or fail, at a reparse point. Under FineWine that is Z:\ for a
+library on the Mac's own disk and the drive's root for a library on an external drive. Only
+the path-based lookup (as in Proton) is changed; programs not started by Steam are unaffected.
+
+Test: tests/runtime/library-root.c in the runtime test script: Z:\ is a reparse point without
+STEAM_COMPAT_INSTALL_PATH and is not with STEAM_COMPAT_INSTALL_PATH=/.
+
+Generated-by: LLM
+
+diff -ru a/dlls/ntdll/unix/file.c b/dlls/ntdll/unix/file.c
+--- a/dlls/ntdll/unix/file.c
++++ b/dlls/ntdll/unix/file.c
+@@ -1494,8 +1494,19 @@
+         if (!stat( parent_path, &parent_st )
+                 && (st->st_dev != parent_st.st_dev || st->st_ino == parent_st.st_ino))
+         {
+-            *attr |= FILE_ATTRIBUTE_REPARSE_POINT;
+-            if (reparse_tag) *reparse_tag = IO_REPARSE_TAG_MOUNT_POINT;
++            struct stat steam_install_st;
++            const char *steam_install_path;
++
++            /* FineWine, from Proton (CW bug 28091): the root of the volume a Steam game is
++             * installed on (an external drive's /Volumes/<name>, for one) is not reported as a
++             * mount point; some games do not expect their library's root to be one. */
++            if (!((steam_install_path = getenv( "STEAM_COMPAT_INSTALL_PATH" ))
++                  && !stat( steam_install_path, &steam_install_st )
++                  && st->st_dev == steam_install_st.st_dev))
++            {
++                *attr |= FILE_ATTRIBUTE_REPARSE_POINT;
++                if (reparse_tag) *reparse_tag = IO_REPARSE_TAG_MOUNT_POINT;
++            }
+         }
+ 
+         free( parent_path );

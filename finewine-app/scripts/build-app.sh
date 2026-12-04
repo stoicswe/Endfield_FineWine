@@ -218,6 +218,19 @@ $ICON_PLIST
 	<true/>
 	<key>NSHumanReadableCopyright</key>
 	<string>GPL-3.0-or-later — © 2026 Endfield_FineWine contributors.</string>
+	<!-- What macOS shows when a game started from FineWine first uses a protected folder.
+	     The permission is FineWine's: every program it starts shares it. See
+	     Sources/FineWineCore/MacFolderAccess.swift. -->
+	<key>NSDocumentsFolderUsageDescription</key>
+	<string>Windows games keep saved games, settings and shader caches in their Documents folder. FineWine links it to your Documents folder, so a game finds its saves again and you can find them in the Finder.</string>
+	<key>NSDownloadsFolderUsageDescription</key>
+	<string>Windows programs that download files, such as game launchers and browsers, save them to your Downloads folder through FineWine.</string>
+	<key>NSDesktopFolderUsageDescription</key>
+	<string>A Windows program you start from FineWine wants to open or save a file on your Desktop.</string>
+	<key>NSRemovableVolumesUsageDescription</key>
+	<string>A Windows program you start from FineWine wants to use files on a removable drive, such as a game library or installer kept there.</string>
+	<key>NSNetworkVolumesUsageDescription</key>
+	<string>A Windows program you start from FineWine wants to use files on a network drive, such as a game library or installer kept there.</string>
 </dict>
 </plist>
 PLIST

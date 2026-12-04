@@ -145,6 +145,16 @@ public struct PrefixService {
         let problems = prefix.metadata.settings.validationProblems()
         guard problems.isEmpty else { throw FineWineError(problems.joined(separator: "\n")) }
 
+        // Windows user folders: linked to the Mac's again (only when the prefix's own is empty,
+        // else this stops with the reason), or kept inside the prefix.
+        for folder in prefix.metadata.appliedSettings?.foldersKeptInPrefix ?? []
+        where !prefix.metadata.settings.foldersKeptInPrefix.contains(folder) {
+            try MacFolderAccess.linkToMac(folder, prefix: prefix.directory)
+        }
+        for folder in prefix.metadata.settings.foldersKeptInPrefix {
+            MacFolderAccess.keepInPrefix(folder, prefix: prefix.directory)
+        }
+
         let edits = prefix.metadata.settings.registryEdits(replacing: prefix.metadata.appliedSettings,
                                                            appearance: appearance,
                                                            displayScale: appearance?.displayScale ?? 2)
@@ -769,6 +779,10 @@ public struct PrefixService {
                       target.resolvingSymlinksInPath().path.hasPrefix(prefix.directory.resolvingSymlinksInPath().path + "/") else { continue }
                 if (try? fm.moveItem(at: file, to: desktop.appendingPathComponent(file.lastPathComponent))) != nil { moved += 1 }
             }
+        }
+        // The other user folders the prefix keeps inside it (see `PrefixSettings.foldersKeptInPrefix`).
+        for folder in prefix.metadata.settings.foldersKeptInPrefix {
+            MacFolderAccess.keepInPrefix(folder, prefix: prefix.directory)
         }
         return moved
     }

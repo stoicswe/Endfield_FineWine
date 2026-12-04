@@ -96,6 +96,10 @@ final class AppModel: ObservableObject {
         watchDrives()
         // Shader preparation and the shared shader lists: does nothing while both are off.
         DispatchQueue.main.async { ShaderPreparationScheduler.shared.start() }
+        // Running games follow the shader overlay choice while the app runs.
+        ShaderOverlay.publish()
+        // Folders macOS privacy refused a running program (runtime patch 0118).
+        DispatchQueue.main.async { MacFolderPermissions.shared.start() }
     }
 
     // MARK: Drives
@@ -931,13 +935,23 @@ final class AppModel: ObservableObject {
         // A program needs the Mac more than shader preparation does.
         ShaderPreparationScheduler.shared.stop()
         // A game of a prefix the Steam tool made is started by Steam, which hands it back to
-        // FineWine with its bridge: started here directly, it has no Steam to talk to.
+        // FineWine with its bridge: started here directly, it has no Steam to talk to. Its
+        // folders have Steam's permission, not FineWine's.
         if !memoryTrace, let url = service.steamLaunchURL(for: program, in: prefix) {
             if !NSWorkspace.shared.open(url) {
                 show(FineWineError(tr("steam.err_open_steam")), title: tr("dialog.err_prog_start", program.name))
             }
             return
         }
+        // The Mac folders the prefix links to: macOS asks FineWine, before the program starts.
+        Task {
+            guard let ready = await MacFolderPermissions.shared.prepare(toStart: program.name, in: prefix),
+                  let current = ready.program(id: program.id) else { return }
+            start(current, in: ready, memoryTrace: memoryTrace)
+        }
+    }
+
+    private func start(_ program: Program, in prefix: Prefix, memoryTrace: Bool) {
         let box = PIDBox()
         let prefixID = prefix.id
         // The icon of the program's shortcut app, when it has one: that is the program's own.
