@@ -1,0 +1,27 @@
+vkd3d: the instance enables VK_EXT_swapchain_colorspace, so HDR swapchains are possible
+
+DXGI's HDR colour spaces (HDR10: DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020, scRGB:
+DXGI_COLOR_SPACE_RGB_FULL_G10_NONE_P709) are mapped to VK_COLOR_SPACE_HDR10_ST2084_EXT and
+VK_COLOR_SPACE_EXTENDED_SRGB_LINEAR_EXT, and CheckColorSpaceSupport says yes only when
+vkGetPhysicalDeviceSurfaceFormatsKHR lists them. A Vulkan driver lists colour spaces other
+than sRGB only to an instance that enabled VK_EXT_swapchain_colorspace (KosmicKrisp:
+kk_instance.c / wsi_common_metal.c), and the instance d3d12core makes never asked for it: on
+KosmicKrisp every Direct3D 12 game was told HDR10 and scRGB cannot be presented, while DXMT's
+DXGI output said the screen is HDR.
+
+It is now one of the optional instance extensions. Nothing else changes: the swapchain code
+already handled the colour spaces and HDR10 metadata (vkSetHdrMetadataEXT, with
+VK_EXT_hdr_metadata, which the device already enables).
+
+--- a/libs/d3d12core/main.c
++++ b/libs/d3d12core/main.c
+@@ -584,6 +584,9 @@
+         VK_KHR_SURFACE_MAINTENANCE_1_EXTENSION_NAME,
+         VK_EXT_SURFACE_MAINTENANCE_1_EXTENSION_NAME,
+         VK_KHR_GET_SURFACE_CAPABILITIES_2_EXTENSION_NAME,
++        /* FineWine: drivers list HDR colour spaces (HDR10 PQ, scRGB) for a surface only when the
++         * instance enabled this; without it, CheckColorSpaceSupport says no to every HDR one. */
++        VK_EXT_SWAPCHAIN_COLOR_SPACE_EXTENSION_NAME,
+ #ifndef _WIN32
+         /* TODO: We need to attempt to dlopen() native DXVK DXGI and handle this more gracefully. */
+         "VK_KHR_xcb_surface",
