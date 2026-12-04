@@ -141,6 +141,7 @@ struct ConfigurationTab: View {
                         Button(l10n.tr("profile.detach", current.name)) { profileID = nil }
                     }
                     Divider()
+                    Button(l10n.tr("profile.manage")) { model.showsProfileManager = true }
                     Button(l10n.tr("profile.import")) { model.importProfiles() }
                     if !model.profiles.isEmpty {
                         Menu(l10n.tr("profile.export")) {

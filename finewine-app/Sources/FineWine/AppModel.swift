@@ -70,6 +70,8 @@ final class AppModel: ObservableObject {
     @Published var tags: [PrefixTag] = PrefixTagStore().tags
     /// Asks the manager window for the tag manager (from menus that can't reach its state).
     @Published var showsTagManager = false
+    /// The Profiles manager sheet (`ProfileManagerSheet`), from the sidebar or a Profile card.
+    @Published var showsProfileManager = false
 
     /// What Discord was last told, for the settings to show.
     @Published var discordState: DiscordConnection.State = .idle
@@ -1375,6 +1377,19 @@ extension AppModel {
             show(error, title: tr("profile.err_save"))
             return nil
         }
+    }
+
+    /// Reads the profiles again (files may have been added to the Profiles folder by hand).
+    func reloadProfiles() {
+        profiles = service.profiles.list()
+    }
+
+    /// A copy of the profile under a new name ("Name copy", or with a number if that is taken).
+    func duplicateProfile(_ profile: SettingsProfile) {
+        let name = service.profiles.availableName(tr("profile.copy_name", profile.name))
+        do { try service.profiles.save(SettingsProfile(name: name, settings: profile.settings)) }
+        catch { show(error, title: tr("profile.err_save")) }
+        profiles = service.profiles.list()
     }
 
     /// Replaces the profile's settings with `settings`.

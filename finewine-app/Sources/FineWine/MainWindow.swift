@@ -10,6 +10,10 @@ struct MainWindow: View {
     @State private var showingNewPrefix = false
     @State private var showingBottleImport = false
     @State private var showingRegenerateRuntime = false
+    /// The profile the New Prefix sheet starts with ("" for FineWine's defaults).
+    @State private var newPrefixProfileID = ""
+    /// Set by the Profiles manager: the New Prefix sheet opens with it once the manager is closed.
+    @State private var pendingNewPrefixProfileID: String?
 
     var body: some View {
         NavigationSplitView {
@@ -37,8 +41,8 @@ struct MainWindow: View {
         .sheet(isPresented: $showingBottleImport) {
             ImportBottleSheet().environmentObject(model)
         }
-        .sheet(isPresented: $showingNewPrefix) {
-            NewPrefixSheet().environmentObject(model)
+        .sheet(isPresented: $showingNewPrefix, onDismiss: { newPrefixProfileID = "" }) {
+            NewPrefixSheet(profileID: newPrefixProfileID).environmentObject(model)
         }
         .sheet(isPresented: $showingRegenerateRuntime) {
             RegenerateRuntimeSheet().environmentObject(model)
@@ -113,6 +117,17 @@ struct MainWindow: View {
         .sheet(isPresented: $model.showsTagManager) {
             TagManagerSheet().environmentObject(model)
         }
+        .sheet(isPresented: $model.showsProfileManager, onDismiss: {
+            // One sheet at a time: the New Prefix sheet follows the manager.
+            if let id = pendingNewPrefixProfileID {
+                pendingNewPrefixProfileID = nil
+                newPrefixProfileID = id
+                showingNewPrefix = true
+            }
+        }) {
+            ProfileManagerSheet { profile in pendingNewPrefixProfileID = profile.id }
+                .environmentObject(model)
+        }
         .safeAreaInset(edge: .bottom) {
             HStack {
                 Button {
@@ -134,6 +149,14 @@ struct MainWindow: View {
                 .fwButton()
                 .help(l10n.tr("bottle.import_btn"))
                 .disabled(model.usableRuntimes.isEmpty)
+                Button {
+                    model.showsProfileManager = true
+                } label: {
+                    Image(systemName: "square.stack.3d.up")
+                }
+                .fwButton()
+                .help(l10n.tr("profile.manager_button"))
+                .accessibilityLabel(l10n.tr("profile.manager_button"))
                 SidebarGroupsMenu()
                 Spacer()
                 Button {
@@ -227,7 +250,11 @@ struct NewPrefixSheet: View {
     @State private var name = ""
     @State private var runtimeID: String?
     /// The profile chosen ("" for FineWine's defaults).
-    @State private var profileID = ""
+    @State private var profileID: String
+
+    init(profileID: String = "") {
+        _profileID = State(initialValue: profileID)
+    }
     /// The drive chosen: "" for this Mac, else a volume UUID.
     @State private var driveChoice = ""
     @State private var customFolderURL: URL? = nil
