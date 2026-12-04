@@ -461,11 +461,18 @@ public struct SteamRun: Equatable, Sendable {
     public var environment: [String: String]
     /// FineWine settings Steam passed for this launch (`SteamGameSettings`), by name.
     public var settingValues: [(name: String, value: String)] = []
+    /// The folder Steam started the tool in, which the program runs in too (as under Proton).
+    /// Steam names some files relative to it: the install-script evaluator gets
+    /// `legacycompat\evaluatorscript_<appid>.vdf`, relative to the client's MacOS folder, so
+    /// started in its own folder (`MacOS/legacycompat`) it found no script and every game's
+    /// install steps (DirectX, the PlayStation PC SDK runtime, …) failed with exit code 1.
+    public var startDirectory: URL?
 
     public static func == (a: SteamRun, b: SteamRun) -> Bool {
         a.verb == b.verb && a.appID == b.appID && a.executable == b.executable && a.arguments == b.arguments
             && a.installPath == b.installPath && a.environment == b.environment
             && a.settingValues.map { "\($0.name)=\($0.value)" } == b.settingValues.map { "\($0.name)=\($0.value)" }
+            && a.startDirectory == b.startDirectory
     }
 
     /// The switch the loader looks for before it sends Steam's client library to the bridge.
@@ -476,7 +483,8 @@ public struct SteamRun: Equatable, Sendable {
     public static let helperWindowsPath = #"C:\Program Files (x86)\Steam\steam.exe"#
 
     /// Reads a launch from the tool's arguments. `nil` for a verb that starts nothing.
-    public static func parse(arguments: [String], environment: [String: String]) throws -> SteamRun? {
+    public static func parse(arguments: [String], environment: [String: String],
+                             startDirectory: URL? = nil) throws -> SteamRun? {
         guard let first = arguments.first, let verb = Verb(rawValue: first) else { return nil }
         guard arguments.count >= 2 else { throw FineWineError(tr("steam.err_no_program")) }
         guard let appID = [environment["SteamAppId"], environment["STEAM_COMPAT_APP_ID"], environment["SteamGameId"]]
@@ -489,7 +497,15 @@ public struct SteamRun: Equatable, Sendable {
         return SteamRun(verb: verb, appID: appID, executable: URL(fileURLWithPath: arguments[1]),
                         arguments: settings.arguments,
                         installPath: environment["STEAM_COMPAT_INSTALL_PATH"].map { URL(fileURLWithPath: $0, isDirectory: true) },
-                        environment: environment, settingValues: settings.values)
+                        environment: environment, settingValues: settings.values,
+                        startDirectory: startDirectory)
+    }
+
+    /// Where the program runs: the folder Steam started the tool in, or the program's own
+    /// folder when that is unknown or the file system's root (not a folder Steam chose).
+    public var workingDirectory: URL {
+        if let startDirectory, startDirectory.standardizedFileURL.path != "/" { return startDirectory }
+        return executable.deletingLastPathComponent()
     }
 
     /// The variables Steam sets for a game that have to reach it: who and what is running,
@@ -575,7 +591,7 @@ extension PrefixService {
             guard let runtime = steamRuntime() else { throw FineWineError(tr("steam.err_no_runtime")) }
             let game = client.appName(appID: run.appID, installPath: run.installPath)
             let name = SteamRun.prefixName(for: game, appID: run.appID, taken: prefixes.list().map(\.name))
-            prefix = try createPrefix(name: name, runtime: runtime, profile: nil, progress: progress)
+            prefix = try createPrefix(name: name, runtime: runtime, progress: progress)
             prefix.metadata.steamAppID = run.appID
             try prefixes.save(prefix)
         }
@@ -675,7 +691,7 @@ extension PrefixService {
         let shim = bridge.appendingPathComponent("overlay-shim.dylib")
         if FileManager.default.fileExists(atPath: shim.path) { env[SteamRun.overlayShimVariable] = shim.path }
         return LaunchPlan(executable: base.executable, arguments: arguments, environment: env,
-                          workingDirectory: run.executable.deletingLastPathComponent(), notes: base.notes)
+                          workingDirectory: run.workingDirectory, notes: base.notes)
     }
 
     /// What `runForSteam` starts: `steamLaunchPlan`, after GLDirect's files beside the game were

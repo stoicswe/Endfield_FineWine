@@ -1,7 +1,7 @@
 # Game keys with a Chinese input method
 
-Status on 2026-11-28: **fixed (runtime patch 0061), checked by a test program; not tried with a
-game or with Pinyin selected.**
+Status on 2026-12-04: **fixed (runtime patches 0061 and 0114), checked by a test program; not tried
+with a game or with Pinyin selected.**
 
 ## What was reported
 
@@ -59,6 +59,26 @@ Wine and no display driver, so the Mac's input sources are never touched. It is 
 | reads key messages directly | only 0xE5; the keys were lost | the key |
 | switches the input method off | 0xE5 first, then the key | the key |
 | detaches the window from the input method | the key | the key |
+
+## Follow-up: Genshin froze on a key press (runtime patch 0114)
+
+Reported 2026-12-03 with 0061 in place, on a Mac in Chinese with a Chinese input method: Genshin
+froze for good on the first key press (music went on, then stopped; Force Quit needed), and in
+Petit Planet keys turned the character but it did not walk. The game's log stops a moment after
+macOS logged `error messaging the mach port for IMKCFRunLoopWakeUpReliable` (it could not reach
+the input method), and the voice library's audio timed out about 15 s later.
+
+Comparing with CrossOver 26.3: both decide which keys the input method takes the same way. The
+difference is how its text gets back. In Wine 11.21 (and so in 0061) the Mac driver's
+`insertText`/`setMarkedText` run on the macOS main thread and call into win32u from there. That
+thread is not a Wine thread. When the input method answers late, outside the key hand-over,
+win32u posted a window message from it. CrossOver instead posts an `IM_SET_TEXT` event to the
+window's thread and handles it right after the key. Patch 0114 does the same; the suspected
+freeze cannot happen any more, but this was not confirmed with the reporter's setup.
+
+Petit Planet's symptom fits Pinyin's Chinese mode taking W/A/S/D for its own typing, which is
+how Windows and CrossOver behave too: switch to English mode (or ABC) while playing. Not
+confirmed either.
 
 ## Not checked
 

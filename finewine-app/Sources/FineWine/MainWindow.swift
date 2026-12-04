@@ -10,6 +10,10 @@ struct MainWindow: View {
     @State private var showingNewPrefix = false
     @State private var showingBottleImport = false
     @State private var showingRegenerateRuntime = false
+    /// The profile the New Prefix sheet starts with ("" for FineWine's defaults).
+    @State private var newPrefixProfileID = ""
+    /// Set by the Profiles manager: the New Prefix sheet opens with it once the manager is closed.
+    @State private var pendingNewPrefixProfileID: String?
 
     var body: some View {
         NavigationSplitView {
@@ -37,8 +41,8 @@ struct MainWindow: View {
         .sheet(isPresented: $showingBottleImport) {
             ImportBottleSheet().environmentObject(model)
         }
-        .sheet(isPresented: $showingNewPrefix) {
-            NewPrefixSheet().environmentObject(model)
+        .sheet(isPresented: $showingNewPrefix, onDismiss: { newPrefixProfileID = "" }) {
+            NewPrefixSheet(profileID: newPrefixProfileID).environmentObject(model)
         }
         .sheet(isPresented: $showingRegenerateRuntime) {
             RegenerateRuntimeSheet().environmentObject(model)
@@ -113,6 +117,17 @@ struct MainWindow: View {
         .sheet(isPresented: $model.showsTagManager) {
             TagManagerSheet().environmentObject(model)
         }
+        .sheet(isPresented: $model.showsProfileManager, onDismiss: {
+            // One sheet at a time: the New Prefix sheet follows the manager.
+            if let id = pendingNewPrefixProfileID {
+                pendingNewPrefixProfileID = nil
+                newPrefixProfileID = id
+                showingNewPrefix = true
+            }
+        }) {
+            ProfileManagerSheet { profile in pendingNewPrefixProfileID = profile.id }
+                .environmentObject(model)
+        }
         .safeAreaInset(edge: .bottom) {
             HStack {
                 Button {
@@ -134,6 +149,14 @@ struct MainWindow: View {
                 .fwButton()
                 .help(l10n.tr("bottle.import_btn"))
                 .disabled(model.usableRuntimes.isEmpty)
+                Button {
+                    model.showsProfileManager = true
+                } label: {
+                    Image(systemName: "square.stack.3d.up")
+                }
+                .fwButton()
+                .help(l10n.tr("profile.manager_button"))
+                .accessibilityLabel(l10n.tr("profile.manager_button"))
                 SidebarGroupsMenu()
                 Spacer()
                 Button {
@@ -219,20 +242,25 @@ struct MainWindow: View {
     }
 }
 
-/// Asks for a name, runtime and profile, then creates the prefix.
+/// Asks for a name, a profile and where to keep the prefix, then creates it.
 struct NewPrefixSheet: View {
     @EnvironmentObject private var model: AppModel
     @ObservedObject private var l10n = LanguageManager.shared
     @Environment(\.dismiss) private var dismiss
     @State private var name = ""
     @State private var runtimeID: String?
-    @State private var profileID = GameProfile.generic.id
+    /// The profile chosen ("" for FineWine's defaults).
+    @State private var profileID: String
+
+    init(profileID: String = "") {
+        _profileID = State(initialValue: profileID)
+    }
     /// The drive chosen: "" for this Mac, else a volume UUID.
     @State private var driveChoice = ""
     @State private var customFolderURL: URL? = nil
     @State private var volumes: [(volume: VolumeInfo, problem: String?)] = []
 
-    private var profile: GameProfile? { model.profiles.first { $0.id == profileID } }
+    private var profile: SettingsProfile? { model.profiles.first { $0.id == profileID } }
     private var usableVolumes: [VolumeInfo] { volumes.filter { $0.problem == nil }.map(\.volume) }
 
     private func freeSpace(_ bytes: Int64?) -> String {
@@ -263,17 +291,15 @@ struct NewPrefixSheet: View {
             }
 
             Card(title: l10n.tr("sheet.setup_title"), symbol: "slider.horizontal.3") {
-                Row(label: l10n.tr("sheet.profile_label"), detail: profile?.summary) {
-                    Picker(l10n.tr("sheet.profile_label"), selection: $profileID) {
+                Row(label: l10n.tr("profile.label"),
+                    detail: profile == nil ? l10n.tr("profile.none_detail") : l10n.tr("profile.chosen_detail")) {
+                    Picker(l10n.tr("profile.label"), selection: $profileID) {
+                        Text(l10n.tr("profile.none")).tag("")
+                        if !model.profiles.isEmpty { Divider() }
                         ForEach(model.profiles) { Text($0.name).tag($0.id) }
                     }
                     .labelsHidden()
                     .fixedSize()
-                }
-                if let notes = profile?.notes, !notes.isEmpty {
-                    ForEach(notes, id: \.self) { note in
-                        Label(note, systemImage: "info.circle").font(.footnote).foregroundStyle(.secondary)
-                    }
                 }
                 Divider()
                 Row(label: l10n.tr("drive.label"), detail: driveDetail) {
@@ -647,6 +673,10 @@ struct PrefixContextMenu: View {
         .disabled(busy)
         Divider()
         Button(l10n.tr("context.configure")) { model.show(prefixID: prefix.id, section: "configuration") }
+        Button(l10n.tr("profile.save_from_prefix")) {
+            model.saveProfile(prefix.metadata.settings, suggestedName: prefix.name, markingPrefix: prefix)
+        }
+        .disabled(busy)
         Menu(l10n.tr("tags.menu")) { PrefixTagsMenuItems(prefix: prefix) }
             .disabled(busy)
         Menu(l10n.tr("context.wine_tools")) {

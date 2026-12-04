@@ -20,7 +20,8 @@ enum SteamRunCommand {
             }
         }
         do {
-            guard let request = try SteamRun.parse(arguments: arguments, environment: ProcessInfo.processInfo.environment) else {
+            guard let request = try SteamRun.parse(arguments: arguments, environment: ProcessInfo.processInfo.environment,
+                                                      startDirectory: URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)) else {
                 log("nothing to start for: \(arguments.joined(separator: " "))")
                 return 0
             }

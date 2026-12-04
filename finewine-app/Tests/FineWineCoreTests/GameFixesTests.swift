@@ -10,6 +10,8 @@ final class GameFixesTests: XCTestCase {
         XCTAssertEqual(GameFixes.fixes(forSteamAppID: "1237970").environment, ["OPENSSL_ia32cap": "~0x20000000"])
         XCTAssertEqual(GameFixes.fixes(forSteamAppID: "500810").dllOverrides, ["ddraw": "n,b"])
         XCTAssertTrue(GameFixes.fixes(forSteamAppID: "1").isEmpty)
+        // DEATH STRANDING 2 needs the depth-bounds test, faked on KosmicKrisp below Apple GPU family 10.
+        XCTAssertEqual(GameFixes.fixes(forSteamAppID: "3280350").environment, ["kk_fake_depth_bounds": "true"])
         // Imperiums: Greek Wars is in one list only here; a game in two gets both.
         XCTAssertEqual(GameFixes.fixes(forSteamAppID: "1183470").environment, ["WINE_HEAP_DELAY_FREE": "1"])
     }
@@ -88,7 +90,7 @@ final class StartupDialogTests: XCTestCase {
         }
 
         func prefix(withGameAt windowsPath: String, steamAppID: String?, name: String = "CoD") throws -> Prefix {
-            var prefix = try service.createPrefix(name: name, runtime: runtime, profile: nil)
+            var prefix = try service.createPrefix(name: name, runtime: runtime)
             let path = windowsPath.dropFirst(3).replacingOccurrences(of: "\\", with: "/")
             sandbox.write("MZ", to: prefix.driveC.appendingPathComponent(path))
             if let steamAppID {
@@ -153,5 +155,11 @@ final class StartupDialogTests: XCTestCase {
         service.endDialogAnswerer(gone)
         service.endDialogAnswerer(nil)
         XCTAssertEqual(ended.get(), [501])
+    }
+
+    func testLaunchArgumentsGoByTheProgramsFileName() {
+        XCTAssertEqual(GameFixes.launchArguments(forWindowsPath: #"C:\Program Files\GRYPHLINK\games\EndField Game\endfield.EXE"#),
+                       ["-force-d3d11"])
+        XCTAssertEqual(GameFixes.launchArguments(forWindowsPath: #"C:\Program Files\GRYPHLINK\Launcher.exe"#), [])
     }
 }

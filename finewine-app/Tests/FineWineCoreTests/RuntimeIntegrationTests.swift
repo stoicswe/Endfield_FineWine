@@ -42,7 +42,7 @@ final class RuntimeIntegrationTests: XCTestCase {
         let light = MacAppearance(isDark: false, accentRed: 0, accentGreen: 122, accentBlue: 255)
 
         // Create: Wine sets the prefix up and the settings land in its registry.
-        var prefix = try service.createPrefix(name: "Integration", runtime: runtime, profile: .endfield, appearance: dark)
+        var prefix = try service.createPrefix(name: "Integration", runtime: runtime, appearance: dark)
         defer { try? service.stopAll(in: prefix) }
         XCTAssertTrue(prefix.isInitialized, "wineboot should have written the registry files")
         XCTAssertEqual(prefix.metadata.appliedAppearance, dark)
@@ -78,7 +78,7 @@ final class RuntimeIntegrationTests: XCTestCase {
         XCTAssertEqual(user.string(key: #"Software\Microsoft\Windows\CurrentVersion\ThemeManager"#, name: "ThemeActive"), "1")
 
         // A prefix with nothing changed gets high-resolution mode and the display's DPI.
-        let plain = try service.createPrefix(name: "Defaults", runtime: runtime, profile: nil, appearance: light)
+        let plain = try service.createPrefix(name: "Defaults", runtime: runtime, appearance: light)
         try service.stopAll(in: plain)
         let defaults = PrefixRegistrySnapshot.read(prefix: plain.directory)
         XCTAssertEqual(defaults.retinaMode, true)

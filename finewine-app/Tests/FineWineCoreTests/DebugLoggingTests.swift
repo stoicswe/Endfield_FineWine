@@ -225,7 +225,7 @@ final class DebugLoggingTests: XCTestCase {
 
     func testALaunchWithDebugLoggingGetsAFolderBesideItsLog() throws {
         let f = ServiceFixture()
-        var prefix = try f.service.createPrefix(name: "P", runtime: f.runtime, profile: nil)
+        var prefix = try f.service.createPrefix(name: "P", runtime: f.runtime)
         f.sandbox.write("MZ", to: prefix.driveC.appendingPathComponent("Game/Game.exe"))
         prefix = try f.service.addProgram(Program(name: "Game", windowsPath: #"C:\Game\Game.exe"#), to: prefix)
         let logs = f.sandbox.paths.logs.appendingPathComponent(prefix.directory.lastPathComponent)
@@ -310,7 +310,7 @@ final class DebugLoggingTests: XCTestCase {
             guard atFirstRun == nil, let prefix = plan.environment["WINEPREFIX"] else { return }
             atFirstRun = try? String(contentsOf: URL(fileURLWithPath: prefix).appendingPathComponent(PrefixStore.metadataName), encoding: .utf8)
         }
-        let prefix = try service.createPrefix(name: "P", runtime: runtime, profile: nil)
+        let prefix = try service.createPrefix(name: "P", runtime: runtime)
         XCTAssertEqual(prefix.metadata.settings.vulkanDriver, .kosmickrisp)
         XCTAssertEqual(prefix.metadata.settings.direct3D12Backend, .vkd3dProton)
         XCTAssertEqual(try stored(prefix, in: service).vulkanDriver, .kosmickrisp)
@@ -324,13 +324,13 @@ final class DebugLoggingTests: XCTestCase {
 
         // a runtime with KosmicKrisp alone: only the driver
         let half = try installRuntime(sandbox, service, vkd3dProton: false)
-        let p2 = try service.createPrefix(name: "P2", runtime: half, profile: nil)
+        let p2 = try service.createPrefix(name: "P2", runtime: half)
         XCTAssertEqual(try stored(p2, in: service).vulkanDriver, .kosmickrisp)
         XCTAssertEqual(try stored(p2, in: service).direct3D12Backend, .vkd3d)
 
         // a runtime without KosmicKrisp: as before
         let plain = try installRuntime(sandbox, service, kosmicKrisp: false)
-        let p3 = try service.createPrefix(name: "P3", runtime: plain, profile: nil)
+        let p3 = try service.createPrefix(name: "P3", runtime: plain)
         XCTAssertEqual(try stored(p3, in: service).vulkanDriver, .moltenvk)
         XCTAssertEqual(try stored(p3, in: service).direct3D12Backend, .vkd3d)
     }
@@ -340,17 +340,15 @@ final class DebugLoggingTests: XCTestCase {
         var service = PrefixService(paths: sandbox.paths, runner: RecordingRunner())
         service.macOSMajorVersion = 15
         let runtime = try installRuntime(sandbox, service)
-        let p15 = try service.createPrefix(name: "Old Mac", runtime: runtime, profile: nil)
+        let p15 = try service.createPrefix(name: "Old Mac", runtime: runtime)
         XCTAssertEqual(try stored(p15, in: service).vulkanDriver, .moltenvk)
         XCTAssertEqual(try stored(p15, in: service).direct3D12Backend, .vkd3d)
 
-        service.macOSMajorVersion = 26
-        let endfield = try service.createPrefix(name: "Endfield", runtime: runtime, profile: .endfield)
-        XCTAssertEqual(try stored(endfield, in: service).vulkanDriver, .moltenvk)
-        XCTAssertEqual(try stored(endfield, in: service).direct3D12Backend, .vkd3d)
-        XCTAssertEqual(LaunchPlanner(runtime: runtime, prefix: endfield, profile: .endfield, macOSMajorVersion: 26).vulkanChoice().driver, .moltenvk)
+        // a prefix with a game kept on MoltenVK keeps what it has
+        XCTAssertEqual(PrefixService.newPrefixSettings(PrefixSettings(), runtime: runtime, pinnedGame: "Arknights: Endfield",
+                                                       macOSMajorVersion: 26), PrefixSettings())
 
-        // a profile that chose something else keeps it
+        // settings that chose something else keep it
         var chosen = PrefixSettings()
         chosen.direct3D12Backend = .vkd3dProton
         XCTAssertEqual(PrefixService.newPrefixSettings(chosen, runtime: runtime, pinnedGame: nil, macOSMajorVersion: 26), chosen)
@@ -362,7 +360,7 @@ final class DebugLoggingTests: XCTestCase {
         service.findProcesses = { _ in [] }
         service.macOSMajorVersion = 15
         let runtime = try installRuntime(sandbox, service)
-        let old = try service.createPrefix(name: "Made Before", runtime: runtime, profile: nil)
+        let old = try service.createPrefix(name: "Made Before", runtime: runtime)
         // a metadata file from before the settings existed reads as MoltenVK and Wine's vkd3d
         let file = old.directory.appendingPathComponent(PrefixStore.metadataName)
         var object = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
@@ -407,7 +405,7 @@ final class DebugLoggingTests: XCTestCase {
         service.macOSMajorVersion = 15
         let source = sandbox.makeRuntime(manifest: RuntimeManifest(id: "fw", name: "FineWine", version: "1", wineVersion: "11.21"))
         let runtime = try service.runtimes.installManaged(from: source)
-        var prefix = try service.createPrefix(name: "P", runtime: runtime, profile: nil)
+        var prefix = try service.createPrefix(name: "P", runtime: runtime)
         prefix.metadata.settings.debugLogging = true
         prefix = try service.applySettings(to: prefix)
 
@@ -435,7 +433,7 @@ final class DebugLoggingTests: XCTestCase {
 
     func testAStartThatFailsWhilePlannedLeavesNoFolderAndOldFoldersArePruned() throws {
         let f = ServiceFixture()
-        var prefix = try f.service.createPrefix(name: "P", runtime: f.runtime, profile: nil)
+        var prefix = try f.service.createPrefix(name: "P", runtime: f.runtime)
         prefix.metadata.settings.debugLogging = true
         prefix = try f.service.applySettings(to: prefix)
         let logs = f.sandbox.paths.logs.appendingPathComponent(prefix.directory.lastPathComponent)

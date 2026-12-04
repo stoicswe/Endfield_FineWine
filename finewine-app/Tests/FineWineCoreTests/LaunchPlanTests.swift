@@ -16,8 +16,8 @@ final class LaunchPlannerTests: XCTestCase {
             prefix = Prefix(metadata: PrefixMetadata(name: "P", runtimeID: "r"), directory: dir)
         }
 
-        func planner(profile: GameProfile? = nil, base: [String: String] = ["PATH": "/usr/bin", "HOME": "/Users/me"]) -> LaunchPlanner {
-            LaunchPlanner(runtime: runtime, prefix: prefix, profile: profile, baseEnvironment: base)
+        func planner(base: [String: String] = ["PATH": "/usr/bin", "HOME": "/Users/me"]) -> LaunchPlanner {
+            LaunchPlanner(runtime: runtime, prefix: prefix, baseEnvironment: base)
         }
     }
 
@@ -203,9 +203,9 @@ final class LaunchPlannerTests: XCTestCase {
         XCTAssertTrue(plan.workingDirectory!.path.hasSuffix("drive_c/Saves"))
     }
 
-    func testProfileArgumentsApplyOnlyToItsExecutables() throws {
-        let f = Fixture()
-        let planner = f.planner(profile: .endfield)
+    func testGameArgumentsApplyOnlyToTheGamesProgram() throws {
+        var f = Fixture()
+        let planner = f.planner()
         XCTAssertEqual(try planner.plan(for: Program(name: "E", windowsPath: #"C:\Game\Endfield.exe"#, arguments: ["-x"])).arguments,
                        [#"C:\Game\Endfield.exe"#, "-force-d3d11", "-x"])
         XCTAssertEqual(try planner.plan(for: Program(name: "L", windowsPath: #"C:\Game\Launcher.exe"#)).arguments,
@@ -213,6 +213,10 @@ final class LaunchPlannerTests: XCTestCase {
         // Not repeated when the program already passes it.
         XCTAssertEqual(try planner.plan(for: Program(name: "E", windowsPath: #"C:\Game\Endfield.exe"#, arguments: ["-force-d3d11"])).arguments,
                        [#"C:\Game\Endfield.exe"#, "-force-d3d11"])
+        // Not added with Game fixes off.
+        f.prefix.metadata.settings.gameFixes = false
+        XCTAssertEqual(try f.planner().plan(for: Program(name: "E", windowsPath: #"C:\Game\Endfield.exe"#)).arguments,
+                       [#"C:\Game\Endfield.exe"#])
     }
 
     func testToolPlans() throws {

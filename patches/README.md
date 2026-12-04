@@ -410,6 +410,31 @@ kernel32 patches, which cannot be built as ARM64EC), against upstream Wine 11.21
   `macdrv_ActivateKeyboardLayout` and patch 0022 swallowing releases of keys it had not
   converted. Tested by `tests/runtime/ime-keys.c`. Write-up:
   [`docs/project-information/35-keys-with-a-chinese-input-method.md`](../docs/project-information/35-keys-with-a-chinese-input-method.md).
+- `0114-winemac-win32u-input-method-text-is-handled-on-the-window-s-thread.patch`: the Mac
+  driver's text-input methods ran on the macOS main thread (not a Wine thread) and called into
+  win32u from there; an input method answering late made win32u post a window message from that
+  thread. Suspected cause of Genshin freezing on the first key press with a Chinese input method.
+  As in CrossOver, the text now goes to the window's thread as an `IM_SET_TEXT` event, handled
+  straight after the input method has had the key; win32u keeps the key in hand per thread.
+  Not tried with a real input method. Same write-up as 0061.
+- `0115-winemac-scrolling-gives-windows-sized-wheel-steps-without-momentum.patch`: scrolling
+  went much too far and kept going in Arknights. The Mac driver (upstream, same in CrossOver
+  26.3) passed on macOS's momentum events, sized trackpad travel at 20 points per WHEEL_DELTA,
+  turned one accelerated wheel click into several WHEEL_DELTAs, and sent fractional sizes. Now
+  momentum is dropped (`ScrollMomentum=y` to keep it), each click is one step of 120, 48 points
+  of travel make a step, and `UsePreciseScrolling` is off by default, so trackpad movement
+  comes in whole steps. Test: `tests/runtime/wheel.c` with `wheel-events.swift`. Not tried in a
+  game. Write-up: [`docs/project-information/45-scrolling.md`](../docs/project-information/45-scrolling.md).
+- `0116-dxgi-d3d12-win32u-hdr-swapchains-and-an-hdr-output-on-an-edr-mac-screen.patch`: HDR
+  for Direct3D 12 through Wine's DXGI (vkd3d on MoltenVK). The swapchain took sRGB only and
+  always made an sRGB Vulkan swapchain, while DXMT's DXGI told games the screen was HDR10. Now
+  CheckColorSpaceSupport/SetColorSpace1 take HDR10 (PQ) and scRGB when the Vulkan driver lists
+  them (the swapchain is recreated on the worker thread), SetHDRMetaData reaches
+  vkSetHdrMetadataEXT, and d3d12 enables VK_EXT_swapchain_colorspace / VK_EXT_hdr_metadata.
+  Wine's GetDesc1 reports HDR10 (P3, 1000 nits) when win32u's advanced colour is on (the Mac
+  driver's EDR check), WineD3D's Direct3D 11 swapchain says it presents sRGB only, and win32u
+  answers DISPLAYCONFIG_DEVICE_INFO_GET_SDR_WHITE_LEVEL (100 nits on an EDR screen). Also built
+  into `winedxgi.dll`. Test: `tests/runtime/hdr-swapchain.c`. Write-up: [`docs/project-information/46-hdr.md`](../docs/project-information/46-hdr.md).
 - `0060-winegstreamer-the-runtime-s-own-gstreamer-plugins.patch`: the runtime now brings
   GStreamer (built by `scripts/build-finewine-deps.sh`, decoding through macOS's own decoders).
   Before GStreamer is initialised, winegstreamer points it at `<runtime>/lib/gstreamer-1.0`,
@@ -721,6 +746,12 @@ builds for the CrossOver payloads do not get these. Apache-2.0, like MoltenVK.
   thread. Support shaders, the watermark and library cache hits do not count; a pipeline
   already in MoltenVK's caches still counts its pipeline state and specializations, which Metal
   makes again. Test: `tests/moltenvk/shader-activity.c`.
+- `0009-hdr-swapchains-get-hdr10-metadata-so-macos-tone-maps-them.patch`: HDR swapchains
+  (PQ, scRGB) get CAEDRMetadata from the start, so macOS tone-maps to the screen's current
+  headroom instead of clipping; the game's metadata (vkSetHdrMetadataEXT) is built with the
+  right opticalOutputScale (80 for scRGB, 10,000 otherwise; upstream's 1 makes scRGB near
+  black) and is ignored for SDR swapchains; MetalFX upscaling of float swapchains uses the HDR
+  colour mode. `FINEWINE_HDR_LOG=1` prints what the layer got. Write-up: [`docs/project-information/46-hdr.md`](../docs/project-information/46-hdr.md).
 
 The patches apply as a series on `0001`. Details and limits are in
 [`docs/project-information/21-metal4-and-ray-tracing.md`](../docs/project-information/21-metal4-and-ray-tracing.md).
@@ -895,6 +926,14 @@ FEX's Windows ARM64EC build is installed in the runtime as `xtajit64.dll`, and i
   supported otherwise. The MetalFX frame interpolator does the work for either name. (Tested with
   Control Resonant's Streamline 2.12: DLSS-G was reported supported without this too, so it only
   keeps the two names in step.)
+- `0018-d3d11-dxmt-hdr-keeps-its-brightness-and-is-tone-mapped-to-the-screen.patch`: the
+  washed-out HDR picture. DXMT's present shader multiplied every HDR frame by current/potential
+  EDR headroom (a quarter of the brightness at typical settings) and its tone mapping lifted
+  blacks to 1 nit. Now HDR keeps its levels and only highlights above the current headroom ×
+  100 nits are tone-mapped (BT.2408 EETF), from the peak the game was told about or its HDR10
+  metadata, which SetHDRMetaData now passes on (upstream returned before using it). MetalFX
+  upscaling of float back buffers uses the HDR mode. `FINEWINE_HDR_LOG=1` prints what the layer
+  got. Write-up: [`docs/project-information/46-hdr.md`](../docs/project-information/46-hdr.md).
 - `build-arm64ec-finewine.txt` is the meson cross file `scripts/build-dxmt.sh` builds DXMT with.
   It is DXMT's own ARM64EC cross file plus one linker flag (see the comment in the file).
 
@@ -1331,6 +1370,12 @@ Each patch says how it was checked; all four are FineWine's own.
   (cold: 67 library builds, 123 function builds, ~224 others). What is left on a fresh cache is
   the same for every program (Apple's OpenGL renderer warming its own shaders at process start),
   warm after any first run.
+- `0039-wsi-metal-kk-hdr10-swapchains-get-edr-and-hdr-metadata-with-the-right-scale.patch`:
+  an HDR10 swapchain in A2B10G10R10 (Direct3D 12's HDR10 through vkd3d-proton) got the PQ
+  colour space with EDR off, as EDR was set only for float formats, which squeezes the picture
+  into SDR. PQ and HLG now get EDR in any format; HDR swapchains get CAEDRMetadata from the
+  start with the right scale (80 for scRGB, not 1), and MetalFX takes float input in its HDR
+  mode. Write-up: [`docs/project-information/46-hdr.md`](../docs/project-information/46-hdr.md).
 
 ## `vkd3d-proton/` — vkd3d-proton, Direct3D 12 on KosmicKrisp
 
@@ -1406,3 +1451,7 @@ later, as vkd3d-proton), applied with no change to the code; 0009 and 0010 are F
   shaders refused to start ("DirectX 12 is not supported on your system", Metal Gear Solid
   Delta). On KosmicKrisp the level is now 12_0 when the rest of 12_0 is there; tiled resources
   stay at tier 0. `FW_VKD3D_KK_FEATURE_LEVEL_12_0=0` turns it off.
+- `0012-vkd3d-the-instance-enables-swapchain-colorspace-so-hdr-swapchains-are-possible.patch`:
+  the instance never enabled VK_EXT_swapchain_colorspace, so KosmicKrisp listed only sRGB and
+  every HDR10/scRGB CheckColorSpaceSupport answered no. It is now an optional instance
+  extension. Write-up: [`docs/project-information/46-hdr.md`](../docs/project-information/46-hdr.md).

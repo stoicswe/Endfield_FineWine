@@ -8,6 +8,8 @@ struct ConfigurationTab: View {
     let prefix: Prefix
     @State private var draft: PrefixSettings
     @State private var runtimeID: String?
+    /// The profile the prefix uses once applied (`PrefixMetadata.profileID`).
+    @State private var profileID: String?
     @State private var desktopEnabled: Bool
     @State private var desktopWidth: Int
     @State private var desktopHeight: Int
@@ -16,6 +18,7 @@ struct ConfigurationTab: View {
         self.prefix = prefix
         _draft = State(initialValue: prefix.metadata.settings)
         _runtimeID = State(initialValue: prefix.metadata.runtimeID)
+        _profileID = State(initialValue: prefix.metadata.profileID)
         _desktopEnabled = State(initialValue: prefix.metadata.settings.virtualDesktop != nil)
         _desktopWidth = State(initialValue: prefix.metadata.settings.virtualDesktop?.width ?? 1920)
         _desktopHeight = State(initialValue: prefix.metadata.settings.virtualDesktop?.height ?? 1080)
@@ -30,6 +33,7 @@ struct ConfigurationTab: View {
 
     private var hasChanges: Bool {
         edited != prefix.metadata.settings || runtimeID != prefix.metadata.runtimeID
+            || profileID != prefix.metadata.profileID
             || prefix.metadata.settings != prefix.metadata.appliedSettings
     }
 
@@ -64,9 +68,9 @@ struct ConfigurationTab: View {
                 HStack(spacing: 8) {
                     Button(l10n.tr("app.revert")) { revert() }
                         .fwButton()
-                        .disabled(edited == prefix.metadata.settings && runtimeID == prefix.metadata.runtimeID)
+                        .disabled(edited == prefix.metadata.settings && runtimeID == prefix.metadata.runtimeID && profileID == prefix.metadata.profileID)
                     Button {
-                        Task { await model.apply(edited, runtimeID: runtimeID, to: prefix) }
+                        Task { await model.apply(edited, runtimeID: runtimeID, profileID: profileID, to: prefix) }
                     } label: {
                         Label(l10n.tr("app.apply"), systemImage: "checkmark")
                     }
@@ -87,14 +91,87 @@ struct ConfigurationTab: View {
     }
 
     private func revert() {
-        draft = prefix.metadata.settings
+        load(prefix.metadata.settings)
         runtimeID = prefix.metadata.runtimeID
-        desktopEnabled = draft.virtualDesktop != nil
+        profileID = prefix.metadata.profileID
+    }
+
+    /// Puts `settings` in the draft, the virtual desktop fields included.
+    private func load(_ settings: PrefixSettings) {
+        draft = settings
+        desktopEnabled = settings.virtualDesktop != nil
+        if let desktop = settings.virtualDesktop {
+            desktopWidth = desktop.width
+            desktopHeight = desktop.height
+        }
+    }
+
+    /// Switches the draft to a profile's settings; Apply stores them, Revert goes back.
+    private func use(_ profile: SettingsProfile) {
+        load(profile.settings)
+        profileID = profile.id
+    }
+
+    /// The profile the draft follows, and whether the draft still matches it.
+    private var currentProfile: SettingsProfile? { model.profiles.first { $0.id == profileID } }
+
+    private var profileCard: some View {
+        Card(title: l10n.tr("profile.card"), symbol: "square.stack.3d.up",
+             footnote: l10n.tr("profile.card_footnote")) {
+            Row(label: l10n.tr("profile.label"), detail: profileDetail) {
+                Menu {
+                    if model.profiles.isEmpty {
+                        Text(l10n.tr("profile.no_profiles"))
+                    }
+                    ForEach(model.profiles) { profile in
+                        Button {
+                            use(profile)
+                        } label: {
+                            if profile.id == profileID { Label(profile.name, systemImage: "checkmark") } else { Text(profile.name) }
+                        }
+                    }
+                    Divider()
+                    Button(l10n.tr("profile.save_new")) {
+                        if let saved = model.saveProfile(edited, suggestedName: prefix.name) { profileID = saved.id }
+                    }
+                    .disabled(!edited.validationProblems().isEmpty)
+                    if let current = currentProfile {
+                        Button(l10n.tr("profile.update", current.name)) { model.updateProfile(current, with: edited) }
+                            .disabled(current.settings == edited || !edited.validationProblems().isEmpty)
+                        Button(l10n.tr("profile.detach", current.name)) { profileID = nil }
+                    }
+                    Divider()
+                    Button(l10n.tr("profile.manage")) { model.showsProfileManager = true }
+                    Button(l10n.tr("profile.import")) { model.importProfiles() }
+                    if !model.profiles.isEmpty {
+                        Menu(l10n.tr("profile.export")) {
+                            ForEach(model.profiles) { profile in Button(profile.name) { model.exportProfile(profile) } }
+                        }
+                        Menu(l10n.tr("profile.rename")) {
+                            ForEach(model.profiles) { profile in Button(profile.name) { model.renameProfile(profile) } }
+                        }
+                        Menu(l10n.tr("profile.delete")) {
+                            ForEach(model.profiles) { profile in Button(profile.name) { model.deleteProfile(profile) } }
+                        }
+                    }
+                } label: {
+                    Text(currentProfile?.name ?? l10n.tr("profile.none"))
+                }
+                .fixedSize()
+            }
+        }
+    }
+
+    private var profileDetail: String {
+        guard let current = currentProfile else { return l10n.tr("profile.none_in_prefix") }
+        return current.settings == edited ? l10n.tr("profile.matches") : l10n.tr("profile.differs")
     }
 
     private func settings(problems: [String]) -> some View {
         VStack(alignment: .leading, spacing: 16) {
             applyBar(problems: problems)
+
+            profileCard
 
             if let note = limitedRuntimeNote {
                 Label(note, systemImage: "info.circle")
@@ -590,7 +667,7 @@ struct ConfigurationTab: View {
     private var vulkanDriverNotes: [String] {
         if let problem = kosmicKrispProblem { return [problem] }
         guard draft.vulkanDriver == .kosmickrisp else { return [] }
-        if let game = GameFixes.moltenVKOnlyGame(in: prefix, profile: model.profile(for: prefix)) {
+        if let game = GameFixes.moltenVKOnlyGame(in: prefix) {
             return [l10n.tr("config.kosmickrisp_pinned_game", game)]
         }
         // DLSS works there when the runtime's KosmicKrisp carries out FineWine's MetalFX request.
@@ -606,7 +683,7 @@ struct ConfigurationTab: View {
         guard let runtime = selectedRuntime else { return nil }
         if !runtime.offers(.vkd3dProton) { return l10n.tr("config.vkd3d_proton_runtime_lacks", runtime.name) }
         if draft.vulkanDriver != .kosmickrisp || kosmicKrispProblem != nil
-            || GameFixes.moltenVKOnlyGame(in: prefix, profile: model.profile(for: prefix)) != nil {
+            || GameFixes.moltenVKOnlyGame(in: prefix) != nil {
             return l10n.tr("config.vkd3d_proton_needs_kosmickrisp")
         }
         return nil
@@ -645,9 +722,9 @@ struct ConfigurationTab: View {
             Spacer()
             Button(l10n.tr("app.revert")) { revert() }
             .fwButton()
-            .disabled(edited == prefix.metadata.settings && runtimeID == prefix.metadata.runtimeID)
+            .disabled(edited == prefix.metadata.settings && runtimeID == prefix.metadata.runtimeID && profileID == prefix.metadata.profileID)
             Button(l10n.tr("app.apply")) {
-                Task { await model.apply(edited, runtimeID: runtimeID, to: prefix) }
+                Task { await model.apply(edited, runtimeID: runtimeID, profileID: profileID, to: prefix) }
             }
             .fwProminentButton()
             .disabled(!hasChanges || !problems.isEmpty)

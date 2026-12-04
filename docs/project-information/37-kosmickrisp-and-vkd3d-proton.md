@@ -563,9 +563,11 @@ prefixes only.
   driver keys is MoltenVK with Wine's vkd3d, as before; there is no migration. Imported
   CrossOver bottles, copies, moves, snapshot copies and restores keep their stored values too.
 - **macOS 15**, or a runtime without KosmicKrisp: nothing changes.
-- **Arknights: Endfield** stays on MoltenVK: a prefix made from the Endfield profile stores
-  nothing new, and `Endfield.exe` is still pinned to MoltenVK at launch in any prefix.
-- A profile that already picks a driver or backend keeps its choice.
+- **Arknights: Endfield** stays on MoltenVK: `Endfield.exe` is pinned to MoltenVK at launch in
+  any prefix that lists it. (Until 2026-12-04 a built-in Endfield profile also kept a new
+  installer prefix on MoltenVK from the start; profiles are now the user's own, and a prefix
+  made for the installer follows its setting until the game is installed.)
+- A prefix made from one of the user's profiles takes the profile's settings as they are.
 
 **Debug logging (per prefix setting).** One box turns on the logging needed to find out why a
 game fails, in every layer. Each start gets its own folder beside its launch log,

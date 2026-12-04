@@ -30,12 +30,18 @@ final class PrefixStoreTests: XCTestCase {
         XCTAssertEqual(store.prefix(id: prefix.id), prefix)
     }
 
-    func testCreateFromProfileCopiesItsSettings() throws {
+    func testNewPrefixesReportWindows11As24H2AndHideTheHypervisor() throws {
         let store = PrefixStore(paths: Sandbox().paths)
-        let prefix = try store.create(name: "Endfield", runtimeID: "r", profile: .endfield)
-        XCTAssertEqual(prefix.metadata.profileID, "arknights-endfield")
-        XCTAssertEqual(prefix.metadata.settings.windowsBuild, "26100")
+        let prefix = try store.create(name: "Endfield", runtimeID: "r")
+        XCTAssertEqual(prefix.metadata.settings.windowsVersion, .win11)
+        XCTAssertEqual(prefix.metadata.settings.effectiveWindowsBuild, "26100")
         XCTAssertTrue(prefix.metadata.settings.hideHypervisor)
+    }
+
+    func testAPrefixFileWithAProfileStillLoads() throws {
+        let json = #"{"id":"6C1A3C9E-0B8A-4F6E-9C1B-1C2D3E4F5A6B","name":"Old","profileID":"arknights-endfield","createdAt":0,"settings":{},"programs":[]}"#
+        let metadata = try JSONDecoder().decode(PrefixMetadata.self, from: Data(json.utf8))
+        XCTAssertEqual(metadata.name, "Old")
     }
 
     func testNamesMustBeUniqueIgnoringCaseAndNotEmpty() throws {
@@ -143,48 +149,5 @@ final class PrefixStoreTests: XCTestCase {
         XCTAssertFalse(fresh.isInitialized)
         sandbox.write("1763190000\n", to: fresh.directory.appendingPathComponent(".update-timestamp"))
         XCTAssertTrue(fresh.isInitialized)
-    }
-}
-
-final class GameProfileTests: XCTestCase {
-    func testBuiltInProfilesAreValidAndUnique() {
-        XCTAssertEqual(Set(GameProfile.builtIn.map(\.id)).count, GameProfile.builtIn.count)
-        for profile in GameProfile.builtIn {
-            XCTAssertEqual(profile.settings.validationProblems(), [], profile.id)
-            XCTAssertFalse(profile.name.isEmpty)
-        }
-    }
-
-    func testEndfieldProfile() {
-        let profile = GameProfile.endfield
-        XCTAssertTrue(profile.matches(windowsPath: #"C:\Program Files\GRYPHLINK\games\EndField Game\endfield.EXE"#))
-        XCTAssertFalse(profile.matches(windowsPath: #"C:\Program Files\GRYPHLINK\Launcher.exe"#))
-        XCTAssertEqual(profile.launchArguments, ["-force-d3d11"])
-        XCTAssertEqual(profile.settings.windowsBuild, "26100")
-    }
-
-    func testGenericProfileMatchesNothing() {
-        XCTAssertFalse(GameProfile.generic.matches(windowsPath: #"C:\x.exe"#))
-    }
-
-    func testUserProfilesAreLoadedAndCanReplaceBuiltIns() throws {
-        let sandbox = Sandbox()
-        let store = ProfileStore(paths: sandbox.paths)
-        XCTAssertEqual(store.list(), GameProfile.builtIn)
-
-        sandbox.write(#"{"id":"my-game","name":"My Game","executables":["Game.exe"],"launchArguments":["-dx11"]}"#,
-                      to: sandbox.paths.profiles.appendingPathComponent("my-game.json"))
-        sandbox.write(#"{"id":"generic","name":"House default","settings":{"dpi":120}}"#,
-                      to: sandbox.paths.profiles.appendingPathComponent("generic.json"))
-        sandbox.write("{ nope", to: sandbox.paths.profiles.appendingPathComponent("broken.json"))
-        sandbox.write("ignored", to: sandbox.paths.profiles.appendingPathComponent("notes.txt"))
-
-        let list = store.list()
-        XCTAssertEqual(list.map(\.id), ["generic", "arknights-endfield", "my-game"])
-        XCTAssertEqual(list[0].name, "House default")
-        XCTAssertEqual(list[0].settings.dpi, 120)
-        XCTAssertEqual(store.profile(id: "my-game")?.launchArguments, ["-dx11"])
-        XCTAssertNil(store.profile(id: nil))
-        XCTAssertNil(store.profile(id: "missing"))
     }
 }

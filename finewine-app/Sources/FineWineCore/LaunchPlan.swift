@@ -98,7 +98,6 @@ public struct LaunchPlanner {
 
     public let runtime: WineRuntime
     public let prefix: Prefix
-    public let profile: GameProfile?
     public let baseEnvironment: [String: String]
     /// The Mac's macOS (26 for macOS 26): KosmicKrisp needs 26 or later.
     public let macOSMajorVersion: Int
@@ -107,12 +106,11 @@ public struct LaunchPlanner {
     /// them where they would be without it.
     public var debugLogFolder: URL? = nil
 
-    public init(runtime: WineRuntime, prefix: Prefix, profile: GameProfile? = nil,
+    public init(runtime: WineRuntime, prefix: Prefix,
                 baseEnvironment: [String: String] = ProcessInfo.processInfo.environment,
                 macOSMajorVersion: Int = ProcessInfo.processInfo.operatingSystemVersion.majorVersion) {
         self.runtime = runtime
         self.prefix = prefix
-        self.profile = profile
         self.baseEnvironment = baseEnvironment
         self.macOSMajorVersion = macOSMajorVersion
     }
@@ -143,7 +141,7 @@ public struct LaunchPlanner {
         let users = settings.environment.last { $0.name == name }?.value
         let runtimes = runtime.manifest.environment?[name].map { runtime.expand($0, prefix: prefix.directory) }
         return VulkanChoice(settings: settings, runtime: runtime, macOSMajorVersion: macOSMajorVersion,
-                            pinnedGame: GameFixes.moltenVKOnlyGame(in: prefix, profile: profile),
+                            pinnedGame: GameFixes.moltenVKOnlyGame(in: prefix),
                             userVariable: users, runtimeVariable: runtimes)
     }
 
@@ -662,8 +660,11 @@ public struct LaunchPlanner {
     /// totals with the memory footprint (see `memoryTraceVariable`).
     public func plan(for program: Program, memoryTraceFolder: URL? = nil) throws -> LaunchPlan {
         var arguments = [program.windowsPath]
-        if let profile, profile.matches(windowsPath: program.windowsPath) {
-            arguments += profile.launchArguments.filter { !program.arguments.contains($0) }
+        // What the game needs on its command line (GameFixes.launchArguments), before the
+        // program's own arguments.
+        if prefix.metadata.settings.gameFixes {
+            arguments += GameFixes.launchArguments(forWindowsPath: program.windowsPath)
+                .filter { !program.arguments.contains($0) }
         }
         arguments += program.arguments
 

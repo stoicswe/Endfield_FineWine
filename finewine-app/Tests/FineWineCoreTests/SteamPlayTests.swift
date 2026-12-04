@@ -235,6 +235,18 @@ final class SteamPlayTests: XCTestCase {
         XCTAssertEqual(run.steamEnvironment.keys.sorted(),
                        ["ENABLE_VK_LAYER_VALVE_steam_overlay_1", "STEAM_COMPAT_CLIENT_INSTALL_PATH", "STEAM_COMPAT_INSTALL_PATH", "SteamAppId", "SteamUser"])
         XCTAssertNil(try SteamRun.parse(arguments: ["getnativepath", "x"], environment: env))
+
+        // The program runs in the folder Steam started the tool in: the install-script
+        // evaluator's script path is relative to the client's MacOS folder, not its own.
+        let macOS = URL(fileURLWithPath: "/Steam/Steam.AppBundle/Steam/Contents/MacOS", isDirectory: true)
+        let evaluator = try XCTUnwrap(SteamRun.parse(
+            arguments: ["run", macOS.path + "/legacycompat/iscriptevaluator.exe", #"legacycompat\evaluatorscript_1.vdf"#],
+            environment: env, startDirectory: macOS))
+        XCTAssertEqual(evaluator.workingDirectory.path, macOS.path)
+        // unknown or the root: the program's own folder, as before
+        XCTAssertEqual(try XCTUnwrap(SteamRun.parse(arguments: ["run", "/g/Game.exe"], environment: env)).workingDirectory.path, "/g")
+        XCTAssertEqual(try XCTUnwrap(SteamRun.parse(arguments: ["run", "/g/Game.exe"], environment: env,
+                                                    startDirectory: URL(fileURLWithPath: "/"))).workingDirectory.path, "/g")
         XCTAssertThrowsError(try SteamRun.parse(arguments: ["run"], environment: env))
         XCTAssertThrowsError(try SteamRun.parse(arguments: ["run", "/x.exe"], environment: ["PATH": "/usr/bin"]))
 

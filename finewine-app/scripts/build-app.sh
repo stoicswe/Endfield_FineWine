@@ -88,6 +88,7 @@ done
 # CFBundleDocumentTypes lists FineWine under "Open With" for .exe and .msi files; the rank is
 # Alternate so it never becomes their default app unless the user turns that on in Settings.
 # .msi has no system-declared type, so one is declared here (and named in WindowsExecutable.swift).
+# FineWine owns .finewine, a shared profile (SettingsProfile.swift): opening one imports it.
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -157,6 +158,38 @@ $ICON_PLIST
 				<string>com.microsoft.windows-executable</string>
 				<string>io.github.stoicswe.finewine.msi-installer</string>
 			</array>
+		</dict>
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>FineWine Profile</string>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>LSHandlerRank</key>
+			<string>Owner</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>io.github.stoicswe.finewine.profile</string>
+			</array>
+		</dict>
+	</array>
+	<key>UTExportedTypeDeclarations</key>
+	<array>
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>io.github.stoicswe.finewine.profile</string>
+			<key>UTTypeDescription</key>
+			<string>FineWine Profile</string>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.json</string>
+			</array>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>finewine</string>
+				</array>
+			</dict>
 		</dict>
 	</array>
 	<key>UTImportedTypeDeclarations</key>

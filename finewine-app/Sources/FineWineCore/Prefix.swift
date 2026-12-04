@@ -56,6 +56,8 @@ public struct PrefixMetadata: Codable, Equatable, Sendable {
     public var id: UUID
     public var name: String
     public var runtimeID: String?
+    /// The profile the prefix was made from or last switched to (`SettingsProfile.id`), if any.
+    /// Its settings may have been changed since.
     public var profileID: String?
     public var createdAt: Date
     public var settings: PrefixSettings
@@ -226,7 +228,7 @@ public struct PrefixStore {
     /// `wineboot` first runs against it.
     /// `place` is this Mac or a drive FineWine knows (`PrefixDriveStore.use`); a drive must be
     /// plugged in.
-    public func create(name: String, runtimeID: String?, profile: GameProfile? = nil,
+    public func create(name: String, runtimeID: String?, profile: SettingsProfile? = nil,
                        place: PrefixPlace = .thisMac) throws -> Prefix {
         let name = try Self.validatedName(name)
         guard !takenNames().contains(where: { $0.caseInsensitiveCompare(name) == .orderedSame }) else {

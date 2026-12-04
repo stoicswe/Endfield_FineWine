@@ -24,7 +24,8 @@ final class AppModel: ObservableObject {
     /// The UUIDs of the drives among them that are plugged in now.
     @Published var connectedDrives: Set<String> = []
     @Published var runtimes: [WineRuntime] = []
-    @Published var profiles: [GameProfile] = []
+    /// The user's profiles: saved sets of settings (`SettingsProfile`).
+    @Published var profiles: [SettingsProfile] = []
     @Published var selection: UUID? {
         didSet { if selection != oldValue { scheduleWineAhead(for: selection) } }
     }
@@ -69,6 +70,8 @@ final class AppModel: ObservableObject {
     @Published var tags: [PrefixTag] = PrefixTagStore().tags
     /// Asks the manager window for the tag manager (from menus that can't reach its state).
     @Published var showsTagManager = false
+    /// The Profiles manager sheet (`ProfileManagerSheet`), from the sidebar or a Profile card.
+    @Published var showsProfileManager = false
 
     /// What Discord was last told, for the settings to show.
     @Published var discordState: DiscordConnection.State = .idle
@@ -266,7 +269,8 @@ final class AppModel: ObservableObject {
 
     func prefix(_ id: UUID?) -> Prefix? { prefixes.first { $0.id == id } }
     func runtime(for prefix: Prefix) -> WineRuntime? { runtimes.first { $0.id == prefix.metadata.runtimeID } }
-    func profile(for prefix: Prefix) -> GameProfile? { profiles.first { $0.id == prefix.metadata.profileID } }
+    /// The profile the prefix was made from or last switched to, if it still exists.
+    func profile(for prefix: Prefix) -> SettingsProfile? { profiles.first { $0.id == prefix.metadata.profileID } }
     /// The prefix's shader caches on disk, with their sizes (read off the main thread).
     func shaderCacheEntries(for prefix: Prefix) async -> [ShaderCaches.Entry] {
         let caches = service.shaderCaches
@@ -455,7 +459,7 @@ final class AppModel: ObservableObject {
 
     // MARK: Prefixes
 
-    func createPrefix(name: String, runtime: WineRuntime, profile: GameProfile?, place: PrefixPlace? = nil) async -> Bool {
+    func createPrefix(name: String, runtime: WineRuntime, profile: SettingsProfile? = nil, place: PrefixPlace? = nil) async -> Bool {
         let place = place ?? service.prefixes.drives.defaultPlace
         isCreatingPrefix = true
         defer { isCreatingPrefix = false }
@@ -473,7 +477,8 @@ final class AppModel: ObservableObject {
     }
 
     /// Stores new settings and writes them into the prefix's registry.
-    func apply(_ settings: PrefixSettings, runtimeID: String?, to prefix: Prefix) async {
+    /// `profileID` is the profile the prefix uses after this (`PrefixMetadata.profileID`).
+    func apply(_ settings: PrefixSettings, runtimeID: String?, profileID: String?, to prefix: Prefix) async {
         // Wine started ahead of time has the old settings, and maybe the old runtime: it is
         // ended first (with the runtime it runs on), and started again with the new ones.
         // After FineWine was opened again it no longer knows which prefixes it warmed, so a
@@ -488,6 +493,7 @@ final class AppModel: ObservableObject {
         var updated = prefix
         updated.metadata.settings = settings
         updated.metadata.runtimeID = runtimeID
+        updated.metadata.profileID = profileID
         do { try service.prefixes.save(updated) } catch { return show(error, title: tr("dialog.err_settings_save")) }
         replace(updated)
         let toApply = updated
@@ -1241,10 +1247,9 @@ final class AppModel: ObservableObject {
         pendingPrefixNames.append(name)
         Task { @MainActor in
             settingUpPrefixName = name
-            // A game this app has a profile for (the GRYPHLINK installer: Arknights: Endfield)
-            // gets that profile's settings.
-            let created = await createPrefix(name: name, runtime: runtime,
-                                             profile: GameProfile.forInstaller(url, among: profiles))
+            // What a game needs is applied by itself (GameFixes), from the programs the
+            // installer leaves in the prefix: nothing depends on the installer's name.
+            let created = await createPrefix(name: name, runtime: runtime)
             pendingPrefixNames.removeAll { $0 == name }
             settingUpPrefixName = pendingPrefixNames.first
             guard created, let prefix = prefixes.first(where: { $0.name == name }) else {
@@ -1347,9 +1352,99 @@ final class PIDBox: @unchecked Sendable {
     }
 }
 
+// MARK: - Profiles
+
+extension AppModel {
+    /// Saves `settings` as a new profile, asking for its name. With `prefix`, that prefix is
+    /// marked as using it. Returns the profile, or nil when cancelled or it failed.
+    @discardableResult
+    func saveProfile(_ settings: PrefixSettings, suggestedName: String, markingPrefix prefix: Prefix? = nil) -> SettingsProfile? {
+        guard let name = Panels.askForName(title: tr("profile.save_title"),
+                                           current: service.profiles.availableName(suggestedName),
+                                           action: tr("profile.save_action"),
+                                           placeholder: tr("profile.name_placeholder"), allowUnchanged: true) else { return nil }
+        do {
+            let profile = try service.profiles.save(SettingsProfile(name: name, settings: settings))
+            if let prefix {
+                var updated = prefix
+                updated.metadata.profileID = profile.id
+                try service.prefixes.save(updated)
+                replace(updated)
+            }
+            profiles = service.profiles.list()
+            return profile
+        } catch {
+            show(error, title: tr("profile.err_save"))
+            return nil
+        }
+    }
+
+    /// Reads the profiles again (files may have been added to the Profiles folder by hand).
+    func reloadProfiles() {
+        profiles = service.profiles.list()
+    }
+
+    /// A copy of the profile under a new name ("Name copy", or with a number if that is taken).
+    func duplicateProfile(_ profile: SettingsProfile) {
+        let name = service.profiles.availableName(tr("profile.copy_name", profile.name))
+        do { try service.profiles.save(SettingsProfile(name: name, settings: profile.settings)) }
+        catch { show(error, title: tr("profile.err_save")) }
+        profiles = service.profiles.list()
+    }
+
+    /// Replaces the profile's settings with `settings`.
+    func updateProfile(_ profile: SettingsProfile, with settings: PrefixSettings) {
+        var changed = profile
+        changed.settings = settings
+        do { try service.profiles.save(changed) } catch { show(error, title: tr("profile.err_save")) }
+        profiles = service.profiles.list()
+    }
+
+    func renameProfile(_ profile: SettingsProfile) {
+        guard let name = Panels.askForName(title: tr("profile.rename_title", profile.name), current: profile.name) else { return }
+        var changed = profile
+        changed.name = name
+        do { try service.profiles.save(changed) } catch { show(error, title: tr("profile.err_save")) }
+        profiles = service.profiles.list()
+    }
+
+    /// Deletes the profile after asking. Prefixes that use it keep their settings.
+    func deleteProfile(_ profile: SettingsProfile) {
+        guard Panels.confirm(title: tr("profile.delete_title", profile.name), message: tr("profile.delete_msg"),
+                             action: tr("app.delete")) else { return }
+        do { try service.profiles.delete(id: profile.id) } catch { show(error, title: tr("profile.err_delete")) }
+        profiles = service.profiles.list()
+    }
+
+    /// Writes the profile to a `.finewine` file the user picks, to share it.
+    func exportProfile(_ profile: SettingsProfile) {
+        guard let url = Panels.saveProfileFile(suggestedName: profile.name) else { return }
+        do { try service.profiles.export(profile, to: url) } catch { show(error, title: tr("profile.err_export")) }
+    }
+
+    /// Asks for `.finewine` files and adds their profiles.
+    func importProfiles() {
+        for url in Panels.chooseProfileFiles() { importProfile(from: url) }
+    }
+
+    /// Adds the profile in a `.finewine` file (from the import panel, or opened from Finder).
+    func importProfile(from url: URL) {
+        do {
+            let profile = try service.profiles.importProfile(from: url)
+            profiles = service.profiles.list()
+            alert = AppAlert(title: tr("profile.imported_title"), message: tr("profile.imported", profile.name))
+            openMainWindow()
+        } catch {
+            show(error, title: tr("profile.err_import"))
+        }
+    }
+}
+
 enum Panels {
     /// Asks for a name in a small dialog. Nil when cancelled or left empty.
-    @MainActor static func askForName(title: String, current: String, action: String? = nil, placeholder: String? = nil) -> String? {
+    /// `allowUnchanged` accepts the suggested name as it is (for a new thing, not a rename).
+    @MainActor static func askForName(title: String, current: String, action: String? = nil, placeholder: String? = nil,
+                                      allowUnchanged: Bool = false) -> String? {
         let alert = NSAlert()
         alert.messageText = title
         let field = NSTextField(string: current)
@@ -1361,7 +1456,7 @@ enum Panels {
         alert.window.initialFirstResponder = field
         guard alert.runModal() == .alertFirstButtonReturn else { return nil }
         let name = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        return name.isEmpty || name == current ? nil : name
+        return name.isEmpty || (name == current && !allowUnchanged) ? nil : name
     }
 
     /// Asks before something that cannot be undone.
@@ -1427,6 +1522,26 @@ enum Panels {
         panel.canChooseDirectories = false
         panel.directoryURL = directory
         return panel.runModal() == .OK ? panel.url : nil
+    }
+
+    /// Asks where to write a shared profile.
+    @MainActor static func saveProfileFile(suggestedName: String) -> URL? {
+        let panel = NSSavePanel()
+        panel.message = tr("profile.export_message")
+        panel.nameFieldStringValue = suggestedName + "." + ProfileStore.fileExtension
+        panel.allowedContentTypes = [UTType(exportedAs: ProfileStore.typeIdentifier, conformingTo: .json)]
+        panel.canCreateDirectories = true
+        return panel.runModal() == .OK ? panel.url : nil
+    }
+
+    /// Asks for shared profiles to add.
+    @MainActor static func chooseProfileFiles() -> [URL] {
+        let panel = NSOpenPanel()
+        panel.message = tr("profile.import_message")
+        panel.allowedContentTypes = [UTType(exportedAs: ProfileStore.typeIdentifier, conformingTo: .json)]
+        panel.allowsMultipleSelection = true
+        panel.canChooseDirectories = false
+        return panel.runModal() == .OK ? panel.urls : []
     }
 
     @MainActor static func chooseFolder(message: String) -> URL? {

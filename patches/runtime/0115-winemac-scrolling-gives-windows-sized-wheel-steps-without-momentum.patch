@@ -1,0 +1,250 @@
+winemac: scrolling gives Windows-sized wheel steps, without momentum
+
+In Arknights (Unity), a short trackpad swipe or a small turn of the wheel scrolled much too
+far and kept scrolling long after the gesture ended. The Mac driver's scroll handling is
+upstream's, unchanged in CrossOver 26.3, and three parts of it add up:
+
+- Momentum. After the fingers lift, macOS keeps sending scroll events with a momentum phase
+  for a second or more. The driver passed them on like any other, so the game got a long
+  tail of wheel messages. A mouse on Windows never sends one, and these games do not expect
+  it. Events with a momentum phase are now dropped. The new Mac driver setting
+  ScrollMomentum=y passes them on again.
+- Size. Trackpad movement was converted at 6 per point, one WHEEL_DELTA (120) for 20 points
+  of travel. On Windows one WHEEL_DELTA scrolls three lines, about 48 pixels, so it is now
+  one step for 48 points. A wheel with clicks used macOS's accelerated line delta times
+  pixels per line times 6, so one click of a quick turn gave several WHEEL_DELTAs. On Windows
+  each click is one WHEEL_DELTA whatever the speed, and the program applies its own speed.
+  Each click (one event) is now one step of 120.
+- Fractions. UsePreciseScrolling was on, so every trackpad event became a wheel message with
+  a size that is not a multiple of 120, often dozens of them a second. Upstream's own commit
+  for that setting (2014) says many programs scroll too far or the wrong way with such
+  values. It is now off by default: trackpad movement is added up into whole steps of 120
+  (upstream's own accumulation, which gives the first step at once). A new gesture starts
+  the count from nothing. UsePreciseScrolling=y brings back fractional steps.
+
+Mouse look (runtime 0070) keeps its own position handling; the sizes are the same there.
+Test: tests/runtime/wheel.c with tests/runtime/wheel-events.swift (wheel check in the runtime
+test script, needs the Accessibility permission). Not yet tried in Arknights.
+
+diff -ru a/dlls/winemac.drv/cocoa_app.m b/dlls/winemac.drv/cocoa_app.m
+--- a/dlls/winemac.drv/cocoa_app.m
++++ b/dlls/winemac.drv/cocoa_app.m
+@@ -2754,6 +2754,10 @@
+         if (!mouseLook)
+             forceNextMouseMoveAbsolute = TRUE;
+     }
++
++    /* FineWine: Windows' WHEEL_DELTA, and the finger travel on a trackpad that makes one. */
++#define WHEEL_STEP 120
++#define POINTS_PER_WHEEL_STEP 48.0
+ 
+     - (void) handleScrollWheel:(NSEvent*)theEvent
+     {
+@@ -2782,6 +2786,13 @@
+                 NSRect contentRect = [window contentRectForFrameRect:[window frame]];
+                 process = NSMouseInRect(nspoint, contentRect, NO);
+             }
++
++            /* FineWine: macOS keeps a trackpad or Magic Mouse scrolling after the fingers lift
++             * (momentum). Windows programs that read the wheel get no such tail from a mouse,
++             * and games add it up into a scroll that runs on long after the gesture ended. It is
++             * dropped unless the ScrollMomentum Mac driver setting is on. */
++            if (process && !scroll_momentum && [theEvent momentumPhase] != NSEventPhaseNone)
++                process = FALSE;
+ 
+             if (process)
+             {
+@@ -2807,21 +2818,22 @@
+                     /* Axis 1 is vertical, axis 2 is horizontal. */
+                     x = CGEventGetDoubleValueField(cgevent, kCGScrollWheelEventPointDeltaAxis2);
+                     y = CGEventGetDoubleValueField(cgevent, kCGScrollWheelEventPointDeltaAxis1);
++
++                    /* FineWine: a new gesture starts from nothing, not from what the last one
++                     * left over, so its first movement gives a step at once. */
++                    if ([theEvent phase] == NSEventPhaseBegan)
++                        accumScrollX = accumScrollY = 0;
+                 }
+                 else
+                 {
+-                    double pixelsPerLine = 10;
+-                    CGEventSourceRef source;
+-
+-                    /* The non-continuous values are in units of "lines", not pixels. */
+-                    if ((source = CGEventCreateSourceFromEvent(cgevent)))
+-                    {
+-                        pixelsPerLine = CGEventSourceGetPixelsPerLine(source);
+-                        CFRelease(source);
+-                    }
+-
+-                    x = pixelsPerLine * [theEvent deltaX];
+-                    y = pixelsPerLine * [theEvent deltaY];
++                    /* FineWine: a wheel with clicks. Windows sends one WHEEL_DELTA for each
++                     * click whatever the speed; macOS sends one event per click but scales its
++                     * size up with the speed of the turn, and upstream turned that size into
++                     * WHEEL_DELTAs (lines x pixels per line x 6), so one click of a quick turn
++                     * gave several steps. One click is one step here, as on Windows, and the
++                     * program applies its own speed. */
++                    x = [theEvent deltaX];
++                    y = [theEvent deltaY];
+                 }
+ 
+                 /* Mac: negative is right or down, positive is left or up.
+@@ -2829,72 +2841,62 @@
+                    So, negate the X scroll value to translate. */
+                 x = -x;
+ 
+-                /* The x,y values so far are in pixels.  Win32 expects to receive some
+-                   fraction of WHEEL_DELTA == 120.  By my estimation, that's roughly
+-                   6 times the pixel value. */
+-                x *= 6;
+-                y *= 6;
+-
+-                if (use_precise_scrolling)
++                if (!continuous)
+                 {
+-                    event->mouse_scroll.x_scroll = x;
+-                    event->mouse_scroll.y_scroll = y;
+-
+-                    if (!continuous)
+-                    {
+-                        /* For non-continuous "clicky" wheels, if there was any motion, make
+-                           sure there was at least WHEEL_DELTA motion.  This is so, at slow
+-                           speeds where the system's acceleration curve is actually reducing the
+-                           scroll distance, the user is sure to get some action out of each click.
+-                           For example, this is important for rotating though weapons in a
+-                           first-person shooter. */
+-                        if (0 < event->mouse_scroll.x_scroll && event->mouse_scroll.x_scroll < 120)
+-                            event->mouse_scroll.x_scroll = 120;
+-                        else if (-120 < event->mouse_scroll.x_scroll && event->mouse_scroll.x_scroll < 0)
+-                            event->mouse_scroll.x_scroll = -120;
+-
+-                        if (0 < event->mouse_scroll.y_scroll && event->mouse_scroll.y_scroll < 120)
+-                            event->mouse_scroll.y_scroll = 120;
+-                        else if (-120 < event->mouse_scroll.y_scroll && event->mouse_scroll.y_scroll < 0)
+-                            event->mouse_scroll.y_scroll = -120;
+-                    }
++                    event->mouse_scroll.x_scroll = x > 0 ? WHEEL_STEP : x < 0 ? -WHEEL_STEP : 0;
++                    event->mouse_scroll.y_scroll = y > 0 ? WHEEL_STEP : y < 0 ? -WHEEL_STEP : 0;
+                 }
+                 else
+                 {
+-                    /* If it's been a while since the last scroll event or if the scrolling has
+-                       reversed direction, reset the accumulated scroll value. */
+-                    if ([theEvent timestamp] - lastScrollTime > 1)
+-                        accumScrollX = accumScrollY = 0;
+-                    else
++                    /* The x,y values so far are in points. Win32 expects to receive some
++                       fraction of WHEEL_DELTA == 120. FineWine: one WHEEL_DELTA scrolls three
++                       lines on Windows, about 48 pixels, so 48 points of finger travel make one
++                       step (upstream used 20, which scrolled two and a half times as far). */
++                    x *= WHEEL_STEP / POINTS_PER_WHEEL_STEP;
++                    y *= WHEEL_STEP / POINTS_PER_WHEEL_STEP;
++
++                    if (use_precise_scrolling)
+                     {
+-                        /* The accumulated scroll value is in the opposite direction/sign of the last
+-                           scroll.  That's because it's the "debt" resulting from over-scrolling in
+-                           that direction.  We accumulate by adding in the scroll amount and then, if
+-                           it has the same sign as the scroll value, we subtract any whole or partial
+-                           WHEEL_DELTAs, leaving it 0 or the opposite sign.  So, the user switched
+-                           scroll direction if the accumulated debt and the new scroll value have the
+-                           same sign. */
+-                        if ((accumScrollX < 0 && x < 0) || (accumScrollX > 0 && x > 0))
+-                            accumScrollX = 0;
+-                        if ((accumScrollY < 0 && y < 0) || (accumScrollY > 0 && y > 0))
+-                            accumScrollY = 0;
++                        event->mouse_scroll.x_scroll = x;
++                        event->mouse_scroll.y_scroll = y;
+                     }
+-                    lastScrollTime = [theEvent timestamp];
+-
+-                    accumScrollX += x;
+-                    accumScrollY += y;
+-
+-                    if (accumScrollX > 0 && x > 0)
+-                        event->mouse_scroll.x_scroll = 120 * ceil(accumScrollX / 120);
+-                    if (accumScrollX < 0 && x < 0)
+-                        event->mouse_scroll.x_scroll = 120 * -ceil(-accumScrollX / 120);
+-                    if (accumScrollY > 0 && y > 0)
+-                        event->mouse_scroll.y_scroll = 120 * ceil(accumScrollY / 120);
+-                    if (accumScrollY < 0 && y < 0)
+-                        event->mouse_scroll.y_scroll = 120 * -ceil(-accumScrollY / 120);
++                    else
++                    {
++                        /* If it's been a while since the last scroll event or if the scrolling has
++                           reversed direction, reset the accumulated scroll value. */
++                        if ([theEvent timestamp] - lastScrollTime > 1)
++                            accumScrollX = accumScrollY = 0;
++                        else
++                        {
++                            /* The accumulated scroll value is in the opposite direction/sign of the last
++                               scroll.  That's because it's the "debt" resulting from over-scrolling in
++                               that direction.  We accumulate by adding in the scroll amount and then, if
++                               it has the same sign as the scroll value, we subtract any whole or partial
++                               WHEEL_DELTAs, leaving it 0 or the opposite sign.  So, the user switched
++                               scroll direction if the accumulated debt and the new scroll value have the
++                               same sign. */
++                            if ((accumScrollX < 0 && x < 0) || (accumScrollX > 0 && x > 0))
++                                accumScrollX = 0;
++                            if ((accumScrollY < 0 && y < 0) || (accumScrollY > 0 && y > 0))
++                                accumScrollY = 0;
++                        }
++                        lastScrollTime = [theEvent timestamp];
+ 
+-                    accumScrollX -= event->mouse_scroll.x_scroll;
+-                    accumScrollY -= event->mouse_scroll.y_scroll;
++                        accumScrollX += x;
++                        accumScrollY += y;
++
++                        if (accumScrollX > 0 && x > 0)
++                            event->mouse_scroll.x_scroll = 120 * ceil(accumScrollX / 120);
++                        if (accumScrollX < 0 && x < 0)
++                            event->mouse_scroll.x_scroll = 120 * -ceil(-accumScrollX / 120);
++                        if (accumScrollY > 0 && y > 0)
++                            event->mouse_scroll.y_scroll = 120 * ceil(accumScrollY / 120);
++                        if (accumScrollY < 0 && y < 0)
++                            event->mouse_scroll.y_scroll = 120 * -ceil(-accumScrollY / 120);
++
++                        accumScrollX -= event->mouse_scroll.x_scroll;
++                        accumScrollY -= event->mouse_scroll.y_scroll;
++                    }
+                 }
+ 
+                 if (event->mouse_scroll.x_scroll || event->mouse_scroll.y_scroll)
+diff -ru a/dlls/winemac.drv/macdrv_cocoa.h b/dlls/winemac.drv/macdrv_cocoa.h
+--- a/dlls/winemac.drv/macdrv_cocoa.h
++++ b/dlls/winemac.drv/macdrv_cocoa.h
+@@ -111,6 +111,7 @@
+ extern bool use_confinement_cursor_clipping;
+ extern bool cursor_clipping_locks_windows;
+ extern bool use_precise_scrolling;
++extern bool scroll_momentum;
+ extern int gl_surface_mode;
+ extern CFDictionaryRef localized_strings;
+ extern bool retina_enabled;  /* Whether Retina mode is enabled via registry setting. */
+diff -ru a/dlls/winemac.drv/macdrv_main.c b/dlls/winemac.drv/macdrv_main.c
+--- a/dlls/winemac.drv/macdrv_main.c
++++ b/dlls/winemac.drv/macdrv_main.c
+@@ -51,7 +51,11 @@
+ bool allow_immovable_windows = true;
+ bool use_confinement_cursor_clipping = true;
+ bool cursor_clipping_locks_windows = true;
+-bool use_precise_scrolling = true;
++/* FineWine: trackpad scrolling is added up into whole WHEEL_DELTA steps, as a wheel with
++ * clicks gives on Windows; many games mishandle smaller steps (UsePreciseScrolling=y for the
++ * upstream behaviour). */
++bool use_precise_scrolling = false;
++bool scroll_momentum = false;   /* FineWine: pass on macOS's scroll momentum (ScrollMomentum=y) */
+ int gl_surface_mode = GL_SURFACE_IN_FRONT_OPAQUE;
+ bool retina_enabled = false;
+ bool enable_app_nap = false;
+@@ -349,6 +353,9 @@
+ 
+     if (!get_config_key(hkey, appkey, "UsePreciseScrolling", buffer, sizeof(buffer)))
+         use_precise_scrolling = IS_OPTION_TRUE(buffer[0]);
++
++    if (!get_config_key(hkey, appkey, "ScrollMomentum", buffer, sizeof(buffer)))
++        scroll_momentum = IS_OPTION_TRUE(buffer[0]);
+ 
+     if (!get_config_key(hkey, appkey, "OpenGLSurfaceMode", buffer, sizeof(buffer)))
+     {

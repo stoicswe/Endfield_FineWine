@@ -14,7 +14,8 @@ final class PrefixSettingsTests: XCTestCase {
         XCTAssertEqual(edit(edits, PrefixSettings.macDriverKey, "LeftOptionIsAlt"), .setString("y"))
         XCTAssertEqual(edit(edits, PrefixSettings.desktopKey, "LogPixels"), .setDWord(96))
         XCTAssertEqual(edit(edits, PrefixSettings.explorerKey, "Desktop"), .deleteValue)
-        XCTAssertNil(edit(edits, PrefixSettings.currentVersionKey, "CurrentBuild"))
+        XCTAssertEqual(edit(edits, PrefixSettings.currentVersionKey, "CurrentBuild"), .setString("26100"),
+                       "Windows 11 reports 24H2 unless the prefix gives a build")
     }
 
     func testHighResolutionAndAutomaticScalingAreTheDefaults() {
@@ -180,6 +181,24 @@ final class PrefixSettingsTests: XCTestCase {
         let edits = settings.registryEdits()
         XCTAssertEqual(edit(edits, PrefixSettings.currentVersionKey, "CurrentBuild"), .setString("26100"))
         XCTAssertEqual(edit(edits, PrefixSettings.currentVersionKey, "CurrentBuildNumber"), .setString("26100"))
+    }
+
+    func testTheBuildFollowsTheWindowsVersion() {
+        var settings = PrefixSettings()
+        settings.windowsBuild = "22631"
+        XCTAssertEqual(edit(settings.registryEdits(), PrefixSettings.currentVersionKey, "CurrentBuild"), .setString("22631"))
+
+        // Another version has no default of its own: Wine's is left alone...
+        var win10 = PrefixSettings()
+        win10.windowsVersion = .win10
+        XCTAssertNil(win10.effectiveWindowsBuild)
+        XCTAssertNil(edit(win10.registryEdits(), PrefixSettings.currentVersionKey, "CurrentBuild"))
+        XCTAssertNil(edit(win10.registryEdits(replacing: win10), PrefixSettings.currentVersionKey, "CurrentBuild"))
+        // ...unless an earlier build was written: then Wine's own goes back.
+        XCTAssertEqual(edit(win10.registryEdits(replacing: PrefixSettings()), PrefixSettings.currentVersionKey, "CurrentBuild"),
+                       .setString("19045"))
+        XCTAssertEqual(edit(win10.registryEdits(replacing: settings), PrefixSettings.currentVersionKey, "CurrentBuildNumber"),
+                       .setString("19045"))
     }
 
     func testVirtualDesktopEdits() {

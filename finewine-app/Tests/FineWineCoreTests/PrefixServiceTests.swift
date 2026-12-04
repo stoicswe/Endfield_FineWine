@@ -16,11 +16,29 @@ final class PrefixServiceTests: XCTestCase {
         }
 
         func prefixWithGame() throws -> Prefix {
-            let prefix = try service.createPrefix(name: "Games", runtime: runtime, profile: nil)
+            let prefix = try service.createPrefix(name: "Games", runtime: runtime)
             sandbox.write(PEBuilder.make(images: [(16, 16, [1, 2, 3])]),
                           to: prefix.driveC.appendingPathComponent("Game/Game.exe"))
             return try service.addProgram(Program(name: "Game", windowsPath: #"C:\Game\Game.exe"#), to: prefix)
         }
+    }
+
+    func testAPrefixMadeFromAProfileTakesItsSettingsAsTheyAre() throws {
+        let f = Fixture()
+        var chosen = PrefixSettings()
+        chosen.windowsVersion = .win10
+        chosen.retinaMode = false
+        let profile = try f.service.profiles.save(SettingsProfile(name: "Mine", settings: chosen))
+        let prefix = try f.service.createPrefix(name: "From Profile", runtime: f.runtime, profile: profile)
+        XCTAssertEqual(prefix.metadata.profileID, profile.id)
+        XCTAssertEqual(prefix.metadata.settings, chosen, "no new-prefix defaults on top of a profile")
+        XCTAssertEqual(f.service.prefixes.prefix(id: prefix.id)?.metadata.profileID, profile.id)
+
+        // And a profile from a set-up prefix.
+        let (saved, marked) = try f.service.saveProfile(named: "Copied", from: prefix)
+        XCTAssertEqual(saved.settings, prefix.metadata.settings)
+        XCTAssertEqual(marked.metadata.profileID, saved.id)
+        XCTAssertEqual(f.service.profiles.list().map(\.name), ["Copied", "Mine"])
     }
 
     func testCreatePrefixRunsWinebootThenImportsSettings() throws {
@@ -32,7 +50,7 @@ final class PrefixServiceTests: XCTestCase {
                 imported = String(data: data.dropFirst(2), encoding: .utf16LittleEndian) ?? ""
             }
         }
-        let prefix = try f.service.createPrefix(name: "Endfield", runtime: f.runtime, profile: .endfield)
+        let prefix = try f.service.createPrefix(name: "Endfield", runtime: f.runtime)
 
         XCTAssertEqual(f.runner.ran.map { Array($0.arguments.prefix(2)) }, [["wineboot", "--init"], ["regedit", "/S"]])
         XCTAssertEqual(f.runner.ran[0].environment["WINEPREFIX"], prefix.directory.path)
@@ -47,31 +65,23 @@ final class PrefixServiceTests: XCTestCase {
 
     func testEveryNewPrefixHasDLSSThroughMetalFXOn() throws {
         let f = Fixture()
-        // With no profile, with each built-in profile, and with a user profile that says nothing
-        // about it: the setting is on, and the launch environment switches DXMT's support on.
-        f.sandbox.write(#"{"id":"bare","name":"Bare","settings":{"dpi":96}}"#,
-                        to: f.sandbox.paths.profiles.appendingPathComponent("bare.json"))
-        let profiles: [GameProfile?] = [nil] + f.service.profiles.list().map(Optional.some)
-        XCTAssertTrue(profiles.contains { $0?.id == "bare" })
-        for (index, profile) in profiles.enumerated() {
-            let prefix = try f.service.createPrefix(name: "P\(index)", runtime: f.runtime, profile: profile)
-            XCTAssertTrue(prefix.metadata.settings.dlssThroughMetalFX, profile?.id ?? "no profile")
-            XCTAssertEqual(prefix.metadata.settings.graphicsBackend, .dxmt, profile?.id ?? "no profile")
-            XCTAssertEqual(try f.service.planner(for: prefix).environment()["DXMT_ENABLE_NVEXT"], "1",
-                           profile?.id ?? "no profile")
-        }
+        // The setting is on, and the launch environment switches DXMT's support on.
+        let prefix = try f.service.createPrefix(name: "P", runtime: f.runtime)
+        XCTAssertTrue(prefix.metadata.settings.dlssThroughMetalFX)
+        XCTAssertEqual(prefix.metadata.settings.graphicsBackend, .dxmt)
+        XCTAssertEqual(try f.service.planner(for: prefix).environment()["DXMT_ENABLE_NVEXT"], "1")
     }
 
     func testAFailedSetupLeavesNoPrefixBehind() {
         let f = Fixture()
         f.runner.status = { $0.arguments.first == "wineboot" ? 1 : 0 }
-        XCTAssertThrowsError(try f.service.createPrefix(name: "Broken", runtime: f.runtime, profile: nil)) { error in
+        XCTAssertThrowsError(try f.service.createPrefix(name: "Broken", runtime: f.runtime)) { error in
             XCTAssertTrue(error.localizedDescription.contains("exit status 1"))
             XCTAssertTrue(error.localizedDescription.contains("line two"), "the tail of Wine's output is included")
         }
         XCTAssertEqual(f.service.prefixes.list(), [])
         f.runner.status = { _ in 0 }
-        XCTAssertNoThrow(try f.service.createPrefix(name: "Broken", runtime: f.runtime, profile: nil),
+        XCTAssertNoThrow(try f.service.createPrefix(name: "Broken", runtime: f.runtime),
                          "the name is free again")
     }
 
@@ -79,14 +89,14 @@ final class PrefixServiceTests: XCTestCase {
         let f = Fixture()
         let broken = WineRuntime(manifest: RuntimeManifest(id: "x", name: "X", version: "", wineVersion: ""),
                                  root: f.sandbox.makeRuntime(wine: false), kind: .external)
-        XCTAssertThrowsError(try f.service.createPrefix(name: "P", runtime: broken, profile: nil))
+        XCTAssertThrowsError(try f.service.createPrefix(name: "P", runtime: broken))
         XCTAssertEqual(f.runner.ran.count, 0)
         XCTAssertEqual(f.service.prefixes.list(), [])
     }
 
     func testApplySettingsValidatesAndDeletesRemovedOverrides() throws {
         let f = Fixture()
-        var prefix = try f.service.createPrefix(name: "P", runtime: f.runtime, profile: nil)
+        var prefix = try f.service.createPrefix(name: "P", runtime: f.runtime)
         prefix.metadata.settings.dllOverrides = [DLLOverride(name: "dxgi", order: .native)]
         prefix = try f.service.applySettings(to: prefix)
 
@@ -116,7 +126,7 @@ final class PrefixServiceTests: XCTestCase {
             let data = try! Data(contentsOf: URL(fileURLWithPath: plan.arguments[2]))
             imported = String(data: data.dropFirst(2), encoding: .utf16LittleEndian) ?? ""
         }
-        var prefix = try f.service.createPrefix(name: "P", runtime: f.runtime, profile: nil, appearance: light)
+        var prefix = try f.service.createPrefix(name: "P", runtime: f.runtime, appearance: light)
         XCTAssertTrue(imported.contains("\"Hilight\"=\"0 122 255\""), imported)
         XCTAssertTrue(imported.contains("\"ThemeActive\"=\"1\""))
         XCTAssertEqual(prefix.metadata.appliedAppearance, light)
@@ -142,7 +152,7 @@ final class PrefixServiceTests: XCTestCase {
 
     func testAFailedApplyDoesNotRecordTheSettingsAsApplied() throws {
         let f = Fixture()
-        var prefix = try f.service.createPrefix(name: "P", runtime: f.runtime, profile: nil)
+        var prefix = try f.service.createPrefix(name: "P", runtime: f.runtime)
         let applied = prefix.metadata.appliedSettings
         f.runner.status = { _ in 2 }
         prefix.metadata.settings.retinaMode = true
@@ -152,7 +162,7 @@ final class PrefixServiceTests: XCTestCase {
 
     func testRuntimeLookupErrors() throws {
         let f = Fixture()
-        var prefix = try f.service.createPrefix(name: "P", runtime: f.runtime, profile: nil)
+        var prefix = try f.service.createPrefix(name: "P", runtime: f.runtime)
         prefix.metadata.runtimeID = nil
         XCTAssertThrowsError(try f.service.runtime(for: prefix)) { XCTAssertTrue($0.localizedDescription.contains("no runtime")) }
         prefix.metadata.runtimeID = "gone"
@@ -319,7 +329,7 @@ final class PrefixServiceTests: XCTestCase {
 
     func testToolAndInstallerLaunches() throws {
         let f = Fixture()
-        let prefix = try f.service.createPrefix(name: "P", runtime: f.runtime, profile: nil)
+        let prefix = try f.service.createPrefix(name: "P", runtime: f.runtime)
         try f.service.launch(tool: .winecfg, in: prefix)
         try f.service.launch(executable: URL(fileURLWithPath: "/Users/me/Downloads/Setup.exe"), in: prefix)
         XCTAssertEqual(f.runner.started.map(\.plan.arguments), [["winecfg"], ["/Users/me/Downloads/Setup.exe"]])
@@ -327,7 +337,7 @@ final class PrefixServiceTests: XCTestCase {
 
     func testLogFileNamesAreSafe() throws {
         let f = Fixture()
-        let prefix = try f.service.createPrefix(name: "P", runtime: f.runtime, profile: nil)
+        let prefix = try f.service.createPrefix(name: "P", runtime: f.runtime)
         let date = Date(timeIntervalSince1970: 0)
         let log = f.service.logFile(for: prefix, name: "A/B: C", date: date)
         XCTAssertFalse(log.lastPathComponent.contains("/"))
@@ -348,7 +358,7 @@ final class PrefixServiceTests: XCTestCase {
 
     func testDeleteStillWorksWhenTheRuntimeIsGone() throws {
         let f = Fixture()
-        let prefix = try f.service.createPrefix(name: "P", runtime: f.runtime, profile: nil)
+        let prefix = try f.service.createPrefix(name: "P", runtime: f.runtime)
         try f.service.runtimes.removeManaged(id: f.runtime.id)
         XCTAssertNoThrow(try f.service.deletePrefix(prefix))
         XCTAssertEqual(f.service.prefixes.list(), [])
@@ -356,7 +366,7 @@ final class PrefixServiceTests: XCTestCase {
 
     func testStopAllAndWineboot() throws {
         let f = Fixture()
-        let prefix = try f.service.createPrefix(name: "P", runtime: f.runtime, profile: nil)
+        let prefix = try f.service.createPrefix(name: "P", runtime: f.runtime)
         f.runner.ran.removeAll()
         try f.service.stopAll(in: prefix)
         try f.service.runWineboot(.restart, in: prefix)
@@ -367,7 +377,7 @@ final class PrefixServiceTests: XCTestCase {
 
     func testChangingTheSyncModeStopsThePrefixFirst() throws {
         let f = Fixture()
-        var prefix = try f.service.createPrefix(name: "Sync", runtime: f.runtime, profile: nil)
+        var prefix = try f.service.createPrefix(name: "Sync", runtime: f.runtime)
         XCTAssertEqual(prefix.metadata.appliedSettings?.syncMode, .msync)
         f.runner.ran.removeAll()
 
@@ -398,7 +408,7 @@ final class PrefixServiceTests: XCTestCase {
 
     func testShutDownAsksProgramsToCloseAndDoesNotWait() throws {
         let f = Fixture()
-        let prefix = try f.service.createPrefix(name: "Down", runtime: f.runtime, profile: nil)
+        let prefix = try f.service.createPrefix(name: "Down", runtime: f.runtime)
         f.runner.ran.removeAll()
         try f.service.shutDown(prefix)
         XCTAssertEqual(f.runner.started.last?.plan.arguments, ["wineboot", "--shutdown"])
@@ -407,8 +417,8 @@ final class PrefixServiceTests: XCTestCase {
 
     func testForceShutDownKillsWhatTheServerLeftBehind() throws {
         var f = Fixture()
-        let prefix = try f.service.createPrefix(name: "Stuck", runtime: f.runtime, profile: nil)
-        let other = try f.service.createPrefix(name: "Stuck 2", runtime: f.runtime, profile: nil)
+        let prefix = try f.service.createPrefix(name: "Stuck", runtime: f.runtime)
+        let other = try f.service.createPrefix(name: "Stuck 2", runtime: f.runtime)
         f.runner.ran.removeAll()
 
         let killed = Killed()

@@ -19,7 +19,7 @@ final class WineAheadTests: XCTestCase {
 
     /// A prefix with the setting on (it is off by default).
     private func warmPrefix(_ f: Fixture, name: String = "P") throws -> Prefix {
-        var prefix = try f.service.createPrefix(name: name, runtime: f.runtime, profile: nil)
+        var prefix = try f.service.createPrefix(name: name, runtime: f.runtime)
         prefix.metadata.settings.startWineAhead = true
         try f.service.prefixes.save(prefix)
         return prefix
@@ -97,7 +97,7 @@ final class WineAheadTests: XCTestCase {
 
     func testWineStartedAheadIsEndedOnlyWhenNoProgramRuns() throws {
         var f = Fixture(processes: [10, 11])
-        let prefix = try f.service.createPrefix(name: "P", runtime: f.runtime, profile: nil)
+        let prefix = try f.service.createPrefix(name: "P", runtime: f.runtime)
         f.service.commandsOfProcesses = { _ in [#"C:\windows\system32\services.exe"#, #"C:\windows\system32\plugplay.exe"#] }
         f.runner.ran.removeAll()
         XCTAssertTrue(f.service.endWineStartedAhead(in: prefix))

@@ -1,0 +1,105 @@
+wsi/metal, kk: HDR10 swapchains get EDR; HDR swapchains get metadata with the right scale
+
+- An HDR10 swapchain (VK_COLOR_SPACE_HDR10_ST2084_EXT) in A2B10G10R10, which is what
+  Direct3D 12's HDR10 (R10G10B10A2 + DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020) becomes
+  through vkd3d-proton, got the PQ colour space but wantsExtendedDynamicRangeContent = NO:
+  EDR was only set for float formats. Without EDR macOS fits the PQ picture into SDR, which
+  looks washed out. PQ and HLG now get EDR in any format; linear colour spaces still need a
+  float format to go above 1.0.
+- vkSetHdrMetadataEXT built CAEDRMetadata with opticalOutputScale 1 (1 nit per 1.0 of a
+  linear buffer: scRGB comes out near black). It is 80 for extended linear sRGB (scRGB's
+  1.0 is 80 nits) and 10,000 otherwise (what Apple assumes for normalized formats), and
+  metadata for an SDR swapchain is not applied.
+- Without metadata macOS clips everything above the screen's current EDR headroom instead of
+  tone-mapping it. An HDR swapchain (PQ or scRGB) gets HDR10 metadata with the system's
+  defaults from the start, replaced when the game sends its own; others drop it.
+- MetalFX's spatial scaler (0019, also used by 0020's swapchain upscaling) took float input
+  in the linear mode, which expects 0 to 1; float swapchains are scRGB, above 1. HDR mode.
+
+FINEWINE_HDR_LOG=1 prints what an HDR swapchain gave the layer (tests/runtime/hdr-swapchain.c).
+
+diff --git a/src/vulkan/wsi/wsi_common_metal_layer.m b/src/vulkan/wsi/wsi_common_metal_layer.m
+--- a/src/vulkan/wsi/wsi_common_metal_layer.m
++++ b/src/vulkan/wsi/wsi_common_metal_layer.m
+@@ -83,6 +83,18 @@
+    }
+ 
+    return VK_SUCCESS;
++}
++
++/* FineWine: nits per 1.0 of a linear (float) buffer, for CAEDRMetadata. Windows' scRGB, which
++ * is what EXTENDED_SRGB_LINEAR carries for Direct3D games, has 1.0 at 80 nits. For PQ the
++ * system reads absolute nits from the encoding (Apple: 10,000 is assumed for normalized). */
++static float
++fw_optical_output_scale(const CAMetalLayer *metal_layer)
++{
++   CFStringRef name = metal_layer.colorspace ? CGColorSpaceGetName(metal_layer.colorspace) : NULL;
++   if (name && CFEqual(name, kCGColorSpaceExtendedLinearSRGB))
++      return 80.0f;
++   return 10000.0f;
+ }
+ 
+ static VkResult
+@@ -258,7 +270,31 @@
+       metal_layer.pixelFormat = metal_format;
+ 
+       metal_layer.colorspace = cg_color_space;
+-      metal_layer.wantsExtendedDynamicRangeContent = wants_edr && vk_format_is_float(format);
++      /* FineWine: PQ and HLG carry HDR in normalized formats (Direct3D's HDR10 swapchain is
++       * R10G10B10A2): without EDR, macOS squeezes the PQ picture into SDR, which looks washed
++       * out. Linear colour spaces still need a float format to go above 1.0. */
++      bool fw_hdr_encoded = color_space == VK_COLOR_SPACE_HDR10_ST2084_EXT ||
++                            color_space == VK_COLOR_SPACE_HDR10_HLG_EXT;
++      metal_layer.wantsExtendedDynamicRangeContent =
++         wants_edr && (fw_hdr_encoded || vk_format_is_float(format));
++      /* FineWine: an HDR swapchain gets HDR10 metadata from the start (the system's defaults
++       * until the game sends its own), so that the system tone-maps it to what the screen can
++       * show now instead of clipping everything above its current headroom. Others drop it. */
++      if (metal_layer.wantsExtendedDynamicRangeContent &&
++          (color_space == VK_COLOR_SPACE_HDR10_ST2084_EXT ||
++           color_space == VK_COLOR_SPACE_EXTENDED_SRGB_LINEAR_EXT)) {
++         metal_layer.EDRMetadata =
++            [CAEDRMetadata HDR10MetadataWithDisplayInfo:nil
++                                            contentInfo:nil
++                                     opticalOutputScale:fw_optical_output_scale(metal_layer)];
++      } else {
++         metal_layer.EDRMetadata = nil;
++      }
++      if (getenv("FINEWINE_HDR_LOG"))
++         fprintf(stderr, "finewine-hdr: kosmickrisp swapchain colorspace %d format %lu edr %d metadata %d\n",
++                 color_space, (unsigned long)metal_format,
++                 (int)metal_layer.wantsExtendedDynamicRangeContent,
++                 (int)(metal_layer.EDRMetadata != nil));
+       /* Needs release: https://github.com/KhronosGroup/MoltenVK/issues/940 */
+       CGColorSpaceRelease(cg_color_space);
+    }
+@@ -388,9 +424,13 @@
+       NSData* content_info = [NSData dataWithBytesNoCopy:&light_level
+                                                   length:sizeof(light_level)
+                                             freeWhenDone:false];
++      /* FineWine: the scale is the nits of a linear buffer value of 1.0 (upstream passed 1,
++       * which makes scRGB near black); metadata for an SDR swapchain is not applied. */
++      if (!metal_layer.wantsExtendedDynamicRangeContent)
++         return;
+       CAEDRMetadata* edr_metadata = [CAEDRMetadata HDR10MetadataWithDisplayInfo:display_info
+                                                                     contentInfo:content_info
+-                                                             opticalOutputScale:1];
++                                                             opticalOutputScale:fw_optical_output_scale(metal_layer)];
+       metal_layer.EDRMetadata = edr_metadata;
+    }
+ }
+diff --git a/src/kosmickrisp/bridge/mtl_metalfx.m b/src/kosmickrisp/bridge/mtl_metalfx.m
+--- a/src/kosmickrisp/bridge/mtl_metalfx.m
++++ b/src/kosmickrisp/bridge/mtl_metalfx.m
+@@ -544,8 +544,9 @@
+          case MTLPixelFormatRGBA16Float:
+          case MTLPixelFormatRGBA32Float:
+          case MTLPixelFormatRG11B10Float:
+-            /* What MoltenVK's FineWine patch does for float formats. */
+-            desc.colorProcessingMode = MTLFXSpatialScalerColorProcessingModeLinear;
++            /* What MoltenVK's FineWine patch does for float formats. FineWine: HDR mode, as
++             * float swapchains are scRGB (values above 1.0); it also takes SDR linear. */
++            desc.colorProcessingMode = MTLFXSpatialScalerColorProcessingModeHDR;
+             break;
+          default:
+             desc.colorProcessingMode =

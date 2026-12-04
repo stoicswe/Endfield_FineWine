@@ -65,8 +65,7 @@ public struct PrefixService {
     }
 
     public func planner(for prefix: Prefix) throws -> LaunchPlanner {
-        LaunchPlanner(runtime: try runtime(for: prefix), prefix: prefix,
-                      profile: profiles.profile(id: prefix.metadata.profileID))
+        LaunchPlanner(runtime: try runtime(for: prefix), prefix: prefix)
     }
 
     func runChecked(_ plan: LaunchPlan, what: String) throws {
@@ -81,7 +80,7 @@ public struct PrefixService {
 
     /// Creates a prefix, has Wine set it up, and applies its settings. If Wine fails, the
     /// half-made prefix is removed so the name can be used again.
-    public func createPrefix(name: String, runtime: WineRuntime, profile: GameProfile?,
+    public func createPrefix(name: String, runtime: WineRuntime, profile: SettingsProfile? = nil,
                              place: PrefixPlace = .thisMac,
                              appearance: MacAppearance? = nil,
                              progress: (@Sendable (String) -> Void)? = nil) throws -> Prefix {
@@ -92,9 +91,9 @@ public struct PrefixService {
         var prefix = try prefixes.create(name: name, runtimeID: runtime.id, profile: profile, place: place)
         do {
             // Stored before Wine first runs, so that it sets the prefix up with the driver
-            // the prefix will use.
-            let settings = Self.newPrefixSettings(prefix.metadata.settings, runtime: runtime,
-                                                  pinnedGame: GameFixes.moltenVKOnlyGame(in: prefix, profile: profile),
+            // the prefix will use. A profile's settings are taken as they are: it chose.
+            let settings = profile != nil ? prefix.metadata.settings : Self.newPrefixSettings(prefix.metadata.settings, runtime: runtime,
+                                                  pinnedGame: GameFixes.moltenVKOnlyGame(in: prefix),
                                                   macOSMajorVersion: macOSMajorVersion)
             if settings != prefix.metadata.settings {
                 prefix.metadata.settings = settings
@@ -115,8 +114,8 @@ public struct PrefixService {
     /// KosmicKrisp and (when the runtime has it) vkd3d-proton, stored explicitly. Only for a
     /// prefix made here (`createPrefix`): imported bottles, copies and moved prefixes keep the
     /// values they have, and a prefix without the values (made before) reads as MoltenVK and
-    /// Wine's vkd3d. A game kept on MoltenVK (`pinnedGame`) and a profile that chose otherwise
-    /// keep what they have.
+    /// Wine's vkd3d. A prefix with a game kept on MoltenVK (`pinnedGame`) and one whose settings
+    /// already chose otherwise keep what they have.
     static func newPrefixSettings(_ settings: PrefixSettings, runtime: WineRuntime, pinnedGame: String?,
                                   macOSMajorVersion: Int) -> PrefixSettings {
         guard pinnedGame == nil,
@@ -126,6 +125,17 @@ public struct PrefixService {
         settings.vulkanDriver = .kosmickrisp
         if runtime.offers(.vkd3dProton) { settings.direct3D12Backend = .vkd3dProton }
         return settings
+    }
+
+    /// A new profile with the prefix's settings, as they are stored (applied or not). The prefix
+    /// is marked as using it.
+    @discardableResult
+    public func saveProfile(named name: String, from prefix: Prefix) throws -> (profile: SettingsProfile, prefix: Prefix) {
+        let profile = try profiles.save(SettingsProfile(name: name, settings: prefix.metadata.settings))
+        var updated = prefix
+        updated.metadata.profileID = profile.id
+        try prefixes.save(updated)
+        return (profile, updated)
     }
 
     /// Writes the prefix's settings into its registry and records them as applied.

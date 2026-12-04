@@ -1,0 +1,498 @@
+dxgi, d3d12, win32u: HDR swapchains and an HDR output on an EDR Mac screen
+
+Direct3D 12 games through Wine's DXGI (Wine's vkd3d on MoltenVK; vkd3d-proton has its own
+presenter, runtime patch 0096) could not present HDR at all: the swapchain accepted only
+DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709, SetHDRMetaData was E_NOTIMPL and the Vulkan
+swapchain was always created with VK_COLOR_SPACE_SRGB_NONLINEAR_KHR. Meanwhile DXMT's DXGI
+(the factory most prefixes use) tells the game the screen is HDR10, so a game could turn HDR
+on and get an SDR swapchain. The output a swapchain gives (GetContainingOutput) was Wine's,
+which said SDR with no luminance at all: two different answers in the same game.
+
+- d3d12 swapchain: CheckColorSpaceSupport and SetColorSpace1 take HDR10 (PQ, mapped to
+  VK_COLOR_SPACE_HDR10_ST2084_EXT) and scRGB (VK_COLOR_SPACE_EXTENDED_SRGB_LINEAR_EXT) when
+  the driver lists the back buffers' format in that colour space. A new colour space is taken
+  up by the worker thread on the next present, which recreates the Vulkan swapchain (as a
+  new sync interval does). SetHDRMetaData converts HDR10 metadata to VkHdrMetadataEXT and
+  hands it to vkSetHdrMetadataEXT (again on the worker thread, and again after every
+  recreation). A format with no HDR form (ResizeBuffers to 8 bits) goes back to SDR instead
+  of failing.
+- d3d12: the instance asks for VK_EXT_swapchain_colorspace and the device for
+  VK_EXT_hdr_metadata, both optional (a driver may list HDR colour spaces only with the first).
+- d3d11 swapchain (WineD3D): CheckColorSpaceSupport and SetColorSpace1 answer "sRGB only"
+  instead of E_NOTIMPL, so a game that sees an HDR output does not render HDR into an SDR
+  picture. WineD3D presents SDR only.
+- output GetDesc1: when win32u says advanced colour (HDR) is on for the monitor (the Mac
+  driver's EDR check: maximumPotentialExtendedDynamicRangeColorComponentValue > 1), it reports
+  HDR10, 10 bits, Display P3 primaries, 0-1000 nits (600 full frame). Wine is not told the
+  screen's real peak; MoltenVK and KosmicKrisp give the swapchain HDR10 metadata so that macOS
+  tone-maps to what the screen can show (patches/moltenvk/0009, patches/kosmickrisp/0039).
+- win32u: DISPLAYCONFIG_DEVICE_INFO_GET_SDR_WHITE_LEVEL is answered: 1250 (100 nits) on an
+  HDR screen, which is where macOS shows SDR white (PQ's 100 nits = EDR 1.0), 1000 otherwise.
+
+diff -ru a/dlls/d3d12/d3d12_main.c b/dlls/d3d12/d3d12_main.c
+--- a/dlls/d3d12/d3d12_main.c
++++ b/dlls/d3d12/d3d12_main.c
+@@ -339,11 +339,20 @@
+     {
+         VK_KHR_EXTERNAL_MEMORY_CAPABILITIES_EXTENSION_NAME,
+         VK_KHR_GET_PHYSICAL_DEVICE_PROPERTIES_2_EXTENSION_NAME,
++        /* FineWine: HDR colour spaces for DXGI's swapchains (a driver may list them only
++         * when this is enabled). */
++        VK_EXT_SWAPCHAIN_COLOR_SPACE_EXTENSION_NAME,
+     };
+     static const char * const device_extensions[] =
+     {
+         VK_KHR_SWAPCHAIN_EXTENSION_NAME,
++    };
++    /* FineWine: HDR10 metadata for DXGI's swapchains (SetHDRMetaData). */
++    static const char * const optional_device_extensions[] =
++    {
++        VK_EXT_HDR_METADATA_EXTENSION_NAME,
+     };
++    struct vkd3d_optional_device_extensions_info optional_device_extensions_info;
+     static const struct vkd3d_application_info application_info =
+     {
+         .type = VKD3D_STRUCTURE_TYPE_APPLICATION_INFO,
+@@ -389,8 +398,13 @@
+         goto done;
+     }
+ 
++    optional_device_extensions_info.type = VKD3D_STRUCTURE_TYPE_OPTIONAL_DEVICE_EXTENSIONS_INFO;
++    optional_device_extensions_info.next = NULL;
++    optional_device_extensions_info.extensions = optional_device_extensions;
++    optional_device_extensions_info.extension_count = ARRAY_SIZE(optional_device_extensions);
++
+     device_create_info.type = VKD3D_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
+-    device_create_info.next = NULL;
++    device_create_info.next = &optional_device_extensions_info;
+     device_create_info.minimum_feature_level = minimum_feature_level;
+     device_create_info.instance = instance;
+     device_create_info.instance_create_info = NULL;
+diff -ru a/dlls/dxgi/output.c b/dlls/dxgi/output.c
+--- a/dlls/dxgi/output.c
++++ b/dlls/dxgi/output.c
+@@ -591,6 +591,51 @@
+ }
+ 
+ /* IDXGIOutput6 methods */
++
++/* FineWine: whether Windows' "advanced color" (HDR) is on for the display a GDI device name
++ * (\\.\DISPLAY1) shows, as win32u answers it from the Mac driver's EDR check. */
++static BOOL dxgi_output_hdr_enabled(const WCHAR *device_name)
++{
++    DISPLAYCONFIG_PATH_INFO *paths = NULL;
++    DISPLAYCONFIG_MODE_INFO *modes = NULL;
++    UINT32 path_count = 0, mode_count = 0, i;
++    BOOL enabled = FALSE;
++
++    if (GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &path_count, &mode_count) != ERROR_SUCCESS)
++    {
++        WARN("No display config.\n");
++        return FALSE;
++    }
++    if (!(paths = calloc(path_count, sizeof(*paths))) || !(modes = calloc(mode_count, sizeof(*modes))))
++        goto done;
++    if (QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, &path_count, paths, &mode_count, modes, NULL) != ERROR_SUCCESS)
++        goto done;
++    for (i = 0; i < path_count; ++i)
++    {
++        DISPLAYCONFIG_SOURCE_DEVICE_NAME source = {{0}};
++        DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO colour = {{0}};
++
++        source.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME;
++        source.header.size = sizeof(source);
++        source.header.adapterId = paths[i].sourceInfo.adapterId;
++        source.header.id = paths[i].sourceInfo.id;
++        if (DisplayConfigGetDeviceInfo(&source.header) != ERROR_SUCCESS
++                || lstrcmpiW(source.viewGdiDeviceName, device_name))
++            continue;
++        colour.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO;
++        colour.header.size = sizeof(colour);
++        colour.header.adapterId = paths[i].targetInfo.adapterId;
++        colour.header.id = paths[i].targetInfo.id;
++        if (DisplayConfigGetDeviceInfo(&colour.header) == ERROR_SUCCESS)
++            enabled = colour.advancedColorSupported && colour.advancedColorEnabled;
++        break;
++    }
++    TRACE("%s: advanced colour %d.\n", debugstr_w(device_name), enabled);
++done:
++    free(paths);
++    free(modes);
++    return enabled;
++}
+ 
+ static HRESULT STDMETHODCALLTYPE dxgi_output_GetDesc1(IDXGIOutput6 *iface,
+         DXGI_OUTPUT_DESC1 *desc)
+@@ -639,6 +684,23 @@
+     /* FIXME: fill this from monitor EDID */
+     desc->BitsPerColor = 0;
+     desc->ColorSpace = DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709;
++    /* FineWine: an HDR (EDR) Mac screen is reported as HDR10, as Windows does when HDR is on,
++     * so that Direct3D 12 games through Wine's DXGI offer HDR; the swapchain presents it
++     * (SetColorSpace1). Display P3 primaries; the peak is a typical one, since Wine is not
++     * told the screen's (MoltenVK and KosmicKrisp have the system tone-map to the real one). */
++    if (dxgi_output_hdr_enabled(desc->DeviceName))
++    {
++        desc->BitsPerColor = 10;
++        desc->ColorSpace = DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020;
++        desc->RedPrimary[0] = 0.680f;   desc->RedPrimary[1] = 0.320f;
++        desc->GreenPrimary[0] = 0.265f; desc->GreenPrimary[1] = 0.690f;
++        desc->BluePrimary[0] = 0.150f;  desc->BluePrimary[1] = 0.060f;
++        desc->WhitePoint[0] = 0.3127f;  desc->WhitePoint[1] = 0.3290f;
++        desc->MinLuminance = 0.0f;
++        desc->MaxLuminance = 1000.0f;
++        desc->MaxFullFrameLuminance = 600.0f;
++        return S_OK;
++    }
+     desc->RedPrimary[0] = 0.f;
+     desc->RedPrimary[1] = 0.f;
+     desc->GreenPrimary[0] = 0.f;
+diff -ru a/dlls/dxgi/swapchain.c b/dlls/dxgi/swapchain.c
+--- a/dlls/dxgi/swapchain.c
++++ b/dlls/dxgi/swapchain.c
+@@ -883,18 +883,24 @@
+ static HRESULT STDMETHODCALLTYPE d3d11_swapchain_CheckColorSpaceSupport(IDXGISwapChain4 *iface,
+         DXGI_COLOR_SPACE_TYPE colour_space, UINT *colour_space_support)
+ {
+-    FIXME("iface %p, colour_space %#x, colour_space_support %p stub!\n",
++    TRACE("iface %p, colour_space %#x, colour_space_support %p.\n",
+             iface, colour_space, colour_space_support);
+ 
+-    return E_NOTIMPL;
++    /* FineWine: WineD3D presents SDR only. Saying so (rather than E_NOTIMPL) keeps a game
++     * that sees an HDR output from rendering HDR into an SDR picture. */
++    if (!colour_space_support)
++        return E_INVALIDARG;
++    *colour_space_support = colour_space == DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709
++            ? DXGI_SWAP_CHAIN_COLOR_SPACE_SUPPORT_FLAG_PRESENT : 0;
++    return S_OK;
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d3d11_swapchain_SetColorSpace1(IDXGISwapChain4 *iface,
+         DXGI_COLOR_SPACE_TYPE colour_space)
+ {
+-    FIXME("iface %p, colour_space %#x stub!\n", iface, colour_space);
++    TRACE("iface %p, colour_space %#x.\n", iface, colour_space);
+ 
+-    return E_NOTIMPL;
++    return colour_space == DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709 ? S_OK : E_INVALIDARG;
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d3d11_swapchain_ResizeBuffers1(IDXGISwapChain4 *iface,
+@@ -1163,6 +1169,7 @@
+     PFN_vkQueueWaitIdle p_vkQueueWaitIdle;
+     PFN_vkResetFences p_vkResetFences;
+     PFN_vkWaitForFences p_vkWaitForFences;
++    PFN_vkSetHdrMetadataEXT p_vkSetHdrMetadataEXT; /* FineWine: optional (VK_EXT_hdr_metadata) */
+ 
+     void *vulkan_module;
+ };
+@@ -1251,8 +1258,33 @@
+ 
+     uint64_t frame_number;
+     uint32_t frame_latency;
++
++    /* FineWine: HDR. The colour space the game asked for (SetColorSpace1) and the HDR10
++     * metadata it sent, both taken up by the worker thread on its next present (the Vulkan
++     * swapchain is recreated for a new colour space); guarded by worker_cs. */
++    DXGI_COLOR_SPACE_TYPE colour_space;
++    VkColorSpaceKHR vk_colour_space;
++    BOOL colour_space_pending;
++    VkHdrMetadataEXT vk_hdr_metadata;
++    BOOL hdr_metadata_set;
++    BOOL hdr_metadata_pending;
+ };
+ 
++static VkColorSpaceKHR vk_colour_space_from_dxgi(DXGI_COLOR_SPACE_TYPE colour_space)
++{
++    switch (colour_space)
++    {
++        case DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709:
++            return VK_COLOR_SPACE_SRGB_NONLINEAR_KHR;
++        case DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020:
++            return VK_COLOR_SPACE_HDR10_ST2084_EXT;
++        case DXGI_COLOR_SPACE_RGB_FULL_G10_NONE_P709:
++            return VK_COLOR_SPACE_EXTENDED_SRGB_LINEAR_EXT;
++        default:
++            return VK_COLOR_SPACE_KHR_MAX_ENUM;
++    }
++}
++
+ enum d3d12_swapchain_op_type
+ {
+     D3D12_SWAPCHAIN_OP_PRESENT,
+@@ -1378,7 +1410,7 @@
+ 
+ static HRESULT select_vk_format(const struct dxgi_vk_funcs *vk_funcs,
+         VkPhysicalDevice vk_physical_device, VkSurfaceKHR vk_surface,
+-        const DXGI_SWAP_CHAIN_DESC1 *swapchain_desc, VkFormat *vk_format)
++        const DXGI_SWAP_CHAIN_DESC1 *swapchain_desc, VkColorSpaceKHR colour_space, VkFormat *vk_format)
+ {
+     VkSurfaceFormatKHR *formats;
+     uint32_t format_count;
+@@ -1410,7 +1442,7 @@
+ 
+     for (i = 0; i < format_count; ++i)
+     {
+-        if (formats[i].format == format && formats[i].colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR)
++        if (formats[i].format == format && formats[i].colorSpace == colour_space)
+             break;
+     }
+     if (i == format_count)
+@@ -1420,7 +1452,7 @@
+         WARN("Failed to find Vulkan swapchain format for %s.\n", debug_dxgi_format(swapchain_desc->Format));
+         for (i = 0; i < format_count; ++i)
+         {
+-            if (formats[i].format == format && formats[i].colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR)
++            if (formats[i].format == format && formats[i].colorSpace == colour_space)
+             {
+                 format = formats[i].format;
+                 break;
+@@ -1897,8 +1929,19 @@
+     HRESULT hr;
+ 
+     if (FAILED(hr = select_vk_format(vk_funcs, vk_physical_device,
+-            swapchain->vk_surface, &swapchain->backend_desc, &vk_swapchain_format)))
+-        return hr;
++            swapchain->vk_surface, &swapchain->backend_desc, swapchain->vk_colour_space, &vk_swapchain_format)))
++    {
++        /* FineWine: a back buffer format that has no HDR form (after ResizeBuffers to
++         * 8 bits, say) goes back to SDR rather than failing. */
++        if (swapchain->vk_colour_space == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR)
++            return hr;
++        WARN("Format %s has no colour space %#x; presenting SDR.\n",
++                debug_dxgi_format(swapchain->backend_desc.Format), swapchain->vk_colour_space);
++        swapchain->vk_colour_space = VK_COLOR_SPACE_SRGB_NONLINEAR_KHR;
++        if (FAILED(hr = select_vk_format(vk_funcs, vk_physical_device,
++                swapchain->vk_surface, &swapchain->backend_desc, swapchain->vk_colour_space, &vk_swapchain_format)))
++            return hr;
++    }
+ 
+     if ((vr = vk_funcs->p_vkGetPhysicalDeviceSurfaceCapabilitiesKHR(vk_physical_device,
+             swapchain->vk_surface, &surface_caps)) < 0)
+@@ -1959,7 +2002,7 @@
+     vk_swapchain_desc.surface = swapchain->vk_surface;
+     vk_swapchain_desc.minImageCount = image_count;
+     vk_swapchain_desc.imageFormat = vk_swapchain_format;
+-    vk_swapchain_desc.imageColorSpace = VK_COLOR_SPACE_SRGB_NONLINEAR_KHR;
++    vk_swapchain_desc.imageColorSpace = swapchain->vk_colour_space;
+     vk_swapchain_desc.imageExtent.width = width;
+     vk_swapchain_desc.imageExtent.height = height;
+     vk_swapchain_desc.imageArrayLayers = 1;
+@@ -1980,6 +2023,11 @@
+ 
+     if (swapchain->vk_swapchain)
+         vk_funcs->p_vkDestroySwapchainKHR(swapchain->vk_device, swapchain->vk_swapchain, NULL);
++
++    /* FineWine: a new Vulkan swapchain starts without the game's HDR10 metadata. */
++    if (swapchain->hdr_metadata_set && vk_funcs->p_vkSetHdrMetadataEXT
++            && swapchain->vk_colour_space != VK_COLOR_SPACE_SRGB_NONLINEAR_KHR)
++        vk_funcs->p_vkSetHdrMetadataEXT(vk_device, 1, &vk_swapchain, &swapchain->vk_hdr_metadata);
+ 
+     if ((vr = vk_funcs->p_vkGetSwapchainImagesKHR(vk_device, vk_swapchain, &image_count, NULL)) < 0)
+     {
+@@ -2326,6 +2374,33 @@
+ 
+     if (FAILED(hr = d3d12_swapchain_set_sync_interval(swapchain, op->present.sync_interval)))
+         return hr;
++
++    /* FineWine: what SetColorSpace1 and SetHDRMetaData asked for. */
++    {
++        BOOL recreate, metadata;
++
++        EnterCriticalSection(&swapchain->worker_cs);
++        recreate = swapchain->colour_space_pending;
++        metadata = swapchain->hdr_metadata_pending;
++        swapchain->colour_space_pending = swapchain->hdr_metadata_pending = FALSE;
++        if (recreate)
++            swapchain->vk_colour_space = vk_colour_space_from_dxgi(swapchain->colour_space);
++        LeaveCriticalSection(&swapchain->worker_cs);
++
++        if (recreate)
++        {
++            TRACE("Recreating Vulkan swapchain for colour space %#x.\n", swapchain->vk_colour_space);
++            d3d12_swapchain_destroy_vulkan_resources(swapchain);
++            if (FAILED(hr = d3d12_swapchain_create_vulkan_resources(swapchain)))
++                return hr;
++        }
++        else if (metadata && swapchain->vk_swapchain && swapchain->vk_funcs.p_vkSetHdrMetadataEXT
++                && swapchain->vk_colour_space != VK_COLOR_SPACE_SRGB_NONLINEAR_KHR)
++        {
++            swapchain->vk_funcs.p_vkSetHdrMetadataEXT(swapchain->vk_device, 1,
++                    &swapchain->vk_swapchain, &swapchain->vk_hdr_metadata);
++        }
++    }
+ 
+     vr = d3d12_swapchain_queue_present(swapchain, op->present.vk_image, op->present.frame_number);
+     if (vr == VK_ERROR_OUT_OF_DATE_KHR)
+@@ -3027,21 +3102,41 @@
+     TRACE("Current back buffer index %u.\n", swapchain->current_buffer_index);
+     assert(swapchain->current_buffer_index < swapchain->desc.BufferCount);
+     return swapchain->current_buffer_index;
++}
++
++/* FineWine: whether the Vulkan driver can present the back buffers' format (or the format
++ * Wine falls back to for it) in the colour space. */
++static BOOL d3d12_swapchain_colour_space_supported(struct d3d12_swapchain *swapchain,
++        DXGI_COLOR_SPACE_TYPE colour_space)
++{
++    VkColorSpaceKHR vk_colour_space = vk_colour_space_from_dxgi(colour_space);
++    VkFormat format;
++
++    if (vk_colour_space == VK_COLOR_SPACE_KHR_MAX_ENUM)
++        return FALSE;
++    return SUCCEEDED(select_vk_format(&swapchain->vk_funcs, swapchain->vk_physical_device,
++            swapchain->vk_surface, &swapchain->desc, vk_colour_space, &format));
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d3d12_swapchain_CheckColorSpaceSupport(IDXGISwapChain4 *iface,
+         DXGI_COLOR_SPACE_TYPE colour_space, UINT *colour_space_support)
+ {
++    struct d3d12_swapchain *swapchain = d3d12_swapchain_from_IDXGISwapChain4(iface);
+     UINT support_flags = 0;
+ 
+-    FIXME("iface %p, colour_space %#x, colour_space_support %p semi-stub!\n",
++    TRACE("iface %p, colour_space %#x, colour_space_support %p.\n",
+             iface, colour_space, colour_space_support);
+ 
+     if (!colour_space_support)
+         return E_INVALIDARG;
+ 
++    /* FineWine: HDR10 (PQ) and scRGB too, when the Vulkan driver can present the back
++     * buffers' format in that colour space (MoltenVK and KosmicKrisp put them on the Mac's
++     * display as EDR). */
+     if (colour_space == DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709)
+-      support_flags |= DXGI_SWAP_CHAIN_COLOR_SPACE_SUPPORT_FLAG_PRESENT;
++        support_flags |= DXGI_SWAP_CHAIN_COLOR_SPACE_SUPPORT_FLAG_PRESENT;
++    else if (d3d12_swapchain_colour_space_supported(swapchain, colour_space))
++        support_flags |= DXGI_SWAP_CHAIN_COLOR_SPACE_SUPPORT_FLAG_PRESENT;
+ 
+     *colour_space_support = support_flags;
+     return S_OK;
+@@ -3050,14 +3145,24 @@
+ static HRESULT STDMETHODCALLTYPE d3d12_swapchain_SetColorSpace1(IDXGISwapChain4 *iface,
+         DXGI_COLOR_SPACE_TYPE colour_space)
+ {
+-    FIXME("iface %p, colour_space %#x semi-stub!\n", iface, colour_space);
++    struct d3d12_swapchain *swapchain = d3d12_swapchain_from_IDXGISwapChain4(iface);
+ 
+-    if (colour_space != DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709)
++    TRACE("iface %p, colour_space %#x.\n", iface, colour_space);
++
++    if (colour_space != DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709
++            && !d3d12_swapchain_colour_space_supported(swapchain, colour_space))
+     {
+         WARN("Colour space %u not supported.\n", colour_space);
+         return E_INVALIDARG;
+     }
+ 
++    EnterCriticalSection(&swapchain->worker_cs);
++    if (swapchain->colour_space != colour_space)
++    {
++        swapchain->colour_space = colour_space;
++        swapchain->colour_space_pending = TRUE;
++    }
++    LeaveCriticalSection(&swapchain->worker_cs);
+     return S_OK;
+ }
+ 
+@@ -3092,9 +3197,40 @@
+ static HRESULT STDMETHODCALLTYPE d3d12_swapchain_SetHDRMetaData(IDXGISwapChain4 *iface,
+         DXGI_HDR_METADATA_TYPE type, UINT size, void *metadata)
+ {
+-    FIXME("iface %p, type %#x, size %#x, metadata %p stub!\n", iface, type, size, metadata);
++    struct d3d12_swapchain *swapchain = d3d12_swapchain_from_IDXGISwapChain4(iface);
++    const DXGI_HDR_METADATA_HDR10 *hdr10 = metadata;
++    VkHdrMetadataEXT *vk = &swapchain->vk_hdr_metadata;
+ 
+-    return E_NOTIMPL;
++    TRACE("iface %p, type %#x, size %#x, metadata %p.\n", iface, type, size, metadata);
++
++    /* FineWine: HDR10 metadata goes to the Vulkan swapchain (vkSetHdrMetadataEXT), from where
++     * the driver hands it to the Mac's display (CAEDRMetadata). */
++    if (type == DXGI_HDR_METADATA_TYPE_NONE)
++        return S_OK;
++    if (type != DXGI_HDR_METADATA_TYPE_HDR10)
++        return DXGI_ERROR_UNSUPPORTED;
++    if (size != sizeof(*hdr10) || !hdr10)
++        return E_INVALIDARG;
++
++    EnterCriticalSection(&swapchain->worker_cs);
++    memset(vk, 0, sizeof(*vk));
++    vk->sType = VK_STRUCTURE_TYPE_HDR_METADATA_EXT;
++    vk->displayPrimaryRed.x = hdr10->RedPrimary[0] / 50000.0f;
++    vk->displayPrimaryRed.y = hdr10->RedPrimary[1] / 50000.0f;
++    vk->displayPrimaryGreen.x = hdr10->GreenPrimary[0] / 50000.0f;
++    vk->displayPrimaryGreen.y = hdr10->GreenPrimary[1] / 50000.0f;
++    vk->displayPrimaryBlue.x = hdr10->BluePrimary[0] / 50000.0f;
++    vk->displayPrimaryBlue.y = hdr10->BluePrimary[1] / 50000.0f;
++    vk->whitePoint.x = hdr10->WhitePoint[0] / 50000.0f;
++    vk->whitePoint.y = hdr10->WhitePoint[1] / 50000.0f;
++    vk->maxLuminance = hdr10->MaxMasteringLuminance;
++    vk->minLuminance = hdr10->MinMasteringLuminance / 10000.0f;
++    vk->maxContentLightLevel = hdr10->MaxContentLightLevel;
++    vk->maxFrameAverageLightLevel = hdr10->MaxFrameAverageLightLevel;
++    swapchain->hdr_metadata_set = TRUE;
++    swapchain->hdr_metadata_pending = TRUE;
++    LeaveCriticalSection(&swapchain->worker_cs);
++    return S_OK;
+ }
+ 
+ static const struct IDXGISwapChain4Vtbl d3d12_swapchain_vtbl =
+@@ -3215,6 +3351,8 @@
+     LOAD_DEVICE_PFN(vkQueueWaitIdle)
+     LOAD_DEVICE_PFN(vkResetFences)
+     LOAD_DEVICE_PFN(vkWaitForFences)
++    /* FineWine: optional, present only when the device enabled VK_EXT_hdr_metadata. */
++    dxgi->p_vkSetHdrMetadataEXT = (void *)vkGetDeviceProcAddr(vk_device, "vkSetHdrMetadataEXT");
+ #undef LOAD_DEVICE_PFN
+ 
+     return TRUE;
+@@ -3281,6 +3419,8 @@
+     swapchain->fullscreen_desc = *fullscreen_desc;
+ 
+     swapchain->present_mode = VK_PRESENT_MODE_FIFO_KHR;
++    swapchain->colour_space = DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709;
++    swapchain->vk_colour_space = VK_COLOR_SPACE_SRGB_NONLINEAR_KHR;
+ 
+     switch (swapchain_desc->SwapEffect)
+     {
+diff -ru a/dlls/win32u/sysparams.c b/dlls/win32u/sysparams.c
+--- a/dlls/win32u/sysparams.c
++++ b/dlls/win32u/sysparams.c
+@@ -8092,8 +8092,34 @@
+     case DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_BASE_TYPE:
+     case DISPLAYCONFIG_DEVICE_INFO_GET_SUPPORT_VIRTUAL_RESOLUTION:
+     case DISPLAYCONFIG_DEVICE_INFO_SET_SUPPORT_VIRTUAL_RESOLUTION:
+-    case DISPLAYCONFIG_DEVICE_INFO_SET_ADVANCED_COLOR_STATE:
+     case DISPLAYCONFIG_DEVICE_INFO_GET_SDR_WHITE_LEVEL:
++    {
++        /* FineWine: the brightness SDR white is shown at, in units of 80/1000 nits. On a Mac
++         * EDR screen SDR white (EDR 1.0) is where macOS puts PQ's 100 nits, so HDR games that
++         * draw their interface at this level match the rest of the desktop. */
++        DISPLAYCONFIG_SDR_WHITE_LEVEL *white = (DISPLAYCONFIG_SDR_WHITE_LEVEL *)packet;
++        struct monitor *monitor;
++
++        if (packet->size < sizeof(*white))
++            return STATUS_INVALID_PARAMETER;
++
++        if (!lock_display_devices( FALSE )) return STATUS_UNSUCCESSFUL;
++
++        LIST_FOR_EACH_ENTRY(monitor, &monitors, struct monitor, entry)
++        {
++            if (white->header.id != monitor->output_id) continue;
++            if (memcmp( &white->header.adapterId, &monitor->source->gpu->luid,
++                        sizeof(monitor->source->gpu->luid) ))
++                continue;
++            white->SDRWhiteLevel = monitor->hdr_enabled ? 1250 : 1000;
++            ret = STATUS_SUCCESS;
++            break;
++        }
++
++        unlock_display_devices();
++        return ret;
++    }
++    case DISPLAYCONFIG_DEVICE_INFO_SET_ADVANCED_COLOR_STATE:
+     default:
+         FIXME( "Unimplemented packet type %u.\n", packet->type );
+         return STATUS_INVALID_PARAMETER;

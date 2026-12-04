@@ -33,6 +33,9 @@ public struct GameFixes: Equatable, Sendable {
         if heapTopDown.contains(appID) { fixes.environment["WINE_HEAP_TOP_DOWN"] = "1" }
         if let limit = processorLimit[appID] { fixes.environment["WINE_CPU_TOPOLOGY"] = String(limit) }
         if noSHAInOpenSSL.contains(appID) { fixes.environment["OPENSSL_ia32cap"] = "~0x20000000" }
+        if let options = kosmicKrispOptionsByApp[appID] {
+            for (name, value) in options { fixes.environment[name] = value }
+        }
         if let overrides = dllOverridesByApp[appID] { fixes.dllOverrides = overrides }
         if let programs = startupDialogsByApp[appID] { fixes.startupDialogExecutables = programs }
         fixes.unrealEngine = unrealEngineByApp[appID]
@@ -48,6 +51,19 @@ public struct GameFixes: Equatable, Sendable {
         // (PipelineStateCache.cpp; seen 2026-12-01 on KosmicKrisp + vkd3d-proton). With
         // eviction off, setup and the game run.
         "2417610": UnrealEngineSettings(project: "MGSDelta", systemSettings: [("r.pso.evictiontime", "0")]),
+    ]
+
+    /// KosmicKrisp driver options (Mesa driconf names, read from the environment) for games
+    /// that need one (FineWine's own entries). They only matter when the game runs on
+    /// KosmicKrisp; MoltenVK ignores them.
+    static let kosmicKrispOptionsByApp: [String: [String: String]] = [
+        // DEATH STRANDING 2: ON THE BEACH (Decima). Its renderer requires the Direct3D 12
+        // depth-bounds test and stops with "Error initializing rendering configuration, check
+        // video card and drivers" without it. KosmicKrisp has the test only on Apple GPU family
+        // 10, so on M1-M4 vkd3d-proton reports DepthBoundsTestSupported = 0. Faking it (the
+        // test is then skipped, as KosmicKrisp already does for id Tech) lets the game start
+        // (seen 2026-12-04 on an M3: title screen and loading).
+        "3280350": ["kk_fake_depth_bounds": "true"],
     ]
 
     // Programs that read memory they have just freed.
@@ -135,18 +151,31 @@ public struct GameFixes: Equatable, Sendable {
         moltenVKOnlyExecutables[WindowsPath.lastComponent(windowsPath).lowercased()]
     }
 
-    /// The game that keeps a whole prefix on MoltenVK: one of its programs, or the game its
-    /// profile is for (a prefix made for the game's installer has no entry for the game until
-    /// it is installed, and the launcher starts the game itself). The driver is the same for
-    /// every program of a prefix, so it is the prefix that is kept there, not one program.
-    public static func moltenVKOnlyGame(in prefix: Prefix, profile: GameProfile? = nil) -> String? {
+    /// The game that keeps a whole prefix on MoltenVK: one of its programs. The driver is the
+    /// same for every program of a prefix, so it is the prefix that is kept there, not one
+    /// program. A prefix made for the game's installer has no entry for the game until it is
+    /// installed, so until then its programs (the installer, the launcher) use the prefix's
+    /// setting.
+    public static func moltenVKOnlyGame(in prefix: Prefix) -> String? {
         for program in prefix.metadata.programs {
             if let game = moltenVKOnlyGame(forWindowsPath: program.windowsPath) { return game }
         }
-        for executable in profile?.executables ?? [] {
-            if let game = moltenVKOnlyExecutables[executable.lowercased()] { return game }
-        }
         return nil
+    }
+
+    /// Arguments a game's program needs on the command line, by the program's file name (lower
+    /// case). They are added when FineWine starts the program and the prefix has Game fixes on;
+    /// the program's own arguments come after them, and one it has already is not added again.
+    /// A launcher that starts the game itself does not get them.
+    static let launchArgumentsByExecutable: [String: [String]] = [
+        // Arknights: Endfield (Unity) starts with Vulkan unless told otherwise, and draws its
+        // interface wrongly through MoltenVK; with Direct3D 11 it runs on DXMT.
+        "endfield.exe": ["-force-d3d11"],
+    ]
+
+    /// The arguments FineWine adds for the program at `windowsPath`, if it is one that needs some.
+    public static func launchArguments(forWindowsPath windowsPath: String) -> [String] {
+        launchArgumentsByExecutable[WindowsPath.lastComponent(windowsPath).lowercased()] ?? []
     }
 
     /// Call of Duty games up to WWII ask in Windows message boxes, before they read their

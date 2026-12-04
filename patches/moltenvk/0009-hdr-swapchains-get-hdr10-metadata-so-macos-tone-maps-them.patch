@@ -1,0 +1,110 @@
+HDR: an HDR swapchain gets HDR10 metadata so macOS tone-maps it; the metadata's scale is right
+
+Direct3D games present HDR on Vulkan as VK_COLOR_SPACE_HDR10_ST2084_EXT (PQ, in A2B10G10R10)
+or VK_COLOR_SPACE_EXTENDED_SRGB_LINEAR_EXT (scRGB, in R16G16B16A16_SFLOAT): vkd3d-proton,
+Wine's DXGI with vkd3d (runtime patch 0116), and Vulkan games. MoltenVK tagged the layer
+correctly (kCGColorSpaceITUR_2100_PQ / kCGColorSpaceExtendedLinearSRGB, EDR on), but:
+
+- vkSetHdrMetadataEXT built CAEDRMetadata with opticalOutputScale 1. Apple's header
+  (CAEDRMetadata.h): the scale is the nits of a linear buffer value of 1.0, and 10,000 is
+  assumed for normalized formats. With 1, scRGB is read as 1 nit per 1.0, a near-black
+  picture (OpenRAC hit the same). scRGB's 1.0 is 80 nits (Windows' definition), so the
+  scale is now 80 for the extended linear colour spaces and 10,000 otherwise. Metadata on a
+  swapchain that is not HDR no longer switches EDR on.
+- Without metadata, macOS does not tone-map an EDR layer: everything brighter than the
+  screen's current headroom (maximumExtendedDynamicRangeColorComponentValue, which follows
+  the brightness setting; 4x here on a MacBook Pro XDR screen against a 16x maximum) is
+  clipped, while games are told the screen's peak (DXGI: potential headroom x 100 nits) and
+  aim their highlights there. An HDR swapchain now gets HDR10 metadata with the system's
+  defaults from the start, replaced when the game sends its own; any other swapchain on the
+  layer drops it.
+- MetalFX upscaling of a smaller swapchain (0006) used the linear colour mode for float
+  formats, which expects values from 0 to 1; scRGB goes above 1. Float formats use the HDR
+  mode.
+
+FINEWINE_HDR_LOG=1 prints what an HDR swapchain gave the layer (tests/runtime/hdr-swapchain.c).
+
+diff --git a/MoltenVK/MoltenVK/GPUObjects/MVKSwapchain.mm b/MoltenVK/MoltenVK/GPUObjects/MVKSwapchain.mm
+--- a/MoltenVK/MoltenVK/GPUObjects/MVKSwapchain.mm
++++ b/MoltenVK/MoltenVK/GPUObjects/MVKSwapchain.mm
+@@ -240,7 +240,9 @@
+ 					case MTLPixelFormatRGBA16Float:
+ 					case MTLPixelFormatRGBA32Float:
+ 					case MTLPixelFormatRG11B10Float:
+-						desc.colorProcessingMode = MTLFXSpatialScalerColorProcessingModeLinear;
++						// FineWine: float swapchains are scRGB (HDR, values above 1.0), which
++						// MetalFX's linear mode does not expect; HDR mode also takes SDR linear.
++						desc.colorProcessingMode = MTLFXSpatialScalerColorProcessingModeHDR;
+ 						break;
+ 					default:
+ 						desc.colorProcessingMode = MTLFXSpatialScalerColorProcessingModePerceptual;
+@@ -552,6 +554,18 @@
+ static constexpr uint16_t FloatToCIE1931Unorm(float x) { return OSSwapHostToBigInt16((uint16_t)(x * 100000 / 2)); }
+ static inline CIE1931XY VkXYColorEXTToCIE1931XY(VkXYColorEXT xy) {
+ 	return { FloatToCIE1931Unorm(xy.x), FloatToCIE1931Unorm(xy.y) };
++}
++#endif
++
++#if MVK_MACOS
++// FineWine: nits per 1.0 of a linear (float) buffer for CAEDRMetadata. Windows' scRGB, which is
++// what EXTENDED_SRGB_LINEAR carries for Direct3D games, has 1.0 at 80 nits; for PQ the system
++// reads absolute nits from the encoding and uses 10,000 itself.
++static float fwOpticalOutputScale(CAMetalLayer* layer) {
++	CFStringRef name = layer.colorspace ? CGColorSpaceGetName(layer.colorspace) : nullptr;
++	if (name && CFEqual(name, kCGColorSpaceExtendedLinearSRGB)) { return 80.0f; }
++	if (name && CFEqual(name, kCGColorSpaceExtendedLinearITUR_2020)) { return 80.0f; }
++	return 10000.0f;
+ }
+ #endif
+ 
+@@ -594,12 +608,17 @@
+ 	NSData* colorVolData = [[NSData alloc] initWithBytes: &colorVol length: sizeof(colorVol)];
+ 	NSData* lightLevelData = [[NSData alloc] initWithBytes: &lightLevel length: sizeof(lightLevel)];
+     @autoreleasepool {
+-        CAEDRMetadata* caMetadata = [CAEDRMetadata HDR10MetadataWithDisplayInfo: colorVolData
+-                                                                    contentInfo: lightLevelData
+-                                                             opticalOutputScale: 1];
++        // FineWine: opticalOutputScale is how many nits a linear buffer value of 1.0 is
++        // (Apple: it is assumed to be 10,000 for normalized formats, PQ). Upstream passed 1,
++        // which makes scRGB (1.0 = 80 nits) a near-black picture. Metadata on a swapchain that
++        // is not HDR is ignored rather than switching EDR on for an SDR picture.
+         auto* mtlLayer = getCAMetalLayer();
+-        mtlLayer.EDRMetadata = caMetadata;
+-        mtlLayer.wantsExtendedDynamicRangeContent = YES;
++        if (mtlLayer.wantsExtendedDynamicRangeContent) {
++            CAEDRMetadata* caMetadata = [CAEDRMetadata HDR10MetadataWithDisplayInfo: colorVolData
++                                                                        contentInfo: lightLevelData
++                                                                 opticalOutputScale: fwOpticalOutputScale(mtlLayer)];
++            mtlLayer.EDRMetadata = caMetadata;
++        }
+     }
+ 	[colorVolData release];
+ 	[lightLevelData release];
+@@ -794,6 +813,27 @@
+ 			break;
+ 	}
+ 
++#if MVK_MACOS
++	// FineWine: an HDR swapchain gets HDR10 metadata from the start (the system's defaults until
++	// the game sends its own with vkSetHdrMetadataEXT). With metadata the system tone-maps the
++	// picture to what the screen can show right now; without it, everything brighter than the
++	// screen's current EDR headroom is clipped. Any other swapchain on this layer drops it.
++	@autoreleasepool {
++		bool fwHDR = (pCreateInfo->imageColorSpace == VK_COLOR_SPACE_HDR10_ST2084_EXT ||
++					  pCreateInfo->imageColorSpace == VK_COLOR_SPACE_EXTENDED_SRGB_LINEAR_EXT ||
++					  pCreateInfo->imageColorSpace == VK_COLOR_SPACE_BT2020_LINEAR_EXT);
++		mtlLayer.EDRMetadata = fwHDR ? [CAEDRMetadata HDR10MetadataWithDisplayInfo: nil
++																		 contentInfo: nil
++																  opticalOutputScale: fwOpticalOutputScale(mtlLayer)] : nil;
++		if (getenv("FINEWINE_HDR_LOG")) {
++			fprintf(stderr, "finewine-hdr: moltenvk swapchain colorspace %d format %lu edr %d metadata %d scale %.0f\n",
++					pCreateInfo->imageColorSpace, (unsigned long)mtlLayer.pixelFormat,
++					(int)mtlLayer.wantsExtendedDynamicRangeContent, (int)(mtlLayer.EDRMetadata != nil),
++					fwHDR ? fwOpticalOutputScale(mtlLayer) : 0.0f);
++		}
++	}
++#endif
++
+ 	// TODO: set additional CAMetalLayer properties before extracting drawables:
+ 	//	- presentsWithTransaction
+ 	//	- drawsAsynchronously

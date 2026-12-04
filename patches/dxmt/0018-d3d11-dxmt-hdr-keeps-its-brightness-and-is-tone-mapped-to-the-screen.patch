@@ -1,0 +1,153 @@
+d3d11, dxmt: HDR keeps its brightness and is tone-mapped to what the screen shows now
+
+On a Mac EDR screen DXMT reports an HDR10 output (peak: potential EDR headroom x 100 nits,
+1600 on a MacBook Pro XDR screen) and tags the layer PQ or extended linear sRGB with EDR. Its
+present shader then multiplied every HDR frame by current headroom / potential headroom: 4/16
+at a typical brightness here, 1.2/16 in the first frames before macOS raises the headroom. A
+game's paper white of 200 nits came out at 50: a dim, flat, washed-out picture. Its tone
+mapping (BT.2408 EETF, only reached with metadata, which upstream never accepted:
+SetHDRMetaData returned S_OK before using it) also clamped everything below 1 nit up to 1 nit,
+greying the blacks.
+
+macOS shows PQ's 100 nits (and 1.0 in an extended linear layer) at the screen's SDR white and
+can go up to its current EDR headroom; without CAEDRMetadata, more is clipped. So now:
+
+- HDR frames keep their levels. Only highlights above the current headroom x 100 nits are
+  tone-mapped, from the peak the game was told about (or the one its HDR10 metadata gives,
+  MaxCLL / max mastering luminance), every frame, so the picture follows the brightness
+  setting. Blacks stay black, and wide-gamut scRGB (negative components) is scaled as a whole
+  rather than clamped.
+- scRGB keeps Windows' 1.0 = 80 nits (shown at 0.8 of SDR white).
+- SetHDRMetaData passes HDR10 metadata to the presenter.
+- MetalFX upscaling of a smaller swapchain (patch 0004) used the default perceptual mode for
+  float (scRGB) back buffers, whose values go above 1.0: float formats use the HDR mode.
+
+FINEWINE_HDR_LOG=1 prints what the layer was given (tests/runtime/hdr-swapchain.c).
+
+diff --git a/src/d3d11/d3d11_swapchain.cpp b/src/d3d11/d3d11_swapchain.cpp
+--- a/src/d3d11/d3d11_swapchain.cpp
++++ b/src/d3d11/d3d11_swapchain.cpp
+@@ -1141,7 +1141,8 @@
+   HRESULT STDMETHODCALLTYPE SetHDRMetaData(DXGI_HDR_METADATA_TYPE Type,
+                                            UINT Size,
+                                            void *pMetaData) override {
+-                                            return S_OK;
++    // FineWine: upstream returned here, so a game's HDR10 metadata never reached the
++    // presenter; it now sets the peak HDR is tone-mapped from.
+     if (Type == DXGI_HDR_METADATA_TYPE_NONE) {
+       presenter->changeHDRMetadata(nullptr);
+       return S_OK;
+diff --git a/src/dxmt/dxmt_command.metal b/src/dxmt/dxmt_command.metal
+--- a/src/dxmt/dxmt_command.metal
++++ b/src/dxmt/dxmt_command.metal
+@@ -351,18 +351,20 @@
+   else if (present_with_hdr_metadata)
+     output_rgb = output_rgb * 80; // to nits
+   if (present_with_hdr_metadata) {
+-    // tone mapping: BT.2408 EETF + maxRGB
++    // FineWine: tone mapping (BT.2408 EETF on maxRGB) from the content's peak to what the
++    // screen can show right now (its current EDR headroom x 100 nits), and only when the
++    // content goes higher than that. Blacks stay black (no 1-nit floor), and the colour is
++    // scaled as a whole so wide-gamut scRGB values (negative components) are kept.
+     float max_content_luminance = meta.max_content_luminance;
+-    float min_content_luminance = 1; // in case of division by 0
+     float max_display_luminance = meta.max_display_luminance;
+-    float min_display_luminance = 0;
+-    float3 clamped = clamp(output_rgb, float3(min_content_luminance), float3(max_content_luminance));
+-    float3 clamped_pq = linear_to_pq(clamped);
+-    float maxRGB = max3(clamped_pq.x, clamped_pq.y, clamped_pq.z);
+-    float maxRGB2 = EETF(
+-      maxRGB, max_content_luminance, min_content_luminance, max_display_luminance, min_display_luminance
+-    );
+-    output_rgb = pq_to_linear(maxRGB2) / pq_to_linear(maxRGB) * clamped;
++    if (max_content_luminance > max_display_luminance) {
++      float3 clamped = clamp(output_rgb, float3(0), float3(max_content_luminance));
++      float maxRGB = linear_to_pq(max3(clamped.x, clamped.y, clamped.z));
++      float maxRGB2 = EETF(maxRGB, max_content_luminance, 0, max_display_luminance, 0);
++      float before = pq_to_linear(maxRGB);
++      float ratio = before > 1e-4 ? pq_to_linear(maxRGB2) / before : 1.0;
++      output_rgb = min(output_rgb, float3(max_content_luminance)) * ratio;
++    }
+   }
+   output_rgb *= edr_scale;
+   if (present_hdr_pq)
+diff --git a/src/dxmt/dxmt_presenter.cpp b/src/dxmt/dxmt_presenter.cpp
+--- a/src/dxmt/dxmt_presenter.cpp
++++ b/src/dxmt/dxmt_presenter.cpp
+@@ -121,29 +121,37 @@
+                                                    : nullptr;
+   if (unlikely(!pso_valid.test_and_set())) {
+     frame_presented_.wait(frame_requested_);
+-    buildRenderPipelineState(final_colorspace == WMTColorSpaceHDR_PQ, is_hdr && hdr_metadata != nullptr, sample_count_ > 1, gamma_version_ != 0);
++    // FineWine: HDR is always tone-mapped to the screen's current headroom, with or without
++    // metadata from the game (without it, the peak the game was told the screen has is used).
++    buildRenderPipelineState(final_colorspace == WMTColorSpaceHDR_PQ, is_hdr, sample_count_ > 1, gamma_version_ != 0);
+     layer_.setProps(layer_props_);
+     layer_.setColorSpace(final_colorspace);
+   }
+ 
+   DXMTPresentMetadata metadata;
+ 
++  // FineWine: macOS shows PQ 100 nits (and 1.0 in an extended linear layer) at the screen's
++  // SDR white, and can go as high as its current EDR headroom; anything above that is clipped.
++  // Upstream scaled the whole picture by current/potential headroom instead (a quarter of the
++  // brightness at typical settings: paper white at 50 nits, a dim and washed-out picture).
++  // Now the picture keeps its levels and only highlights above the current headroom are
++  // tone-mapped, from the peak the game was told about (DXGI output MaxLuminance, potential
++  // headroom x 100 nits) or the peak its HDR10 metadata gives.
++  double headroom = std::max<double>(display_edr_value_.maximum_edr_color_component_value, 1.0);
++  double potential = std::max<double>(display_edr_value_.maximum_potential_edr_color_component_value, 1.0);
+   metadata.edr_scale = 1.0;
+-  metadata.max_content_luminance = 10000;
+-  metadata.max_display_luminance = display_edr_value_.maximum_potential_edr_color_component_value * 100;
++  metadata.max_display_luminance = headroom * 100;
++  metadata.max_content_luminance = potential * 100;
+ 
+-  if (is_hdr) {
+-    metadata.edr_scale = display_edr_value_.maximum_edr_color_component_value /
+-                display_edr_value_.maximum_potential_edr_color_component_value;
+-
+-    if (hdr_metadata) {
+-      metadata.max_content_luminance = std::max<uint32_t>(
+-          {(uint32_t)metadata.max_display_luminance, hdr_metadata->max_content_light_level,
+-           hdr_metadata->max_mastering_luminance, hdr_metadata->max_frame_average_light_level}
+-      );
+-    }
++  if (is_hdr && hdr_metadata) {
++    uint32_t peak = std::max<uint32_t>(
++        {hdr_metadata->max_content_light_level, hdr_metadata->max_mastering_luminance}
++    );
++    if (peak)
++      metadata.max_content_luminance = std::min<uint32_t>(peak, 10000);
+   }
+ 
++  // scRGB 1.0 is 80 nits on Windows; 1.0 in the layer is the 100-nit reference white.
+   if (final_colorspace == WMTColorSpaceHDR_scRGB)
+     metadata.edr_scale *= 0.8;
+ 
+diff --git a/src/winemetal/unix/winemetal_unix.c b/src/winemetal/unix/winemetal_unix.c
+--- a/src/winemetal/unix/winemetal_unix.c
++++ b/src/winemetal/unix/winemetal_unix.c
+@@ -1549,6 +1549,11 @@
+   desc.inputHeight = info->input_height;
+   desc.outputWidth = info->output_width;
+   desc.outputHeight = info->output_height;
++  /* FineWine: float back buffers are scRGB, HDR's linear form with values above 1.0; the
++   * default (perceptual) mode is for gamma-encoded 0-1 values. */
++  if (desc.colorTextureFormat == MTLPixelFormatRGBA16Float || desc.colorTextureFormat == MTLPixelFormatRGBA32Float ||
++      desc.colorTextureFormat == MTLPixelFormatRG11B10Float)
++    desc.colorProcessingMode = MTLFXSpatialScalerColorProcessingModeHDR;
+   params->ret = (obj_handle_t)[desc newSpatialScalerWithDevice:(id<MTLDevice>)params->device];
+   [desc release];
+   return STATUS_SUCCESS;
+@@ -2375,6 +2380,10 @@
+     layer.colorspace = ref;
+     layer.wantsExtendedDynamicRangeContent = WMT_COLORSPACE_IS_HDR(colorspace);
+     CGColorSpaceRelease(ref);
++    /* FineWine: what the layer was given, for tests (tests/runtime/hdr-swapchain.c). */
++    if (getenv("FINEWINE_HDR_LOG"))
++      fprintf(stderr, "finewine-hdr: dxmt layer colorspace %d format %lu edr %d\n", (int)colorspace,
++              (unsigned long)layer.pixelFormat, (int)layer.wantsExtendedDynamicRangeContent);
+   });
+   params->ret = true;
+   return STATUS_SUCCESS;

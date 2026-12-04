@@ -410,7 +410,7 @@ public struct LogCollector {
                     + ", Direct3D 12: \(prefix.metadata.settings.direct3D12Backend.rawValue)",
                   "Debug logging: \(prefix.metadata.settings.debugLogging ? "on" : "off")"]
         if let runtime {
-            let choice = LaunchPlanner(runtime: runtime, prefix: prefix, profile: nil).vulkanChoice()
+            let choice = LaunchPlanner(runtime: runtime, prefix: prefix).vulkanChoice()
             lines.append("Vulkan in use: \(choice.driver.rawValue), Direct3D 12 in use: \(choice.direct3D12.rawValue)")
             lines += choice.notes.map { "  " + $0 }
         }
