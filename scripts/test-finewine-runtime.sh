@@ -808,6 +808,23 @@ if swiftc -O -o "$WORK/axmenu" "$REPO/tests/runtime/axmenu.swift" >"$WORK/paste-
 else
   echo "  - paste check skipped: needs the Accessibility permission for the terminal (and swiftc)"
 fi
+# Mac scroll events become Windows wheel steps as a wheel with clicks gives them on Windows: one
+# step of 120 per click whatever the speed, trackpad movement in whole steps, no momentum
+# (runtime patch 0115). Events go to the test program only. Needs the Accessibility permission.
+if [ "$("$WORK/axmenu" trusted 2>/dev/null)" = yes ] \
+   && swiftc -O -o "$WORK/wheel-events" "$REPO/tests/runtime/wheel-events.swift" >"$WORK/wheel-build.log" 2>&1 \
+   && "$MINGWA" -O1 -mwindows -o "$WORK/WheelTest.exe" "$REPO/tests/runtime/wheel.c" >>"$WORK/wheel-build.log" 2>&1; then
+  ( "$RT/bin/wine" "$WORK/WheelTest.exe" 10 </dev/null >/dev/null 2>&1 ) &
+  sleep 5
+  wpid="$(ps -axww -o pid,command | grep '[W]heelTest.exe' | grep -v -e zsh -e bash | awk '{print $1}' | head -n 1)"
+  "$WORK/wheel-events" "$wpid" 400 300 || true
+  wait
+  got="$(grep -v end "$WORK/wheel.txt" 2>/dev/null | tr '\n' ' ')"
+  if [ "$got" = "v 120 v 120 v 120 v 120 v 120 v 120 " ]; then pass "wheel clicks are one step each, trackpad movement whole steps, momentum dropped"
+  else fail "scroll events became: '${got}' (expected six steps of v 120)"; fi
+else
+  echo "  - wheel check skipped: needs the Accessibility permission for the terminal (and swiftc)"
+fi
 # Direct3D 11 into a window, through a swap chain, on DXMT: what every Direct3D 11 game does.
 # (The other Direct3D 11 checks render off screen.) A small window appears for a moment.
 MINGWX="$REPO/build/llvm-mingw/bin/x86_64-w64-mingw32-clang"

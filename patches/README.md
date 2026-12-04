@@ -417,6 +417,14 @@ kernel32 patches, which cannot be built as ARM64EC), against upstream Wine 11.21
   As in CrossOver, the text now goes to the window's thread as an `IM_SET_TEXT` event, handled
   straight after the input method has had the key; win32u keeps the key in hand per thread.
   Not tried with a real input method. Same write-up as 0061.
+- `0115-winemac-scrolling-gives-windows-sized-wheel-steps-without-momentum.patch`: scrolling
+  went much too far and kept going in Arknights. The Mac driver (upstream, same in CrossOver
+  26.3) passed on macOS's momentum events, sized trackpad travel at 20 points per WHEEL_DELTA,
+  turned one accelerated wheel click into several WHEEL_DELTAs, and sent fractional sizes. Now
+  momentum is dropped (`ScrollMomentum=y` to keep it), each click is one step of 120, 48 points
+  of travel make a step, and `UsePreciseScrolling` is off by default, so trackpad movement
+  comes in whole steps. Test: `tests/runtime/wheel.c` with `wheel-events.swift`. Not tried in a
+  game. Write-up: [`docs/project-information/45-scrolling.md`](../docs/project-information/45-scrolling.md).
 - `0060-winegstreamer-the-runtime-s-own-gstreamer-plugins.patch`: the runtime now brings
   GStreamer (built by `scripts/build-finewine-deps.sh`, decoding through macOS's own decoders).
   Before GStreamer is initialised, winegstreamer points it at `<runtime>/lib/gstreamer-1.0`,
