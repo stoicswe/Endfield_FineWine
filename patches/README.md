@@ -410,6 +410,13 @@ kernel32 patches, which cannot be built as ARM64EC), against upstream Wine 11.21
   `macdrv_ActivateKeyboardLayout` and patch 0022 swallowing releases of keys it had not
   converted. Tested by `tests/runtime/ime-keys.c`. Write-up:
   [`docs/project-information/35-keys-with-a-chinese-input-method.md`](../docs/project-information/35-keys-with-a-chinese-input-method.md).
+- `0114-winemac-win32u-input-method-text-is-handled-on-the-window-s-thread.patch`: the Mac
+  driver's text-input methods ran on the macOS main thread (not a Wine thread) and called into
+  win32u from there; an input method answering late made win32u post a window message from that
+  thread. Suspected cause of Genshin freezing on the first key press with a Chinese input method.
+  As in CrossOver, the text now goes to the window's thread as an `IM_SET_TEXT` event, handled
+  straight after the input method has had the key; win32u keeps the key in hand per thread.
+  Not tried with a real input method. Same write-up as 0061.
 - `0060-winegstreamer-the-runtime-s-own-gstreamer-plugins.patch`: the runtime now brings
   GStreamer (built by `scripts/build-finewine-deps.sh`, decoding through macOS's own decoders).
   Before GStreamer is initialised, winegstreamer points it at `<runtime>/lib/gstreamer-1.0`,
