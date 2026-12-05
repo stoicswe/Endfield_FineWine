@@ -435,6 +435,48 @@ kernel32 patches, which cannot be built as ARM64EC), against upstream Wine 11.21
   driver's EDR check), WineD3D's Direct3D 11 swapchain says it presents sRGB only, and win32u
   answers DISPLAYCONFIG_DEVICE_INFO_GET_SDR_WHITE_LEVEL (100 nits on an EDR screen). Also built
   into `winedxgi.dll`. Test: `tests/runtime/hdr-swapchain.c`. Write-up: [`docs/project-information/46-hdr.md`](../docs/project-information/46-hdr.md).
+- `0117-win32u-winemac-the-shader-overlay-counts-pipelines-and-has-a-detail-setting.patch`: the
+  overlay of 0098 grows. The shared block (`include/wine/finewine_shader_activity.h`) gets
+  whole-pipeline counters (48 to 72 bytes, ABI version 1), which KosmicKrisp fills, counting the
+  pipelines it serves from its shader cache. Three detail levels: compact (the old capsule),
+  detailed ("Building pipelines… 3,412 · 6/s · 1,204 from cache · 7 in progress") and off.
+  Set at start by `FINEWINE_SHADER_OVERLAY` and live by the Darwin notification state
+  `finewine.shaderoverlay` (1 off, 2 compact, 3 detailed), which FineWine's Metal HUD window sets.
+  Test: `tests/runtime/shader-overlay-compile.c` vulkan with +fwoverlay (the text is traced).
+- `0118-server-ntdll-tell-finewine-when-macos-privacy-refuses-a-folder.patch`: macOS privacy
+  (TCC) lets a program without permission create files in Documents, Desktop or Downloads but
+  refuses opening existing ones and listing folders (EPERM), so a game's saves and caches seem to
+  vanish. The server's `open_fd` and ntdll's case-insensitive lookup append the refused path to
+  `<prefix>/.finewine-privacy-refused` and post the Darwin notification
+  `finewine.privacy-refused`; FineWine turns that into a notification with "Open Privacy
+  Settings" and "Keep in Prefix" (docs/project-information/47-mac-folder-privacy.md). Statuses are
+  unchanged. Test: the runtime suite's unchangeable-file check (`chflags uchg` gives the same EPERM).
+- `0119-netprofm-throttle-getconnectivity-for-death-stranding-2.patch`: Valve's DEATH STRANDING 2
+  fix (ValveSoftware/wine 1729f00e, only on Valve's experimental_10.0): with SteamGameId (or
+  SteamAppId) 3280350, `INetworkListManager::GetConnectivity` sleeps 1 ms per call, so the game's
+  tight polling loop stops taking the cores its workers need (ValveSoftware/Proton#9593). FineWine's
+  Steam start now always sets SteamGameId/SteamAppId. Test: `tests/runtime/connectivity-throttle.c`.
+- `0120-kernelbase-proton-s-command-line-switches-for-named-chromium-programs.patch`: Proton's
+  table of switches appended when named NW.js/CEF/WebView2 programs start (Valve's bleeding-edge
+  2026-12-03), including `msedgewebview2.exe --no-sandbox` on ARM64; Proton's Paradox Launcher entry
+  is left out (FineWine's 0105 handles it). Test: `tests/runtime/command-line-additions.c`.
+- `0121-winegstreamer-proton-s-h264-decoder-cases-for-four-games.patch`: no Direct3D 11 output
+  from the H.264 decoder for 2009100, 2555360 and Phantom Blade Zero (4115450), no low-latency
+  decoding for 2009100, 2555360 and 1630110. Test: `tests/runtime/h264-game-cases.c`.
+- `0122-win32u-wine-ignore-startup-show-window-from-proton.patch`: `WINE_IGNORE_STARTUP_SHOW_WINDOW=1`
+  ignores the start-up show state (Proton sets it for Darktide; so does GameFixes).
+  Test: `tests/runtime/startup-show-window.c`.
+- `0123-ntdll-the-root-of-a-steam-game-s-volume-is-not-a-mount-point.patch`: the root of the volume
+  in STEAM_COMPAT_INSTALL_PATH is not reported as a reparse point (Proton, CW bug 28091).
+  Test: `tests/runtime/library-root.c`.
+- `0124-mmdevapi-spatial-audio-objects-go-inactive-from-proton.patch`: Valve's spatial-audio series
+  (CW bug 28119): SetEndOfStream/IsActive implemented, inactive objects not mixed and refused by
+  GetBuffer. Test: Wine's own spatialaudio test built standalone (482 tests, 0 failures).
+- `0125-win32u-fill-the-palette-of-8-bit-bitmaps-from-an-8-bit-display-dc.patch`: upstream 80bac988
+  via Proton (Wine bug 60531): 8-bit bitmaps from an 8-bit display DC get the default palette
+  instead of drawing black. Built, not run (needs an 8-bit display mode).
+
+  What was compared and what was left out (0119-0125): [`docs/project-information/48-proton-update-2026-12.md`](../docs/project-information/48-proton-update-2026-12.md).
 - `0060-winegstreamer-the-runtime-s-own-gstreamer-plugins.patch`: the runtime now brings
   GStreamer (built by `scripts/build-finewine-deps.sh`, decoding through macOS's own decoders).
   Before GStreamer is initialised, winegstreamer points it at `<runtime>/lib/gstreamer-1.0`,
@@ -752,6 +794,8 @@ builds for the CrossOver payloads do not get these. Apache-2.0, like MoltenVK.
   right opticalOutputScale (80 for scRGB, 10,000 otherwise; upstream's 1 makes scRGB near
   black) and is ignored for SDR swapchains; MetalFX upscaling of float swapchains uses the HDR
   colour mode. `FINEWINE_HDR_LOG=1` prints what the layer got. Write-up: [`docs/project-information/46-hdr.md`](../docs/project-information/46-hdr.md).
+- `0010-the-shared-overlay-header-has-the-pipeline-counters.patch`: the header copy of runtime
+  0117 (pipeline counters, 72 bytes). MoltenVK does not use the new fields.
 
 The patches apply as a series on `0001`. Details and limits are in
 [`docs/project-information/21-metal4-and-ray-tracing.md`](../docs/project-information/21-metal4-and-ray-tracing.md).
@@ -934,6 +978,8 @@ FEX's Windows ARM64EC build is installed in the runtime as `xtajit64.dll`, and i
   metadata, which SetHDRMetaData now passes on (upstream returned before using it). MetalFX
   upscaling of float back buffers uses the HDR mode. `FINEWINE_HDR_LOG=1` prints what the layer
   got. Write-up: [`docs/project-information/46-hdr.md`](../docs/project-information/46-hdr.md).
+- `0019-winemetal-the-shared-overlay-header-has-the-pipeline-counters.patch`: the header copy
+  of runtime 0117 (pipeline counters, 72 bytes). DXMT does not use the new fields.
 - `build-arm64ec-finewine.txt` is the meson cross file `scripts/build-dxmt.sh` builds DXMT with.
   It is DXMT's own ARM64EC cross file plus one linker flag (see the comment in the file).
 
@@ -996,6 +1042,8 @@ the crates its `unix/Cargo.lock` pins); the DLLs are the release's.
   of the header (`unix/unix/src/shader_activity.rs`), and reports the prewarm list as `queued`.
   Its helper pipelines (present, blit, clears, uploads, depth transfer) stay out. The Metal view
   exists before the prewarm starts (`AttachMetalLayer` comes before `spawn_native_encoder`).
+- `0003-the-overlay-block-mirror-has-the-pipeline-counters.patch`: the Rust mirror of the block
+  gets runtime 0117's three pipeline counters (72 bytes); mtld3d does not use them.
 
 ## `kosmickrisp/` — KosmicKrisp, the runtime's second Vulkan driver
 
@@ -1376,6 +1424,15 @@ Each patch says how it was checked; all four are FineWine's own.
   into SDR. PQ and HLG now get EDR in any format; HDR swapchains get CAEDRMetadata from the
   start with the right scale (80 for scRGB, not 1), and MetalFX takes float input in its HDR
   mode. Write-up: [`docs/project-information/46-hdr.md`](../docs/project-information/46-hdr.md).
+- `0040-kk-pipelines-reach-the-finewine-overlay-with-cache-hits.patch`: FineWine's own. Each
+  vkCreateGraphicsPipelines / vkCreateComputePipelines counts its pipelines into runtime 0117's
+  pipeline counters, as "from cache" when no shader set was compiled on its thread meanwhile
+  (`kk_fw_pipelines.c`); vk_meta's pipelines are left out. Carries the 72-byte header.
+- `0041-kk-msl-values-are-declared-where-they-are-defined.patch`: FineWine's own. nir_to_msl
+  declares an SSA value at its definition (`float t5 = ...;`) instead of at the top of the
+  function, when every use is inside the loop, if or function its block is in. Metal's SROA
+  and inliner were most of the compile time with 55,000 top-level locals: DEATH STRANDING 2's
+  biggest shader compiles in 12 s instead of 22 s.
 
 ## `vkd3d-proton/` — vkd3d-proton, Direct3D 12 on KosmicKrisp
 

@@ -490,6 +490,20 @@ struct ConfigurationTab: View {
                 .disabled(lacks(.liveControls) || !draft.macAppearance)
             }
 
+            Card(title: l10n.tr("config.folders_card"), symbol: "folder", footnote: l10n.tr("config.folders_footnote")) {
+                ForEach([ProtectedMacFolder.documents, .downloads]) { folder in
+                    Toggle(isOn: Binding(
+                        get: { draft.foldersKeptInPrefix.contains(folder) },
+                        set: { keep in
+                            draft.foldersKeptInPrefix.removeAll { $0 == folder }
+                            if keep { draft.foldersKeptInPrefix.append(folder) }
+                        })) {
+                        Text(l10n.tr("config.folder_keep_title", folder.displayName))
+                        Text(l10n.tr("config.folder_keep_desc", folder.displayName))
+                    }
+                }
+            }
+
             Card(title: l10n.tr("config.keyboard_card"), symbol: "keyboard") {
                 Toggle(l10n.tr("config.left_opt_alt"), isOn: $draft.leftOptionIsAlt)
                 Toggle(l10n.tr("config.right_opt_alt"), isOn: $draft.rightOptionIsAlt)

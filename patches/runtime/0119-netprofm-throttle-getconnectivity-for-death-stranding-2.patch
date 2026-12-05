@@ -1,0 +1,59 @@
+netprofm: throttle GetConnectivity for DEATH STRANDING 2
+
+From Valve's Wine, ValveSoftware/wine 1729f00e ("netprofm: HACK: Throttle
+list_manager_GetConnectivity() for Death Stranding 2", Paul Gofman, CW bug 28612). It is on
+Valve's experimental_10.0 branch only; proton_11.0, experimental_11.0 and bleeding-edge
+(checked 2026-12-04) do not have it.
+
+DEATH STRANDING 2 (Steam 3280350) calls INetworkListManager::GetConnectivity in a tight loop.
+Wine answers at once, so the loop keeps a core busy that the game's worker threads need
+(ValveSoftware/Proton#9593); the first start's shader-compiling screen moves much more slowly.
+With the game's Steam id in SteamGameId (or, when that is unset, SteamAppId; Proton reads
+SteamGameId only) every call now sleeps a millisecond, as in Proton. The id is read
+once per process. Every other program is unchanged.
+
+FineWine's Steam start now sets SteamGameId and SteamAppId to the app id whenever Steam
+left them out (finewine-app SteamPlay.swift), so the check sees the game.
+
+Test: tests/runtime/connectivity-throttle.c in the runtime test script: 200 calls take
+0 ms without the id and 262 ms (ARM64) / 926 ms (x64, under FEX) with it.
+
+Generated-by: LLM
+
+diff -ru a/dlls/netprofm/list.c b/dlls/netprofm/list.c
+--- a/dlls/netprofm/list.c
++++ b/dlls/netprofm/list.c
+@@ -1362,6 +1362,25 @@
+ 
+     *pbIsConnected = VARIANT_FALSE;
+     return S_OK;
++}
++
++/* FineWine, from Proton (ValveSoftware/wine 1729f00e, CW bug 28612): DEATH STRANDING 2
++ * (3280350) asks for the connectivity in a tight loop. Answered at once, that loop takes the
++ * cores its worker threads need (ValveSoftware/Proton#9593), and the first start's shader
++ * screen hardly moves. A millisecond's sleep per call, for this game only, as Proton does. */
++static BOOL throttle_connectivity(void)
++{
++    static LONG cached = -1;
++    char id[16];
++
++    if (cached == -1)
++    {
++        DWORD len = GetEnvironmentVariableA( "SteamGameId", id, sizeof(id) );
++        if (!len || len >= sizeof(id)) len = GetEnvironmentVariableA( "SteamAppId", id, sizeof(id) );
++        cached = len && len < sizeof(id) && !strcmp( id, "3280350" );
++        if (cached) ERR( "GetConnectivity() throttle hack.\n" );
++    }
++    return cached;
+ }
+ 
+ static HRESULT WINAPI list_manager_GetConnectivity(
+@@ -1389,6 +1408,7 @@
+     }
+ 
+     TRACE( "<- %#x\n", *pConnectivity );
++    if (throttle_connectivity()) Sleep( 1 );
+     return S_OK;
+ }
+ 

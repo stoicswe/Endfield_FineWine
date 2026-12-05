@@ -680,6 +680,10 @@ extension PrefixService {
 
         var env = base.environment
         for (name, value) in run.steamEnvironment { env[name] = value }
+        // Steam does not always set SteamGameId (Proton's script says so too), and the runtime's
+        // single-game cases read it (or SteamAppId): DEATH STRANDING 2's GetConnectivity throttle,
+        // runtime 0119, among them. Both get the app id the run was found by when Steam left them out.
+        for name in ["SteamGameId", "SteamAppId"] where (env[name] ?? "").isEmpty { env[name] = run.appID }
         // After what is there already: vkd3d-proton's folder, when the prefix uses it, stays first.
         let bridgePath = bridge.appendingPathComponent("wine").path
         env["WINEDLLPATH"] = [env["WINEDLLPATH"], bridgePath].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ":")

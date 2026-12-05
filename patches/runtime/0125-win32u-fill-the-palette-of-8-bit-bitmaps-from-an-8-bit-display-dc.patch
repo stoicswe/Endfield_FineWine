@@ -1,0 +1,27 @@
+win32u: fill the palette of 8-bit bitmaps made from an 8-bit display DC, from Proton
+
+Valve's Wine cherry-picked upstream commit 80bac988 (Wine bug 60531, CW bug 28084); Wine
+11.21 does not have it yet. In an 8-bit display mode, CreateCompatibleBitmap on a display DC
+makes an 8-bit DIB section and asked the DC for its palette. Display DCs have none, so the
+colour table stayed empty and the bitmap drew black (the file dialog's icons, and old games'
+sprites, in 256-colour mode). The default colour table is now filled in.
+
+Built; not run here (it needs the display switched to 8 bits per pixel). Upstream's test is
+user32/tests/monitor.c test_display_dc.
+
+Generated-by: LLM
+
+diff -ru a/dlls/win32u/bitmap.c b/dlls/win32u/bitmap.c
+--- a/dlls/win32u/bitmap.c
++++ b/dlls/win32u/bitmap.c
+@@ -89,9 +89,8 @@
+             bi->bmiHeader.biPlanes = 1;
+             bi->bmiHeader.biBitCount = 8;
+             bi->bmiHeader.biCompression = BI_RGB;
+-            bi->bmiHeader.biClrUsed = 256;
+             bi->bmiHeader.biClrImportant = 256;
+-            NtGdiDoPalette( hdc, 0, 256, bi->bmiColors, NtGdiGetDIBColorTable, FALSE );
++            fill_default_color_table( bi );
+             return NtGdiCreateDIBSection( hdc, NULL, 0, bi, DIB_RGB_COLORS, 0, 0, 0, NULL );
+         }
+         /* A 16-bit display DC -> Create a 32-bit DDB */

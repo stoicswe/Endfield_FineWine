@@ -985,3 +985,29 @@
 "profile.detail_desktop" = "Virtual desktop";
 "profile.detail_dll_overrides" = "DLL overrides";
 "profile.detail_environment" = "Environment variables";
+
+/* Mac folders and macOS privacy (MacFolderAccess, MacFolderPermissions) */
+"macfolder.documents" = "Documents";
+"macfolder.desktop" = "Desktop";
+"macfolder.downloads" = "Downloads";
+"macfolder.explain_title" = "Games use your %@ folder";
+"macfolder.explain_body" = "Windows games keep saved games, settings and shader caches in their Documents folder, and launchers save to Downloads. FineWine links these Windows folders to your Mac's %2$@, so “%1$@” finds its files again and you can find them in the Finder.\n\nmacOS will now ask whether FineWine may use them. Programs started from FineWine share FineWine's permission. If you'd rather keep the files apart, keep the folders inside this prefix instead.";
+"macfolder.continue" = "Continue";
+"macfolder.keep_button" = "Keep in Prefix";
+"macfolder.refused_title" = "FineWine isn't allowed to use your %@ folder";
+"macfolder.refused_body" = "“%1$@” can create files in %2$@ but cannot open them again or look inside folders there, so saved games and settings may seem to vanish.\n\nAllow FineWine in System Settings > Privacy & Security > Files & Folders, or keep this prefix's %2$@ inside the prefix.";
+"macfolder.open_settings" = "Open Privacy Settings";
+"macfolder.start_anyway" = "Start Anyway";
+"macfolder.dont_ask_prefix" = "Don't ask again for this prefix";
+"macfolder.err_keep" = "Couldn't keep %@ inside the prefix";
+"macfolder.err_not_empty" = "The prefix's own %1$@ folder has files in it, so it can't be linked to your Mac's again without hiding them. Move them out first: %2$@";
+"macfolder.notify_title" = "“%1$@” was refused your %2$@ folder";
+"macfolder.notify_body_here" = "macOS keeps FineWine out of %@, so the game may lose its saves or settings. Allow FineWine in Privacy & Security > Files & Folders, or keep the folder inside the prefix.";
+"macfolder.notify_body_other" = "The game was started by another app, such as Steam, that macOS keeps out of %@. Allow that app in Privacy & Security > Files & Folders, or keep the folder inside the prefix.";
+"macfolder.notify_drive_title" = "“%@” was refused a drive";
+"macfolder.notify_drive_body_here" = "macOS keeps FineWine out of the drive “%@”. Allow FineWine for removable or network volumes in Privacy & Security > Files & Folders.";
+"macfolder.notify_drive_body_other" = "The game was started by another app, such as Steam, that macOS keeps out of the drive “%@”. Allow that app in Privacy & Security > Files & Folders.";
+"config.folders_card" = "Windows folders";
+"config.folders_footnote" = "Wine links a prefix's Documents and Downloads to your Mac's. macOS asks before a program may use them; kept inside the prefix, they need no permission but are only found there (Open in Finder).";
+"config.folder_keep_title" = "Keep %@ inside this prefix";
+"config.folder_keep_desc" = "Programs get a %@ folder of their own instead of yours. Turning it off links it to yours again, when the prefix's own is empty.";

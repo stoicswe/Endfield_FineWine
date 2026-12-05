@@ -1,0 +1,152 @@
+kernelbase: Proton's command-line switches for named Chromium-based programs
+
+Proton's kernelbase appends a switch to the command line of some programs when they are
+started (hack_append_command_line in CreateProcessInternalW). FineWine had none of it. They
+are NW.js games, CEF launchers and Microsoft's WebView2 that fail with Chromium's defaults
+under Wine: direct composition turned off, ANGLE on Direct3D 9 or OpenGL, SwiftShader, or the
+GPU work kept in the main process. The table is Valve's as of bleeding-edge 2026-12-03,
+including two entries newer than the DWProton 11.0-16 tree the earlier port used:
+
+- msedgewebview2.exe gets --no-sandbox on ARM64 (CW bug 27281): WebView2's sandboxed
+  renderers do not start on ARM64 Wine. Applies to x64 WebView2 under FEX as well, because
+  the ARM64EC kernelbase starts it.
+- 8Bit Fiesta (nw.exe) gets --disable_direct_composition=1 (CW bug 27656).
+
+An entry matches a part of the program's path (and two of them also the SteamGameId). Left
+out: Proton's "Paradox Launcher.exe --use-angle=gl"; FineWine gives that launcher its own
+switches (runtime 0015/0105, checked with the 2026.15 launcher). Where FineWine adds its own
+Chromium switches to a program (finewine_check_chromium), they come later on the command line,
+and Chromium uses the last value of a switch, so FineWine's keep precedence there.
+
+Test: tests/runtime/command-line-additions.c in the runtime test script (a copy of itself as
+"8Bit Fiesta Steam\nw.exe" sees the switch, started with and without an application name; a
+plain nw.exe does not), ARM64 and x64.
+
+Generated-by: LLM
+
+diff -ru a/dlls/kernelbase/process.c b/dlls/kernelbase/process.c
+--- a/dlls/kernelbase/process.c
++++ b/dlls/kernelbase/process.c
+@@ -520,6 +520,72 @@
+     return ret;
+ }
+ 
++/* FineWine, from Proton (kernelbase: hack_append_command_line): switches added to the command
++ * line of named Chromium-based programs (NW.js games, CEF launchers, WebView2) that fail with
++ * their defaults under Wine. Matched by a part of the program's path, some only for one Steam
++ * game. Proton's entry for the Paradox Launcher is left out: FineWine gives it its own switches
++ * (finewine_check_chromium, below). Where FineWine adds its own switches to a Chromium program,
++ * those come later on the command line and take precedence. */
++static const WCHAR *hack_append_command_line( const WCHAR *cmd )
++{
++    static const struct
++    {
++        const WCHAR *exe_name;
++        const WCHAR *append;
++        const char *steamgameid;
++    }
++    options[] =
++    {
++#if defined(__aarch64__) || defined(__arm64ec__)
++        {L"msedgewebview2.exe", L" --no-sandbox"},
++#endif
++        {L"8Bit Fiesta Steam\\nw.exe", L" --disable_direct_composition=1"},
++        {L"Elisa The Innkeeper - Prequel\\nw.exe", L" --disable_direct_composition=1"},
++        {L"UniverseGenerator.exe", L" --disable_direct_composition=1"},
++        {L"Blaite\\nw.exe", L" --disable_direct_composition=1"},
++        {L"Click&Fight.exe", L" --disable_direct_composition=1"},
++        {L"Willful.exe", L" --disable_direct_composition=1"},
++        {L"Banyu Lintar Angin - Little Storm -.exe", L" --disable_direct_composition=1"},
++        {L"Super\\Super.exe", L" --disable_direct_composition=1"},
++        {L"A Raven Monologue.exe", L" --use-angle=d3d9"},
++        {L"antenna\\antenna.exe", L" --use-angle=d3d9"},
++        {L"Bloody Walls\\game.exe", L" --disable_direct_composition=1"},
++        {L"Insanitys Blade\\nw.exe", L" --use-gl=swiftshader"},
++        {L"Warhammer2.exe", L" --in-process-gpu"},
++        {L"SummerIslands.exe", L" --in-process-gpu"},
++        {L"Montaro\\nw.exe", L" --use-gl=swiftshader"},
++        {L"Aisling and the Tavern of Elves\\nw.exe", L" --use-gl=swiftshader"},
++        {L"Snares of Ruin 2\\SoR2.exe", L" --use-gl=swiftshader"},
++        {L"OlympiaRising.exe", L" --use-gl=swiftshader"},
++        {L"nw.exe.exe", L" --use-angle=d3d9"},
++        {L"DC Universe Online\\LaunchPad.exe", L" --use-gl=swiftshader"},
++        {L"PlanetSide 2\\LaunchPad.exe", L" --use-gl=swiftshader"},
++        {L"PaladinLias\\Game.exe", L" --use-gl=desktop"},
++        {L"EverQuest 2\\LaunchPad.exe", L" --use-gl=swiftshader"},
++        {L"Everquest F2P\\LaunchPad.exe", L" --use-gl=swiftshader"},
++        {L"Red Tie Runner.exe", L" --use-angle=gl"},
++        {L"UnrealCEFSubProcess.exe", L" --use-gl=swiftshader", "2316580"},
++        {L"UnrealCEFSubProcess.exe", L" --use-angle=d3d9", "2684500"},
++    };
++    unsigned int i;
++    char sgi[64];
++
++    if (!cmd) return NULL;
++
++    for (i = 0; i < ARRAY_SIZE(options); ++i)
++    {
++        if (wcsstr( cmd, options[i].exe_name ))
++        {
++            if (options[i].steamgameid && !(GetEnvironmentVariableA( "SteamGameId", sgi, sizeof(sgi) )
++                && !strcmp( sgi, options[i].steamgameid )))
++                continue;
++            FIXME( "HACK: appending %s to command line.\n", debugstr_w(options[i].append) );
++            return options[i].append;
++        }
++    }
++    return NULL;
++}
++
+ /**********************************************************************
+  *           CreateProcessInternalW   (kernelbase.@)
+  */
+@@ -536,6 +602,7 @@
+     RTL_USER_PROCESS_PARAMETERS *params = NULL;
+     RTL_USER_PROCESS_INFORMATION rtl_info = { 0 };
+     HANDLE debug = 0;
++    const WCHAR *append;
+     ULONG nt_flags = 0;
+     NTSTATUS status;
+ 
+@@ -553,10 +620,40 @@
+                 return FALSE;
+             swprintf( tidy_cmdline, lstrlenW(app_name) + 3, L"\"%s\"", app_name );
+         }
++        else if ((append = hack_append_command_line( app_name )))
++        {
++            if (!(tidy_cmdline = RtlAllocateHeap( GetProcessHeap(), 0,
++                                                  sizeof(WCHAR) * (lstrlenW(cmd_line) + lstrlenW(append) + 1) )))
++                return FALSE;
++            lstrcpyW( tidy_cmdline, cmd_line );
++            lstrcatW( tidy_cmdline, append );
++        }
+     }
+     else
+     {
+-        if (!(tidy_cmdline = get_file_name( cmd_line, name, ARRAY_SIZE(name) ))) return FALSE;
++        WCHAR *cmdline_new = NULL;
++
++        if ((append = hack_append_command_line( cmd_line )))
++        {
++            if (!(cmdline_new = RtlAllocateHeap( GetProcessHeap(), 0, sizeof(WCHAR)
++                                                 * (lstrlenW(cmd_line) + lstrlenW(append) + 1) )))
++                return FALSE;
++            lstrcpyW( cmdline_new, cmd_line );
++            lstrcatW( cmdline_new, append );
++        }
++
++        tidy_cmdline = get_file_name( cmdline_new ? cmdline_new : cmd_line, name, ARRAY_SIZE(name) );
++        if (!tidy_cmdline)
++        {
++            HeapFree( GetProcessHeap(), 0, cmdline_new );
++            return FALSE;
++        }
++        if (cmdline_new)
++        {
++            /* tidy_cmdline is freed at the end when it differs from cmd_line */
++            if (cmdline_new == tidy_cmdline) cmd_line = NULL;
++            else HeapFree( GetProcessHeap(), 0, cmdline_new );
++        }
+         app_name = name;
+     }
+ 

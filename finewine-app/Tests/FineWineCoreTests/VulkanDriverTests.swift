@@ -58,6 +58,7 @@ final class VulkanDriverTests: XCTestCase {
         var expected = planner.environment()
         expected["FINEWINE_APP_NAME"] = "Game"
         expected["FINEWINE_APP_EXE"] = "Game.exe"
+        expected[ShaderOverlay.environmentVariable] = ShaderOverlay.detail.rawValue
         XCTAssertEqual(plan.environment, expected)
     }
 

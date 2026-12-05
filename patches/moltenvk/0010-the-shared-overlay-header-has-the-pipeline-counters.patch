@@ -1,0 +1,58 @@
+The shared overlay header has the pipeline counters
+
+Runtime patch 0117 grows `finewine_shader_activity` from 48 to 72 bytes with whole-pipeline
+counters (pipelines_started, pipelines_finished, pipelines_cached) and the helpers for them.
+MoltenVK counts Metal compiles as before (patch 0008) and does not use the new fields; its
+copy of the header stays byte-identical to the runtime's, as every layer's must. Built against
+a runtime without 0117, MoltenVK now finds the block too small and counts nothing (they ship
+together).
+
+Generated-by: LLM
+
+diff --git a/MoltenVK/MoltenVK/Utility/finewine_shader_activity.h b/MoltenVK/MoltenVK/Utility/finewine_shader_activity.h
+--- a/MoltenVK/MoltenVK/Utility/finewine_shader_activity.h
++++ b/MoltenVK/MoltenVK/Utility/finewine_shader_activity.h
+@@ -1,4 +1,4 @@
+-/* finewine_shader_activity.h - FineWine shader-compile activity, ABI version 1.
++/* finewine_shader_activity.h - FineWine shader-compile activity, ABI version 1 (size 72 adds pipelines).
+  * The block is defined and exported by Wine's win32u.so; winemac.drv draws an overlay from it.
+  * Graphics layers (DXMT, mtld3d, MoltenVK, KosmicKrisp) copy this file verbatim.
+  * Per compile: two atomic adds and one atomic load. No locks, no allocation, no syscalls.
+@@ -24,6 +24,11 @@
+     uint32_t reserved;     /* 0 */
+     void   (*wake)(void);  /* atomic: set by winemac once Cocoa runs, NULL before.
+                               Only signals a CFRunLoopSource: thread-safe, no allocation, never blocks. */
++    /* Since size 72 (48 before). Whole pipelines, for layers that build them from a shader cache too
++     * (KosmicKrisp): a pipeline served from the cache makes no Metal compile at all. */
++    uint64_t pipelines_started;   /* atomic: pipeline creations begun */
++    uint64_t pipelines_finished;  /* atomic: pipeline creations ended */
++    uint64_t pipelines_cached;    /* atomic: of those ended, served whole from a shader cache */
+ };
+ static inline struct finewine_shader_activity *finewine_shader_activity_get(void)
+ {
+@@ -54,6 +59,25 @@
+ {
+     if (a) __atomic_fetch_add(&a->finished, 1, __ATOMIC_RELEASE);
+ }
++static inline struct finewine_shader_activity *finewine_shader_pipeline_begin(void)
++{
++    struct finewine_shader_activity *a = finewine_shader_activity_get();
++    if (!a) return NULL;
++    __atomic_fetch_add(&a->pipelines_started, 1, __ATOMIC_SEQ_CST);
++    if (__atomic_load_n(&a->sleeping, __ATOMIC_SEQ_CST) &&
++        __atomic_exchange_n(&a->sleeping, 0, __ATOMIC_SEQ_CST))
++    {
++        void (*wake)(void) = __atomic_load_n(&a->wake, __ATOMIC_ACQUIRE);
++        if (wake) wake();
++    }
++    return a;
++}
++static inline void finewine_shader_pipeline_end(struct finewine_shader_activity *a, int cached)
++{
++    if (!a) return;
++    if (cached) __atomic_fetch_add(&a->pipelines_cached, 1, __ATOMIC_RELAXED);
++    __atomic_fetch_add(&a->pipelines_finished, 1, __ATOMIC_RELEASE);
++}
+ static inline void finewine_shader_queue_add(int64_t delta)
+ {
+     struct finewine_shader_activity *a = finewine_shader_activity_get();

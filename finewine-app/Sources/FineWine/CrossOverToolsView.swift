@@ -1,6 +1,7 @@
 import SwiftUI
 import AppKit
 import UniformTypeIdentifiers
+import FineWineCore
 
 enum CrossOverTool: String {
     case bottleSettings, efmi, notProton, metalHUD
@@ -35,6 +36,7 @@ struct CrossOverToolsView: View {
     @State private var notice: String?
     @State private var error: String?
     @State private var working = false
+    @State private var overlayDetail = ShaderOverlay.detail
 
     var body: some View {
         ZStack {
@@ -42,6 +44,7 @@ struct CrossOverToolsView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     header
+                    if tool == .metalHUD { shaderOverlayCard }
                     bottlePicker
                     switch tool {
                     case .bottleSettings: settingsContent
@@ -68,7 +71,9 @@ struct CrossOverToolsView: View {
                 .fwGlass(tint: Look.wine.opacity(0.2), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             VStack(alignment: .leading, spacing: 3) {
                 Text(tool.title).font(.title2.weight(.semibold))
-                Text("Works with a selected CrossOver bottle. FineWine prefixes are not changed.")
+                Text(tool == .metalHUD
+                     ? "The shader overlay is for FineWine's games. The Metal HUD below works with a selected CrossOver bottle."
+                     : "Works with a selected CrossOver bottle. FineWine prefixes are not changed.")
                     .font(.callout).foregroundStyle(.secondary)
             }
             Spacer()
@@ -154,6 +159,31 @@ struct CrossOverToolsView: View {
                     .disabled(efmiFolder.map(CrossOverTools.efmiApplied) != true || working)
             }
         }
+    }
+
+    /// FineWine's own overlay while a game compiles shaders: on or off and how much it says.
+    /// Running games follow a change at once (ShaderOverlay.publish).
+    private var shaderOverlayCard: some View {
+        Card(title: "Shader compile overlay", symbol: "cpu",
+             footnote: "Shown in a FineWine game's window while it compiles shaders. Detailed counts whole pipelines where the graphics driver reports them (KosmicKrisp): built, per second, from the shader cache and in progress. Applies to running games at once.") {
+            Toggle("Show the overlay", isOn: Binding(
+                get: { overlayDetail != .off },
+                set: { setOverlayDetail($0 ? ShaderOverlay.lastShown : .off) }))
+            Picker("Detail", selection: Binding(
+                get: { overlayDetail == .off ? .compact : overlayDetail },
+                set: { setOverlayDetail($0) })) {
+                Text("Compact").tag(ShaderOverlayDetail.compact)
+                Text("Detailed").tag(ShaderOverlayDetail.detailed)
+            }
+            .pickerStyle(.segmented)
+            .disabled(overlayDetail == .off)
+        }
+    }
+
+    private func setOverlayDetail(_ detail: ShaderOverlayDetail) {
+        overlayDetail = detail
+        ShaderOverlay.detail = detail
+        ShaderOverlay.publish()
     }
 
     private var hudContent: some View {

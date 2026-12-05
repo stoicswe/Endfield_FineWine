@@ -97,6 +97,21 @@ else fail "wineboot failed (see below)"; tail -n 5 "$WORK/boot.log"; fi
 out="$("$RT/bin/wine" cmd /c echo finewine-ok </dev/null 2>/dev/null)"
 case "$out" in *finewine-ok*) pass "runs a Windows console program" ;; *) fail "cmd /c echo printed: $out" ;; esac
 
+# Runtime patch 0118: a refusal by macOS (EPERM, as from privacy for Documents) is written to
+# <prefix>/.finewine-privacy-refused for FineWine. A file marked unchangeable refuses being
+# opened for writing with the same EPERM, on any Mac.
+mkdir -p "$WORK/refused" && : > "$WORK/refused/locked.txt" && chflags uchg "$WORK/refused/locked.txt"
+rm -f "$WINEPREFIX/.finewine-privacy-refused"
+"$RT/bin/wine" cmd /c "echo x>Z:$(printf '%s' "$WORK/refused/locked.txt" | tr '/' '\\')" </dev/null >/dev/null 2>&1
+"$RT/bin/wineserver" -w 2>/dev/null
+chflags nouchg "$WORK/refused/locked.txt"
+if grep -q '/refused/locked.txt$' "$WINEPREFIX/.finewine-privacy-refused" 2>/dev/null; then
+  pass "a file macOS refuses is reported to FineWine"
+else
+  fail "no report of the refused file in .finewine-privacy-refused"
+fi
+rm -f "$WINEPREFIX/.finewine-privacy-refused"
+
 if [ -d "$SRC/include" ] && "$RT/bin/winegcc" -b aarch64-windows -I"$SRC/include" -I"$SRC/include/msvcrt" \
      -I"$OBJ/include" -L"$RT/lib/wine/aarch64-windows" -mconsole -o "$WORK/jit.exe" "$REPO/tests/runtime/jit.c" \
      >"$WORK/jit-build.log" 2>&1; then
@@ -318,6 +333,71 @@ else
     else fail "single-game cases: with the id '$with_id', without '$without'"; fi
   else
     fail "could not build tests/runtime/game-cases.c"; tail -n 3 "$WORK/game-cases-build.log"
+  fi
+  # Proton's DEATH STRANDING 2 throttle (runtime patch 0119): INetworkListManager::GetConnectivity
+  # sleeps a millisecond per call with the game's Steam id, and answers at once without it.
+  if "$MINGW" -O1 -o "$WORK/connectivity-throttle.exe" "$REPO/tests/runtime/connectivity-throttle.c" -lole32 -luuid >"$WORK/connectivity-build.log" 2>&1; then
+    with_id="$(SteamGameId=3280350 "$RT/bin/wine" "$WORK/connectivity-throttle.exe" </dev/null 2>/dev/null | tr -d '\r' | tail -n 1)"
+    without="$("$RT/bin/wine" "$WORK/connectivity-throttle.exe" </dev/null 2>/dev/null | tr -d '\r' | tail -n 1)"
+    m1="$(printf '%s' "$with_id" | sed -n 's/^connectivity: calls=200 ms=\([0-9]*\) hr=0 .*/\1/p')"
+    m0="$(printf '%s' "$without" | sed -n 's/^connectivity: calls=200 ms=\([0-9]*\) hr=0 .*/\1/p')"
+    if [ -n "$m1" ] && [ -n "$m0" ] && [ "$m1" -ge 200 ] && [ "$m0" -lt 100 ]; then
+      pass "GetConnectivity is throttled for DEATH STRANDING 2 only (200 calls: $m1 ms with its Steam id, $m0 ms without)"
+    else fail "DEATH STRANDING 2 throttle: with the id '$with_id', without '$without'"; fi
+  else
+    fail "could not build tests/runtime/connectivity-throttle.c"; tail -n 3 "$WORK/connectivity-build.log"
+  fi
+  # Proton's command-line switches for named Chromium programs (runtime patch 0120): a copy of the
+  # test as "8Bit Fiesta Steam\nw.exe" gets --disable_direct_composition=1 on both CreateProcess
+  # paths, a plain nw.exe does not.
+  if "$MINGW" -O1 -municode -o "$WORK/cmdline-additions-x64.exe" "$REPO/tests/runtime/command-line-additions.c" >"$WORK/cmdline-additions-build.log" 2>&1 \
+     && "$MINGWA_CS" -O1 -municode -o "$WORK/cmdline-additions-arm64.exe" "$REPO/tests/runtime/command-line-additions.c" >>"$WORK/cmdline-additions-build.log" 2>&1; then
+    bad=""
+    for arch in arm64 x64; do
+      got="$("$RT/bin/wine" "$WORK/cmdline-additions-$arch.exe" </dev/null 2>/dev/null | tr -d '\r' | tail -n 1)"
+      [ "$got" = "cmdline-additions: named=1 cmdline=1 other=0" ] || bad="$bad $arch: '$got';"
+    done
+    if [ -z "$bad" ]; then pass "Proton's command-line switches reach a named program on both CreateProcess paths and no other (ARM64, x64)"
+    else fail "command-line additions:$bad"; fi
+  else
+    fail "could not build tests/runtime/command-line-additions.c"; tail -n 3 "$WORK/cmdline-additions-build.log"
+  fi
+  # Proton's H.264 decoder cases (runtime patch 0121): Phantom Blade Zero's id turns off the
+  # decoder's Direct3D 11 output, nothing else does.
+  if "$MINGW" -O1 -o "$WORK/h264-game-cases.exe" "$REPO/tests/runtime/h264-game-cases.c" -lole32 -lmfplat -lmfuuid >"$WORK/h264-cases-build.log" 2>&1; then
+    with_id="$(SteamGameId=4115450 "$RT/bin/wine" "$WORK/h264-game-cases.exe" </dev/null 2>/dev/null | tr -d '\r' | tail -n 1)"
+    without="$("$RT/bin/wine" "$WORK/h264-game-cases.exe" </dev/null 2>/dev/null | tr -d '\r' | tail -n 1)"
+    if [ "$with_id" = "h264-cases: d3d11aware=0" ] && [ "$without" = "h264-cases: d3d11aware=1" ]; then
+      pass "the H.264 decoder offers Direct3D 11 output except to Phantom Blade Zero (Proton's case)"
+    else fail "H.264 decoder cases: with the id '$with_id', without '$without'"; fi
+  else
+    fail "could not build tests/runtime/h264-game-cases.c"; tail -n 3 "$WORK/h264-cases-build.log"
+  fi
+  # Proton's WINE_IGNORE_STARTUP_SHOW_WINDOW (runtime patch 0122): a program started minimised
+  # stays minimised without it and is not with it.
+  if "$MINGW" -O1 -municode -o "$WORK/startup-show-x64.exe" "$REPO/tests/runtime/startup-show-window.c" >"$WORK/startup-show-build.log" 2>&1 \
+     && "$MINGWA_CS" -O1 -municode -o "$WORK/startup-show-arm64.exe" "$REPO/tests/runtime/startup-show-window.c" >>"$WORK/startup-show-build.log" 2>&1; then
+    bad=""
+    for arch in arm64 x64; do
+      off="$("$RT/bin/wine" "$WORK/startup-show-$arch.exe" </dev/null 2>/dev/null | tr -d '\r' | tail -n 1)"
+      on="$(WINE_IGNORE_STARTUP_SHOW_WINDOW=1 "$RT/bin/wine" "$WORK/startup-show-$arch.exe" </dev/null 2>/dev/null | tr -d '\r' | tail -n 1)"
+      [ "$off" = "startup-show: iconic=1" ] && [ "$on" = "startup-show: iconic=0" ] || bad="$bad $arch: '$off' then '$on';"
+    done
+    if [ -z "$bad" ]; then pass "WINE_IGNORE_STARTUP_SHOW_WINDOW ignores the start-up show state, and only when set (ARM64, x64)"
+    else fail "WINE_IGNORE_STARTUP_SHOW_WINDOW:$bad"; fi
+  else
+    fail "could not build tests/runtime/startup-show-window.c"; tail -n 3 "$WORK/startup-show-build.log"
+  fi
+  # Proton's Steam-library root case (runtime patch 0123): Z:\ is a mount point, except when the
+  # Steam game is installed on that volume.
+  if "$MINGW" -O1 -o "$WORK/library-root.exe" "$REPO/tests/runtime/library-root.c" >"$WORK/library-root-build.log" 2>&1; then
+    off="$("$RT/bin/wine" "$WORK/library-root.exe" </dev/null 2>/dev/null | tr -d '\r' | tail -n 1)"
+    on="$(STEAM_COMPAT_INSTALL_PATH=/ "$RT/bin/wine" "$WORK/library-root.exe" </dev/null 2>/dev/null | tr -d '\r' | tail -n 1)"
+    if [ "$off" = "library-root: reparse=1" ] && [ "$on" = "library-root: reparse=0" ]; then
+      pass "the root of a Steam game's volume is not reported as a mount point; other volume roots are"
+    else fail "Steam library root: without '$off', with '$on'"; fi
+  else
+    fail "could not build tests/runtime/library-root.c"; tail -n 3 "$WORK/library-root-build.log"
   fi
   # Media playback (runtime patch 0060): Media Foundation's source reader decodes AAC audio, and
   # H.264 video when a clip can be made, through the runtime's GStreamer and macOS's own decoders,
@@ -2449,6 +2529,18 @@ if [ "$ov_glsl" = 1 ]; then
     done
     if [ -n "$archs" ] && [ -z "$bad" ]; then pass "the overlay shows while Vulkan pipelines compile through KosmicKrisp, counts them and goes:$archs"
     elif [ -n "$archs" ]; then fail "the overlay with Vulkan compiles through KosmicKrisp:$bad"; fi
+    # Detailed (runtime 0117, KosmicKrisp 0040): whole pipelines are counted, all 20 of them.
+    case " $ov_exes " in *" aarch64 "*)
+      ov_real aarch64 vulkan 20 20 40 FINEWINE_SHADER_OVERLAY=detailed >/dev/null
+      if grep -aq 'text Building pipelines… 20' "$WORK/ovr-aarch64-vulkan.log"; then
+        pass "the detailed overlay counts the 20 pipelines KosmicKrisp builds"
+      else fail "the detailed overlay with KosmicKrisp: $(grep -a 'text ' "$WORK/ovr-aarch64-vulkan.log" | tail -n 1 | tr -d '\r')"; fi
+      # Off: counted, never shown.
+      ov_real aarch64 vulkan 20 0 0 FINEWINE_SHADER_OVERLAY=off >/dev/null
+      if grep -aq 'the overlay off' "$WORK/ovr-aarch64-vulkan.log" && ! grep -aq 'shown over window' "$WORK/ovr-aarch64-vulkan.log"; then
+        pass "the overlay set off shows nothing while pipelines compile"
+      else fail "the overlay set off was shown (or never ran)"; fi ;;
+    esac
     "$RT/bin/wineserver" -k 2>/dev/null; "$RT/bin/wineserver" -w 2>/dev/null
     unset FINEWINE_VULKAN_DRIVER
     export WINEPREFIX="$WORK/pfx1"

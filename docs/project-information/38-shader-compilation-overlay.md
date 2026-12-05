@@ -22,11 +22,37 @@ shows how much of the current burst is done (see "The progress bar" below).
 
 Decisions (user):
 
-- It **always** shows while shaders compile. There is no setting, no switch in the app, no
-  prefix setting and no environment variable to turn it off. The app is unchanged.
+- ~~It **always** shows while shaders compile, with no setting.~~ Changed 2026-12-04 (user):
+  the Metal HUD window of the menu bar app has a switch and a detail level for it (see
+  "Detail levels" below).
 - The material is Apple's Liquid Glass (`NSGlassEffectView`) on macOS 26 and later. On macOS
   15-25 it is a dark HUD `NSVisualEffectView` with rounded corners.
 - A progress bar under the count (added 2026-11-30).
+
+## Detail levels (runtime 0117, 2026-12-04)
+
+The menu bar app's **Metal HUD…** window has a "Shader compile overlay" card: a switch and a
+Compact / Detailed choice. The choice is app-wide (`ShaderOverlay` in FineWineCore, user
+default `ShaderOverlayDetail`, compact when unset).
+
+- **Compact** is the capsule described here: "Compiling shaders… N (M waiting)".
+- **Detailed** counts whole pipelines when the layer reports them (KosmicKrisp, patch 0040):
+  "Building pipelines… 3,412 · 6/s · 1,204 from cache · 7 in progress". The rate is over the
+  last 5 s; "from cache" are pipelines Mesa's pipeline cache served whole (no NIR or MSL work),
+  which a game's second start is mostly made of. With DXMT or MoltenVK, which report Metal
+  compiles only: "Compiling shaders… N · r/s · M waiting".
+- **Off** shows nothing; counting, the stuck guard and sleeping go on.
+
+A program starts with `FINEWINE_SHADER_OVERLAY=off|compact|detailed` (every launch plan sets
+it). The app also sets the state of the Darwin notification `finewine.shaderoverlay` (1 off,
+2 compact, 3 detailed) and keeps its registration open so the system keeps the state; the
+overlay reads it on every tick, so a change reaches running games at once. The block grew from
+48 to 72 bytes for the pipeline counters (ABI version 1; DXMT 0019, MoltenVK 0010 and mtld3d
+0003 carry the new header). `+fwoverlay` traces the capsule's text when it changes.
+
+Why: in Death Stranding 2 the capsule only counted Metal compiles, so thousands of pipelines
+coming back from the cache on a second start looked like nothing, and there was no way to
+see the pipeline rate.
 
 ## How it works
 

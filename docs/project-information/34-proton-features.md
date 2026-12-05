@@ -3,6 +3,9 @@
 Status on 2026-11-23: **in progress.** This page lists what Proton has that FineWine now has,
 what it has that cannot work on a Mac, and what is still to do.
 
+Update 2026-12-04: Valve's changes up to its December 2026 branches (DEATH STRANDING 2's
+throttle and runtime 0119-0125) are in [48-proton-update-2026-12.md](48-proton-update-2026-12.md).
+
 ## Can a game be told it is on Proton?
 
 No, because Proton has no name of its own that a game asks for. A game finds out where it runs

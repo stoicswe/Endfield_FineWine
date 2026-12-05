@@ -1,0 +1,63 @@
+winegstreamer: Proton's H.264 decoder cases for four games
+
+Two single-game cases from Valve's Wine in the H.264 (video) decoder, which the earlier port
+(runtime 0059) left out with the rest of Proton's winegstreamer. These two sit in code that
+upstream Wine 11.21 shares with Proton, so they apply here as written:
+
+- MF_SA_D3D11_AWARE is FALSE for 2009100, 2555360 (CW bug 22581) and 4115450, Phantom Blade
+  Zero (CW bug 27953, newer than the DWProton 11.0-16 tree). These games mishandle frames
+  handed to them as Direct3D 11 textures.
+- Low-latency decoding is off for 2009100, 2555360 and 1630110 (CW bug 22581).
+
+Keyed on SteamGameId, which FineWine's Steam start sets (see runtime 0119).
+
+Not taken over from the same area: Proton's wg_parser alignment gate for 339340 and 1196590
+(it limits fixes that exist only in Proton's wg_parser; upstream has no fix_nv12/fix_yv12) and
+its HLS bitrate and bottom-padding hacks (Proton's own media code).
+
+Test: tests/runtime/h264-game-cases.c in the runtime test script (d3d11aware=1 without the id,
+0 with SteamGameId=4115450), x64.
+
+Generated-by: LLM
+
+diff -ru a/dlls/winegstreamer/video_decoder.c b/dlls/winegstreamer/video_decoder.c
+--- a/dlls/winegstreamer/video_decoder.c
++++ b/dlls/winegstreamer/video_decoder.c
+@@ -332,6 +332,14 @@
+ 
+     if (SUCCEEDED(IMFAttributes_GetUINT32(decoder->attributes, &MF_LOW_LATENCY, &low_latency)))
+         decoder->wg_transform_attrs.low_latency = !!low_latency;
++
++    /* FineWine, from Proton (CW bug 22581): these games' videos stall when the decoder works in
++     * low-latency mode. */
++    {
++        const char *sgi;
++        if ((sgi = getenv("SteamGameId")) && (!strcmp(sgi, "2009100") || !strcmp(sgi, "2555360") || !strcmp(sgi, "1630110")))
++            decoder->wg_transform_attrs.low_latency = FALSE;
++    }
+ 
+     return wg_transform_create_mf(decoder->input_type, output_type, &decoder->wg_transform_attrs, &decoder->wg_transform);
+ }
+@@ -1664,6 +1672,22 @@
+             || FAILED(hr = IMFAttributes_SetUINT32(decoder->attributes,
+                     &MFT_DECODER_EXPOSE_OUTPUT_TYPES_IN_NATIVE_ORDER, FALSE)))
+         goto failed;
++
++    /* FineWine, from Proton (CW bugs 22581, 27953): these games mishandle decoded frames handed
++     * to them as Direct3D 11 textures, so the decoder does not offer that (4115450 is Phantom
++     * Blade Zero). */
++    {
++        const char *sgi;
++        if ((sgi = getenv("SteamGameId")) && (
++                !strcmp(sgi, "2009100")
++                || !strcmp(sgi, "2555360")
++                || !strcmp(sgi, "4115450")
++            ))
++        {
++            FIXME("HACK: setting MF_SA_D3D11_AWARE to FALSE.\n");
++            IMFAttributes_SetUINT32(decoder->attributes, &MF_SA_D3D11_AWARE, FALSE);
++        }
++    }
+ 
+     if (FAILED(hr = MFCreateAttributes(&decoder->output_attributes, 0)))
+         goto failed;
