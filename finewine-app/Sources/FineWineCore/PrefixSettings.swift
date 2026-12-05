@@ -552,11 +552,18 @@ public struct PrefixSettings: Codable, Equatable, Sendable {
     /// last program closed, so that Wine itself starts sooner (about 2.5 seconds, measured with
     /// an empty program). Off by default until it has been tried by hand in the app.
     public var startWineAhead: Bool = false
-    /// Windows user folders (Documents, Downloads) this prefix keeps inside it instead of
-    /// linking them to the Mac's, for when macOS privacy does not let games use the Mac's
-    /// folder or the user would rather keep them apart (`MacFolderAccess`). Empty by default:
-    /// Wine links them to the Mac's folders.
-    public var foldersKeptInPrefix: [ProtectedMacFolder] = []
+    /// Windows user folders this prefix keeps inside it instead of linking them to the Mac's
+    /// (`MacFolderAccess`). Documents is always kept (user decision 2026-12-05): what games
+    /// save there stays with the prefix, out of the Mac's own Documents and macOS privacy; an
+    /// older prefix is moved over before its next start (`PrefixService.keepDocumentsInPrefix`).
+    /// Downloads stays linked unless the user keeps it too.
+    public var foldersKeptInPrefix: [ProtectedMacFolder] = [.documents] {
+        didSet { foldersKeptInPrefix = Self.alwaysKeepingDocuments(foldersKeptInPrefix) }
+    }
+
+    static func alwaysKeepingDocuments(_ folders: [ProtectedMacFolder]) -> [ProtectedMacFolder] {
+        folders.contains(.documents) ? folders : [.documents] + folders
+    }
     /// Programs do not find Wine's own functions in ntdll, for the ones that refuse to run
     /// on Wine. Off by default: a program that works does not need it.
     public var hideWineExports: Bool = false
@@ -704,8 +711,9 @@ public struct PrefixSettings: Codable, Equatable, Sendable {
         gameFixes = try c.decodeIfPresent(Bool.self, forKey: .gameFixes) ?? d.gameFixes
         startWineAhead = try c.decodeIfPresent(Bool.self, forKey: .startWineAhead) ?? d.startWineAhead
         // A folder this FineWine does not know (from a newer one) is dropped.
-        foldersKeptInPrefix = ((try? c.decodeIfPresent([String].self, forKey: .foldersKeptInPrefix)) ?? nil)
-            .map { $0.compactMap(ProtectedMacFolder.init(rawValue:)) } ?? d.foldersKeptInPrefix
+        // Settings stored before Documents was always kept get it too.
+        foldersKeptInPrefix = Self.alwaysKeepingDocuments(((try? c.decodeIfPresent([String].self, forKey: .foldersKeptInPrefix)) ?? nil)
+            .map { $0.compactMap(ProtectedMacFolder.init(rawValue:)) } ?? d.foldersKeptInPrefix)
         hideWineExports = try c.decodeIfPresent(Bool.self, forKey: .hideWineExports) ?? d.hideWineExports
         rawMouse = try c.decodeIfPresent(Bool.self, forKey: .rawMouse) ?? d.rawMouse
         fastX87 = try c.decodeIfPresent(Bool.self, forKey: .fastX87) ?? d.fastX87

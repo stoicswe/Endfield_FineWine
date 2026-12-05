@@ -100,6 +100,22 @@ final class AppModel: ObservableObject {
         ShaderOverlay.publish()
         // Folders macOS privacy refused a running program (runtime patch 0118).
         DispatchQueue.main.async { MacFolderPermissions.shared.start() }
+        // Every prefix keeps its Documents inside it: older ones are moved over now.
+        DispatchQueue.main.async { AppModel.shared.keepDocumentsInEveryPrefix() }
+    }
+
+    /// Moves every prefix still using the Mac's Documents onto a Documents of its own, with
+    /// its games' folders copied from the Mac's (`PrefixService.keepDocumentsInPrefix`). A
+    /// prefix with something running is left for its next start.
+    func keepDocumentsInEveryPrefix() {
+        let service = UncheckedBox(service)
+        let waiting = prefixes.filter { GameFiles.documentsLinkedToMac(in: $0.directory) }
+        guard !waiting.isEmpty else { return }
+        Task.detached(priority: .utility) {
+            var moved = false
+            for prefix in waiting where service.value.keepDocumentsInPrefix(prefix) != nil { moved = true }
+            if moved { await MainActor.run { AppModel.shared.reload() } }
+        }
     }
 
     // MARK: Drives

@@ -92,16 +92,16 @@ final class MacFolderAccessTests: XCTestCase {
 
     func testSettingRoundTripsAndDropsUnknownFolders() throws {
         var settings = PrefixSettings()
-        XCTAssertEqual(settings.foldersKeptInPrefix, [])
+        XCTAssertEqual(settings.foldersKeptInPrefix, [.documents])
         settings.foldersKeptInPrefix = [.downloads]
         let data = try JSONEncoder().encode(settings)
-        XCTAssertEqual(try JSONDecoder().decode(PrefixSettings.self, from: data).foldersKeptInPrefix, [.downloads])
+        XCTAssertEqual(try JSONDecoder().decode(PrefixSettings.self, from: data).foldersKeptInPrefix, [.documents, .downloads])
         var object = try JSONSerialization.jsonObject(with: data) as! [String: Any]
         object["foldersKeptInPrefix"] = ["documents", "pictures"]
         let newer = try JSONSerialization.data(withJSONObject: object)
         XCTAssertEqual(try JSONDecoder().decode(PrefixSettings.self, from: newer).foldersKeptInPrefix, [.documents])
         object.removeValue(forKey: "foldersKeptInPrefix")
         let older = try JSONSerialization.data(withJSONObject: object)
-        XCTAssertEqual(try JSONDecoder().decode(PrefixSettings.self, from: older).foldersKeptInPrefix, [])
+        XCTAssertEqual(try JSONDecoder().decode(PrefixSettings.self, from: older).foldersKeptInPrefix, [.documents])
     }
 }

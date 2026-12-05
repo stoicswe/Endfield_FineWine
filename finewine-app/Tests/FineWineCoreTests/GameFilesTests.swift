@@ -34,15 +34,54 @@ final class GameFilesTests: XCTestCase {
                        "the Mac's Documents is untouched")
     }
 
-    func testTheDocumentsDefaultLeavesOtherChoicesAlone() {
+    func testDocumentsIsAlwaysKeptAndOtherChoicesStay() {
         var settings = PrefixSettings()
         settings.foldersKeptInPrefix = [.downloads]
-        XCTAssertEqual(PrefixService.keepingDocuments(settings).foldersKeptInPrefix, [.downloads, .documents])
-        settings.foldersKeptInPrefix = [.documents]
-        XCTAssertEqual(PrefixService.keepingDocuments(settings).foldersKeptInPrefix, [.documents])
-        // a prefix stored before keeps reading as linked
+        XCTAssertEqual(settings.foldersKeptInPrefix, [.documents, .downloads], "Documents can't be turned off")
+        XCTAssertEqual(PrefixService.keepingDocuments(settings).foldersKeptInPrefix, [.documents, .downloads])
+        settings.foldersKeptInPrefix = []
+        XCTAssertEqual(settings.foldersKeptInPrefix, [.documents])
+        // a prefix stored before this reads as keeping Documents too
         let old = try! JSONDecoder().decode(PrefixSettings.self, from: Data("{}".utf8))
-        XCTAssertEqual(old.foldersKeptInPrefix, [])
+        XCTAssertEqual(old.foldersKeptInPrefix, [.documents])
+    }
+
+    // MARK: Prefixes made before
+
+    func testAnOlderPrefixMovesOntoItsOwnDocumentsWithItsGamesFolders() throws {
+        let sandbox = Sandbox()
+        var service = PrefixService(paths: sandbox.paths, runner: RecordingRunner())
+        let source = sandbox.makeRuntime(manifest: RuntimeManifest(id: "fw", name: "FineWine", version: "1", wineVersion: "11.21"))
+        let runtime = try service.runtimes.installManaged(from: source)
+        let prefix = try service.createPrefix(name: "Tom-Clancy-s-The-Division", runtime: runtime)
+        let home = sandbox.root.appendingPathComponent("home", isDirectory: true)
+        let mac = home.appendingPathComponent("Documents", isDirectory: true)
+        let game = "My Games/Tom Clancy's The Division"
+        sandbox.write(Data("a=1".utf8), to: mac.appendingPathComponent("\(game)/GFXSettings.xml"))
+        sandbox.write(Data("tax".utf8), to: mac.appendingPathComponent("Taxes/2026.pdf"))
+        // as Wine made it before: Documents is the Mac's
+        let user = prefix.directory.appendingPathComponent("drive_c/users/tester", isDirectory: true)
+        try FileManager.default.createDirectory(at: user, withIntermediateDirectories: true)
+        let documents = user.appendingPathComponent("Documents")
+        try? FileManager.default.removeItem(at: documents)
+        try FileManager.default.createSymbolicLink(at: documents, withDestinationURL: mac)
+        XCTAssertTrue(GameFiles.documentsLinkedToMac(in: prefix.directory, home: home))
+
+        // not while something runs in it
+        service.findProcesses = { _ in [42] }
+        XCTAssertNil(service.keepDocumentsInPrefix(prefix, home: home))
+        XCTAssertTrue(GameFiles.documentsLinkedToMac(in: prefix.directory, home: home))
+
+        service.findProcesses = { _ in [] }
+        let result = try XCTUnwrap(service.keepDocumentsInPrefix(prefix, home: home))
+        XCTAssertEqual(result.copied, 1)
+        XCTAssertFalse(GameFiles.documentsLinkedToMac(in: prefix.directory, home: home))
+        XCTAssertNil(try? FileManager.default.destinationOfSymbolicLink(atPath: documents.path))
+        XCTAssertEqual(try String(contentsOf: documents.appendingPathComponent("\(game)/GFXSettings.xml"), encoding: .utf8), "a=1")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: documents.appendingPathComponent("Taxes").path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: mac.appendingPathComponent("\(game)/GFXSettings.xml").path), "copied, not moved")
+        // done once
+        XCTAssertNil(service.keepDocumentsInPrefix(prefix, home: home))
     }
 
     // MARK: Copying from the Mac's Documents

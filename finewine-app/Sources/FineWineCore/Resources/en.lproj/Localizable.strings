@@ -1009,7 +1009,7 @@
 "macfolder.notify_drive_body_here" = "macOS keeps FineWine out of the drive “%@”. Allow FineWine for removable or network volumes in Privacy & Security > Files & Folders.";
 "macfolder.notify_drive_body_other" = "The game was started by another app, such as Steam, that macOS keeps out of the drive “%@”. Allow that app in Privacy & Security > Files & Folders.";
 "config.folders_card" = "Windows folders";
-"config.folders_footnote" = "New prefixes keep Documents inside the prefix, so games' settings and saved games stay with the prefix and are listed in Game Files. Linked to your Mac's folders instead, macOS asks before a program may use them. Turning Documents on here leaves your Mac's Documents as it is: copy what games saved there from the Game Files tab.";
+"config.folders_footnote" = "Every prefix keeps its own Documents folder, so games' settings and saved games stay with the prefix and are listed in Game Files. Downloads is linked to your Mac's unless you keep it here; then macOS no longer asks before a program uses it.";
 "config.folder_keep_title" = "Keep %@ inside this prefix";
 "config.folder_keep_desc" = "Programs get a %@ folder of their own instead of yours. Turning it off links it to yours again, when the prefix's own is empty.";
 
@@ -1020,16 +1020,11 @@
 "gamefiles.root_local" = "AppData › Local";
 "gamefiles.root_localLow" = "AppData › LocalLow";
 "gamefiles.documents_card" = "Documents";
-"gamefiles.documents_linked" = "This prefix's Documents folder is your Mac's Documents folder: games put their settings and saved games (such as My Games) among your own files, and macOS asks whether they may use them.";
-"gamefiles.documents_linked_footnote" = "Keeping Documents inside the prefix gives its games a Documents folder of their own. Nothing in your Mac's Documents is moved or deleted; you choose what to copy over.";
-"gamefiles.documents_kept" = "This prefix keeps its own Documents folder. Games' settings and saved games stay with the prefix: in its snapshots, copies and moves.";
+"gamefiles.documents_moving" = "Something was running in this prefix when FineWine started, so it still uses your Mac's Documents. Before its next start it gets a Documents folder of its own, with its games' folders (such as My Games) copied over from your Mac's.";
+"gamefiles.documents_kept" = "Every prefix keeps its own Documents folder. Games' settings and saved games stay with the prefix: in its snapshots, copies and moves.";
 "gamefiles.documents_kept_footnote" = "Copying from your Mac's Documents never replaces a file the prefix already has, and leaves your Mac's files as they are.";
-"gamefiles.keep_button" = "Keep Documents in This Prefix…";
 "gamefiles.show_mac_documents" = "Open Mac Documents";
 "gamefiles.quit_first" = "Quit the programs in this prefix first.";
-"gamefiles.keep_confirm_title" = "Keep Documents inside this prefix?";
-"gamefiles.keep_confirm_msg" = "The prefix's link to your Mac's Documents is replaced with a folder of its own. Your Mac's Documents stays exactly as it is. Next, you can pick game folders (such as My Games) to copy into the prefix.";
-"gamefiles.keep_action" = "Keep in Prefix";
 "gamefiles.copy_button" = "Copy from Mac Documents…";
 "gamefiles.copy_help" = "Copies game folders from your Mac's Documents into this prefix's. Nothing is moved or deleted.";
 "gamefiles.files_card" = "Files";
