@@ -399,6 +399,22 @@ else
   else
     fail "could not build tests/runtime/library-root.c"; tail -n 3 "$WORK/library-root-build.log"
   fi
+  # A thread that waits for a critical section whose owner joins it ends (runtime patch 0126,
+  # The Division's quit hang); a waiter whose owner waits for another thread is left alone.
+  if "$MINGW" -O1 -o "$WORK/join-deadlock-x64.exe" "$REPO/tests/runtime/join-deadlock.c" >"$WORK/join-deadlock-build.log" 2>&1 \
+     && "$MINGWA_CS" -O1 -o "$WORK/join-deadlock-arm64.exe" "$REPO/tests/runtime/join-deadlock.c" >>"$WORK/join-deadlock-build.log" 2>&1; then
+    bad=""
+    for arch in x64 arm64; do
+      join="$("$RT/bin/wine" "$WORK/join-deadlock-$arch.exe" join </dev/null 2>/dev/null | tr -d '\r' | grep '^join-deadlock:' | tail -n 1)"
+      other="$("$RT/bin/wine" "$WORK/join-deadlock-$arch.exe" other </dev/null 2>/dev/null | tr -d '\r' | grep '^join-deadlock:' | tail -n 1)"
+      [ "$join" = "join-deadlock: ended=1 code=0" ] && [ "$other" = "join-deadlock: other got=1 code=7" ] \
+        || bad="$bad $arch: '$join', '$other';"
+    done
+    if [ -z "$bad" ]; then pass "a thread joined by the owner of the lock it waits for ends; other lock waiters do not (x64, ARM64)"
+    else fail "join deadlock:$bad"; fi
+  else
+    fail "could not build tests/runtime/join-deadlock.c"; tail -n 3 "$WORK/join-deadlock-build.log"
+  fi
   # Media playback (runtime patch 0060): Media Foundation's source reader decodes AAC audio, and
   # H.264 video when a clip can be made, through the runtime's GStreamer and macOS's own decoders,
   # for ARM64 and x64 programs. The sound is made with macOS's say and afconvert; the clip
