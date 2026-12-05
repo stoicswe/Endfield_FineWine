@@ -1,0 +1,1183 @@
+dxgi: swap chain methods take x64 hooks on ARM64EC
+
+Game overlays hook a swap chain by writing an x64 jump over the first bytes of its methods
+(Present, ResizeBuffers, Release...) and of the factory's CreateSwapChain* methods. In
+FineWine's ARM64EC build of dxgi.dll/winedxgi.dll those bytes are ARM64 code, so the jump
+ran as ARM64 instructions and broke the stack. Seen with Ubisoft Connect's overlay64.dll in
+The Division on Direct3D 12: the game ended about four seconds in. The fault was in the
+prologue of vk_swapchain_Release (runtime patch 0096) with a stack pointer cut to 32 bits.
+The exception could not be dispatched, so there was no crash report.
+
+These methods are now hybrid patchable on ARM64EC (DECLSPEC_CHPE_PATCHABLE, which Wine
+defines but does not use). Their vtable entries are x64 entries with a patchable prologue,
+which a hook may overwrite, and that entry calls the ARM64EC code. The attribute needs external
+linkage, so the methods are not static on ARM64EC (DXGI_HOOKABLE in dxgi_private.h). Nothing
+changes for other architectures.
+
+Covered: Wine's Direct3D 11 and 12 swap chains (swapchain.c), the vkd3d-proton swap chain
+(vkd3d_proton_swapchain.c) and IDXGIFactory's CreateSwapChain* (factory.c).
+
+--- a/dlls/dxgi/dxgi_private.h
++++ b/dlls/dxgi/dxgi_private.h
+@@ -40,6 +40,17 @@
+ #include "wine/wined3d.h"
+ #include "wine/winedxgi.h"
+ 
++/* A method x64 hook libraries patch: swap chain methods and the factory's CreateSwapChain*.
++ * Game overlays (Ubisoft Connect's, Steam's, Discord's...) write a jump over the first bytes
++ * of these. In an ARM64EC build those bytes are ARM64 code: the jump runs as ARM64 and wrecks
++ * the stack. A hybrid patchable function gets an x64 entry for them to patch instead. That
++ * attribute needs external linkage, so on ARM64EC these methods are not static. */
++#ifdef __arm64ec__
++# define DXGI_HOOKABLE DECLSPEC_CHPE_PATCHABLE
++#else
++# define DXGI_HOOKABLE static
++#endif
++
+ enum dxgi_frame_latency
+ {
+     DXGI_FRAME_LATENCY_MAX     = 16,
+--- a/dlls/dxgi/swapchain.c
++++ b/dlls/dxgi/swapchain.c
+@@ -209,7 +209,7 @@
+ 
+ /* IUnknown methods */
+ 
+-static HRESULT STDMETHODCALLTYPE d3d11_swapchain_QueryInterface(IDXGISwapChain4 *iface, REFIID riid, void **object)
++DXGI_HOOKABLE HRESULT STDMETHODCALLTYPE d3d11_swapchain_QueryInterface(IDXGISwapChain4 *iface, REFIID riid, void **object)
+ {
+     TRACE("iface %p, riid %s, object %p\n", iface, debugstr_guid(riid), object);
+ 
+@@ -233,7 +233,7 @@
+     return E_NOINTERFACE;
+ }
+ 
+-static ULONG STDMETHODCALLTYPE d3d11_swapchain_AddRef(IDXGISwapChain4 *iface)
++DXGI_HOOKABLE ULONG STDMETHODCALLTYPE d3d11_swapchain_AddRef(IDXGISwapChain4 *iface)
+ {
+     struct d3d11_swapchain *swapchain = d3d11_swapchain_from_IDXGISwapChain4(iface);
+     ULONG refcount = InterlockedIncrement(&swapchain->refcount);
+@@ -246,7 +246,7 @@
+     return refcount;
+ }
+ 
+-static ULONG STDMETHODCALLTYPE d3d11_swapchain_Release(IDXGISwapChain4 *iface)
++DXGI_HOOKABLE ULONG STDMETHODCALLTYPE d3d11_swapchain_Release(IDXGISwapChain4 *iface)
+ {
+     struct d3d11_swapchain *swapchain = d3d11_swapchain_from_IDXGISwapChain4(iface);
+     ULONG refcount = InterlockedDecrement(&swapchain->refcount);
+@@ -271,7 +271,7 @@
+ 
+ /* IDXGIObject methods */
+ 
+-static HRESULT STDMETHODCALLTYPE d3d11_swapchain_SetPrivateData(IDXGISwapChain4 *iface,
++DXGI_HOOKABLE HRESULT STDMETHODCALLTYPE d3d11_swapchain_SetPrivateData(IDXGISwapChain4 *iface,
+         REFGUID guid, UINT data_size, const void *data)
+ {
+     struct d3d11_swapchain *swapchain = d3d11_swapchain_from_IDXGISwapChain4(iface);
+@@ -281,7 +281,7 @@
+     return dxgi_set_private_data(&swapchain->private_store, guid, data_size, data);
+ }
+ 
+-static HRESULT STDMETHODCALLTYPE d3d11_swapchain_SetPrivateDataInterface(IDXGISwapChain4 *iface,
++DXGI_HOOKABLE HRESULT STDMETHODCALLTYPE d3d11_swapchain_SetPrivateDataInterface(IDXGISwapChain4 *iface,
+         REFGUID guid, const IUnknown *object)
+ {
+     struct d3d11_swapchain *swapchain = d3d11_swapchain_from_IDXGISwapChain4(iface);
+@@ -291,7 +291,7 @@
+     return dxgi_set_private_data_interface(&swapchain->private_store, guid, object);
+ }
+ 
+-static HRESULT STDMETHODCALLTYPE d3d11_swapchain_GetPrivateData(IDXGISwapChain4 *iface,
++DXGI_HOOKABLE HRESULT STDMETHODCALLTYPE d3d11_swapchain_GetPrivateData(IDXGISwapChain4 *iface,
+         REFGUID guid, UINT *data_size, void *data)
+ {
+     struct d3d11_swapchain *swapchain = d3d11_swapchain_from_IDXGISwapChain4(iface);
+@@ -301,7 +301,7 @@
+     return dxgi_get_private_data(&swapchain->private_store, guid, data_size, data);
+ }
+ 
+-static HRESULT STDMETHODCALLTYPE d3d11_swapchain_GetParent(IDXGISwapChain4 *iface, REFIID riid, void **parent)
++DXGI_HOOKABLE HRESULT STDMETHODCALLTYPE d3d11_swapchain_GetParent(IDXGISwapChain4 *iface, REFIID riid, void **parent)
+ {
+     struct d3d11_swapchain *swapchain = d3d11_swapchain_from_IDXGISwapChain4(iface);
+ 
+@@ -312,7 +312,7 @@
+ 
+ /* IDXGIDeviceSubObject methods */
+ 
+-static HRESULT STDMETHODCALLTYPE d3d11_swapchain_GetDevice(IDXGISwapChain4 *iface, REFIID riid, void **device)
++DXGI_HOOKABLE HRESULT STDMETHODCALLTYPE d3d11_swapchain_GetDevice(IDXGISwapChain4 *iface, REFIID riid, void **device)
+ {
+     struct d3d11_swapchain *swapchain = d3d11_swapchain_from_IDXGISwapChain4(iface);
+ 
+@@ -350,7 +350,7 @@
+     return hr;
+ }
+ 
+-static HRESULT STDMETHODCALLTYPE DECLSPEC_HOTPATCH d3d11_swapchain_Present(IDXGISwapChain4 *iface, UINT sync_interval, UINT flags)
++DXGI_HOOKABLE HRESULT STDMETHODCALLTYPE DECLSPEC_HOTPATCH d3d11_swapchain_Present(IDXGISwapChain4 *iface, UINT sync_interval, UINT flags)
+ {
+     struct d3d11_swapchain *swapchain = d3d11_swapchain_from_IDXGISwapChain4(iface);
+ 
+@@ -359,7 +359,7 @@
+     return d3d11_swapchain_present(swapchain, sync_interval, flags);
+ }
+ 
+-static HRESULT STDMETHODCALLTYPE d3d11_swapchain_GetBuffer(IDXGISwapChain4 *iface,
++DXGI_HOOKABLE HRESULT STDMETHODCALLTYPE d3d11_swapchain_GetBuffer(IDXGISwapChain4 *iface,
+         UINT buffer_idx, REFIID riid, void **surface)
+ {
+     struct d3d11_swapchain *swapchain = d3d11_swapchain_from_IDXGISwapChain4(iface);
+@@ -385,7 +385,7 @@
+     return hr;
+ }
+ 
+-static HRESULT STDMETHODCALLTYPE DECLSPEC_HOTPATCH d3d11_swapchain_SetFullscreenState(IDXGISwapChain4 *iface,
++DXGI_HOOKABLE HRESULT STDMETHODCALLTYPE DECLSPEC_HOTPATCH d3d11_swapchain_SetFullscreenState(IDXGISwapChain4 *iface,
+         BOOL fullscreen, IDXGIOutput *target)
+ {
+     struct d3d11_swapchain *swapchain = d3d11_swapchain_from_IDXGISwapChain4(iface);
+@@ -465,7 +465,7 @@
+     return hr;
+ }
+ 
+-static HRESULT STDMETHODCALLTYPE d3d11_swapchain_GetFullscreenState(IDXGISwapChain4 *iface,
++DXGI_HOOKABLE HRESULT STDMETHODCALLTYPE d3d11_swapchain_GetFullscreenState(IDXGISwapChain4 *iface,
+         BOOL *fullscreen, IDXGIOutput **target)
+ {
+     struct d3d11_swapchain *swapchain = d3d11_swapchain_from_IDXGISwapChain4(iface);
+@@ -505,7 +505,7 @@
+     return S_OK;
+ }
+ 
+-static HRESULT STDMETHODCALLTYPE d3d11_swapchain_GetDesc(IDXGISwapChain4 *iface, DXGI_SWAP_CHAIN_DESC *desc)
++DXGI_HOOKABLE HRESULT STDMETHODCALLTYPE d3d11_swapchain_GetDesc(IDXGISwapChain4 *iface, DXGI_SWAP_CHAIN_DESC *desc)
+ {
+     struct d3d11_swapchain *swapchain = d3d11_swapchain_from_IDXGISwapChain4(iface);
+     struct wined3d_swapchain_desc wined3d_desc;
+@@ -546,7 +546,7 @@
+ static HRESULT d3d11_swapchain_create_d3d11_textures(struct d3d11_swapchain *swapchain,
+         IWineDXGIDevice *device, struct wined3d_swapchain_desc *desc);
+ 
+-static HRESULT STDMETHODCALLTYPE d3d11_swapchain_ResizeBuffers(IDXGISwapChain4 *iface,
++DXGI_HOOKABLE HRESULT STDMETHODCALLTYPE d3d11_swapchain_ResizeBuffers(IDXGISwapChain4 *iface,
+         UINT buffer_count, UINT width, UINT height, DXGI_FORMAT format, UINT flags)
+ {
+     static const UINT supported_flags = DXGI_SWAP_CHAIN_FLAG_ALLOW_MODE_SWITCH
+@@ -601,7 +601,7 @@
+     return hr;
+ }
+ 
+-static HRESULT STDMETHODCALLTYPE d3d11_swapchain_ResizeTarget(IDXGISwapChain4 *iface,
++DXGI_HOOKABLE HRESULT STDMETHODCALLTYPE d3d11_swapchain_ResizeTarget(IDXGISwapChain4 *iface,
+         const DXGI_MODE_DESC *target_mode_desc)
+ {
+     struct d3d11_swapchain *swapchain = d3d11_swapchain_from_IDXGISwapChain4(iface);
+@@ -614,7 +614,7 @@
+     return dxgi_swapchain_resize_target(state, target_mode_desc);
+ }
+ 
+-static HRESULT STDMETHODCALLTYPE d3d11_swapchain_GetContainingOutput(IDXGISwapChain4 *iface, IDXGIOutput **output)
++DXGI_HOOKABLE HRESULT STDMETHODCALLTYPE d3d11_swapchain_GetContainingOutput(IDXGISwapChain4 *iface, IDXGIOutput **output)
+ {
+     struct d3d11_swapchain *swapchain = d3d11_swapchain_from_IDXGISwapChain4(iface);
+     HWND window;
+@@ -631,7 +631,7 @@
+     return dxgi_get_output_from_window(swapchain->factory, window, output);
+ }
+ 
+-static HRESULT STDMETHODCALLTYPE d3d11_swapchain_GetFrameStatistics(IDXGISwapChain4 *iface,
++DXGI_HOOKABLE HRESULT STDMETHODCALLTYPE d3d11_swapchain_GetFrameStatistics(IDXGISwapChain4 *iface,
+         DXGI_FRAME_STATISTICS *stats)
+ {
+     FIXME("iface %p, stats %p stub!\n", iface, stats);
+@@ -639,7 +639,7 @@
+     return E_NOTIMPL;
+ }
+ 
+-static HRESULT STDMETHODCALLTYPE d3d11_swapchain_GetLastPresentCount(IDXGISwapChain4 *iface,
++DXGI_HOOKABLE HRESULT STDMETHODCALLTYPE d3d11_swapchain_GetLastPresentCount(IDXGISwapChain4 *iface,
+         UINT *last_present_count)
+ {
+     struct d3d11_swapchain *swapchain = d3d11_swapchain_from_IDXGISwapChain4(iface);
+@@ -653,7 +653,7 @@
+ 
+ /* IDXGISwapChain1 methods */
+ 
+-static HRESULT STDMETHODCALLTYPE d3d11_swapchain_GetDesc1(IDXGISwapChain4 *iface, DXGI_SWAP_CHAIN_DESC1 *desc)
++DXGI_HOOKABLE HRESULT STDMETHODCALLTYPE d3d11_swapchain_GetDesc1(IDXGISwapChain4 *iface, DXGI_SWAP_CHAIN_DESC1 *desc)
+ {
+     struct d3d11_swapchain *swapchain = d3d11_swapchain_from_IDXGISwapChain4(iface);
+     struct wined3d_swapchain_desc wined3d_desc;
+@@ -688,7 +688,7 @@
+     return S_OK;
+ }
+ 
+-static HRESULT STDMETHODCALLTYPE d3d11_swapchain_GetFullscreenDesc(IDXGISwapChain4 *iface,
++DXGI_HOOKABLE HRESULT STDMETHODCALLTYPE d3d11_swapchain_GetFullscreenDesc(IDXGISwapChain4 *iface,
+         DXGI_SWAP_CHAIN_FULLSCREEN_DESC *desc)
+ {
+     struct d3d11_swapchain *swapchain = d3d11_swapchain_from_IDXGISwapChain4(iface);
+@@ -714,7 +714,7 @@
+     return S_OK;
+ }
+ 
+-static HRESULT STDMETHODCALLTYPE d3d11_swapchain_GetHwnd(IDXGISwapChain4 *iface, HWND *hwnd)
++DXGI_HOOKABLE HRESULT STDMETHODCALLTYPE d3d11_swapchain_GetHwnd(IDXGISwapChain4 *iface, HWND *hwnd)
+ {
+     struct d3d11_swapchain *swapchain = d3d11_swapchain_from_IDXGISwapChain4(iface);
+ 
+@@ -730,7 +730,7 @@
+     return S_OK;
+ }
+ 
+-static HRESULT STDMETHODCALLTYPE d3d11_swapchain_GetCoreWindow(IDXGISwapChain4 *iface,
++DXGI_HOOKABLE HRESULT STDMETHODCALLTYPE d3d11_swapchain_GetCoreWindow(IDXGISwapChain4 *iface,
+         REFIID iid, void **core_window)
+ {
+     FIXME("iface %p, iid %s, core_window %p stub!\n", iface, debugstr_guid(iid), core_window);
+@@ -741,7 +741,7 @@
+     return DXGI_ERROR_INVALID_CALL;
+ }
+ 
+-static HRESULT STDMETHODCALLTYPE d3d11_swapchain_Present1(IDXGISwapChain4 *iface,
++DXGI_HOOKABLE HRESULT STDMETHODCALLTYPE d3d11_swapchain_Present1(IDXGISwapChain4 *iface,
+         UINT sync_interval, UINT flags, const DXGI_PRESENT_PARAMETERS *present_parameters)
+ {
+     struct d3d11_swapchain *swapchain = d3d11_swapchain_from_IDXGISwapChain4(iface);
+@@ -755,14 +755,14 @@
+     return d3d11_swapchain_present(swapchain, sync_interval, flags);
+ }
+ 
+-static BOOL STDMETHODCALLTYPE d3d11_swapchain_IsTemporaryMonoSupported(IDXGISwapChain4 *iface)
++DXGI_HOOKABLE BOOL STDMETHODCALLTYPE d3d11_swapchain_IsTemporaryMonoSupported(IDXGISwapChain4 *iface)
+ {
+     FIXME("iface %p stub!\n", iface);
+ 
+     return FALSE;
+ }
+ 
+-static HRESULT STDMETHODCALLTYPE d3d11_swapchain_GetRestrictToOutput(IDXGISwapChain4 *iface, IDXGIOutput **output)
++DXGI_HOOKABLE HRESULT STDMETHODCALLTYPE d3d11_swapchain_GetRestrictToOutput(IDXGISwapChain4 *iface, IDXGIOutput **output)
+ {
+     FIXME("iface %p, output %p stub!\n", iface, output);
+ 
+@@ -776,28 +776,28 @@
+     return E_NOTIMPL;
+ }
+ 
+-static HRESULT STDMETHODCALLTYPE d3d11_swapchain_SetBackgroundColor(IDXGISwapChain4 *iface, const DXGI_RGBA *color)
++DXGI_HOOKABLE HRESULT STDMETHODCALLTYPE d3d11_swapchain_SetBackgroundColor(IDXGISwapChain4 *iface, const DXGI_RGBA *color)
+ {
+     FIXME("iface %p, color %p stub!\n", iface, color);
+ 
+     return E_NOTIMPL;
+ }
+ 
+-static HRESULT STDMETHODCALLTYPE d3d11_swapchain_GetBackgroundColor(IDXGISwapChain4 *iface, DXGI_RGBA *color)
++DXGI_HOOKABLE HRESULT STDMETHODCALLTYPE d3d11_swapchain_GetBackgroundColor(IDXGISwapChain4 *iface, DXGI_RGBA *color)
+ {
+     FIXME("iface %p, color %p stub!\n", iface, color);
+ 
+     return E_NOTIMPL;
+ }
+ 
+-static HRESULT STDMETHODCALLTYPE d3d11_swapchain_SetRotation(IDXGISwapChain4 *iface, DXGI_MODE_ROTATION rotation)
++DXGI_HOOKABLE HRESULT STDMETHODCALLTYPE d3d11_swapchain_SetRotation(IDXGISwapChain4 *iface, DXGI_MODE_ROTATION rotation)
+ {
+     FIXME("iface %p, rotation %#x stub!\n", iface, rotation);
+ 
+     return E_NOTIMPL;
+ }
+ 
+-static HRESULT STDMETHODCALLTYPE d3d11_swapchain_GetRotation(IDXGISwapChain4 *iface, DXGI_MODE_ROTATION *rotation)
++DXGI_HOOKABLE HRESULT STDMETHODCALLTYPE d3d11_swapchain_GetRotation(IDXGISwapChain4 *iface, DXGI_MODE_ROTATION *rotation)
+ {
+     FIXME("iface %p, rotation %p stub!\n", iface, rotation);
+ 
+@@ -806,21 +806,21 @@
+ 
+ /* IDXGISwapChain2 methods */
+ 
+-static HRESULT STDMETHODCALLTYPE d3d11_swapchain_SetSourceSize(IDXGISwapChain4 *iface, UINT width, UINT height)
++DXGI_HOOKABLE HRESULT STDMETHODCALLTYPE d3d11_swapchain_SetSourceSize(IDXGISwapChain4 *iface, UINT width, UINT height)
+ {
+     FIXME("iface %p, width %u, height %u stub!\n", iface, width, height);
+ 
+     return E_NOTIMPL;
+ }
+ 
+-static HRESULT STDMETHODCALLTYPE d3d11_swapchain_GetSourceSize(IDXGISwapChain4 *iface, UINT *width, UINT *height)
++DXGI_HOOKABLE HRESULT STDMETHODCALLTYPE d3d11_swapchain_GetSourceSize(IDXGISwapChain4 *iface, UINT *width, UINT *height)
+ {
+     FIXME("iface %p, width %p, height %p stub!\n", iface, width, height);
+ 
+     return E_NOTIMPL;
+ }
+ 
+-static HRESULT STDMETHODCALLTYPE d3d11_swapchain_SetMaximumFrameLatency(IDXGISwapChain4 *iface, UINT max_latency)
++DXGI_HOOKABLE HRESULT STDMETHODCALLTYPE d3d11_swapchain_SetMaximumFrameLatency(IDXGISwapChain4 *iface, UINT max_latency)
+ {
+     struct d3d11_swapchain *swapchain = d3d11_swapchain_from_IDXGISwapChain4(iface);
+     HRESULT hr;
+@@ -833,7 +833,7 @@
+     return hr;
+ }
+ 
+-static HRESULT STDMETHODCALLTYPE d3d11_swapchain_GetMaximumFrameLatency(IDXGISwapChain4 *iface, UINT *max_latency)
++DXGI_HOOKABLE HRESULT STDMETHODCALLTYPE d3d11_swapchain_GetMaximumFrameLatency(IDXGISwapChain4 *iface, UINT *max_latency)
+ {
+     struct d3d11_swapchain *swapchain = d3d11_swapchain_from_IDXGISwapChain4(iface);
+     HRESULT hr;
+@@ -846,7 +846,7 @@
+     return hr;
+ }
+ 
+-static HANDLE STDMETHODCALLTYPE d3d11_swapchain_GetFrameLatencyWaitableObject(IDXGISwapChain4 *iface)
++DXGI_HOOKABLE HANDLE STDMETHODCALLTYPE d3d11_swapchain_GetFrameLatencyWaitableObject(IDXGISwapChain4 *iface)
+ {
+     struct d3d11_swapchain *swapchain = d3d11_swapchain_from_IDXGISwapChain4(iface);
+ 
+@@ -855,7 +855,7 @@
+     return wined3d_swapchain_get_frame_latency_waitable_object(swapchain->wined3d_swapchain);
+ }
+ 
+-static HRESULT STDMETHODCALLTYPE d3d11_swapchain_SetMatrixTransform(IDXGISwapChain4 *iface,
++DXGI_HOOKABLE HRESULT STDMETHODCALLTYPE d3d11_swapchain_SetMatrixTransform(IDXGISwapChain4 *iface,
+         const DXGI_MATRIX_3X2_F *matrix)
+ {
+     FIXME("iface %p, matrix %p stub!\n", iface, matrix);
+@@ -863,7 +863,7 @@
+     return E_NOTIMPL;
+ }
+ 
+-static HRESULT STDMETHODCALLTYPE d3d11_swapchain_GetMatrixTransform(IDXGISwapChain4 *iface,
++DXGI_HOOKABLE HRESULT STDMETHODCALLTYPE d3d11_swapchain_GetMatrixTransform(IDXGISwapChain4 *iface,
+         DXGI_MATRIX_3X2_F *matrix)
+ {
+     FIXME("iface %p, matrix %p stub!\n", iface, matrix);
+@@ -873,14 +873,14 @@
+ 
+ /* IDXGISwapChain3 methods */
+ 
+-static UINT STDMETHODCALLTYPE d3d11_swapchain_GetCurrentBackBufferIndex(IDXGISwapChain4 *iface)
++DXGI_HOOKABLE UINT STDMETHODCALLTYPE d3d11_swapchain_GetCurrentBackBufferIndex(IDXGISwapChain4 *iface)
+ {
+     FIXME("iface %p stub!\n", iface);
+ 
+     return 0;
+ }
+ 
+-static HRESULT STDMETHODCALLTYPE d3d11_swapchain_CheckColorSpaceSupport(IDXGISwapChain4 *iface,
++DXGI_HOOKABLE HRESULT STDMETHODCALLTYPE d3d11_swapchain_CheckColorSpaceSupport(IDXGISwapChain4 *iface,
+         DXGI_COLOR_SPACE_TYPE colour_space, UINT *colour_space_support)
+ {
+     TRACE("iface %p, colour_space %#x, colour_space_support %p.\n",
+@@ -895,7 +895,7 @@
+     return S_OK;
+ }
+ 
+-static HRESULT STDMETHODCALLTYPE d3d11_swapchain_SetColorSpace1(IDXGISwapChain4 *iface,
++DXGI_HOOKABLE HRESULT STDMETHODCALLTYPE d3d11_swapchain_SetColorSpace1(IDXGISwapChain4 *iface,
+         DXGI_COLOR_SPACE_TYPE colour_space)
+ {
+     TRACE("iface %p, colour_space %#x.\n", iface, colour_space);
+@@ -903,7 +903,7 @@
+     return colour_space == DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709 ? S_OK : E_INVALIDARG;
+ }
+ 
+-static HRESULT STDMETHODCALLTYPE d3d11_swapchain_ResizeBuffers1(IDXGISwapChain4 *iface,
++DXGI_HOOKABLE HRESULT STDMETHODCALLTYPE d3d11_swapchain_ResizeBuffers1(IDXGISwapChain4 *iface,
+         UINT buffer_count, UINT width, UINT height, DXGI_FORMAT format, UINT flags,
+         const UINT *node_mask, IUnknown * const *present_queue)
+ {
+@@ -916,7 +916,7 @@
+ 
+ /* IDXGISwapChain4 methods */
+ 
+-static HRESULT STDMETHODCALLTYPE d3d11_swapchain_SetHDRMetaData(IDXGISwapChain4 *iface,
++DXGI_HOOKABLE HRESULT STDMETHODCALLTYPE d3d11_swapchain_SetHDRMetaData(IDXGISwapChain4 *iface,
+         DXGI_HDR_METADATA_TYPE type, UINT size, void *metadata)
+ {
+     FIXME("iface %p, type %#x, size %#x, metadata %p stub!\n", iface, type, size, metadata);
+@@ -977,7 +977,7 @@
+     d3d11_swapchain_SetHDRMetaData,
+ };
+ 
+-static void STDMETHODCALLTYPE d3d11_swapchain_wined3d_object_released(void *parent)
++DXGI_HOOKABLE void STDMETHODCALLTYPE d3d11_swapchain_wined3d_object_released(void *parent)
+ {
+     struct d3d11_swapchain *swapchain = parent;
+ 
+@@ -2089,7 +2089,7 @@
+ 
+ /* IUnknown methods */
+ 
+-static HRESULT STDMETHODCALLTYPE d3d12_swapchain_QueryInterface(IDXGISwapChain4 *iface, REFIID iid, void **object)
++DXGI_HOOKABLE HRESULT STDMETHODCALLTYPE d3d12_swapchain_QueryInterface(IDXGISwapChain4 *iface, REFIID iid, void **object)
+ {
+     TRACE("iface %p, iid %s, object %p.\n", iface, debugstr_guid(iid), object);
+ 
+@@ -2113,7 +2113,7 @@
+     return E_NOINTERFACE;
+ }
+ 
+-static ULONG STDMETHODCALLTYPE d3d12_swapchain_AddRef(IDXGISwapChain4 *iface)
++DXGI_HOOKABLE ULONG STDMETHODCALLTYPE d3d12_swapchain_AddRef(IDXGISwapChain4 *iface)
+ {
+     struct d3d12_swapchain *swapchain = d3d12_swapchain_from_IDXGISwapChain4(iface);
+     ULONG refcount = InterlockedIncrement(&swapchain->refcount);
+@@ -2191,7 +2191,7 @@
+     wined3d_swapchain_state_destroy(swapchain->state);
+ }
+ 
+-static ULONG STDMETHODCALLTYPE d3d12_swapchain_Release(IDXGISwapChain4 *iface)
++DXGI_HOOKABLE ULONG STDMETHODCALLTYPE d3d12_swapchain_Release(IDXGISwapChain4 *iface)
+ {
+     struct d3d12_swapchain *swapchain = d3d12_swapchain_from_IDXGISwapChain4(iface);
+     ULONG refcount = InterlockedDecrement(&swapchain->refcount);
+@@ -2209,7 +2209,7 @@
+ 
+ /* IDXGIObject methods */
+ 
+-static HRESULT STDMETHODCALLTYPE d3d12_swapchain_SetPrivateData(IDXGISwapChain4 *iface,
++DXGI_HOOKABLE HRESULT STDMETHODCALLTYPE d3d12_swapchain_SetPrivateData(IDXGISwapChain4 *iface,
+         REFGUID guid, UINT data_size, const void *data)
+ {
+     struct d3d12_swapchain *swapchain = d3d12_swapchain_from_IDXGISwapChain4(iface);
+@@ -2219,7 +2219,7 @@
+     return dxgi_set_private_data(&swapchain->private_store, guid, data_size, data);
+ }
+ 
+-static HRESULT STDMETHODCALLTYPE d3d12_swapchain_SetPrivateDataInterface(IDXGISwapChain4 *iface,
++DXGI_HOOKABLE HRESULT STDMETHODCALLTYPE d3d12_swapchain_SetPrivateDataInterface(IDXGISwapChain4 *iface,
+         REFGUID guid, const IUnknown *object)
+ {
+     struct d3d12_swapchain *swapchain = d3d12_swapchain_from_IDXGISwapChain4(iface);
+@@ -2229,7 +2229,7 @@
+     return dxgi_set_private_data_interface(&swapchain->private_store, guid, object);
+ }
+ 
+-static HRESULT STDMETHODCALLTYPE d3d12_swapchain_GetPrivateData(IDXGISwapChain4 *iface,
++DXGI_HOOKABLE HRESULT STDMETHODCALLTYPE d3d12_swapchain_GetPrivateData(IDXGISwapChain4 *iface,
+         REFGUID guid, UINT *data_size, void *data)
+ {
+     struct d3d12_swapchain *swapchain = d3d12_swapchain_from_IDXGISwapChain4(iface);
+@@ -2239,7 +2239,7 @@
+     return dxgi_get_private_data(&swapchain->private_store, guid, data_size, data);
+ }
+ 
+-static HRESULT STDMETHODCALLTYPE d3d12_swapchain_GetParent(IDXGISwapChain4 *iface, REFIID iid, void **parent)
++DXGI_HOOKABLE HRESULT STDMETHODCALLTYPE d3d12_swapchain_GetParent(IDXGISwapChain4 *iface, REFIID iid, void **parent)
+ {
+     struct d3d12_swapchain *swapchain = d3d12_swapchain_from_IDXGISwapChain4(iface);
+ 
+@@ -2250,7 +2250,7 @@
+ 
+ /* IDXGIDeviceSubObject methods */
+ 
+-static HRESULT STDMETHODCALLTYPE d3d12_swapchain_GetDevice(IDXGISwapChain4 *iface, REFIID iid, void **device)
++DXGI_HOOKABLE HRESULT STDMETHODCALLTYPE d3d12_swapchain_GetDevice(IDXGISwapChain4 *iface, REFIID iid, void **device)
+ {
+     struct d3d12_swapchain *swapchain = d3d12_swapchain_from_IDXGISwapChain4(iface);
+ 
+@@ -2490,7 +2490,7 @@
+     return S_OK;
+ }
+ 
+-static HRESULT STDMETHODCALLTYPE d3d12_swapchain_Present(IDXGISwapChain4 *iface, UINT sync_interval, UINT flags)
++DXGI_HOOKABLE HRESULT STDMETHODCALLTYPE d3d12_swapchain_Present(IDXGISwapChain4 *iface, UINT sync_interval, UINT flags)
+ {
+     struct d3d12_swapchain *swapchain = d3d12_swapchain_from_IDXGISwapChain4(iface);
+ 
+@@ -2499,7 +2499,7 @@
+     return d3d12_swapchain_present(swapchain, sync_interval, flags);
+ }
+ 
+-static HRESULT STDMETHODCALLTYPE d3d12_swapchain_GetBuffer(IDXGISwapChain4 *iface,
++DXGI_HOOKABLE HRESULT STDMETHODCALLTYPE d3d12_swapchain_GetBuffer(IDXGISwapChain4 *iface,
+         UINT buffer_idx, REFIID iid, void **surface)
+ {
+     struct d3d12_swapchain *swapchain = d3d12_swapchain_from_IDXGISwapChain4(iface);
+@@ -2517,7 +2517,7 @@
+     return ID3D12Resource_QueryInterface(swapchain->buffers[buffer_idx], iid, surface);
+ }
+ 
+-static HRESULT STDMETHODCALLTYPE DECLSPEC_HOTPATCH d3d12_swapchain_SetFullscreenState(IDXGISwapChain4 *iface,
++DXGI_HOOKABLE HRESULT STDMETHODCALLTYPE DECLSPEC_HOTPATCH d3d12_swapchain_SetFullscreenState(IDXGISwapChain4 *iface,
+         BOOL fullscreen, IDXGIOutput *target)
+ {
+     struct d3d12_swapchain *swapchain = d3d12_swapchain_from_IDXGISwapChain4(iface);
+@@ -2599,7 +2599,7 @@
+     return hr;
+ }
+ 
+-static HRESULT STDMETHODCALLTYPE d3d12_swapchain_GetFullscreenState(IDXGISwapChain4 *iface,
++DXGI_HOOKABLE HRESULT STDMETHODCALLTYPE d3d12_swapchain_GetFullscreenState(IDXGISwapChain4 *iface,
+         BOOL *fullscreen, IDXGIOutput **target)
+ {
+     struct d3d12_swapchain *swapchain = d3d12_swapchain_from_IDXGISwapChain4(iface);
+@@ -2638,7 +2638,7 @@
+     return S_OK;
+ }
+ 
+-static HRESULT STDMETHODCALLTYPE d3d12_swapchain_GetDesc(IDXGISwapChain4 *iface, DXGI_SWAP_CHAIN_DESC *desc)
++DXGI_HOOKABLE HRESULT STDMETHODCALLTYPE d3d12_swapchain_GetDesc(IDXGISwapChain4 *iface, DXGI_SWAP_CHAIN_DESC *desc)
+ {
+     struct d3d12_swapchain *swapchain = d3d12_swapchain_from_IDXGISwapChain4(iface);
+     const DXGI_SWAP_CHAIN_FULLSCREEN_DESC *fullscreen_desc = &swapchain->fullscreen_desc;
+@@ -2776,7 +2776,7 @@
+     return d3d12_swapchain_create_d3d12_resources(swapchain);
+ }
+ 
+-static HRESULT STDMETHODCALLTYPE d3d12_swapchain_ResizeBuffers(IDXGISwapChain4 *iface,
++DXGI_HOOKABLE HRESULT STDMETHODCALLTYPE d3d12_swapchain_ResizeBuffers(IDXGISwapChain4 *iface,
+         UINT buffer_count, UINT width, UINT height, DXGI_FORMAT format, UINT flags)
+ {
+     struct d3d12_swapchain *swapchain = d3d12_swapchain_from_IDXGISwapChain4(iface);
+@@ -2787,7 +2787,7 @@
+     return d3d12_swapchain_resize_buffers(swapchain, buffer_count, width, height, format, flags);
+ }
+ 
+-static HRESULT STDMETHODCALLTYPE d3d12_swapchain_ResizeTarget(IDXGISwapChain4 *iface,
++DXGI_HOOKABLE HRESULT STDMETHODCALLTYPE d3d12_swapchain_ResizeTarget(IDXGISwapChain4 *iface,
+         const DXGI_MODE_DESC *target_mode_desc)
+ {
+     struct d3d12_swapchain *swapchain = d3d12_swapchain_from_IDXGISwapChain4(iface);
+@@ -2797,7 +2797,7 @@
+     return dxgi_swapchain_resize_target(swapchain->state, target_mode_desc);
+ }
+ 
+-static HRESULT STDMETHODCALLTYPE d3d12_swapchain_GetContainingOutput(IDXGISwapChain4 *iface,
++DXGI_HOOKABLE HRESULT STDMETHODCALLTYPE d3d12_swapchain_GetContainingOutput(IDXGISwapChain4 *iface,
+         IDXGIOutput **output)
+ {
+     struct d3d12_swapchain *swapchain = d3d12_swapchain_from_IDXGISwapChain4(iface);
+@@ -2835,7 +2835,7 @@
+     return hr;
+ }
+ 
+-static HRESULT STDMETHODCALLTYPE d3d12_swapchain_GetFrameStatistics(IDXGISwapChain4 *iface,
++DXGI_HOOKABLE HRESULT STDMETHODCALLTYPE d3d12_swapchain_GetFrameStatistics(IDXGISwapChain4 *iface,
+         DXGI_FRAME_STATISTICS *stats)
+ {
+     FIXME("iface %p, stats %p stub!\n", iface, stats);
+@@ -2843,7 +2843,7 @@
+     return E_NOTIMPL;
+ }
+ 
+-static HRESULT STDMETHODCALLTYPE d3d12_swapchain_GetLastPresentCount(IDXGISwapChain4 *iface,
++DXGI_HOOKABLE HRESULT STDMETHODCALLTYPE d3d12_swapchain_GetLastPresentCount(IDXGISwapChain4 *iface,
+         UINT *last_present_count)
+ {
+     struct d3d12_swapchain *swapchain = d3d12_swapchain_from_IDXGISwapChain4(iface);
+@@ -2857,7 +2857,7 @@
+ 
+ /* IDXGISwapChain1 methods */
+ 
+-static HRESULT STDMETHODCALLTYPE d3d12_swapchain_GetDesc1(IDXGISwapChain4 *iface, DXGI_SWAP_CHAIN_DESC1 *desc)
++DXGI_HOOKABLE HRESULT STDMETHODCALLTYPE d3d12_swapchain_GetDesc1(IDXGISwapChain4 *iface, DXGI_SWAP_CHAIN_DESC1 *desc)
+ {
+     struct d3d12_swapchain *swapchain = d3d12_swapchain_from_IDXGISwapChain4(iface);
+ 
+@@ -2873,7 +2873,7 @@
+     return S_OK;
+ }
+ 
+-static HRESULT STDMETHODCALLTYPE d3d12_swapchain_GetFullscreenDesc(IDXGISwapChain4 *iface,
++DXGI_HOOKABLE HRESULT STDMETHODCALLTYPE d3d12_swapchain_GetFullscreenDesc(IDXGISwapChain4 *iface,
+         DXGI_SWAP_CHAIN_FULLSCREEN_DESC *desc)
+ {
+     struct d3d12_swapchain *swapchain = d3d12_swapchain_from_IDXGISwapChain4(iface);
+@@ -2896,7 +2896,7 @@
+     return S_OK;
+ }
+ 
+-static HRESULT STDMETHODCALLTYPE d3d12_swapchain_GetHwnd(IDXGISwapChain4 *iface, HWND *hwnd)
++DXGI_HOOKABLE HRESULT STDMETHODCALLTYPE d3d12_swapchain_GetHwnd(IDXGISwapChain4 *iface, HWND *hwnd)
+ {
+     struct d3d12_swapchain *swapchain = d3d12_swapchain_from_IDXGISwapChain4(iface);
+ 
+@@ -2912,7 +2912,7 @@
+     return S_OK;
+ }
+ 
+-static HRESULT STDMETHODCALLTYPE d3d12_swapchain_GetCoreWindow(IDXGISwapChain4 *iface,
++DXGI_HOOKABLE HRESULT STDMETHODCALLTYPE d3d12_swapchain_GetCoreWindow(IDXGISwapChain4 *iface,
+         REFIID iid, void **core_window)
+ {
+     FIXME("iface %p, iid %s, core_window %p stub!\n", iface, debugstr_guid(iid), core_window);
+@@ -2923,7 +2923,7 @@
+     return DXGI_ERROR_INVALID_CALL;
+ }
+ 
+-static HRESULT STDMETHODCALLTYPE d3d12_swapchain_Present1(IDXGISwapChain4 *iface,
++DXGI_HOOKABLE HRESULT STDMETHODCALLTYPE d3d12_swapchain_Present1(IDXGISwapChain4 *iface,
+         UINT sync_interval, UINT flags, const DXGI_PRESENT_PARAMETERS *present_parameters)
+ {
+     struct d3d12_swapchain *swapchain = d3d12_swapchain_from_IDXGISwapChain4(iface);
+@@ -2937,14 +2937,14 @@
+     return d3d12_swapchain_present(swapchain, sync_interval, flags);
+ }
+ 
+-static BOOL STDMETHODCALLTYPE d3d12_swapchain_IsTemporaryMonoSupported(IDXGISwapChain4 *iface)
++DXGI_HOOKABLE BOOL STDMETHODCALLTYPE d3d12_swapchain_IsTemporaryMonoSupported(IDXGISwapChain4 *iface)
+ {
+     FIXME("iface %p stub!\n", iface);
+ 
+     return FALSE;
+ }
+ 
+-static HRESULT STDMETHODCALLTYPE d3d12_swapchain_GetRestrictToOutput(IDXGISwapChain4 *iface, IDXGIOutput **output)
++DXGI_HOOKABLE HRESULT STDMETHODCALLTYPE d3d12_swapchain_GetRestrictToOutput(IDXGISwapChain4 *iface, IDXGIOutput **output)
+ {
+     FIXME("iface %p, output %p stub!\n", iface, output);
+ 
+@@ -2958,28 +2958,28 @@
+     return E_NOTIMPL;
+ }
+ 
+-static HRESULT STDMETHODCALLTYPE d3d12_swapchain_SetBackgroundColor(IDXGISwapChain4 *iface, const DXGI_RGBA *color)
++DXGI_HOOKABLE HRESULT STDMETHODCALLTYPE d3d12_swapchain_SetBackgroundColor(IDXGISwapChain4 *iface, const DXGI_RGBA *color)
+ {
+     FIXME("iface %p, color %p stub!\n", iface, color);
+ 
+     return E_NOTIMPL;
+ }
+ 
+-static HRESULT STDMETHODCALLTYPE d3d12_swapchain_GetBackgroundColor(IDXGISwapChain4 *iface, DXGI_RGBA *color)
++DXGI_HOOKABLE HRESULT STDMETHODCALLTYPE d3d12_swapchain_GetBackgroundColor(IDXGISwapChain4 *iface, DXGI_RGBA *color)
+ {
+     FIXME("iface %p, color %p stub!\n", iface, color);
+ 
+     return E_NOTIMPL;
+ }
+ 
+-static HRESULT STDMETHODCALLTYPE d3d12_swapchain_SetRotation(IDXGISwapChain4 *iface, DXGI_MODE_ROTATION rotation)
++DXGI_HOOKABLE HRESULT STDMETHODCALLTYPE d3d12_swapchain_SetRotation(IDXGISwapChain4 *iface, DXGI_MODE_ROTATION rotation)
+ {
+     FIXME("iface %p, rotation %#x stub!\n", iface, rotation);
+ 
+     return E_NOTIMPL;
+ }
+ 
+-static HRESULT STDMETHODCALLTYPE d3d12_swapchain_GetRotation(IDXGISwapChain4 *iface, DXGI_MODE_ROTATION *rotation)
++DXGI_HOOKABLE HRESULT STDMETHODCALLTYPE d3d12_swapchain_GetRotation(IDXGISwapChain4 *iface, DXGI_MODE_ROTATION *rotation)
+ {
+     FIXME("iface %p, rotation %p stub!\n", iface, rotation);
+ 
+@@ -2988,21 +2988,21 @@
+ 
+ /* IDXGISwapChain2 methods */
+ 
+-static HRESULT STDMETHODCALLTYPE d3d12_swapchain_SetSourceSize(IDXGISwapChain4 *iface, UINT width, UINT height)
++DXGI_HOOKABLE HRESULT STDMETHODCALLTYPE d3d12_swapchain_SetSourceSize(IDXGISwapChain4 *iface, UINT width, UINT height)
+ {
+     FIXME("iface %p, width %u, height %u stub!\n", iface, width, height);
+ 
+     return E_NOTIMPL;
+ }
+ 
+-static HRESULT STDMETHODCALLTYPE d3d12_swapchain_GetSourceSize(IDXGISwapChain4 *iface, UINT *width, UINT *height)
++DXGI_HOOKABLE HRESULT STDMETHODCALLTYPE d3d12_swapchain_GetSourceSize(IDXGISwapChain4 *iface, UINT *width, UINT *height)
+ {
+     FIXME("iface %p, width %p, height %p stub!\n", iface, width, height);
+ 
+     return E_NOTIMPL;
+ }
+ 
+-static HRESULT STDMETHODCALLTYPE d3d12_swapchain_SetMaximumFrameLatency(IDXGISwapChain4 *iface, UINT max_latency)
++DXGI_HOOKABLE HRESULT STDMETHODCALLTYPE d3d12_swapchain_SetMaximumFrameLatency(IDXGISwapChain4 *iface, UINT max_latency)
+ {
+     struct d3d12_swapchain *swapchain = d3d12_swapchain_from_IDXGISwapChain4(iface);
+ 
+@@ -3033,7 +3033,7 @@
+     return S_OK;
+ }
+ 
+-static HRESULT STDMETHODCALLTYPE d3d12_swapchain_GetMaximumFrameLatency(IDXGISwapChain4 *iface, UINT *max_latency)
++DXGI_HOOKABLE HRESULT STDMETHODCALLTYPE d3d12_swapchain_GetMaximumFrameLatency(IDXGISwapChain4 *iface, UINT *max_latency)
+ {
+     struct d3d12_swapchain *swapchain = d3d12_swapchain_from_IDXGISwapChain4(iface);
+ 
+@@ -3049,7 +3049,7 @@
+     return S_OK;
+ }
+ 
+-static HANDLE STDMETHODCALLTYPE d3d12_swapchain_GetFrameLatencyWaitableObject(IDXGISwapChain4 *iface)
++DXGI_HOOKABLE HANDLE STDMETHODCALLTYPE d3d12_swapchain_GetFrameLatencyWaitableObject(IDXGISwapChain4 *iface)
+ {
+     struct d3d12_swapchain *swapchain = d3d12_swapchain_from_IDXGISwapChain4(iface);
+     HANDLE dup;
+@@ -3075,7 +3075,7 @@
+     return dup;
+ }
+ 
+-static HRESULT STDMETHODCALLTYPE d3d12_swapchain_SetMatrixTransform(IDXGISwapChain4 *iface,
++DXGI_HOOKABLE HRESULT STDMETHODCALLTYPE d3d12_swapchain_SetMatrixTransform(IDXGISwapChain4 *iface,
+         const DXGI_MATRIX_3X2_F *matrix)
+ {
+     FIXME("iface %p, matrix %p stub!\n", iface, matrix);
+@@ -3083,7 +3083,7 @@
+     return E_NOTIMPL;
+ }
+ 
+-static HRESULT STDMETHODCALLTYPE d3d12_swapchain_GetMatrixTransform(IDXGISwapChain4 *iface,
++DXGI_HOOKABLE HRESULT STDMETHODCALLTYPE d3d12_swapchain_GetMatrixTransform(IDXGISwapChain4 *iface,
+         DXGI_MATRIX_3X2_F *matrix)
+ {
+     FIXME("iface %p, matrix %p stub!\n", iface, matrix);
+@@ -3093,7 +3093,7 @@
+ 
+ /* IDXGISwapChain3 methods */
+ 
+-static UINT STDMETHODCALLTYPE d3d12_swapchain_GetCurrentBackBufferIndex(IDXGISwapChain4 *iface)
++DXGI_HOOKABLE UINT STDMETHODCALLTYPE d3d12_swapchain_GetCurrentBackBufferIndex(IDXGISwapChain4 *iface)
+ {
+     struct d3d12_swapchain *swapchain = d3d12_swapchain_from_IDXGISwapChain4(iface);
+ 
+@@ -3118,7 +3118,7 @@
+             swapchain->vk_surface, &swapchain->desc, vk_colour_space, &format));
+ }
+ 
+-static HRESULT STDMETHODCALLTYPE d3d12_swapchain_CheckColorSpaceSupport(IDXGISwapChain4 *iface,
++DXGI_HOOKABLE HRESULT STDMETHODCALLTYPE d3d12_swapchain_CheckColorSpaceSupport(IDXGISwapChain4 *iface,
+         DXGI_COLOR_SPACE_TYPE colour_space, UINT *colour_space_support)
+ {
+     struct d3d12_swapchain *swapchain = d3d12_swapchain_from_IDXGISwapChain4(iface);
+@@ -3142,7 +3142,7 @@
+     return S_OK;
+ }
+ 
+-static HRESULT STDMETHODCALLTYPE d3d12_swapchain_SetColorSpace1(IDXGISwapChain4 *iface,
++DXGI_HOOKABLE HRESULT STDMETHODCALLTYPE d3d12_swapchain_SetColorSpace1(IDXGISwapChain4 *iface,
+         DXGI_COLOR_SPACE_TYPE colour_space)
+ {
+     struct d3d12_swapchain *swapchain = d3d12_swapchain_from_IDXGISwapChain4(iface);
+@@ -3166,7 +3166,7 @@
+     return S_OK;
+ }
+ 
+-static HRESULT STDMETHODCALLTYPE d3d12_swapchain_ResizeBuffers1(IDXGISwapChain4 *iface,
++DXGI_HOOKABLE HRESULT STDMETHODCALLTYPE d3d12_swapchain_ResizeBuffers1(IDXGISwapChain4 *iface,
+         UINT buffer_count, UINT width, UINT height, DXGI_FORMAT format, UINT flags,
+         const UINT *node_mask, IUnknown * const *present_queue)
+ {
+@@ -3194,7 +3194,7 @@
+ 
+ /* IDXGISwapChain4 methods */
+ 
+-static HRESULT STDMETHODCALLTYPE d3d12_swapchain_SetHDRMetaData(IDXGISwapChain4 *iface,
++DXGI_HOOKABLE HRESULT STDMETHODCALLTYPE d3d12_swapchain_SetHDRMetaData(IDXGISwapChain4 *iface,
+         DXGI_HDR_METADATA_TYPE type, UINT size, void *metadata)
+ {
+     struct d3d12_swapchain *swapchain = d3d12_swapchain_from_IDXGISwapChain4(iface);
+--- a/dlls/dxgi/factory.c
++++ b/dlls/dxgi/factory.c
+@@ -203,7 +203,7 @@
+     return S_OK;
+ }
+ 
+-static HRESULT STDMETHODCALLTYPE dxgi_factory_CreateSwapChain(IWineDXGIFactory *iface,
++DXGI_HOOKABLE HRESULT STDMETHODCALLTYPE dxgi_factory_CreateSwapChain(IWineDXGIFactory *iface,
+         IUnknown *device, DXGI_SWAP_CHAIN_DESC *desc, IDXGISwapChain **swapchain)
+ {
+     struct dxgi_factory *factory = impl_from_IWineDXGIFactory(iface);
+@@ -267,7 +267,7 @@
+     return FALSE;
+ }
+ 
+-static HRESULT STDMETHODCALLTYPE dxgi_factory_CreateSwapChainForHwnd(IWineDXGIFactory *iface,
++DXGI_HOOKABLE HRESULT STDMETHODCALLTYPE dxgi_factory_CreateSwapChainForHwnd(IWineDXGIFactory *iface,
+         IUnknown *device, HWND window, const DXGI_SWAP_CHAIN_DESC1 *desc,
+         const DXGI_SWAP_CHAIN_FULLSCREEN_DESC *fullscreen_desc,
+         IDXGIOutput *output, IDXGISwapChain1 **swapchain)
+@@ -337,7 +337,7 @@
+     return DXGI_ERROR_UNSUPPORTED;
+ }
+ 
+-static HRESULT STDMETHODCALLTYPE dxgi_factory_CreateSwapChainForCoreWindow(IWineDXGIFactory *iface,
++DXGI_HOOKABLE HRESULT STDMETHODCALLTYPE dxgi_factory_CreateSwapChainForCoreWindow(IWineDXGIFactory *iface,
+         IUnknown *device, IUnknown *window, const DXGI_SWAP_CHAIN_DESC1 *desc,
+         IDXGIOutput *output, IDXGISwapChain1 **swapchain)
+ {
+@@ -399,7 +399,7 @@
+     FIXME("iface %p, cookie %#lx stub!\n", iface, cookie);
+ }
+ 
+-static HRESULT STDMETHODCALLTYPE dxgi_factory_CreateSwapChainForComposition(IWineDXGIFactory *iface,
++DXGI_HOOKABLE HRESULT STDMETHODCALLTYPE dxgi_factory_CreateSwapChainForComposition(IWineDXGIFactory *iface,
+         IUnknown *device, const DXGI_SWAP_CHAIN_DESC1 *desc, IDXGIOutput *output, IDXGISwapChain1 **swapchain)
+ {
+     FIXME("iface %p, device %p, desc %p, output %p, swapchain %p stub!\n",
+--- a/dlls/dxgi/vkd3d_proton_swapchain.c
++++ b/dlls/dxgi/vkd3d_proton_swapchain.c
+@@ -348,7 +348,7 @@
+ 
+ /* IUnknown methods */
+ 
+-static HRESULT STDMETHODCALLTYPE vk_swapchain_QueryInterface(IDXGISwapChain4 *iface, REFIID iid, void **object)
++DXGI_HOOKABLE HRESULT STDMETHODCALLTYPE vk_swapchain_QueryInterface(IDXGISwapChain4 *iface, REFIID iid, void **object)
+ {
+     TRACE("iface %p, iid %s, object %p.\n", iface, debugstr_guid(iid), object);
+ 
+@@ -372,7 +372,7 @@
+     return E_NOINTERFACE;
+ }
+ 
+-static ULONG STDMETHODCALLTYPE vk_swapchain_AddRef(IDXGISwapChain4 *iface)
++DXGI_HOOKABLE ULONG STDMETHODCALLTYPE vk_swapchain_AddRef(IDXGISwapChain4 *iface)
+ {
+     struct vk_swapchain *swapchain = vk_swapchain_from_IDXGISwapChain4(iface);
+     ULONG refcount = InterlockedIncrement(&swapchain->refcount);
+@@ -427,7 +427,7 @@
+     DeleteCriticalSection(&swapchain->cs);
+ }
+ 
+-static ULONG STDMETHODCALLTYPE vk_swapchain_Release(IDXGISwapChain4 *iface)
++DXGI_HOOKABLE ULONG STDMETHODCALLTYPE vk_swapchain_Release(IDXGISwapChain4 *iface)
+ {
+     struct vk_swapchain *swapchain = vk_swapchain_from_IDXGISwapChain4(iface);
+     ULONG refcount = InterlockedDecrement(&swapchain->refcount);
+@@ -445,7 +445,7 @@
+ 
+ /* IDXGIObject methods */
+ 
+-static HRESULT STDMETHODCALLTYPE vk_swapchain_SetPrivateData(IDXGISwapChain4 *iface,
++DXGI_HOOKABLE HRESULT STDMETHODCALLTYPE vk_swapchain_SetPrivateData(IDXGISwapChain4 *iface,
+         REFGUID guid, UINT data_size, const void *data)
+ {
+     struct vk_swapchain *swapchain = vk_swapchain_from_IDXGISwapChain4(iface);
+@@ -455,7 +455,7 @@
+     return dxgi_set_private_data(&swapchain->private_store, guid, data_size, data);
+ }
+ 
+-static HRESULT STDMETHODCALLTYPE vk_swapchain_SetPrivateDataInterface(IDXGISwapChain4 *iface,
++DXGI_HOOKABLE HRESULT STDMETHODCALLTYPE vk_swapchain_SetPrivateDataInterface(IDXGISwapChain4 *iface,
+         REFGUID guid, const IUnknown *object)
+ {
+     struct vk_swapchain *swapchain = vk_swapchain_from_IDXGISwapChain4(iface);
+@@ -465,7 +465,7 @@
+     return dxgi_set_private_data_interface(&swapchain->private_store, guid, object);
+ }
+ 
+-static HRESULT STDMETHODCALLTYPE vk_swapchain_GetPrivateData(IDXGISwapChain4 *iface,
++DXGI_HOOKABLE HRESULT STDMETHODCALLTYPE vk_swapchain_GetPrivateData(IDXGISwapChain4 *iface,
+         REFGUID guid, UINT *data_size, void *data)
+ {
+     struct vk_swapchain *swapchain = vk_swapchain_from_IDXGISwapChain4(iface);
+@@ -475,7 +475,7 @@
+     return dxgi_get_private_data(&swapchain->private_store, guid, data_size, data);
+ }
+ 
+-static HRESULT STDMETHODCALLTYPE vk_swapchain_GetParent(IDXGISwapChain4 *iface, REFIID iid, void **parent)
++DXGI_HOOKABLE HRESULT STDMETHODCALLTYPE vk_swapchain_GetParent(IDXGISwapChain4 *iface, REFIID iid, void **parent)
+ {
+     struct vk_swapchain *swapchain = vk_swapchain_from_IDXGISwapChain4(iface);
+ 
+@@ -486,7 +486,7 @@
+ 
+ /* IDXGIDeviceSubObject methods */
+ 
+-static HRESULT STDMETHODCALLTYPE vk_swapchain_GetDevice(IDXGISwapChain4 *iface, REFIID iid, void **device)
++DXGI_HOOKABLE HRESULT STDMETHODCALLTYPE vk_swapchain_GetDevice(IDXGISwapChain4 *iface, REFIID iid, void **device)
+ {
+     struct vk_swapchain *swapchain = vk_swapchain_from_IDXGISwapChain4(iface);
+     HRESULT hr;
+@@ -541,7 +541,7 @@
+     return hr;
+ }
+ 
+-static HRESULT STDMETHODCALLTYPE DECLSPEC_HOTPATCH vk_swapchain_Present(IDXGISwapChain4 *iface,
++DXGI_HOOKABLE HRESULT STDMETHODCALLTYPE DECLSPEC_HOTPATCH vk_swapchain_Present(IDXGISwapChain4 *iface,
+         UINT sync_interval, UINT flags)
+ {
+     struct vk_swapchain *swapchain = vk_swapchain_from_IDXGISwapChain4(iface);
+@@ -551,7 +551,7 @@
+     return vk_swapchain_present(swapchain, sync_interval, flags, NULL);
+ }
+ 
+-static HRESULT STDMETHODCALLTYPE vk_swapchain_GetBuffer(IDXGISwapChain4 *iface,
++DXGI_HOOKABLE HRESULT STDMETHODCALLTYPE vk_swapchain_GetBuffer(IDXGISwapChain4 *iface,
+         UINT buffer_idx, REFIID iid, void **surface)
+ {
+     struct vk_swapchain *swapchain = vk_swapchain_from_IDXGISwapChain4(iface);
+@@ -573,7 +573,7 @@
+     return hr;
+ }
+ 
+-static HRESULT STDMETHODCALLTYPE DECLSPEC_HOTPATCH vk_swapchain_SetFullscreenState(IDXGISwapChain4 *iface,
++DXGI_HOOKABLE HRESULT STDMETHODCALLTYPE DECLSPEC_HOTPATCH vk_swapchain_SetFullscreenState(IDXGISwapChain4 *iface,
+         BOOL fullscreen, IDXGIOutput *target)
+ {
+     struct vk_swapchain *swapchain = vk_swapchain_from_IDXGISwapChain4(iface);
+@@ -663,7 +663,7 @@
+     return hr;
+ }
+ 
+-static HRESULT STDMETHODCALLTYPE vk_swapchain_GetFullscreenState(IDXGISwapChain4 *iface,
++DXGI_HOOKABLE HRESULT STDMETHODCALLTYPE vk_swapchain_GetFullscreenState(IDXGISwapChain4 *iface,
+         BOOL *fullscreen, IDXGIOutput **target)
+ {
+     struct vk_swapchain *swapchain = vk_swapchain_from_IDXGISwapChain4(iface);
+@@ -698,7 +698,7 @@
+     return S_OK;
+ }
+ 
+-static HRESULT STDMETHODCALLTYPE vk_swapchain_GetDesc(IDXGISwapChain4 *iface, DXGI_SWAP_CHAIN_DESC *desc)
++DXGI_HOOKABLE HRESULT STDMETHODCALLTYPE vk_swapchain_GetDesc(IDXGISwapChain4 *iface, DXGI_SWAP_CHAIN_DESC *desc)
+ {
+     struct vk_swapchain *swapchain = vk_swapchain_from_IDXGISwapChain4(iface);
+     const DXGI_SWAP_CHAIN_FULLSCREEN_DESC *fullscreen_desc = &swapchain->fullscreen_desc;
+@@ -807,7 +807,7 @@
+     return hr;
+ }
+ 
+-static HRESULT STDMETHODCALLTYPE DECLSPEC_HOTPATCH vk_swapchain_ResizeBuffers(IDXGISwapChain4 *iface,
++DXGI_HOOKABLE HRESULT STDMETHODCALLTYPE DECLSPEC_HOTPATCH vk_swapchain_ResizeBuffers(IDXGISwapChain4 *iface,
+         UINT buffer_count, UINT width, UINT height, DXGI_FORMAT format, UINT flags)
+ {
+     struct vk_swapchain *swapchain = vk_swapchain_from_IDXGISwapChain4(iface);
+@@ -818,7 +818,7 @@
+     return vk_swapchain_resize_buffers(swapchain, buffer_count, width, height, format, flags, NULL, NULL);
+ }
+ 
+-static HRESULT STDMETHODCALLTYPE DECLSPEC_HOTPATCH vk_swapchain_ResizeTarget(IDXGISwapChain4 *iface,
++DXGI_HOOKABLE HRESULT STDMETHODCALLTYPE DECLSPEC_HOTPATCH vk_swapchain_ResizeTarget(IDXGISwapChain4 *iface,
+         const DXGI_MODE_DESC *target_mode_desc)
+ {
+     struct vk_swapchain *swapchain = vk_swapchain_from_IDXGISwapChain4(iface);
+@@ -846,7 +846,7 @@
+     return hr;
+ }
+ 
+-static HRESULT STDMETHODCALLTYPE vk_swapchain_GetContainingOutput(IDXGISwapChain4 *iface, IDXGIOutput **output)
++DXGI_HOOKABLE HRESULT STDMETHODCALLTYPE vk_swapchain_GetContainingOutput(IDXGISwapChain4 *iface, IDXGIOutput **output)
+ {
+     struct vk_swapchain *swapchain = vk_swapchain_from_IDXGISwapChain4(iface);
+ 
+@@ -865,7 +865,7 @@
+     return dxgi_get_output_from_window(swapchain->factory, swapchain->window, output);
+ }
+ 
+-static HRESULT STDMETHODCALLTYPE vk_swapchain_GetFrameStatistics(IDXGISwapChain4 *iface,
++DXGI_HOOKABLE HRESULT STDMETHODCALLTYPE vk_swapchain_GetFrameStatistics(IDXGISwapChain4 *iface,
+         DXGI_FRAME_STATISTICS *stats)
+ {
+     struct vk_swapchain *swapchain = vk_swapchain_from_IDXGISwapChain4(iface);
+@@ -906,7 +906,7 @@
+     return S_OK;
+ }
+ 
+-static HRESULT STDMETHODCALLTYPE vk_swapchain_GetLastPresentCount(IDXGISwapChain4 *iface,
++DXGI_HOOKABLE HRESULT STDMETHODCALLTYPE vk_swapchain_GetLastPresentCount(IDXGISwapChain4 *iface,
+         UINT *last_present_count)
+ {
+     struct vk_swapchain *swapchain = vk_swapchain_from_IDXGISwapChain4(iface);
+@@ -929,7 +929,7 @@
+ 
+ /* IDXGISwapChain1 methods */
+ 
+-static HRESULT STDMETHODCALLTYPE vk_swapchain_GetDesc1(IDXGISwapChain4 *iface, DXGI_SWAP_CHAIN_DESC1 *desc)
++DXGI_HOOKABLE HRESULT STDMETHODCALLTYPE vk_swapchain_GetDesc1(IDXGISwapChain4 *iface, DXGI_SWAP_CHAIN_DESC1 *desc)
+ {
+     struct vk_swapchain *swapchain = vk_swapchain_from_IDXGISwapChain4(iface);
+ 
+@@ -947,7 +947,7 @@
+     return S_OK;
+ }
+ 
+-static HRESULT STDMETHODCALLTYPE vk_swapchain_GetFullscreenDesc(IDXGISwapChain4 *iface,
++DXGI_HOOKABLE HRESULT STDMETHODCALLTYPE vk_swapchain_GetFullscreenDesc(IDXGISwapChain4 *iface,
+         DXGI_SWAP_CHAIN_FULLSCREEN_DESC *desc)
+ {
+     struct vk_swapchain *swapchain = vk_swapchain_from_IDXGISwapChain4(iface);
+@@ -968,7 +968,7 @@
+     return S_OK;
+ }
+ 
+-static HRESULT STDMETHODCALLTYPE vk_swapchain_GetHwnd(IDXGISwapChain4 *iface, HWND *hwnd)
++DXGI_HOOKABLE HRESULT STDMETHODCALLTYPE vk_swapchain_GetHwnd(IDXGISwapChain4 *iface, HWND *hwnd)
+ {
+     struct vk_swapchain *swapchain = vk_swapchain_from_IDXGISwapChain4(iface);
+ 
+@@ -984,7 +984,7 @@
+     return S_OK;
+ }
+ 
+-static HRESULT STDMETHODCALLTYPE vk_swapchain_GetCoreWindow(IDXGISwapChain4 *iface,
++DXGI_HOOKABLE HRESULT STDMETHODCALLTYPE vk_swapchain_GetCoreWindow(IDXGISwapChain4 *iface,
+         REFIID iid, void **core_window)
+ {
+     TRACE("iface %p, iid %s, core_window %p.\n", iface, debugstr_guid(iid), core_window);
+@@ -996,7 +996,7 @@
+     return DXGI_ERROR_INVALID_CALL;
+ }
+ 
+-static HRESULT STDMETHODCALLTYPE DECLSPEC_HOTPATCH vk_swapchain_Present1(IDXGISwapChain4 *iface,
++DXGI_HOOKABLE HRESULT STDMETHODCALLTYPE DECLSPEC_HOTPATCH vk_swapchain_Present1(IDXGISwapChain4 *iface,
+         UINT sync_interval, UINT flags, const DXGI_PRESENT_PARAMETERS *present_parameters)
+ {
+     struct vk_swapchain *swapchain = vk_swapchain_from_IDXGISwapChain4(iface);
+@@ -1008,14 +1008,14 @@
+     return vk_swapchain_present(swapchain, sync_interval, flags, present_parameters);
+ }
+ 
+-static BOOL STDMETHODCALLTYPE vk_swapchain_IsTemporaryMonoSupported(IDXGISwapChain4 *iface)
++DXGI_HOOKABLE BOOL STDMETHODCALLTYPE vk_swapchain_IsTemporaryMonoSupported(IDXGISwapChain4 *iface)
+ {
+     TRACE("iface %p.\n", iface);
+ 
+     return FALSE;
+ }
+ 
+-static HRESULT STDMETHODCALLTYPE vk_swapchain_GetRestrictToOutput(IDXGISwapChain4 *iface, IDXGIOutput **output)
++DXGI_HOOKABLE HRESULT STDMETHODCALLTYPE vk_swapchain_GetRestrictToOutput(IDXGISwapChain4 *iface, IDXGIOutput **output)
+ {
+     TRACE("iface %p, output %p.\n", iface, output);
+ 
+@@ -1030,7 +1030,7 @@
+     return S_OK;
+ }
+ 
+-static HRESULT STDMETHODCALLTYPE vk_swapchain_SetBackgroundColor(IDXGISwapChain4 *iface, const DXGI_RGBA *color)
++DXGI_HOOKABLE HRESULT STDMETHODCALLTYPE vk_swapchain_SetBackgroundColor(IDXGISwapChain4 *iface, const DXGI_RGBA *color)
+ {
+     struct vk_swapchain *swapchain = vk_swapchain_from_IDXGISwapChain4(iface);
+ 
+@@ -1047,7 +1047,7 @@
+     return S_OK;
+ }
+ 
+-static HRESULT STDMETHODCALLTYPE vk_swapchain_GetBackgroundColor(IDXGISwapChain4 *iface, DXGI_RGBA *color)
++DXGI_HOOKABLE HRESULT STDMETHODCALLTYPE vk_swapchain_GetBackgroundColor(IDXGISwapChain4 *iface, DXGI_RGBA *color)
+ {
+     struct vk_swapchain *swapchain = vk_swapchain_from_IDXGISwapChain4(iface);
+ 
+@@ -1062,7 +1062,7 @@
+     return S_OK;
+ }
+ 
+-static HRESULT STDMETHODCALLTYPE vk_swapchain_SetRotation(IDXGISwapChain4 *iface, DXGI_MODE_ROTATION rotation)
++DXGI_HOOKABLE HRESULT STDMETHODCALLTYPE vk_swapchain_SetRotation(IDXGISwapChain4 *iface, DXGI_MODE_ROTATION rotation)
+ {
+     TRACE("iface %p, rotation %#x.\n", iface, rotation);
+ 
+@@ -1074,7 +1074,7 @@
+     return DXGI_ERROR_INVALID_CALL;
+ }
+ 
+-static HRESULT STDMETHODCALLTYPE vk_swapchain_GetRotation(IDXGISwapChain4 *iface, DXGI_MODE_ROTATION *rotation)
++DXGI_HOOKABLE HRESULT STDMETHODCALLTYPE vk_swapchain_GetRotation(IDXGISwapChain4 *iface, DXGI_MODE_ROTATION *rotation)
+ {
+     TRACE("iface %p, rotation %p.\n", iface, rotation);
+ 
+@@ -1087,7 +1087,7 @@
+ 
+ /* IDXGISwapChain2 methods */
+ 
+-static HRESULT STDMETHODCALLTYPE vk_swapchain_SetSourceSize(IDXGISwapChain4 *iface, UINT width, UINT height)
++DXGI_HOOKABLE HRESULT STDMETHODCALLTYPE vk_swapchain_SetSourceSize(IDXGISwapChain4 *iface, UINT width, UINT height)
+ {
+     struct vk_swapchain *swapchain = vk_swapchain_from_IDXGISwapChain4(iface);
+     BOOL whole;
+@@ -1106,7 +1106,7 @@
+     return E_NOTIMPL;
+ }
+ 
+-static HRESULT STDMETHODCALLTYPE vk_swapchain_GetSourceSize(IDXGISwapChain4 *iface, UINT *width, UINT *height)
++DXGI_HOOKABLE HRESULT STDMETHODCALLTYPE vk_swapchain_GetSourceSize(IDXGISwapChain4 *iface, UINT *width, UINT *height)
+ {
+     struct vk_swapchain *swapchain = vk_swapchain_from_IDXGISwapChain4(iface);
+ 
+@@ -1121,7 +1121,7 @@
+     return S_OK;
+ }
+ 
+-static HRESULT STDMETHODCALLTYPE vk_swapchain_SetMaximumFrameLatency(IDXGISwapChain4 *iface, UINT max_latency)
++DXGI_HOOKABLE HRESULT STDMETHODCALLTYPE vk_swapchain_SetMaximumFrameLatency(IDXGISwapChain4 *iface, UINT max_latency)
+ {
+     struct vk_swapchain *swapchain = vk_swapchain_from_IDXGISwapChain4(iface);
+     HRESULT hr;
+@@ -1144,7 +1144,7 @@
+     return hr;
+ }
+ 
+-static HRESULT STDMETHODCALLTYPE vk_swapchain_GetMaximumFrameLatency(IDXGISwapChain4 *iface, UINT *max_latency)
++DXGI_HOOKABLE HRESULT STDMETHODCALLTYPE vk_swapchain_GetMaximumFrameLatency(IDXGISwapChain4 *iface, UINT *max_latency)
+ {
+     struct vk_swapchain *swapchain = vk_swapchain_from_IDXGISwapChain4(iface);
+     HRESULT hr = S_OK;
+@@ -1169,7 +1169,7 @@
+     return hr;
+ }
+ 
+-static HANDLE STDMETHODCALLTYPE vk_swapchain_GetFrameLatencyWaitableObject(IDXGISwapChain4 *iface)
++DXGI_HOOKABLE HANDLE STDMETHODCALLTYPE vk_swapchain_GetFrameLatencyWaitableObject(IDXGISwapChain4 *iface)
+ {
+     struct vk_swapchain *swapchain = vk_swapchain_from_IDXGISwapChain4(iface);
+     HANDLE handle = NULL;
+@@ -1188,7 +1188,7 @@
+     return handle;
+ }
+ 
+-static HRESULT STDMETHODCALLTYPE vk_swapchain_SetMatrixTransform(IDXGISwapChain4 *iface,
++DXGI_HOOKABLE HRESULT STDMETHODCALLTYPE vk_swapchain_SetMatrixTransform(IDXGISwapChain4 *iface,
+         const DXGI_MATRIX_3X2_F *matrix)
+ {
+     TRACE("iface %p, matrix %p.\n", iface, matrix);
+@@ -1197,7 +1197,7 @@
+     return DXGI_ERROR_INVALID_CALL;
+ }
+ 
+-static HRESULT STDMETHODCALLTYPE vk_swapchain_GetMatrixTransform(IDXGISwapChain4 *iface,
++DXGI_HOOKABLE HRESULT STDMETHODCALLTYPE vk_swapchain_GetMatrixTransform(IDXGISwapChain4 *iface,
+         DXGI_MATRIX_3X2_F *matrix)
+ {
+     TRACE("iface %p, matrix %p.\n", iface, matrix);
+@@ -1207,7 +1207,7 @@
+ 
+ /* IDXGISwapChain3 methods */
+ 
+-static UINT STDMETHODCALLTYPE vk_swapchain_GetCurrentBackBufferIndex(IDXGISwapChain4 *iface)
++DXGI_HOOKABLE UINT STDMETHODCALLTYPE vk_swapchain_GetCurrentBackBufferIndex(IDXGISwapChain4 *iface)
+ {
+     struct vk_swapchain *swapchain = vk_swapchain_from_IDXGISwapChain4(iface);
+ 
+@@ -1216,7 +1216,7 @@
+     return swapchain->presenter->lpVtbl->GetImageIndex(swapchain->presenter);
+ }
+ 
+-static HRESULT STDMETHODCALLTYPE vk_swapchain_CheckColorSpaceSupport(IDXGISwapChain4 *iface,
++DXGI_HOOKABLE HRESULT STDMETHODCALLTYPE vk_swapchain_CheckColorSpaceSupport(IDXGISwapChain4 *iface,
+         DXGI_COLOR_SPACE_TYPE colour_space, UINT *colour_space_support)
+ {
+     struct vk_swapchain *swapchain = vk_swapchain_from_IDXGISwapChain4(iface);
+@@ -1235,7 +1235,7 @@
+     return S_OK;
+ }
+ 
+-static HRESULT STDMETHODCALLTYPE vk_swapchain_SetColorSpace1(IDXGISwapChain4 *iface,
++DXGI_HOOKABLE HRESULT STDMETHODCALLTYPE vk_swapchain_SetColorSpace1(IDXGISwapChain4 *iface,
+         DXGI_COLOR_SPACE_TYPE colour_space)
+ {
+     struct vk_swapchain *swapchain = vk_swapchain_from_IDXGISwapChain4(iface);
+@@ -1260,7 +1260,7 @@
+     return hr;
+ }
+ 
+-static HRESULT STDMETHODCALLTYPE DECLSPEC_HOTPATCH vk_swapchain_ResizeBuffers1(IDXGISwapChain4 *iface,
++DXGI_HOOKABLE HRESULT STDMETHODCALLTYPE DECLSPEC_HOTPATCH vk_swapchain_ResizeBuffers1(IDXGISwapChain4 *iface,
+         UINT buffer_count, UINT width, UINT height, DXGI_FORMAT format, UINT flags,
+         const UINT *node_mask, IUnknown * const *present_queue)
+ {
+@@ -1293,7 +1293,7 @@
+ 
+ /* IDXGISwapChain4 methods */
+ 
+-static HRESULT STDMETHODCALLTYPE vk_swapchain_SetHDRMetaData(IDXGISwapChain4 *iface,
++DXGI_HOOKABLE HRESULT STDMETHODCALLTYPE vk_swapchain_SetHDRMetaData(IDXGISwapChain4 *iface,
+         DXGI_HDR_METADATA_TYPE type, UINT size, void *metadata)
+ {
+     struct vk_swapchain *swapchain = vk_swapchain_from_IDXGISwapChain4(iface);

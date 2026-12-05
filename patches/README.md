@@ -477,6 +477,20 @@ kernel32 patches, which cannot be built as ARM64EC), against upstream Wine 11.21
   instead of drawing black. Built, not run (needs an 8-bit display mode).
 
   What was compared and what was left out (0119-0125): [`docs/project-information/48-proton-update-2026-12.md`](../docs/project-information/48-proton-update-2026-12.md).
+- `0126-ntdll-a-thread-joined-by-the-owner-of-the-lock-it-waits-for-ends.patch`: The Division's
+  Quit hang (a thread join under a lock, lost under FEX).
+- `0127-ntdll-a-builtin-loaded-from-a-program-folder-finds-its-imports-in-system32.patch`: a
+  not-found import of a Wine builtin is retried in system32. The Division's DX12 setting kept
+  reverting because the builtin d3dcompiler_47 loaded from its folder could not find wined3d.dll.
+  Test: `tests/runtime/builtin-import-search.c`.
+- `0128-dxgi-swap-chain-methods-take-x64-hooks-on-arm64ec.patch`: game overlays (Ubisoft
+  Connect's, Steam's, Discord's) hook swap chains by writing an x64 jump over the start of
+  their methods. On ARM64EC that jump ran as ARM64 code. The Division on DX12 with Ubisoft's
+  overlay ended about 4 s in, inside `vk_swapchain_Release` (0096), with a 32-bit stack pointer and
+  no crash report. Swap chain methods (Wine's D3D11/D3D12 ones and 0096's) and the factory's
+  CreateSwapChain* are now hybrid patchable (`DECLSPEC_CHPE_PATCHABLE`, so not static on
+  ARM64EC: `DXGI_HOOKABLE`). Their vtable entries are x64 entries with a patchable prologue. Checked
+  in the built DLL; not yet run with the overlay.
 - `0060-winegstreamer-the-runtime-s-own-gstreamer-plugins.patch`: the runtime now brings
   GStreamer (built by `scripts/build-finewine-deps.sh`, decoding through macOS's own decoders).
   Before GStreamer is initialised, winegstreamer points it at `<runtime>/lib/gstreamer-1.0`,
