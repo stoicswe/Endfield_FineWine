@@ -1,0 +1,42 @@
+ntdll: a builtin loaded from a program's folder finds its own imports in system32
+
+Tom Clancy's The Division turns Direct3D 12 back off every time it starts ("Enable DX12
+Renderer" does not stick). Its Direct3D 12 path loads the d3dcompiler_47.dll in its own folder
+with a search limited to that folder. Wine loads its builtin d3dcompiler_47 in its place, and
+the builtin imports wined3d.dll, which Microsoft's does not (it needs only system DLLs, which
+are always found). wined3d.dll is not in the game's folder, so the load fails with
+STATUS_DLL_NOT_FOUND; the game takes Direct3D 12 as unavailable, starts with Direct3D 11 and
+saves "DirectX 12" = false.
+
+import_dll now tries an import of a builtin module (LDR_WINE_INTERNAL) that was not found on
+the given load path once more in system32. Nothing changes for a DLL found on the load path,
+or for native modules.
+
+Test: tests/runtime/builtin-import-search.c in the runtime test script copies
+system32\d3dcompiler_47.dll into a folder, loads it with LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR and
+compiles a shader with it; x64 and ARM64 (also passes as 32-bit). Before: loaded=0.
+
+Generated-by: LLM
+
+--- a/dlls/ntdll/loader.c
++++ b/dlls/ntdll/loader.c
+@@ -1173,6 +1173,19 @@
+     status = build_import_name( wm, buffer, name, len );
+     if (!status) status = load_dll( load_path, buffer, 0, &wmImp, system );
+ 
++    /* FineWine: a builtin loaded in place of a native DLL that a program loads with a narrow
++     * search (LoadLibraryEx with LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR, say) may import DLLs the
++     * native one does not, such as d3dcompiler_47 importing wined3d. On Windows the native one
++     * needs only system DLLs, which are always found; the builtin's own imports are found in
++     * system32 too. (Tom Clancy's The Division loads d3dcompiler_47 that way for Direct3D 12
++     * and falls back to Direct3D 11 when it fails.) */
++    if (status == STATUS_DLL_NOT_FOUND && (wm->ldr.Flags & LDR_WINE_INTERNAL))
++    {
++        TRACE( "retrying %s for builtin %s in system32\n", debugstr_a(name),
++               debugstr_w(wm->ldr.FullDllName.Buffer) );
++        status = load_dll( system_dir, buffer, 0, &wmImp, system );
++    }
++
+     if (status)
+     {
+         if (status == STATUS_DLL_NOT_FOUND)
