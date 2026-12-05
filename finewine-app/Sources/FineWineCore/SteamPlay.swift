@@ -682,8 +682,13 @@ extension PrefixService {
         for (name, value) in run.steamEnvironment { env[name] = value }
         // Steam does not always set SteamGameId (Proton's script says so too), and the runtime's
         // single-game cases read it (or SteamAppId): DEATH STRANDING 2's GetConnectivity throttle,
-        // runtime 0119, among them. Both get the app id the run was found by when Steam left them out.
-        for name in ["SteamGameId", "SteamAppId"] where (env[name] ?? "").isEmpty { env[name] = run.appID }
+        // runtime 0119, among them. Both get the app id the run was found by when Steam left them out,
+        // for the game only (`waitforexitandrun`). Not for `run`, which is how Steam starts a game's
+        // install scripts just before the game: with SteamGameId, steam.exe joins Steam as the game,
+        // and Steam refused the game's own start ("Game already running") until it saw that end.
+        if run.verb == .waitForExitAndRun {
+            for name in ["SteamGameId", "SteamAppId"] where (env[name] ?? "").isEmpty { env[name] = run.appID }
+        }
         // After what is there already: vkd3d-proton's folder, when the prefix uses it, stays first.
         let bridgePath = bridge.appendingPathComponent("wine").path
         env["WINEDLLPATH"] = [env["WINEDLLPATH"], bridgePath].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ":")
@@ -804,42 +809,10 @@ extension PrefixService {
         endDialogAnswerer(answerer)
         log?("the program ended with \(status.get())")
         // Steam counts the game as running until this returns: wait for everything it started.
-        // After `run` too, which Steam uses for a game's install scripts just before it starts the
-        // game: Steam registers the script's steam.exe as the game, and it refused the start
-        // ("Game already running") when it had not yet seen that process go, about 2 s after it
-        // ended. Wine's server ends a few seconds after the last program, which covers that; capped,
-        // so a program the script left running cannot hold Steam up.
-        if let server = runtime.wineserverBinary {
-            let wait = LaunchPlan(executable: server, arguments: ["-w"], environment: plan.environment,
-                                  workingDirectory: prefix.directory)
-            if run.verb == .waitForExitAndRun {
-                _ = try? runner.run(wait)
-            } else if !Self.wait(for: wait, atMost: Self.runVerbServerWait) {
-                log?("programs still running in the prefix after \(Int(Self.runVerbServerWait)) s: returned to Steam anyway")
-            }
+        if run.verb == .waitForExitAndRun, let server = runtime.wineserverBinary {
+            _ = try? runner.run(LaunchPlan(executable: server, arguments: ["-w"], environment: plan.environment,
+                                           workingDirectory: prefix.directory))
         }
         return status.get()
-    }
-
-    /// How long a `run` launch waits for Wine's server to end (see runForSteam).
-    static let runVerbServerWait: TimeInterval = 30
-
-    /// Runs `plan` and waits for it at most `seconds`; true when it ended in time, else it is
-    /// stopped and false.
-    static func wait(for plan: LaunchPlan, atMost seconds: TimeInterval) -> Bool {
-        let process = Process()
-        process.executableURL = plan.executable
-        process.arguments = plan.arguments
-        process.environment = plan.environment
-        process.currentDirectoryURL = plan.workingDirectory
-        process.standardInput = FileHandle.nullDevice
-        process.standardOutput = FileHandle.nullDevice
-        process.standardError = FileHandle.nullDevice
-        let ended = DispatchSemaphore(value: 0)
-        process.terminationHandler = { _ in ended.signal() }
-        guard (try? process.run()) != nil else { return false }
-        if ended.wait(timeout: .now() + seconds) == .success { return true }
-        process.terminate()
-        return false
     }
 }

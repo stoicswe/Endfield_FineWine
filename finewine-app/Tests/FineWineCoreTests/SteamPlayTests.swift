@@ -348,6 +348,13 @@ final class SteamPlayTests: XCTestCase {
         XCTAssertEqual(plan.environment["SteamAppId"], "2739990")
         // Steam left SteamGameId out: the game gets it anyway, for the runtime's single-game cases
         XCTAssertEqual(plan.environment["SteamGameId"], "2739990")
+        // ...but not what Steam starts with `run` (a game's install scripts, just before the
+        // game): with SteamGameId its steam.exe joins Steam as the game, and Steam then refused
+        // the game's own start as "already running"
+        var script = run
+        script.verb = .run
+        let scriptPlan = try service.steamLaunchPlan(for: script, program: program, in: prefix)
+        XCTAssertNil(scriptPlan.environment["SteamGameId"])
         XCTAssertEqual(plan.environment["STEAM_COMPAT_CLIENT_INSTALL_PATH"], "/steam/client")
         XCTAssertEqual(plan.environment["WINEPREFIX"], prefix.directory.path)
         // A Steam game gets the prefix's own settings like any other program: the Metal HUD
@@ -682,29 +689,3 @@ extension SteamPlayTests {
         }
     }
 }
-
-final class SteamRunServerWaitTests: XCTestCase {
-    private func plan(_ script: String) -> LaunchPlan {
-        LaunchPlan(executable: URL(fileURLWithPath: "/bin/sh"), arguments: ["-c", script], environment: [:],
-                   workingDirectory: nil)
-    }
-
-    func testAProgramThatEndsInTimeIsWaitedFor() {
-        let start = Date()
-        XCTAssertTrue(PrefixService.wait(for: plan("sleep 0.3"), atMost: 5))
-        XCTAssertGreaterThanOrEqual(Date().timeIntervalSince(start), 0.3)
-    }
-
-    func testAProgramThatOutlastsTheCapIsStopped() {
-        let start = Date()
-        XCTAssertFalse(PrefixService.wait(for: plan("sleep 10"), atMost: 0.5))
-        XCTAssertLessThan(Date().timeIntervalSince(start), 5)
-    }
-
-    func testAProgramThatCannotStartIsNotWaitedFor() {
-        let missing = LaunchPlan(executable: URL(fileURLWithPath: "/nonexistent/wineserver"), arguments: ["-w"],
-                                 environment: [:], workingDirectory: nil)
-        XCTAssertFalse(PrefixService.wait(for: missing, atMost: 5))
-    }
-}
-
