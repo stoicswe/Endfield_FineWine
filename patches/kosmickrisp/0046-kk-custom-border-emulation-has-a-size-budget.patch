@@ -1,0 +1,366 @@
+kk: custom border colour emulation has a size budget (FW_KK_CUSTOM_BORDER_LIMIT)
+
+The custom border colour emulation turns every sample into two (three for depth compares) and a
+branch. For a few D3D12 shaders with thousands of samples that is more than Metal's compiler can
+take: NVIDIA's shadow library in Tom Clancy's The Division (DirectX 12) has 5,600 samples, which
+became 33 MB of MSL that Metal took 210 s to compile (85 s without the emulation; measured
+outside the game), while the game sat on a black screen with no sound.
+
+Shaders whose samples, counting the loops that will be unrolled (marked "unroll" within
+FW_KK_UNROLL_LIMIT, or short enough for NIR's own rules), are more than FW_KK_CUSTOM_BORDER_LIMIT
+(default 1024; 0 = no limit) are left alone. For them a custom-border sampler's own Metal sampler
+now has the Metal border colour nearest to the custom one (transparent black unless opaque, then
+white or black by brightness); the emulation's clamp-to-1 sampler moves to a third plane, read
+through the descriptor's former pad16 (now clamp_1_sampler_index, the sampler itself for samplers
+without a custom border). vkd3d-proton passes D3D12's three standard border colours as standard
+Vulkan ones, and KosmicKrisp emulates only opaque black (an RGBA4 workaround) and truly custom
+colours, so in practice only truly custom colours in the biggest shaders change. The limit is
+part of the disk cache key.
+
+Test: tests/kosmickrisp/custom-border.c (kkborder: custom, opaque black, white, a custom colour in an
+unrolled loop and a custom depth compare; exact colours at the default limit and at 0, the
+nearest Metal ones below the shader's 18 samples). The old driver passes the same exact case.
+
+Generated-by: LLM
+
+diff --git a/src/kosmickrisp/vulkan/kk_descriptor_set.c b/src/kosmickrisp/vulkan/kk_descriptor_set.c
+--- a/src/kosmickrisp/vulkan/kk_descriptor_set.c
++++ b/src/kosmickrisp/vulkan/kk_descriptor_set.c
+@@ -112,12 +112,14 @@
+          desc[plane].sampler_lod_max_fp16 = sampler->lod_max_fp16;
+          desc[plane].sampler_minmax_flags = sampler->minmax_flags;
+          desc[plane].clamp_0_sampler_index_or_negative = -1;
++         desc[plane].clamp_1_sampler_index = desc[plane].sampler_index;
+       }
+ 
+       if (sampler->has_border) {
+-         assert(sampler->plane_count == 2);
++         assert(sampler->plane_count == 3);
+          desc[0].clamp_0_sampler_index_or_negative =
+             sampler->planes[1].hw->index;
++         desc[0].clamp_1_sampler_index = sampler->planes[2].hw->index;
+ 
+          assert(desc[0].clamp_0_sampler_index_or_negative >= 0 &&
+                 "we have a border colour");
+diff --git a/src/kosmickrisp/vulkan/kk_descriptor_types.h b/src/kosmickrisp/vulkan/kk_descriptor_types.h
+--- a/src/kosmickrisp/vulkan/kk_descriptor_types.h
++++ b/src/kosmickrisp/vulkan/kk_descriptor_types.h
+@@ -29,7 +29,9 @@
+    uint16_t sampler_minmax_flags;
+    uint32_t border[4];
+    uint16_t image_flags;
+-   uint16_t pad16;
++   /* The clamp=1 sampler index of the custom border colour emulation; the
++    * sampler index itself when there is no custom border colour. */
++   uint16_t clamp_1_sampler_index;
+    float sampler_lod_bias;
+    uint64_t pad_to_power_2[2];
+ };
+diff --git a/src/kosmickrisp/vulkan/kk_nir_lower_custom_border.c b/src/kosmickrisp/vulkan/kk_nir_lower_custom_border.c
+--- a/src/kosmickrisp/vulkan/kk_nir_lower_custom_border.c
++++ b/src/kosmickrisp/vulkan/kk_nir_lower_custom_border.c
+@@ -17,7 +17,10 @@
+ #include "nir_builtin_builder.h"
+ 
+ #include "stdbool.h"
++#include "stdlib.h"
+ 
++#include "util/log.h"
++
+ static nir_def *
+ query_custom_border(nir_builder *b, nir_tex_instr *tex)
+ {
+@@ -96,6 +99,11 @@
+    if (tex->is_sparse && !uses_are_alu(&tex->def))
+       return false;
+ 
++   /* Every sample below (the clones of this one) uses the clamp-to-1 sampler,
++    * or clamp-to-0 where marked so; the sampler itself has the nearest Metal
++    * border colour, for shaders this pass leaves alone. */
++   tex->backend_flags |= KK_TEXTURE_FLAG_CLAMP_TO_1;
++
+    b->cursor = nir_after_instr(&tex->instr);
+    nir_def *has_custom = has_custom_border(b, tex);
+ 
+@@ -217,8 +225,125 @@
+    return true;
+ }
+ 
++/* FineWine: the emulation turns every sample into two (three for depth
++ * compares) and a branch, which is fine for most shaders but not for the few
++ * with thousands of samples: NVIDIA's shadow library under DirectX 12 (Tom
++ * Clancy's The Division) has 5,600, which became 33 MB of MSL that Metal
++ * took 210 s to compile (85 s without the emulation) while the game waited
++ * on a black screen. Shaders whose samples, counting the loops that will be
++ * unrolled, are more than FW_KK_CUSTOM_BORDER_LIMIT (default 1024; 0 means no
++ * limit) are left alone and get the Metal border colour nearest to a custom
++ * one (transparent black, opaque black or opaque white); with D3D12 that is
++ * exact for every border colour but the rare truly custom ones. */
++static unsigned
++fw_custom_border_limit(void)
++{
++   static int limit = -1;
++   if (limit < 0) {
++      const char *s = getenv("FW_KK_CUSTOM_BORDER_LIMIT");
++      limit = s && *s ? atoi(s) : 1024;
++      if (limit < 0)
++         limit = 0;
++   }
++   return limit;
++}
++
++/* The forced-unroll cap of kk_shader.c, read the same way. */
++static unsigned
++fw_unroll_limit(void)
++{
++   static int limit = -1;
++   if (limit < 0) {
++      const char *s = getenv("FW_KK_UNROLL_LIMIT");
++      limit = s && *s ? atoi(s) : 4096;
++      if (limit < 0)
++         limit = 0;
++   }
++   return limit;
++}
++
++static bool
++fw_counts(const nir_tex_instr *tex)
++{
++   return nir_tex_instr_need_sampler(tex) && !nir_tex_instr_is_query(tex);
++}
++
++static uint64_t
++fw_count_samples_cf(const nir_shader *nir, struct exec_list *list)
++{
++   uint64_t count = 0;
++   foreach_list_typed(nir_cf_node, node, node, list) {
++      switch (node->type) {
++      case nir_cf_node_block:
++         nir_foreach_instr(instr, nir_cf_node_as_block(node)) {
++            if (instr->type == nir_instr_type_tex &&
++                fw_counts(nir_instr_as_tex(instr)))
++               count++;
++         }
++         break;
++      case nir_cf_node_if: {
++         nir_if *nif = nir_cf_node_as_if(node);
++         count += fw_count_samples_cf(nir, &nif->then_list);
++         count += fw_count_samples_cf(nir, &nif->else_list);
++         break;
++      }
++      case nir_cf_node_loop: {
++         nir_loop *loop = nir_cf_node_as_loop(node);
++         uint64_t body = fw_count_samples_cf(nir, &loop->body);
++         /* A loop that will be unrolled counts once per trip: one marked
++          * "unroll" (HLSL [unroll]) within FW_KK_UNROLL_LIMIT, see
++          * fw_cap_forced_unrolls in kk_shader.c, or a short one by NIR's
++          * own rules. */
++         unsigned trips = 0;
++         if (loop->info && loop->control != nir_loop_control_dont_unroll) {
++            trips = loop->info->max_trip_count ? loop->info->max_trip_count
++                                               : loop->info->guessed_trip_count;
++            unsigned cap = fw_unroll_limit();
++            if (loop->control == nir_loop_control_unroll) {
++               if (cap && (uint64_t)loop->info->instr_cost * trips > cap)
++                  trips = 0;
++            } else if (trips > nir->options->max_unroll_iterations) {
++               trips = 0;
++            }
++         }
++         count += body * MAX2(trips, 1u);
++         break;
++      }
++      default:
++         break;
++      }
++   }
++   return count;
++}
++
++static bool
++fw_too_many_samples(nir_shader *nir)
++{
++   unsigned limit = fw_custom_border_limit();
++   if (!limit)
++      return false;
++
++   uint64_t count = 0;
++   nir_foreach_function_impl(impl, nir) {
++      nir_metadata_require(impl, nir_metadata_loop_analysis,
++                           nir->options->force_indirect_unrolling,
++                           nir->options->force_indirect_unrolling_sampler);
++      count += fw_count_samples_cf(nir, &impl->body);
++   }
++   if (count > limit) {
++      mesa_logw("kk: %s shader with %llu samples keeps Metal border colours "
++                "(FW_KK_CUSTOM_BORDER_LIMIT=%u)",
++                _mesa_shader_stage_to_abbrev(nir->info.stage),
++                (unsigned long long)count, limit);
++      return true;
++   }
++   return false;
++}
++
+ bool
+ kk_nir_lower_custom_border(nir_shader *nir)
+ {
++   if (fw_too_many_samples(nir))
++      return false;
+    return nir_shader_tex_pass(nir, lower, nir_metadata_none, NULL);
+ }
+diff --git a/src/kosmickrisp/vulkan/kk_nir_lower_descriptors.c b/src/kosmickrisp/vulkan/kk_nir_lower_descriptors.c
+--- a/src/kosmickrisp/vulkan/kk_nir_lower_descriptors.c
++++ b/src/kosmickrisp/vulkan/kk_nir_lower_descriptors.c
+@@ -686,6 +686,9 @@
+       if (clamp_to_0)
+          offs = offsetof(struct kk_sampled_image_descriptor,
+                          clamp_0_sampler_index_or_negative);
++      else if (tex->backend_flags & KK_TEXTURE_FLAG_CLAMP_TO_1)
++         offs = offsetof(struct kk_sampled_image_descriptor,
++                         clamp_1_sampler_index);
+ 
+       nir_def *index = load_resource_deref_desc(
+          b, 1, 16, nir_src_as_deref(nir_src_for_ssa(sampler)),
+diff --git a/src/kosmickrisp/vulkan/kk_physical_device.c b/src/kosmickrisp/vulkan/kk_physical_device.c
+--- a/src/kosmickrisp/vulkan/kk_physical_device.c
++++ b/src/kosmickrisp/vulkan/kk_physical_device.c
+@@ -1113,7 +1113,8 @@
+       _mesa_blake3_update(&key, &pdev->settings.disabled_workarounds,
+                           sizeof(pdev->settings.disabled_workarounds));
+       static const char *const fw_keys[] = {"FW_KK_UNROLL_LIMIT",
+-                                            "FW_KK_PACK_MSL"};
++                                            "FW_KK_PACK_MSL",
++                                            "FW_KK_CUSTOM_BORDER_LIMIT"};
+       for (unsigned i = 0; i < ARRAY_SIZE(fw_keys); i++) {
+          const char *v = getenv(fw_keys[i]);
+          _mesa_blake3_update(&key, fw_keys[i], strlen(fw_keys[i]) + 1);
+diff --git a/src/kosmickrisp/vulkan/kk_sampler.c b/src/kosmickrisp/vulkan/kk_sampler.c
+--- a/src/kosmickrisp/vulkan/kk_sampler.c
++++ b/src/kosmickrisp/vulkan/kk_sampler.c
+@@ -154,6 +154,25 @@
+    return sampler;
+ }
+ 
++/* FineWine: the Metal border colour nearest to a custom one: transparent
++ * black unless it is opaque, then white or black by its colour. */
++static enum mtl_sampler_border_color
++fw_nearest_border_color(const VkClearColorValue *bc, bool is_int)
++{
++   bool opaque, bright;
++   if (is_int) {
++      opaque = bc->int32[3] != 0;
++      bright = bc->int32[0] != 0 && bc->int32[1] != 0 && bc->int32[2] != 0;
++   } else {
++      opaque = bc->float32[3] >= 0.5f;
++      bright = bc->float32[0] + bc->float32[1] + bc->float32[2] >= 1.5f;
++   }
++   if (!opaque)
++      return MTL_SAMPLER_BORDER_COLOR_TRANSPARENT_BLACK;
++   return bright ? MTL_SAMPLER_BORDER_COLOR_OPAQUE_WHITE
++                 : MTL_SAMPLER_BORDER_COLOR_OPAQUE_BLACK;
++}
++
+ VKAPI_ATTR VkResult VKAPI_CALL
+ kk_CreateSampler(VkDevice device, const VkSamplerCreateInfo *pCreateInfo,
+                  const VkAllocationCallbacks *pAllocator, VkSampler *pSampler)
+@@ -172,8 +191,28 @@
+                         uses_border(pCreateInfo) &&
+                         is_border_color_custom(pCreateInfo->borderColor);
+ 
++   /* The border colour, swizzled if there is a component mapping. */
++   VkClearColorValue bc = sampler->vk.border_color_value;
++   if (custom_border) {
++      const VkSamplerBorderColorComponentMappingCreateInfoEXT *swiz_info =
++         vk_find_struct_const(
++            pCreateInfo->pNext,
++            SAMPLER_BORDER_COLOR_COMPONENT_MAPPING_CREATE_INFO_EXT);
++
++      if (swiz_info) {
++         const bool is_int = vk_border_color_is_int(pCreateInfo->borderColor);
++         bc = vk_swizzle_color_value(bc, swiz_info->components, is_int);
++      }
++   }
++
+    struct mtl_sampler_packed packed =
+       pack_sampler_info(pdev, pCreateInfo, custom_border);
++   /* FineWine: a shader too big for the border emulation (see
++    * kk_nir_lower_custom_border.c) samples plane 0, so it gets the Metal
++    * border colour nearest to the custom one. */
++   if (custom_border)
++      packed.border_color = fw_nearest_border_color(
++         &bc, vk_border_color_is_int(pCreateInfo->borderColor));
+    result = kk_sampler_heap_add(dev, packed, &sampler->planes[0].hw);
+    if (result != VK_SUCCESS) {
+       kk_DestroySampler(device, kk_sampler_to_handle(sampler), pAllocator);
+@@ -212,7 +251,8 @@
+       }
+    } else if (custom_border) {
+       /* If the sampler uses custom border colours, we need both clamp-to-1
+-       * and clamp-to-0 variants. We treat these as planes.
++       * and clamp-to-0 variants. We treat these as planes: [1] is
++       * clamp-to-0, [2] clamp-to-1 ([0] has the nearest Metal colour).
+        */
+       packed.border_color = MTL_SAMPLER_BORDER_COLOR_TRANSPARENT_BLACK;
+       result = kk_sampler_heap_add(dev, packed, &sampler->planes[1].hw);
+@@ -220,26 +260,17 @@
+          kk_DestroySampler(device, kk_sampler_to_handle(sampler), pAllocator);
+          return result;
+       }
+-
+       sampler->plane_count = 2;
+ 
+-      /* We also need to record the border.
+-       *
+-       * If there is a border color component mapping, we need to swizzle with
+-       * it. Otherwise, we can assume there's nothing to do.
+-       */
+-      VkClearColorValue bc = sampler->vk.border_color_value;
+-
+-      const VkSamplerBorderColorComponentMappingCreateInfoEXT *swiz_info =
+-         vk_find_struct_const(
+-            pCreateInfo->pNext,
+-            SAMPLER_BORDER_COLOR_COMPONENT_MAPPING_CREATE_INFO_EXT);
+-
+-      if (swiz_info) {
+-         const bool is_int = vk_border_color_is_int(pCreateInfo->borderColor);
+-         bc = vk_swizzle_color_value(bc, swiz_info->components, is_int);
++      packed.border_color = MTL_SAMPLER_BORDER_COLOR_OPAQUE_WHITE;
++      result = kk_sampler_heap_add(dev, packed, &sampler->planes[2].hw);
++      if (result != VK_SUCCESS) {
++         kk_DestroySampler(device, kk_sampler_to_handle(sampler), pAllocator);
++         return result;
+       }
++      sampler->plane_count = 3;
+ 
++      /* We also need to record the border (swizzled above). */
+       sampler->custom_border = bc;
+       sampler->has_border = true;
+    }
+diff --git a/src/kosmickrisp/vulkan/kk_sampler.h b/src/kosmickrisp/vulkan/kk_sampler.h
+--- a/src/kosmickrisp/vulkan/kk_sampler.h
++++ b/src/kosmickrisp/vulkan/kk_sampler.h
+@@ -30,9 +30,12 @@
+    uint16_t lod_max_fp16;
+    uint16_t minmax_flags;
+ 
++   /* A sampler with a custom border colour has three: [0] the Metal border
++    * colour nearest to it (what a shader that does not emulate the border
++    * samples with), [1] clamp-to-0 and [2] clamp-to-1 for the emulation. */
+    struct {
+       struct kk_rc_sampler *hw;
+-   } planes[2];
++   } planes[3];
+ };
+ 
+ VK_DEFINE_NONDISP_HANDLE_CASTS(kk_sampler, vk.base, VkSampler,
+diff --git a/src/kosmickrisp/vulkan/kk_shader.h b/src/kosmickrisp/vulkan/kk_shader.h
+--- a/src/kosmickrisp/vulkan/kk_shader.h
++++ b/src/kosmickrisp/vulkan/kk_shader.h
+@@ -233,6 +233,7 @@
+ /* Indicates that the sampler should be overridden to clamp to 0 instead of 1 */
+ #define KK_TEXTURE_FLAG_CLAMP_TO_0 (1 << 0)
+ #define KK_TEXTURE_FLAG_MINMAX_DONE (1 << 1)
++#define KK_TEXTURE_FLAG_CLAMP_TO_1 (1 << 2)
+ 
+ #define KK_SAMPLER_MINMAX_MODE_MASK  0x3
+ #define KK_SAMPLER_MINMAX_MIN        0x1
