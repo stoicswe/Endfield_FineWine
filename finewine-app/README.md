@@ -59,6 +59,18 @@ Contents: [What it does](#what-it-does) · [Build](#build) ·
   clone) or on another drive; a prefix can be restored from one, or a snapshot made into a new
   prefix. See
   [28-moving-prefixes-and-snapshots.md](../docs/project-information/28-moving-prefixes-and-snapshots.md).
+- **Game files.** A new prefix keeps its Windows Documents folder inside it instead of linking
+  it to your Mac's `~/Documents`, so what games save there (`My Games/<Game>`: settings, saved
+  games) stays with the prefix, needs no macOS privacy permission and travels with its
+  snapshots, copies and moves. The Game Files tab lists the files games keep in Documents,
+  Saved Games and AppData, shows them in the Finder and edits settings files (INI, CFG,
+  name=value, JSON, XML) as values or as text. A value is changed in place, so the rest of the
+  file stays as the game wrote it, in the same encoding; the last 10 versions of every file
+  FineWine changes are kept in the prefix's `.finewine-backups` folder, and saving while the
+  prefix is running asks first. An older prefix can keep Documents inside it from the same
+  tab and then copy chosen folders over from your Mac's Documents: files already in the prefix
+  are kept and nothing in your Mac's Documents is moved or deleted. See
+  [49-game-files.md](../docs/project-information/49-game-files.md).
 - **Configuration.** Windows version and build number, Direct3D backend, what draws
   Direct3D 9 and older (WineD3D on OpenGL, DXVK on Vulkan or mtld3d on Metal), the Vulkan driver
   (MoltenVK or KosmicKrisp), what draws Direct3D 12 (Wine's vkd3d or vkd3d-proton), Retina mode, DPI,

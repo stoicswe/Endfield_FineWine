@@ -92,9 +92,9 @@ public struct PrefixService {
         do {
             // Stored before Wine first runs, so that it sets the prefix up with the driver
             // the prefix will use. A profile's settings are taken as they are: it chose.
-            let settings = profile != nil ? prefix.metadata.settings : Self.newPrefixSettings(prefix.metadata.settings, runtime: runtime,
+            let settings = profile != nil ? prefix.metadata.settings : Self.keepingDocuments(Self.newPrefixSettings(prefix.metadata.settings, runtime: runtime,
                                                   pinnedGame: GameFixes.moltenVKOnlyGame(in: prefix),
-                                                  macOSMajorVersion: macOSMajorVersion)
+                                                  macOSMajorVersion: macOSMajorVersion))
             if settings != prefix.metadata.settings {
                 prefix.metadata.settings = settings
                 try prefixes.save(prefix)
@@ -124,6 +124,19 @@ public struct PrefixService {
         var settings = settings
         settings.vulkanDriver = .kosmickrisp
         if runtime.offers(.vkd3dProton) { settings.direct3D12Backend = .vkd3dProton }
+        return settings
+    }
+
+    /// A new prefix keeps its Windows Documents folder inside it (`foldersKeptInPrefix`), so
+    /// that what games save there (`My Games/<Game>`: settings, saved games) stays with the
+    /// prefix, where the Game Files tab lists it, and macOS privacy never stands between a game
+    /// and its files. Only for a prefix made here without a profile: a profile's settings are
+    /// taken as they are, and imported bottles, copies and older prefixes keep their link to
+    /// the Mac's Documents until the user chooses otherwise.
+    static func keepingDocuments(_ settings: PrefixSettings) -> PrefixSettings {
+        guard !settings.foldersKeptInPrefix.contains(.documents) else { return settings }
+        var settings = settings
+        settings.foldersKeptInPrefix.append(.documents)
         return settings
     }
 

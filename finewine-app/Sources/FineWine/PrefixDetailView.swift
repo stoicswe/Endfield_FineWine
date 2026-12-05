@@ -2,15 +2,16 @@ import SwiftUI
 import AppKit
 import FineWineCore
 
-/// Everything about one prefix, in four tabs.
+/// Everything about one prefix, in five tabs.
 struct PrefixDetailView: View {
     enum Tab: String, CaseIterable, Identifiable {
-        case programs = "Programs", configuration = "Configuration", tools = "Wine Tools", details = "Details"
+        case programs = "Programs", files = "Game Files", configuration = "Configuration", tools = "Wine Tools", details = "Details"
         var id: String { rawValue }
         /// The tab's name in a `finewine://show` link.
         var linkName: String {
             switch self {
             case .programs: return "programs"
+            case .files: return "files"
             case .configuration: return "configuration"
             case .tools: return "tools"
             case .details: return "details"
@@ -19,6 +20,7 @@ struct PrefixDetailView: View {
         var localizedTitle: String {
             switch self {
             case .programs: return tr("detail.tab_programs")
+            case .files: return tr("detail.tab_files")
             case .configuration: return tr("detail.tab_config")
             case .tools: return tr("detail.tab_tools")
             case .details: return tr("detail.tab_details")
@@ -45,6 +47,7 @@ struct PrefixDetailView: View {
                         Group {
                             switch tab {
                             case .programs: ProgramsTab(prefix: prefix)
+                            case .files: GameFilesTab(prefix: prefix)
                             case .configuration: EmptyView()
                             case .tools: ToolsTab(prefix: prefix)
                             case .details: DetailsTab(prefix: prefix)
@@ -145,7 +148,7 @@ struct PrefixDetailView: View {
             .pickerStyle(.segmented)
             .labelsHidden()
             .tint(Look.wine)
-            .frame(maxWidth: 520)
+            .frame(maxWidth: 620)
         }
         .padding(.horizontal, 24)
         .padding(.top, 8)
