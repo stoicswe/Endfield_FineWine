@@ -1,0 +1,26 @@
+#version 450
+layout(local_size_x = 1) in;
+layout(set = 0, binding = 0) uniform sampler2D f2d[2];          /* [0] real grey, [1] null */
+layout(set = 0, binding = 1) uniform isampler2DArray i2da;       /* null */
+layout(set = 0, binding = 2) uniform usampler3D u3d;             /* null */
+layout(set = 0, binding = 3) uniform samplerCube fcube;          /* null */
+layout(set = 0, binding = 4) uniform samplerCubeArray fcubea;    /* null */
+layout(set = 0, binding = 5) uniform sampler2DShadow d2d[2];     /* [0] real depth 0.5, [1] null */
+layout(set = 0, binding = 6) uniform sampler2DArrayShadow d2da;  /* null */
+layout(set = 0, binding = 7) buffer Out { vec4 v[]; };
+void main()
+{
+    v[0] = textureLod(f2d[0], vec2(0.5), 0.0);
+    v[1] = textureLod(f2d[1], vec2(0.5), 0.0);
+    v[2] = vec4(texelFetch(f2d[1], ivec2(0), 0));
+    v[3] = vec4(textureSize(f2d[1], 0), textureSize(f2d[0], 0));
+    v[4] = vec4(textureLod(i2da, vec3(0.5, 0.5, 0.0), 0.0));
+    v[5] = vec4(textureLod(u3d, vec3(0.5), 0.0));
+    v[6] = textureLod(fcube, vec3(1.0, 0.0, 0.0), 0.0);
+    v[7] = textureLod(fcubea, vec4(1.0, 0.0, 0.0, 0.0), 0.0);
+    /* compare LESS with reference 0.25: 1 for the real depth of 0.5, 0 for null */
+    v[8] = vec4(textureLod(d2d[0], vec3(0.5, 0.5, 0.25), 0.0), textureLod(d2d[1], vec3(0.5, 0.5, 0.25), 0.0),
+                textureGrad(d2da, vec4(0.5, 0.5, 0.0, 0.25), vec2(0.0), vec2(0.0)), 7.0);
+    /* f2d[1]'s sampler clamps to an opaque white border: still 0 */
+    v[9] = textureLod(f2d[1], vec2(-1.0), 0.0);
+}
