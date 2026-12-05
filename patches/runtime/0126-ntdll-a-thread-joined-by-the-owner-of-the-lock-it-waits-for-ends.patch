@@ -1,0 +1,162 @@
+ntdll: a thread joined by the owner of the critical section it waits for ends
+
+Tom Clancy's The Division hangs when it quits. Its main thread takes the lock of its
+"clientbox.proof_of_work" worker, sets the worker's wake-up event, then its stop event, and
+waits (INFINITE) for the worker to end, still holding the lock. The worker checks the stop
+event right after it wakes; under the x64 emulator it gets there before the main thread has
+set it, goes for the lock and waits for it forever. On Windows the main thread wins that race.
+
+Nothing but the worker's exit can end the main thread's wait, and its exit is what the main
+thread waits for. So: ntdll/unix's NtWaitForSingleObject records the handle of a
+non-alertable wait without a timeout in struct teb_data (TEB offset 0x388, 0x220 on 32-bit),
+and RtlpWaitForCriticalSection, each time its wait times out (after 5 s, then every 60 s),
+checks whether the section's owner is in such a wait on the waiting thread itself. If so it
+takes the thread out of the section's lock count and ends the thread (exit code 0), with a
+"FineWine: thread ... ending it" line in the log. 64-bit processes only (x64 and ARM64);
+FINEWINE_BREAK_JOIN_DEADLOCK=0 turns it off. A pseudo-handle never counts.
+
+Test: tests/runtime/join-deadlock.c in the runtime test script: "join" (the owner joins the
+waiter) ends the waiter and the lock still works; "other" (the owner waits for a different
+thread) leaves the waiter alone and it gets the lock; x64 and ARM64.
+
+Generated-by: LLM
+
+diff -ru a/dlls/ntdll/sync.c b/dlls/ntdll/sync.c
+--- a/dlls/ntdll/sync.c
++++ b/dlls/ntdll/sync.c
+@@ -290,7 +290,57 @@
+     crit->LockSemaphore = 0;
+     return STATUS_SUCCESS;
+ }
++
++
++#ifdef _WIN64
++/* FineWine: the thread that owns a critical section can wait, without a timeout, for the thread
++ * that is waiting for that critical section to end (a worker is woken, then joined while its
++ * lock is held). Nothing can end that wait but this thread's exit, which is what the owner is
++ * waiting for: Tom Clancy's The Division's "clientbox.proof_of_work" worker does this when the
++ * game quits, and under the x64 emulator it reaches its lock before the game sets its stop
++ * event. The owner's wait is read from the slot ntdll/unix sets in NtWaitForSingleObject
++ * (struct teb_data, TEB offset 0x388). FINEWINE_BREAK_JOIN_DEADLOCK=0 turns this off. */
++static BOOL owner_waits_for_this_thread( RTL_CRITICAL_SECTION *crit )
++{
++    static int enabled = -1;
++    OBJECT_ATTRIBUTES attr = { sizeof(attr) };
++    THREAD_BASIC_INFORMATION info;
++    CLIENT_ID cid;
++    HANDLE owner_tid = crit->OwningThread, owner, waited;
++    BOOL ret = FALSE;
++
++    if (enabled == -1)
++    {
++        WCHAR value[8];
++        SIZE_T len = 0;
++        enabled = !(!RtlQueryEnvironmentVariable( NULL, L"FINEWINE_BREAK_JOIN_DEADLOCK", 28,
++                                                  value, ARRAY_SIZE(value), &len )
++                    && len == 1 && value[0] == '0');
++    }
++    if (!enabled || !owner_tid || HandleToULong( owner_tid ) == GetCurrentThreadId()) return FALSE;
++
++    cid.UniqueProcess = 0;
++    cid.UniqueThread = owner_tid;
++    if (NtOpenThread( &owner, THREAD_QUERY_LIMITED_INFORMATION, &attr, &cid )) return FALSE;
++    if (!NtQueryInformationThread( owner, ThreadBasicInformation, &info, sizeof(info), NULL )
++        && info.TebBaseAddress
++        && HandleToULong( info.ClientId.UniqueProcess ) == GetCurrentProcessId())
++    {
++        volatile HANDLE *slot = (volatile HANDLE *)((char *)info.TebBaseAddress + 0x388);
+ 
++        waited = *slot;
++        /* a pseudo-handle would name this thread here, not the one the owner meant */
++        if (waited && (LONG_PTR)waited > 0
++            && !NtQueryInformationThread( waited, ThreadBasicInformation, &info, sizeof(info), NULL )
++            && HandleToULong( info.ClientId.UniqueProcess ) == GetCurrentProcessId()
++            && HandleToULong( info.ClientId.UniqueThread ) == GetCurrentThreadId()
++            && *slot == waited && crit->OwningThread == owner_tid)
++            ret = TRUE;
++    }
++    NtClose( owner );
++    return ret;
++}
++#endif
+ 
+ /******************************************************************************
+  *      RtlpWaitForCriticalSection   (NTDLL.@)
+@@ -316,6 +366,20 @@
+ 
+         timeout = (TRACE_ON(relay) ? 300 : 60);
+ 
++#ifdef _WIN64
++        if (owner_waits_for_this_thread( crit ))
++        {
++            char buffer[200];
++
++            snprintf( buffer, sizeof(buffer), "FineWine: thread %04lx waits for critical section %p, "
++                      "whose owner %04lx waits for thread %04lx to end; ending it\n",
++                      GetCurrentThreadId(), crit, HandleToULong( crit->OwningThread ), GetCurrentThreadId() );
++            __wine_dbg_output( buffer );
++            InterlockedDecrement( &crit->LockCount );  /* this thread no longer waits */
++            RtlExitUserThread( 0 );
++        }
++#endif
++
+         ERR( "section %p %s wait timed out in thread %04lx, blocked by %04lx, retrying (%u sec)\n",
+              crit, debugstr_a(crit_section_get_name(crit)), GetCurrentThreadId(), HandleToULong(crit->OwningThread), timeout );
+     }
+diff -ru a/dlls/ntdll/unix/sync.c b/dlls/ntdll/unix/sync.c
+--- a/dlls/ntdll/unix/sync.c
++++ b/dlls/ntdll/unix/sync.c
+@@ -2427,11 +2427,19 @@
+     union select_op select_op;
+     UINT flags = SELECT_INTERRUPTIBLE;
+     unsigned int ret;
++
++    struct teb_data *teb_data = get_teb_data( get_thread_data() );  /* not NtCurrentTeb: no x18 */
++    BOOL record = teb_data && !alertable && !timeout;
+ 
+     TRACE( "handle %p, alertable %u, timeout %s\n", handle, alertable, debugstr_timeout(timeout) );
+ 
++    /* FineWine: let a thread that waits for a critical section this thread owns see that this
++     * thread waits, without a way out, for that thread (see RtlpWaitForCriticalSection) */
++    if (record) teb_data->finewine_wait_handle = handle;
++
+     if ((ret = inproc_wait( 1, &handle, WaitAny, alertable, timeout )) != STATUS_NOT_IMPLEMENTED)
+     {
++        if (record) teb_data->finewine_wait_handle = 0;
+         TRACE( "-> %#x\n", ret );
+         return ret;
+     }
+@@ -2440,6 +2448,7 @@
+     select_op.wait.op = SELECT_WAIT;
+     select_op.wait.handles[0] = wine_server_obj_handle( handle );
+     ret = server_wait( &select_op, offsetof( union select_op, wait.handles[1] ), flags, timeout );
++    if (record) teb_data->finewine_wait_handle = 0;
+     TRACE( "-> %#x\n", ret );
+     return ret;
+ }
+diff -ru a/dlls/ntdll/unix/unix_private.h b/dlls/ntdll/unix/unix_private.h
+--- a/dlls/ntdll/unix/unix_private.h
++++ b/dlls/ntdll/unix/unix_private.h
+@@ -156,6 +156,9 @@
+     SYSTEM_SERVICE_TABLE     *syscall_table; /* 214/0370 syscall table */
+     struct syscall_frame     *syscall_frame; /* 218/0378 current syscall frame */
+     int                       syscall_trace; /* 21c/0380 syscall trace flag */
++    /* FineWine: the handle of a non-alertable NtWaitForSingleObject without a timeout this thread
++     * is in, for the critical section deadlock check in ntdll/sync.c (which reads it at 0388) */
++    HANDLE                    finewine_wait_handle; /* 220/0388 */
+ };
+ 
+ C_ASSERT( sizeof(struct teb_data) <= sizeof(((TEB *)0)->GdiTebBatch) );
+@@ -163,10 +166,12 @@
+ C_ASSERT( offsetof( TEB, GdiTebBatch ) + offsetof( struct teb_data, syscall_table ) == 0x370 );
+ C_ASSERT( offsetof( TEB, GdiTebBatch ) + offsetof( struct teb_data, syscall_frame ) == 0x378 );
+ C_ASSERT( offsetof( TEB, GdiTebBatch ) + offsetof( struct teb_data, syscall_trace ) == 0x380 );
++C_ASSERT( offsetof( TEB, GdiTebBatch ) + offsetof( struct teb_data, finewine_wait_handle ) == 0x388 );
+ #else
+ C_ASSERT( offsetof( TEB, GdiTebBatch ) + offsetof( struct teb_data, syscall_table ) == 0x214 );
+ C_ASSERT( offsetof( TEB, GdiTebBatch ) + offsetof( struct teb_data, syscall_frame ) == 0x218 );
+ C_ASSERT( offsetof( TEB, GdiTebBatch ) + offsetof( struct teb_data, syscall_trace ) == 0x21c );
++C_ASSERT( offsetof( TEB, GdiTebBatch ) + offsetof( struct teb_data, finewine_wait_handle ) == 0x220 );
+ #endif
+ 
+ /* returns TRUE if the async is complete; FALSE if it should be restarted */
