@@ -1,0 +1,528 @@
+diff --git a/dlls/win32u/input.c b/dlls/win32u/input.c
+index 90eb5d31757fc40c6529fa31dc8c08ad85a1dcda..cfe07d32b2f363df8f1427fe8d17b523d18598a7 100644
+--- a/dlls/win32u/input.c
++++ b/dlls/win32u/input.c
+@@ -806,6 +806,12 @@ UINT WINAPI NtUserSendInput( UINT count, INPUT *inputs, int size )
+     return i;
+ }
+ 
++BOOL background_input_enabled(void)
++{
++    const char *enabled = getenv( "FINEWINE_BACKGROUND_INPUT" );
++    return enabled && !strcmp( enabled, "1" );
++}
++
+ /***********************************************************************
+  *	     NtUserSetCursorPos (win32u.@)
+  */
+@@ -816,6 +822,17 @@ BOOL WINAPI NtUserSetCursorPos( INT x, INT y )
+     INT prev_x, prev_y, new_x, new_y;
+ 
+     rect = map_rect_virt_to_raw( rect, get_thread_dpi() );
++    if (background_input_enabled())
++    {
++        struct user_thread_info *thread = get_user_thread_info();
++
++        /* The target receives its own position with each posted mouse message. */
++        thread->background_sender_cursor.x = rect.left;
++        thread->background_sender_cursor.y = rect.top;
++        thread->background_sender_cursor_time = NtGetTickCount();
++        thread->background_sender_cursor_valid = TRUE;
++        return TRUE;
++    }
+     SERVER_START_REQ( set_cursor )
+     {
+         req->flags = SET_CURSOR_POS;
+@@ -834,11 +851,96 @@ BOOL WINAPI NtUserSetCursorPos( INT x, INT y )
+     return ret;
+ }
+ 
++/* Keep state polled by the recipient private to its input thread. */
++static BOOL has_background_input( const struct user_thread_info *thread )
++{
++    return thread->background_input_window &&
++           (DWORD)(NtGetTickCount() - thread->background_input_time) <= 750;
++}
++
++static void set_background_key( struct user_thread_info *thread, UINT key, BOOL down )
++{
++    BYTE *state;
++
++    if (key >= ARRAY_SIZE(thread->background_key_state)) return;
++    state = &thread->background_key_state[key];
++    if (down && !(*state & 0x80)) *state |= 0x01;
++    *state = (*state & 0x01) | 0x40 | (down ? 0x80 : 0);
++}
++
++void update_background_input_state( const MSG *msg, const struct hardware_msg_data *data )
++{
++    static const UINT mouse_keys[] = {VK_LBUTTON, VK_RBUTTON, VK_MBUTTON, VK_XBUTTON1, VK_XBUTTON2};
++    struct user_thread_info *thread = get_user_thread_info();
++    UINT i, key, flags;
++
++    if (!(data->flags & HWMSG_BACKGROUND))
++    {
++        if (data->source.origin == IMO_HARDWARE &&
++            (data->source.device == IMDT_MOUSE || data->source.device == IMDT_KEYBOARD))
++        {
++            thread->background_input_window = 0;
++            thread->background_sender_cursor_valid = FALSE;
++        }
++        return;
++    }
++
++    if (!has_background_input( thread ) || thread->background_input_window != msg->hwnd)
++    {
++        thread->background_cursor_valid = FALSE;
++        memset( thread->background_key_state, 0, sizeof(thread->background_key_state) );
++    }
++    thread->background_input_window = msg->hwnd;
++    thread->background_input_time = NtGetTickCount();
++
++    if (data->source.device == IMDT_MOUSE)
++    {
++        thread->background_input_cursor = msg->pt;
++        thread->background_cursor_valid = TRUE;
++    }
++
++    if (msg->message == WM_INPUT)
++    {
++        if (data->rawinput.type == RIM_TYPEMOUSE && data->size >= sizeof(*data) + sizeof(RAWMOUSE))
++        {
++            const RAWMOUSE *mouse = (const RAWMOUSE *)(data + 1);
++            flags = mouse->usButtonFlags;
++            for (i = 0; i < ARRAY_SIZE(mouse_keys); ++i)
++            {
++                if (flags & (RI_MOUSE_LEFT_BUTTON_DOWN << (i * 2))) set_background_key( thread, mouse_keys[i], TRUE );
++                if (flags & (RI_MOUSE_LEFT_BUTTON_UP << (i * 2))) set_background_key( thread, mouse_keys[i], FALSE );
++            }
++        }
++        if (data->rawinput.type == RIM_TYPEKEYBOARD && data->size >= sizeof(*data) + sizeof(RAWKEYBOARD))
++        {
++            const RAWKEYBOARD *keyboard = (const RAWKEYBOARD *)(data + 1);
++            set_background_key( thread, keyboard->VKey, !(keyboard->Flags & RI_KEY_BREAK) );
++        }
++        return;
++    }
++
++    switch (msg->message)
++    {
++    case WM_KEYDOWN: case WM_SYSKEYDOWN: case WM_KEYUP: case WM_SYSKEYUP: key = msg->wParam; break;
++    case WM_LBUTTONDOWN: case WM_LBUTTONUP: key = VK_LBUTTON; break;
++    case WM_RBUTTONDOWN: case WM_RBUTTONUP: key = VK_RBUTTON; break;
++    case WM_MBUTTONDOWN: case WM_MBUTTONUP: key = VK_MBUTTON; break;
++    case WM_XBUTTONDOWN: case WM_XBUTTONUP:
++        key = HIWORD(msg->wParam) == XBUTTON1 ? VK_XBUTTON1 : VK_XBUTTON2;
++        break;
++    default: return;
++    }
++    set_background_key( thread, key, msg->message != WM_KEYUP && msg->message != WM_SYSKEYUP &&
++                        msg->message != WM_LBUTTONUP && msg->message != WM_RBUTTONUP &&
++                        msg->message != WM_MBUTTONUP && msg->message != WM_XBUTTONUP );
++}
++
+ /***********************************************************************
+  *	     NtUserGetCursorPos (win32u.@)
+  */
+ BOOL WINAPI NtUserGetCursorPos( POINT *pt )
+ {
++    struct user_thread_info *thread = get_user_thread_info();
+     struct object_lock lock = OBJECT_LOCK_INIT;
+     const desktop_shm_t *desktop_shm;
+     BOOL ret = TRUE;
+@@ -848,17 +950,29 @@ BOOL WINAPI NtUserGetCursorPos( POINT *pt )
+ 
+     if (!pt) return FALSE;
+ 
+-    while ((status = get_shared_desktop( &lock, &desktop_shm )) == STATUS_PENDING)
++    if (thread->background_sender_cursor_valid &&
++        (DWORD)(NtGetTickCount() - thread->background_sender_cursor_time) <= 750)
+     {
+-        pt->x = desktop_shm->cursor.x;
+-        pt->y = desktop_shm->cursor.y;
+-        last_change = desktop_shm->cursor.last_change;
++        *pt = thread->background_sender_cursor;
+     }
+-    if (status) return FALSE;
++    else if (has_background_input( thread ) && thread->background_cursor_valid)
++    {
++        *pt = thread->background_input_cursor;
++    }
++    else
++    {
++        while ((status = get_shared_desktop( &lock, &desktop_shm )) == STATUS_PENDING)
++        {
++            pt->x = desktop_shm->cursor.x;
++            pt->y = desktop_shm->cursor.y;
++            last_change = desktop_shm->cursor.last_change;
++        }
++        if (status) return FALSE;
+ 
+-    /* query new position from graphics driver if we haven't updated recently */
+-    if (NtGetTickCount() - last_change > 100) ret = user_driver->pGetCursorPos( pt );
+-    if (!ret) return FALSE;
++        /* query new position from graphics driver if we haven't updated recently */
++        if (NtGetTickCount() - last_change > 100) ret = user_driver->pGetCursorPos( pt );
++        if (!ret) return FALSE;
++    }
+ 
+     SetRect( &rect, pt->x, pt->y, pt->x, pt->y );
+     rect = map_rect_raw_to_virt( rect, get_thread_dpi() );
+@@ -897,6 +1011,7 @@ BOOL WINAPI NtUserGetCursorInfo( CURSORINFO *info )
+  */
+ SHORT WINAPI NtUserGetAsyncKeyState( INT key )
+ {
++    struct user_thread_info *thread = get_user_thread_info();
+     const desktop_shm_t *desktop_shm;
+     struct object_lock lock = OBJECT_LOCK_INIT;
+     NTSTATUS status;
+@@ -907,6 +1022,12 @@ SHORT WINAPI NtUserGetAsyncKeyState( INT key )
+ 
+     check_for_events( QS_ALLINPUT );
+ 
++    if (has_background_input( thread ) && ((state = thread->background_key_state[key]) & 0x40))
++    {
++        thread->background_key_state[key] &= ~0x01;
++        return ((state & 0x80) << 8) | (state & 0x01);
++    }
++
+     while ((status = get_shared_desktop( &lock, &desktop_shm )) == STATUS_PENDING)
+         state = desktop_shm->keystate[key];
+ 
+diff --git a/dlls/win32u/message.c b/dlls/win32u/message.c
+index ce3f12cef7d640ef3ec50c405be66dd9888aac3d..2f0959c5712f1d58679979444731b67270d449e6 100644
+--- a/dlls/win32u/message.c
++++ b/dlls/win32u/message.c
+@@ -2885,6 +2885,7 @@ static BOOL process_hardware_message( MSG *msg, UINT hw_id, const struct hardwar
+ {
+     struct user_thread_info *thread_info = get_user_thread_info();
+     INPUT_MESSAGE_SOURCE prev_source;
++    POINT raw_point = msg->pt;
+     RECT rect = {msg->pt.x, msg->pt.y, msg->pt.x, msg->pt.y};
+     UINT context;
+     BOOL ret = FALSE;
+@@ -2905,7 +2906,23 @@ static BOOL process_hardware_message( MSG *msg, UINT hw_id, const struct hardwar
+     else if (is_keyboard_message( msg->message ))
+         ret = process_keyboard_message( msg, hw_id, hwnd_filter, first, last, remove );
+     else if (is_mouse_message( msg->message ))
+-        ret = process_mouse_message( msg, hw_id, msg_data->info, hwnd_filter, first, last, remove );
++    {
++        if (msg_data->flags & HWMSG_BACKGROUND)
++        {
++            if (msg->message >= first && msg->message <= last && check_hwnd_filter( msg, hwnd_filter ))
++            {
++                POINT pt;
++                msg->pt = point_phys_to_win_dpi( msg->hwnd, msg->pt );
++                set_thread_dpi_awareness_context( get_window_dpi_awareness_context( msg->hwnd ));
++                pt = msg->pt;
++                if (msg->message != WM_MOUSEWHEEL && msg->message != WM_MOUSEHWHEEL) screen_to_client( msg->hwnd, &pt );
++                msg->lParam = MAKELONG( pt.x, pt.y );
++                if (remove) accept_hardware_message( hw_id );
++                ret = TRUE;
++            }
++        }
++        else ret = process_mouse_message( msg, hw_id, msg_data->info, hwnd_filter, first, last, remove );
++    }
+     else if (msg->message >= WM_POINTERUPDATE && msg->message <= WM_POINTERLEAVE)
+         ret = process_pointer_message( msg, hw_id, msg_data );
+     else if (msg->message == WM_WINE_CLIPCURSOR)
+@@ -2915,6 +2932,12 @@ static BOOL process_hardware_message( MSG *msg, UINT hw_id, const struct hardwar
+     else
+         ERR( "unknown message type %x\n", msg->message );
+     set_thread_dpi_awareness_context( context );
++    if (ret && (remove || msg->message == WM_INPUT))
++    {
++        MSG raw_msg = *msg;
++        raw_msg.pt = raw_point;
++        update_background_input_state( &raw_msg, msg_data );
++    }
+     if (!ret) thread_info->client_info->msg_source = prev_source;
+     return ret;
+ }
+@@ -4688,6 +4711,28 @@ static BOOL send_message_callback( HWND hwnd, UINT msg, WPARAM wparam, LPARAM lp
+     return process_message( &info, NULL, ansi );
+ }
+ 
++static BOOL make_background_input( HWND hwnd, UINT msg, WPARAM wparam, LPARAM *lparam )
++{
++    POINT point;
++    RECT position;
++
++    if (!background_input_enabled() || is_current_process_window( hwnd )) return FALSE;
++    if (msg == WM_KEYDOWN || msg == WM_KEYUP || msg == WM_SYSKEYDOWN || msg == WM_SYSKEYUP)
++        return wparam < 256;
++    if (!(msg == WM_MOUSEMOVE || msg == WM_LBUTTONDOWN || msg == WM_LBUTTONUP ||
++          msg == WM_RBUTTONDOWN || msg == WM_RBUTTONUP || msg == WM_MBUTTONDOWN ||
++          msg == WM_MBUTTONUP || msg == WM_XBUTTONDOWN || msg == WM_XBUTTONUP ||
++          msg == WM_MOUSEWHEEL || msg == WM_MOUSEHWHEEL)) return FALSE;
++
++    point.x = (short)LOWORD(*lparam);
++    point.y = (short)HIWORD(*lparam);
++    if (msg != WM_MOUSEWHEEL && msg != WM_MOUSEHWHEEL && !NtUserClientToScreen( hwnd, &point )) return FALSE;
++    SetRect( &position, point.x, point.y, point.x, point.y );
++    position = map_rect_virt_to_raw( position, get_thread_dpi() );
++    *lparam = MAKELONG( position.left, position.top );
++    return TRUE;
++}
++
+ /***********************************************************************
+  *           NtUserPostMessage  (win32u.@)
+  */
+@@ -4720,6 +4765,15 @@ BOOL WINAPI NtUserPostMessage( HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam
+ 
+     if (is_exiting_thread( info.dest_tid )) return TRUE;
+ 
++    if (make_background_input( hwnd, msg, wparam, &lparam ))
++    {
++        INPUT input = { .type = INPUT_HARDWARE, .hi = {msg, LOWORD(wparam), HIWORD(wparam)} };
++        NTSTATUS status = server_send_hardware_message( hwnd, SEND_HWMSG_BACKGROUND, &input, lparam );
++        if (!status) return TRUE;
++        RtlSetLastWin32Error( RtlNtStatusToDosError( status ));
++        return FALSE;
++    }
++
+     return put_message_in_queue( &info, NULL );
+ }
+ 
+diff --git a/dlls/win32u/ntuser_private.h b/dlls/win32u/ntuser_private.h
+index 3a9dfa2f392a385086bc3e490b1af8980c608a7f..b700ff43f42c100445cb983cf4fe57f673a2241a 100644
+--- a/dlls/win32u/ntuser_private.h
++++ b/dlls/win32u/ntuser_private.h
+@@ -133,9 +133,19 @@ struct user_thread_info
+     struct mouse_tracking_info   *mouse_tracking_info;    /* NtUserTrackMouseEvent handling */
+     struct opengl_thread_data    *opengl_data;            /* OpenGL private thread data */
+     struct list                   known_pointers;         /* list of known pointers */
++    HWND                          background_input_window;
++    DWORD                         background_input_time;
++    POINT                         background_input_cursor;
++    BOOL                          background_cursor_valid;
++    BYTE                          background_key_state[256];
++    POINT                         background_sender_cursor;
++    DWORD                         background_sender_cursor_time;
++    BOOL                          background_sender_cursor_valid;
+ };
+ 
+ extern struct user_thread_info *get_user_thread_info(void);
++extern BOOL background_input_enabled(void);
++extern void update_background_input_state( const MSG *msg, const struct hardware_msg_data *data );
+ 
+ struct hook_extra_info
+ {
+diff --git a/include/wine/server_protocol.h b/include/wine/server_protocol.h
+index 7d8d3b29d7d20ff02e6aa07db0f6579d5b842ebb..93fc77a6fefdc418b6a0fba8b22abd103ec98dae 100644
+--- a/include/wine/server_protocol.h
++++ b/include/wine/server_protocol.h
+@@ -308,6 +308,7 @@ struct hardware_msg_data
+     struct hw_msg_source source;
+     struct rawinput      rawinput;
+ };
++#define HWMSG_BACKGROUND 0x80000000
+ 
+ struct callback_msg_data
+ {
+@@ -3190,6 +3191,7 @@ struct send_hardware_message_reply
+ };
+ #define SEND_HWMSG_INJECTED    0x01
+ #define SEND_HWMSG_RAWINPUT    0x02
++#define SEND_HWMSG_BACKGROUND  0x04
+ 
+ 
+ 
+diff --git a/server/protocol.def b/server/protocol.def
+index 25527d1f8f62974bb7818a82d126d32e6f7620ac..86653838a72eeec8379c1a05ccc2a1e1163aea5a 100644
+--- a/server/protocol.def
++++ b/server/protocol.def
+@@ -324,6 +324,7 @@ struct hardware_msg_data
+     struct hw_msg_source source;    /* message source */
+     struct rawinput      rawinput;  /* rawinput message data */
+ };
++#define HWMSG_BACKGROUND 0x80000000  /* input scoped to the receiving window */
+ 
+ struct callback_msg_data
+ {
+@@ -2446,6 +2447,7 @@ enum message_type
+ @END
+ #define SEND_HWMSG_INJECTED    0x01  /* message is injected from application */
+ #define SEND_HWMSG_RAWINPUT    0x02  /* don't generate WM_INPUT x / y updates */
++#define SEND_HWMSG_BACKGROUND  0x04  /* target input without desktop activation */
+ 
+ 
+ /* Get a message from the current queue */
+diff --git a/server/queue.c b/server/queue.c
+index 2449f0c8ff39473b8b6829aebda8dbd4b5b0fb19..80040e8ce9bd783a475764626cf2bf3c9f27ee4f 100644
+--- a/server/queue.c
++++ b/server/queue.c
+@@ -1766,6 +1766,11 @@ static user_handle_t find_hardware_message_window( struct desktop *desktop, stru
+ 
+     *thread = NULL;
+     *msg_code = msg->msg;
++    if (((struct hardware_msg_data *)msg->data)->flags & HWMSG_BACKGROUND)
++    {
++        *thread = get_window_thread( msg->win );
++        return msg->win;
++    }
+     switch (get_hardware_msg_bit( msg->msg ))
+     {
+     case QS_POINTER:
+@@ -1843,6 +1848,20 @@ static void queue_hardware_message( struct desktop *desktop, struct message *msg
+     unsigned int msg_code;
+     int flags, msg_bit;
+ 
++    if (msg_data->flags & HWMSG_BACKGROUND)
++    {
++        if ((thread = get_window_thread( msg->win )))
++        {
++            input = thread->queue->input;
++            msg->unique_id = 0;
++            list_add_tail( &input->msg_list, &msg->entry );
++            set_queue_bits( thread->queue, get_hardware_msg_bit( msg->msg ) );
++            release_object( thread );
++        }
++        else free_message( msg );
++        return;
++    }
++
+     update_desktop_key_state( desktop, msg->msg, msg->wparam );
+     last_input_time = get_tick_count();
+     if (msg->msg != WM_MOUSEMOVE) always_queue = 1;
+@@ -2076,6 +2095,8 @@ static void rawhid_init( struct rawinput *rawinput, RAWHID *hid, const union hw_
+ struct rawinput_message
+ {
+     struct thread           *foreground;
++    user_handle_t            background_window;
++    int                      background_x, background_y;
+     struct hw_msg_source     source;
+     unsigned int             time;
+     unsigned int             message;
+@@ -2130,13 +2151,19 @@ static void queue_rawinput_message( struct desktop *desktop, struct process *pro
+     }
+ 
+     if (!(msg = alloc_hardware_message( info, raw_msg->source, raw_msg->time, data_size + report_size ))) return;
+-    msg->win    = device->target;
++    msg->win    = device->target ? device->target : raw_msg->background_window;
+     msg->msg    = raw_msg->message;
+     msg->wparam = wparam;
+     msg->lparam = 0;
+ 
+     msg_data = msg->data;
+     msg_data->flags = raw_msg->flags;
++    if (raw_msg->background_window)
++    {
++        msg_data->flags |= HWMSG_BACKGROUND;
++        msg->x = raw_msg->background_x;
++        msg->y = raw_msg->background_y;
++    }
+     msg_data->rawinput = raw_msg->rawinput;
+     ptr = mem_append( msg_data + 1, &raw_msg->data, data_size );
+     mem_append( ptr, raw_msg->hid_report, report_size );
+@@ -2158,6 +2185,96 @@ static void dispatch_rawinput_message( struct desktop *desktop, const struct raw
+         queue_rawinput_message( desktop, process, raw_msg );
+ }
+ 
++/* Deliver an opted-in application's window input without changing the desktop cursor,
++ * foreground window, or global keyboard state. */
++static void queue_background_input( user_handle_t win, const union hw_input *input )
++{
++    unsigned int message = input->hw.msg, flags = 0;
++    unsigned int wparam = input->hw.wparam;
++    struct thread *thread;
++    struct desktop *desktop;
++    struct message *msg;
++    struct rawinput_message raw = {0};
++    int x, y;
++    bool keyboard = false;
++
++    switch (message)
++    {
++    case WM_MOUSEMOVE:    flags = MOUSEEVENTF_MOVE; break;
++    case WM_LBUTTONDOWN: flags = MOUSEEVENTF_LEFTDOWN; break;
++    case WM_LBUTTONUP:   flags = MOUSEEVENTF_LEFTUP; break;
++    case WM_RBUTTONDOWN: flags = MOUSEEVENTF_RIGHTDOWN; break;
++    case WM_RBUTTONUP:   flags = MOUSEEVENTF_RIGHTUP; break;
++    case WM_MBUTTONDOWN: flags = MOUSEEVENTF_MIDDLEDOWN; break;
++    case WM_MBUTTONUP:   flags = MOUSEEVENTF_MIDDLEUP; break;
++    case WM_XBUTTONDOWN: flags = MOUSEEVENTF_XDOWN; break;
++    case WM_XBUTTONUP:   flags = MOUSEEVENTF_XUP; break;
++    case WM_MOUSEWHEEL:  flags = MOUSEEVENTF_WHEEL; break;
++    case WM_MOUSEHWHEEL: flags = MOUSEEVENTF_HWHEEL; break;
++    case WM_KEYDOWN: case WM_KEYUP: case WM_SYSKEYDOWN: case WM_SYSKEYUP:
++        keyboard = true;
++        if (HIWORD(input->hw.lparam) & KF_EXTENDED) flags |= KEYEVENTF_EXTENDEDKEY;
++        if (message == WM_KEYUP || message == WM_SYSKEYUP) flags |= KEYEVENTF_KEYUP;
++        break;
++    default:
++        set_error( STATUS_INVALID_PARAMETER );
++        return;
++    }
++
++    if (!(thread = get_window_thread( win )))
++    {
++        set_error( STATUS_INVALID_HANDLE );
++        return;
++    }
++    desktop = thread->queue->input->desktop;
++    if (desktop != get_current_queue()->input->desktop)
++    {
++        set_error( STATUS_ACCESS_DENIED );
++        release_object( thread );
++        return;
++    }
++
++    raw.foreground = thread;
++    raw.background_window = get_user_full_handle( win );
++    raw.source.device = keyboard ? IMDT_KEYBOARD : IMDT_MOUSE;
++    raw.source.origin = IMO_INJECTED;
++    raw.time = get_tick_count();
++    raw.message = WM_INPUT;
++    raw.flags = flags;
++    if (keyboard)
++    {
++        x = desktop->shared->cursor.x;
++        y = desktop->shared->cursor.y;
++        rawkeyboard_init( &raw.rawinput, &raw.data.keyboard, HIWORD(input->hw.lparam) & 0xff,
++                          wparam, flags, message, 0 );
++        queue_rawinput_message( desktop, thread->process, &raw );
++    }
++    else
++    {
++        x = (short)LOWORD(input->hw.lparam);
++        y = (short)HIWORD(input->hw.lparam);
++        raw.background_x = x;
++        raw.background_y = y;
++        if (rawmouse_init( &raw.rawinput, &raw.data.mouse, 0, 0, flags, HIWORD(wparam), 0 ))
++            queue_rawinput_message( desktop, thread->process, &raw );
++    }
++
++    if (!(get_rawinput_device_flags( thread->process, &(struct message){ .msg = message }) & RIDEV_NOLEGACY) &&
++        (msg = alloc_hardware_message( 0, raw.source, raw.time, 0 )))
++    {
++        struct hardware_msg_data *data = msg->data;
++        data->flags = HWMSG_BACKGROUND;
++        msg->win = raw.background_window;
++        msg->msg = message;
++        msg->wparam = wparam;
++        msg->lparam = input->hw.lparam;
++        msg->x = x;
++        msg->y = y;
++        queue_hardware_message( desktop, msg, 1 );
++    }
++    release_object( thread );
++}
++
+ /* queue a hardware message for a mouse event */
+ static int queue_mouse_message( struct desktop *desktop, user_handle_t win, const union hw_input *input,
+                                 unsigned int origin, struct msg_queue *sender, bool rawinput )
+@@ -3224,6 +3341,13 @@ DECL_HANDLER(send_hardware_message)
+     desktop_shm_t *desktop_shm;
+     int wait = 0;
+ 
++    if (req->flags & SEND_HWMSG_BACKGROUND)
++    {
++        if (req->input.type != INPUT_HARDWARE) set_error( STATUS_INVALID_PARAMETER );
++        else queue_background_input( req->win, &req->input );
++        return;
++    }
++
+     if (!(desktop = get_hardware_input_desktop( req->win ))) return;
+     if ((origin == IMO_INJECTED && desktop != current->queue->input->desktop) ||
+         !set_input_desktop( desktop->winstation, desktop ))
