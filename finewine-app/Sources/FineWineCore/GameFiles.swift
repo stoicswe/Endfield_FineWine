@@ -3,6 +3,9 @@ import Foundation
 /// The Windows user folders games keep their settings and saved games in.
 public enum GameFileRoot: String, CaseIterable, Identifiable, Sendable {
     case documents, savedGames, roaming, local, localLow
+    /// The folders the prefix's games are installed in (`GameFiles.installFolders`): settings
+    /// files only, such as Source games' `cfg/config.cfg`.
+    case gameFolder
 
     public var id: String { rawValue }
 
@@ -14,6 +17,7 @@ public enum GameFileRoot: String, CaseIterable, Identifiable, Sendable {
         case .roaming: return "AppData/Roaming"
         case .local: return "AppData/Local"
         case .localLow: return "AppData/LocalLow"
+        case .gameFolder: return ""
         }
     }
 
@@ -22,7 +26,7 @@ public enum GameFileRoot: String, CaseIterable, Identifiable, Sendable {
     /// Folders Windows and Wine keep there for themselves, left out of the list.
     var ignoredFolders: Set<String> {
         switch self {
-        case .documents, .savedGames: return []
+        case .documents, .savedGames, .gameFolder: return []
         case .roaming, .local, .localLow:
             return ["microsoft", "temp", "packages", "wine_gecko", "wine_mono", "mono", "d3dscache",
                     "crashdumps", "connecteddevicesplatform", "comms", "history", "temporary internet files",
@@ -74,7 +78,8 @@ public enum GameFiles {
     }
 
     public static func folder(_ root: GameFileRoot, in prefix: URL) -> URL? {
-        userFolder(in: prefix)?.appendingPathComponent(root.relativePath, isDirectory: true)
+        guard root != .gameFolder else { return nil }
+        return userFolder(in: prefix)?.appendingPathComponent(root.relativePath, isDirectory: true)
     }
 
     /// Whether the prefix's Documents is (still) a link to the Mac's own.
@@ -88,6 +93,126 @@ public enum GameFiles {
     public static func scan(_ root: GameFileRoot, in prefix: URL, limit: Int = 4000) -> [GameFileGroup] {
         guard let folder = folder(root, in: prefix) else { return [] }
         return scan(folder: folder, ignoring: root.ignoredFolders, limit: limit)
+    }
+
+    // MARK: Game folders
+
+    /// Settings files in game folders: by these extensions only (game folders are full of JSON
+    /// and XML data too, but text and Lua files there are mostly not settings) and small.
+    static let installSettingsExtensions: Set<String> = ["ini", "cfg", "conf", "config", "json", "xml", "yaml", "yml",
+                                                          "toml", "properties", "prefs", "settings", "opt"]
+    static let installSizeLimit = 512 << 10
+    /// Folders in game folders that hold installers, legal text, translations or engine data,
+    /// not settings.
+    static let installIgnoredFolders: Set<String> = [
+        "_commonredist", "commonredist", "redist", "redistributables", "__installer", "installer", "directx",
+        "vcredist", "dotnet", "support", "licenses", "legal", "eula", "docs", "manual", "localization",
+        "localisation", "crashreporter", "easyanticheat", "battleye", "steamworks shared", "__overlay",
+        "shadercache", "shaders", "movies", "videos", "music", "sound", "sounds", "audio", "fonts", "textures",
+        // engine and embedded-browser data: Unity's StreamingAssets, Plugins and Managed, CEF
+        "streamingassets", "plugins", "managed", "cefview", "cef", "locales", "swiftshader",
+    ]
+    /// Engine data files with settings-like names that are not settings.
+    static func isEngineDataFile(_ name: String) -> Bool {
+        let lower = name.lowercased()
+        return ["scriptingassemblies.json", "runtimeinitializeonloads.json", "app.info"].contains(lower)
+            || lower.hasSuffix("_icd.json") || lower.hasSuffix(".deps.json") || lower.hasSuffix(".runtimeconfig.json")
+            || lower.hasSuffix(".manifest.json")
+    }
+    /// Folders a game's exe is often in below the game's own folder.
+    static let binaryFolders: Set<String> = ["bin", "bin64", "bin32", "binaries", "win64", "win32", "x64", "x86",
+                                             "x86_64", "retail", "shipping"]
+
+    /// The folders the prefix's programs are installed in: a Steam game's own folder
+    /// (`steamapps/common/<Game>`), else the program's folder, out of `bin`-like folders. Not
+    /// a drive's top, the prefix itself, Windows' folders or a whole Steam library.
+    public static func installFolders(for prefix: Prefix) -> [URL] {
+        var found: [URL] = []
+        let prefixPath = prefix.directory.resolvingSymlinksInPath().standardizedFileURL.path
+        for program in prefix.metadata.programs {
+            guard let exe = WindowsPath.macURL(for: program.windowsPath, inPrefix: prefix.directory) else { continue }
+            var folder = exe.deletingLastPathComponent().standardizedFileURL
+            let parts = folder.pathComponents
+            if let common = parts.lastIndex(where: { $0.lowercased() == "common" }), common > 0,
+               parts[common - 1].lowercased() == "steamapps", common + 1 < parts.count {
+                folder = URL(fileURLWithPath: NSString.path(withComponents: Array(parts[...(common + 1)])), isDirectory: true)
+            } else {
+                while binaryFolders.contains(folder.lastPathComponent.lowercased()), folder.pathComponents.count > 3 {
+                    folder = folder.deletingLastPathComponent()
+                }
+            }
+            let path = folder.resolvingSymlinksInPath().standardizedFileURL.path
+            let name = folder.lastPathComponent.lowercased()
+            guard folder.pathComponents.count > 3, path != prefixPath, path != prefixPath + "/drive_c",
+                  !["windows", "system32", "syswow64", "steamapps", "common", "program files", "program files (x86)",
+                    "drive_c", "users"].contains(name),
+                  !FileManager.default.fileExists(atPath: folder.appendingPathComponent("steamapps").path),
+                  !found.contains(where: { $0.path == folder.path }) else { continue }
+            found.append(folder)
+        }
+        return found
+    }
+
+    /// The settings files in the prefix's game folders, grouped by game and folder
+    /// ("Portal 2/portal2/cfg"). Stops after `limit` files or a long walk.
+    public static func scanInstallFolders(for prefix: Prefix, limit: Int = 400) -> [GameFileGroup] {
+        var groups: [String: GameFileGroup] = [:]
+        var count = 0
+        for root in installFolders(for: prefix) {
+            walkInstallFolder(root) { url, relative, size, modified in
+                let directory = (relative as NSString).deletingLastPathComponent
+                let groupName = directory.isEmpty ? root.lastPathComponent : root.lastPathComponent + "/" + directory
+                let folder = directory.isEmpty ? root : root.appendingPathComponent(directory, isDirectory: true)
+                groups[groupName, default: GameFileGroup(name: groupName, folder: folder, files: [])].files
+                    .append(GameFile(url: url, name: url.lastPathComponent, size: size, modified: modified))
+                count += 1
+                return count < limit
+            }
+        }
+        return groups.values.map { group in
+            var group = group
+            group.files.sort { $0.name.lowercased() < $1.name.lowercased() }
+            return group
+        }.sorted { (a, b) in
+            // the folders changed last first: those a game writes its settings to
+            (a.lastModified ?? .distantPast, b.name) > (b.lastModified ?? .distantPast, a.name)
+        }
+    }
+
+    /// Calls `found` for each settings file below a game folder until it returns false.
+    static func walkInstallFolder(_ root: URL, maxVisited: Int = 60_000,
+                                  _ found: (URL, String, Int64, Date?) -> Bool) {
+        let fm = FileManager.default
+        let keys: [URLResourceKey] = [.isRegularFileKey, .isDirectoryKey, .isSymbolicLinkKey, .fileSizeKey, .contentModificationDateKey]
+        guard let walk = fm.enumerator(at: root, includingPropertiesForKeys: keys, options: [.skipsHiddenFiles, .skipsPackageDescendants],
+                                       errorHandler: { _, _ in true }) else { return }
+        let base = root.standardizedFileURL.path
+        var visited = 0
+        for case let url as URL in walk {
+            visited += 1
+            if visited > maxVisited { return }
+            guard let values = try? url.resourceValues(forKeys: Set(keys)), values.isSymbolicLink != true else { continue }
+            if values.isDirectory == true {
+                if installIgnoredFolders.contains(url.lastPathComponent.lowercased()) { walk.skipDescendants() }
+                continue
+            }
+            guard values.isRegularFile == true, installSettingsExtensions.contains(url.pathExtension.lowercased()),
+                  !isEngineDataFile(url.lastPathComponent),
+                  (values.fileSize ?? 0) <= installSizeLimit else { continue }
+            let relative = String(url.standardizedFileURL.path.dropFirst(base.count + 1))
+            if !found(url, relative, Int64(values.fileSize ?? 0), values.contentModificationDate) { return }
+        }
+    }
+
+    /// Whether the Game Files tab has anything to show for the prefix: a settings file a game
+    /// wrote in its user folders, or one in a game's own folder.
+    public static func hasSettingsFiles(for prefix: Prefix) -> Bool {
+        if hasSettingsFiles(in: prefix.directory) { return true }
+        var any = false
+        for root in installFolders(for: prefix) where !any {
+            walkInstallFolder(root) { _, _, _, _ in any = true; return false }
+        }
+        return any
     }
 
     /// Whether any game has written a settings file (INI, CFG, JSON, XML...) into one of the

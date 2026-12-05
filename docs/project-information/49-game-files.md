@@ -94,3 +94,31 @@ Documents when the copy sheet opens or the start-up move first reads it; a new p
 the app and started with a game; the start-up move of the user's existing prefixes (The
 Division's included). Text fields in the
 values list follow the Mac's smart-quote setting (only the text editor turns it off).
+
+## Any game's settings, as a settings screen (2026-12-05)
+
+User request: any game's configs editable in FineWine, drawn as a native macOS settings view,
+with the raw file one click away.
+
+- **Game folders.** The tab's folder menu has **Game Folder**: `GameFiles.installFolders` (a
+  Steam game's `steamapps/common/<Game>`, else the exe's folder out of `bin`/`Binaries/Win64`-like
+  folders; never a drive's top, Windows' folders or a whole Steam library) walked by
+  `scanInstallFolders` for small (≤ 512 KB) INI/CFG/CONF/CONFIG/JSON/XML/YAML/TOML/... files,
+  skipping installer, legal, translation, media and engine-data folders and files (Unity's
+  StreamingAssets/Plugins, CEF, `*_icd.json`...). At most 60 000 entries are visited and 400
+  files listed. `hasSettingsFiles(for:)` also counts these, so the tab shows for Portal 2
+  (`portal2/cfg/config.cfg`).
+- **Settings view** (`ConfigForm`, `ConfigEditorSheet` "Settings"): sections in a sidebar like
+  System Settings (with a count of changed values), values in a grouped `Form`: switches for
+  true/false, yes/no, on/off, enabled/disabled (written in the file's own case), menus for an
+  XML option's enum values, number fields with steppers (stepping by the value's last
+  decimal), text fields. Labels are made readable (`r.ShadowQuality` → "Shadow Quality",
+  `bUseVSync` → "Use V Sync"), with the file's own name under them. XML elements that name an
+  option and hold its value (`<OPTION Name="DirectX 12" Type="Bool" Value="false">`) or hold
+  only a value (`<DISPLAYNAME Value="..."/>`) are one setting each.
+- **Raw view** ("Raw"): the file's text, as before.
+- **Lua tables** (`ConfigFormat.lua`): `name = value,` / `["name"] = value,` lines, nested
+  `name = {` tables as sections (The Division's `graphic settings.cfg`).
+- Tests: `ConfigFormTests`. Not tried by hand in the app. Source engine `.cfg` files read as
+  name/value lines, so their many `bind` lines show as repeated "Bind" settings.
+

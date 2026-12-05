@@ -137,18 +137,24 @@ struct GameFilesTab: View {
     }
 
     private func reveal(_ root: GameFileRoot) {
+        if root == .gameFolder {
+            let folders = GameFiles.installFolders(for: prefix)
+            if !folders.isEmpty { NSWorkspace.shared.activateFileViewerSelecting(folders) }
+            return
+        }
         guard let folder = GameFiles.folder(root, in: prefix.directory) else { return }
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         NSWorkspace.shared.activateFileViewerSelecting([folder])
     }
 
     private func reload() async {
-        let directory = prefix.directory, root = root
+        let directory = prefix.directory, root = root, prefix = prefix
         loading = true
         defer { loading = false }
         let (isLinked, found) = await Task.detached(priority: .userInitiated) { () -> (Bool, [GameFileGroup]) in
             let isLinked = GameFiles.documentsLinkedToMac(in: directory)
             if root == .documents && isLinked { return (true, []) }
+            if root == .gameFolder { return (isLinked, GameFiles.scanInstallFolders(for: prefix)) }
             return (isLinked, GameFiles.scan(root, in: directory))
         }.value
         linked = isLinked

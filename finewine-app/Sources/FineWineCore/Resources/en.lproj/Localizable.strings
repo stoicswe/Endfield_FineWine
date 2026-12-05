@@ -1019,6 +1019,7 @@
 "gamefiles.root_roaming" = "AppData › Roaming";
 "gamefiles.root_local" = "AppData › Local";
 "gamefiles.root_localLow" = "AppData › LocalLow";
+"gamefiles.root_gameFolder" = "Game Folder";
 "gamefiles.files_card" = "Files";
 "gamefiles.files_footnote" = "Settings files (INI, CFG, XML, JSON and others) can be edited. FineWine keeps the last 10 versions of every file it changes in the prefix's .finewine-backups folder.";
 "gamefiles.folder_label" = "Folder";
@@ -1040,16 +1041,17 @@
 /* Settings file editor */
 "editor.not_text_title" = "Not a text file";
 "editor.not_text_msg" = "This file is not text (it may be a saved game), so it can't be edited here.";
-"editor.no_values" = "No values to edit as %@ were found in this file, so it is shown as text.";
+"editor.no_values" = "No settings could be read from this file as %@, so it is shown raw.";
 "editor.view_label" = "View";
-"editor.mode_values" = "Values";
-"editor.mode_text" = "Text";
+"editor.mode_values" = "Settings";
+"editor.mode_text" = "Raw";
 "editor.format_label" = "Format";
 "editor.format_help" = "How the file is read. FineWine guesses from its name and contents.";
 "editor.format_ini" = "INI";
 "editor.format_keyValue" = "Name = value";
 "editor.format_json" = "JSON";
 "editor.format_xml" = "XML";
+"editor.format_lua" = "Lua table";
 "editor.format_text" = "Text only";
 "editor.top_level" = "Top level";
 "editor.revert_value" = "Back to “%@”";
