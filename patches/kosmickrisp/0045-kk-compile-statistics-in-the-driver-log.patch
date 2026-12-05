@@ -1,0 +1,258 @@
+kk: compile statistics in the driver log (FW_KK_COMPILE_STATS=1)
+
+For measuring where shader compile time goes. With FW_KK_COMPILE_STATS=1, every 10 s that had
+compiles writes one line to the driver's log: per stage (Vulkan shader sets, NIR + MSL, MSL
+packing, Metal library, Metal pipeline) how many ran, their summed time, the mean, the longest,
+and for MSL the summed text size. The sums are thread time, so with several compiling threads
+they can exceed the 10 s. Off (the default), each stage costs one load.
+
+Test: DS2 with FW_KK_COMPILE_STATS=1 (driver build "v7", 2026-12-04).
+
+Generated-by: LLM
+
+diff --git a/src/kosmickrisp/bridge/mtl_compiler.h b/src/kosmickrisp/bridge/mtl_compiler.h
+--- a/src/kosmickrisp/bridge/mtl_compiler.h
++++ b/src/kosmickrisp/bridge/mtl_compiler.h
+@@ -22,6 +22,18 @@ void mtl_fw_pipeline_archive_write(void);
+ /* FineWine: around a build that goes through a compiler outside this file (MetalFX). */
+ void mtl_fw_build_begin(void);
+ void mtl_fw_build_end(void);
++/* FineWine: compile statistics (FW_KK_COMPILE_STATS=1), see mtl_compiler.m. */
++enum mtl_fw_stat {
++   MTL_FW_STAT_SHADERS,  /* kk_compile_shaders: one Vulkan shader set, all of it */
++   MTL_FW_STAT_MSL,      /* kk_compile_msl: NIR optimisation and MSL generation */
++   MTL_FW_STAT_PACK,     /* kk_msl_pack: compressing a shader's MSL */
++   MTL_FW_STAT_LIBRARY,  /* Metal: a library from MSL */
++   MTL_FW_STAT_PIPELINE, /* Metal: a render or compute pipeline state */
++   MTL_FW_STAT_COUNT,
++};
++bool mtl_fw_stats_on(void);
++uint64_t mtl_fw_stat_now(void);
++void mtl_fw_stat_add(enum mtl_fw_stat stat, uint64_t start_ns, uint64_t bytes);
+ 
+ /* Library */
+ mtl_library *
+diff --git a/src/kosmickrisp/bridge/mtl_compiler.m b/src/kosmickrisp/bridge/mtl_compiler.m
+--- a/src/kosmickrisp/bridge/mtl_compiler.m
++++ b/src/kosmickrisp/bridge/mtl_compiler.m
+@@ -312,6 +312,68 @@
+    return fw_archive.options;
+ }
+ 
++/* FineWine: compile statistics. With FW_KK_COMPILE_STATS=1, every 10 s that had compiles writes
++ * one line to the driver's log: per stage (enum mtl_fw_stat) how many ran, their summed time,
++ * the mean and the longest, and for MSL the summed text size. The sums are thread time, so with
++ * several compiling threads they can exceed the 10 s. Off, each stage costs one load. */
++static struct {
++   _Atomic uint64_t n, ns, max_ns, bytes;
++} fw_stats[MTL_FW_STAT_COUNT];
++static _Atomic uint64_t fw_stats_last_ns;
++
++bool
++mtl_fw_stats_on(void)
++{
++   static int on = -1;
++   if (on < 0) {
++      const char *v = getenv("FW_KK_COMPILE_STATS");
++      on = v && !strcmp(v, "1");
++   }
++   return on;
++}
++
++uint64_t
++mtl_fw_stat_now(void)
++{
++   return mtl_fw_stats_on() ? fw_now_ns() : 0;
++}
++
++void
++mtl_fw_stat_add(enum mtl_fw_stat stat, uint64_t start_ns, uint64_t bytes)
++{
++   if (!start_ns || stat >= MTL_FW_STAT_COUNT)
++      return;
++   uint64_t now = fw_now_ns(), ns = now - start_ns;
++   atomic_fetch_add(&fw_stats[stat].n, 1);
++   atomic_fetch_add(&fw_stats[stat].ns, ns);
++   atomic_fetch_add(&fw_stats[stat].bytes, bytes);
++   uint64_t max = atomic_load(&fw_stats[stat].max_ns);
++   while (ns > max && !atomic_compare_exchange_weak(&fw_stats[stat].max_ns, &max, ns))
++      ;
++
++   uint64_t last = atomic_load(&fw_stats_last_ns);
++   if (!last) {
++      atomic_compare_exchange_strong(&fw_stats_last_ns, &last, now);
++      return;
++   }
++   if (now - last < 10000000000ull || !atomic_compare_exchange_strong(&fw_stats_last_ns, &last, now))
++      return;
++   static const char *names[MTL_FW_STAT_COUNT] = { "shader sets", "nir+msl", "pack", "metal library", "metal pipeline" };
++   char line[1024];
++   int len = snprintf(line, sizeof(line), "FineWine compile stats, %.1f s:", (now - last) / 1e9);
++   for (unsigned i = 0; i < MTL_FW_STAT_COUNT && len < (int)sizeof(line); i++) {
++      uint64_t n = atomic_exchange(&fw_stats[i].n, 0);
++      uint64_t t = atomic_exchange(&fw_stats[i].ns, 0);
++      uint64_t m = atomic_exchange(&fw_stats[i].max_ns, 0);
++      uint64_t b = atomic_exchange(&fw_stats[i].bytes, 0);
++      len += snprintf(line + len, sizeof(line) - len, " | %s %" PRIu64 " in %.2f s (mean %.0f ms, max %.0f ms%s",
++                      names[i], n, t / 1e9, n ? t / 1e6 / n : 0.0, m / 1e6, b ? "" : ")");
++      if (b && len < (int)sizeof(line))
++         len += snprintf(line + len, sizeof(line) - len, ", %.1f MB MSL)", b / 1048576.0);
++   }
++   mesa_logi("%s", line);
++}
++
+ static void
+ fw_build_end(void)
+ {
+@@ -769,7 +831,9 @@
+       desc.options = opts;
+ 
+       NSError *error;
++      uint64_t fw_t0 = mtl_fw_stat_now();
+       id<MTLLibrary> lib = [comp newLibraryWithDescriptor:desc error:&error];
++      mtl_fw_stat_add(MTL_FW_STAT_LIBRARY, fw_t0, strlen(src));
+       fw_rec_library(lib, src, opts);
+ 
+       if (lib == nil) {
+@@ -824,9 +888,11 @@
+          desc.supportIndirectCommandBuffers = MTL4IndirectCommandBufferSupportStateEnabled;
+ 
+       NSError *error;
++      uint64_t fw_t0 = mtl_fw_stat_now();
+       id<MTLComputePipelineState> pipeline = [comp newComputePipelineStateWithDescriptor:desc compilerTaskOptions:fw_build_begin()
+                                                                                    error:&error];
+       fw_build_end();
++      mtl_fw_stat_add(MTL_FW_STAT_PIPELINE, fw_t0, 0);
+ 
+       if (pipeline == nil) {
+          mesa_loge("Failed to create MTLComputePipelineState: %s", [error.localizedDescription UTF8String]);
+@@ -982,9 +1048,11 @@
+       MTL4RenderPipelineDescriptor *desc = (MTL4RenderPipelineDescriptor *)descriptor;
+ 
+       NSError *error = nil;
++      uint64_t fw_t0 = mtl_fw_stat_now();
+       id<MTLRenderPipelineState> pipeline = [comp newRenderPipelineStateWithDescriptor:desc compilerTaskOptions:fw_build_begin()
+                                                                                  error:&error];
+       fw_build_end();
++      mtl_fw_stat_add(MTL_FW_STAT_PIPELINE, fw_t0, 0);
+ 
+       if (pipeline == nil) {
+          mesa_loge("Failed to create MTLRenderPipelineState: %s", [error.localizedDescription UTF8String]);
+diff --git a/src/kosmickrisp/bridge/stubs/mtl_compiler.c b/src/kosmickrisp/bridge/stubs/mtl_compiler.c
+--- a/src/kosmickrisp/bridge/stubs/mtl_compiler.c
++++ b/src/kosmickrisp/bridge/stubs/mtl_compiler.c
+@@ -30,6 +30,23 @@ mtl_fw_build_end(void)
+ {
+ }
+ 
++bool
++mtl_fw_stats_on(void)
++{
++   return false;
++}
++
++uint64_t
++mtl_fw_stat_now(void)
++{
++   return 0;
++}
++
++void
++mtl_fw_stat_add(enum mtl_fw_stat stat, uint64_t start_ns, uint64_t bytes)
++{
++}
++
+ /* Library */
+ mtl_library *
+ mtl_new_library(mtl_compiler *compiler, const char *src,
+diff --git a/src/kosmickrisp/vulkan/kk_shader.c b/src/kosmickrisp/vulkan/kk_shader.c
+--- a/src/kosmickrisp/vulkan/kk_shader.c
++++ b/src/kosmickrisp/vulkan/kk_shader.c
+@@ -1312,6 +1312,7 @@ kk_msl_pack(struct msl_compile_data *data)
+       return;
+    size_t size = strlen(data->code) + 1;
+    if (kk_msl_packing()) {
++      uint64_t t0 = mtl_fw_stat_now();
+       /* zlib's fastest level, not util_compress_deflate's best: this runs on the thread that
+        * creates the pipeline, for every shader, and level 9 took a quarter of that thread's
+        * time in Death Stranding 2's shader setup, to save about a tenth more. Inflated the same
+@@ -1319,6 +1320,7 @@ kk_msl_pack(struct msl_compile_data *data)
+       uLongf zn = compressBound(size);
+       uint8_t *buf = malloc(zn);
+       size_t n = buf && compress2(buf, &zn, (const Bytef *)data->code, size, Z_BEST_SPEED) == Z_OK ? zn : 0;
++      mtl_fw_stat_add(MTL_FW_STAT_PACK, t0, 0);
+       if (n && n < size) {
+          uint8_t *fit = realloc(buf, n);
+          data->packed = fit ? fit : buf;
+@@ -1557,11 +1559,31 @@ kk_nir_lower_vertex_id_zero_base(struct nir_shader *nir)
+  * nir->info.stage no longer is for the stages that run as kernels.
+  */
+ static void
++kk_compile_msl_impl(struct kk_physical_device *pdev, nir_shader *nir,
++                    mesa_shader_stage stage,
++                    const struct vk_graphics_pipeline_state *state,
++                    struct msl_compile_data *data, const bool apply_wa19,
++                    uint8_t *atomic64_locked);
++
++/* FineWine: timed for FW_KK_COMPILE_STATS (mtl_compiler.m). */
++static void
+ kk_compile_msl(struct kk_physical_device *pdev, nir_shader *nir,
+                mesa_shader_stage stage,
+                const struct vk_graphics_pipeline_state *state,
+                struct msl_compile_data *data, const bool apply_wa19,
+                uint8_t *atomic64_locked)
++{
++   uint64_t t0 = mtl_fw_stat_now();
++   kk_compile_msl_impl(pdev, nir, stage, state, data, apply_wa19, atomic64_locked);
++   mtl_fw_stat_add(MTL_FW_STAT_MSL, t0, t0 && data->code ? strlen(data->code) : 0);
++}
++
++static void
++kk_compile_msl_impl(struct kk_physical_device *pdev, nir_shader *nir,
++               mesa_shader_stage stage,
++               const struct vk_graphics_pipeline_state *state,
++               struct msl_compile_data *data, const bool apply_wa19,
++               uint8_t *atomic64_locked)
+ {
+    NIR_PASS(_, nir, kk_nir_lower_poly);
+    NIR_PASS(_, nir, kk_nir_lower_atomic64, atomic64_locked,
+@@ -2636,6 +2658,15 @@ kk_create_passthrough_gs(struct kk_device *dev, nir_shader *prev,
+    return gs;
+ }
+ 
++static VkResult
++kk_compile_shaders_impl(struct vk_device *device, uint32_t shader_count,
++                        struct vk_shader_compile_info *infos,
++                        const struct vk_graphics_pipeline_state *state,
++                        const struct vk_features *enabled_features,
++                        const VkAllocationCallbacks *pAllocator,
++                        struct vk_shader **shaders_out);
++
++/* FineWine: timed for FW_KK_COMPILE_STATS (mtl_compiler.m). */
+ static VkResult
+ kk_compile_shaders(struct vk_device *device, uint32_t shader_count,
+                    struct vk_shader_compile_info *infos,
+@@ -2644,9 +2675,23 @@ kk_compile_shaders(struct vk_device *device, uint32_t shader_count,
+                    const VkAllocationCallbacks *pAllocator,
+                    struct vk_shader **shaders_out)
+ {
++   uint64_t t0 = mtl_fw_stat_now();
+    /* FineWine: a pipeline that came here was not found whole in a cache (kk_fw_pipelines.c) */
+    kk_fw_thread_compiles++;
++   VkResult result = kk_compile_shaders_impl(device, shader_count, infos, state,
++                                             enabled_features, pAllocator, shaders_out);
++   mtl_fw_stat_add(MTL_FW_STAT_SHADERS, t0, 0);
++   return result;
++}
+ 
++static VkResult
++kk_compile_shaders_impl(struct vk_device *device, uint32_t shader_count,
++                        struct vk_shader_compile_info *infos,
++                        const struct vk_graphics_pipeline_state *state,
++                        const struct vk_features *enabled_features,
++                        const VkAllocationCallbacks *pAllocator,
++                        struct vk_shader **shaders_out)
++{
+    VkResult result = VK_SUCCESS;
+    struct kk_device *dev = container_of(device, struct kk_device, vk);
+    struct kk_physical_device *pdev = kk_device_physical(dev);

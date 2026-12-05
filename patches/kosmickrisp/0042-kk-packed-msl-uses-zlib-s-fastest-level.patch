@@ -1,0 +1,44 @@
+kk: packed MSL uses zlib's fastest level
+
+Patch 0037 keeps a shader's MSL deflated once its pipelines are made, with
+util_compress_deflate, which uses zlib's best level (9). That runs on the thread that
+creates the pipeline, for every shader: in DEATH STRANDING 2's shader setup it took about a
+quarter of that thread's time, to save only about a tenth more memory than level 1. Now
+compress2(..., Z_BEST_SPEED). The stream is the same zlib format, so kk_msl_text still
+inflates it with util_compress_inflate (this build of Mesa has zstd disabled, so util_compress
+is zlib).
+
+Test: tests/runtime/d3d12-dxil-draw.c through vkd3d-proton on KosmicKrisp; DS2 ran with it
+(driver build "v7", 2026-12-04).
+
+Generated-by: LLM
+
+diff --git a/src/kosmickrisp/vulkan/kk_shader.c b/src/kosmickrisp/vulkan/kk_shader.c
+--- a/src/kosmickrisp/vulkan/kk_shader.c
++++ b/src/kosmickrisp/vulkan/kk_shader.c
+@@ -35,6 +35,8 @@
+ #include "vk_pipeline.h"
+ 
+ #include "util/compress.h"
++
++#include <zlib.h>
+ #include "util/simple_mtx.h"
+ #include "util/u_dynarray.h"
+ 
+@@ -1310,9 +1312,13 @@ kk_msl_pack(struct msl_compile_data *data)
+       return;
+    size_t size = strlen(data->code) + 1;
+    if (kk_msl_packing()) {
+-      size_t bound = util_compress_max_compressed_len(size);
+-      uint8_t *buf = malloc(bound);
+-      size_t n = buf ? util_compress_deflate((const uint8_t *)data->code, size, buf, bound) : 0;
++      /* zlib's fastest level, not util_compress_deflate's best: this runs on the thread that
++       * creates the pipeline, for every shader, and level 9 took a quarter of that thread's
++       * time in Death Stranding 2's shader setup, to save about a tenth more. Inflated the same
++       * way by kk_msl_text. */
++      uLongf zn = compressBound(size);
++      uint8_t *buf = malloc(zn);
++      size_t n = buf && compress2(buf, &zn, (const Bytef *)data->code, size, Z_BEST_SPEED) == Z_OK ? zn : 0;
+       if (n && n < size) {
+          uint8_t *fit = realloc(buf, n);
+          data->packed = fit ? fit : buf;

@@ -1433,6 +1433,23 @@ Each patch says how it was checked; all four are FineWine's own.
   function, when every use is inside the loop, if or function its block is in. Metal's SROA
   and inliner were most of the compile time with 55,000 top-level locals: DEATH STRANDING 2's
   biggest shader compiles in 12 s instead of 22 s.
+- `0042-kk-packed-msl-uses-zlib-s-fastest-level.patch`: FineWine's own. Patch 0037's packed MSL
+  is deflated at zlib level 1 instead of 9; level 9 took about a quarter of the pipeline
+  thread's time in DEATH STRANDING 2's shader setup for about a tenth more saving. Same zlib
+  stream, so `util_compress_inflate` still reads it (this Mesa build has zstd disabled).
+- `0043-kk-a-cap-on-forced-loop-unrolling.patch`: FineWine's own. Loops marked "unroll" (HLSL
+  `[unroll]` via dxil-spirv) whose unrolled cost (instruction cost × trip count) is above
+  `FW_KK_UNROLL_LIMIT` (default 4096, 0 = no cap) lose the mark before each unroll pass and
+  are left to Metal's compiler; one DS2 shader had become 5 MB of MSL.
+- `0044-kk-compiled-shaders-are-kept-in-mesa-s-disk-cache.patch`: FineWine's own. Mesa's disk
+  cache ("kosmickrisp") plus the device's in-memory pipeline cache (vkd3d-proton passes no
+  VkPipelineCache), so a game's next start skips the NIR and MSL work. Keyed by the driver
+  build, driconf/workaround settings, `FW_KK_UNROLL_LIMIT`, `FW_KK_PACK_MSL` and the GPU; a new
+  driver build starts cold. `FW_KK_DISK_CACHE=0` turns it off.
+- `0045-kk-compile-statistics-in-the-driver-log.patch`: FineWine's own, for measuring. With
+  `FW_KK_COMPILE_STATS=1` the driver log gets one line per 10 s of compiling: count, summed
+  time, mean and longest per stage (shader sets, NIR+MSL, packing, Metal library, Metal
+  pipeline), and MSL size. Off by default.
 
 ## `vkd3d-proton/` — vkd3d-proton, Direct3D 12 on KosmicKrisp
 

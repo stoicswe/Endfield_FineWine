@@ -1,0 +1,99 @@
+kk: a cap on forced loop unrolling
+
+A loop marked "unroll" (HLSL [unroll] that the HLSL compiler left as a loop, passed on by
+dxil-spirv as SPIR-V's Unroll loop control) is unrolled by nir_opt_loop_unroll whatever its
+size. Games have such loops with a thousand and more iterations: in DEATH STRANDING 2 one
+shader became 77,000 lines and 5 MB of MSL, which Metal takes about 10 s to compile. A D3D12
+driver treats the hint as a hint. Before every unroll pass, loops whose unrolled cost (NIR's
+instruction cost times the trip count) is above FW_KK_UNROLL_LIMIT (default 4096; 0 keeps every
+"unroll") lose the mark and stay loops, for Metal's compiler to unroll as far as it sees fit.
+It only ever takes the mark away, so it is not counted as progress.
+
+Test: tests/runtime/d3d12-dxil-draw.c through vkd3d-proton on KosmicKrisp; DS2 ran with it
+(driver build "v7", 2026-12-04).
+
+Generated-by: LLM
+
+diff --git a/src/kosmickrisp/vulkan/kk_shader.c b/src/kosmickrisp/vulkan/kk_shader.c
+--- a/src/kosmickrisp/vulkan/kk_shader.c
++++ b/src/kosmickrisp/vulkan/kk_shader.c
+@@ -1826,6 +1826,71 @@ kk_compile_nir_shader(struct kk_device *dev, nir_shader *nir,
+    return VK_SUCCESS;
+ }
+ 
++/* FineWine: a loop marked "unroll" (HLSL [unroll] that the HLSL compiler left as a loop, which
++ * dxil-spirv passes on as SPIR-V's Unroll loop control) is unrolled by nir_opt_loop_unroll
++ * whatever its size. Games have such loops with a thousand and more iterations (Death Stranding
++ * 2: one shader became 77,000 lines and 5 MB of MSL, which Metal takes 10 s to compile), and a
++ * D3D12 driver treats the hint as a hint. Loops whose unrolled cost (NIR's instruction cost
++ * times their trip count) is above FW_KK_UNROLL_LIMIT (default 4096; 0 keeps every "unroll") lose
++ * the mark and stay loops, for Metal's compiler to unroll as far as it sees fit. Done before
++ * every unroll pass, as unrolling inner loops makes outer ones bigger. Not counted as progress:
++ * it only ever takes the mark away. */
++static unsigned
++fw_unroll_limit(void)
++{
++   static int limit = -1;
++   if (limit < 0) {
++      const char *s = getenv("FW_KK_UNROLL_LIMIT");
++      limit = s && *s ? atoi(s) : 4096;
++      if (limit < 0)
++         limit = 0;
++   }
++   return limit;
++}
++
++static void
++fw_cap_forced_unrolls_cf(struct exec_list *list, unsigned limit)
++{
++   foreach_list_typed(nir_cf_node, node, node, list) {
++      switch (node->type) {
++      case nir_cf_node_if: {
++         nir_if *nif = nir_cf_node_as_if(node);
++         fw_cap_forced_unrolls_cf(&nif->then_list, limit);
++         fw_cap_forced_unrolls_cf(&nif->else_list, limit);
++         break;
++      }
++      case nir_cf_node_loop: {
++         nir_loop *loop = nir_cf_node_as_loop(node);
++         fw_cap_forced_unrolls_cf(&loop->body, limit);
++         if (loop->control == nir_loop_control_unroll && loop->info) {
++            unsigned trips = loop->info->max_trip_count ? loop->info->max_trip_count
++                                                        : loop->info->guessed_trip_count;
++            uint64_t cost = (uint64_t)loop->info->instr_cost * trips;
++            if (!trips || cost > limit)
++               loop->control = nir_loop_control_none;
++         }
++         break;
++      }
++      default:
++         break;
++      }
++   }
++}
++
++static void
++fw_cap_forced_unrolls(nir_shader *nir)
++{
++   unsigned limit = fw_unroll_limit();
++   if (!limit)
++      return;
++   nir_foreach_function_impl(impl, nir) {
++      nir_metadata_require(impl, nir_metadata_loop_analysis,
++                           nir->options->force_indirect_unrolling,
++                           nir->options->force_indirect_unrolling_sampler);
++      fw_cap_forced_unrolls_cf(&impl->body, limit);
++   }
++}
++
+ static void
+ nir_opts(nir_shader *nir, void *data)
+ {
+@@ -1856,6 +1921,7 @@ nir_opts(nir_shader *nir, void *data)
+       NIR_PASS(progress, nir, nir_opt_constant_folding);
+ 
+       NIR_PASS(progress, nir, nir_opt_undef);
++      fw_cap_forced_unrolls(nir);
+       NIR_PASS(progress, nir, nir_opt_loop_unroll);
+    } while (progress);
+ }

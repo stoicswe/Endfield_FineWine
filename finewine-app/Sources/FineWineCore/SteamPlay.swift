@@ -804,10 +804,42 @@ extension PrefixService {
         endDialogAnswerer(answerer)
         log?("the program ended with \(status.get())")
         // Steam counts the game as running until this returns: wait for everything it started.
-        if run.verb == .waitForExitAndRun, let server = runtime.wineserverBinary {
-            _ = try? runner.run(LaunchPlan(executable: server, arguments: ["-w"], environment: plan.environment,
-                                           workingDirectory: prefix.directory))
+        // After `run` too, which Steam uses for a game's install scripts just before it starts the
+        // game: Steam registers the script's steam.exe as the game, and it refused the start
+        // ("Game already running") when it had not yet seen that process go, about 2 s after it
+        // ended. Wine's server ends a few seconds after the last program, which covers that; capped,
+        // so a program the script left running cannot hold Steam up.
+        if let server = runtime.wineserverBinary {
+            let wait = LaunchPlan(executable: server, arguments: ["-w"], environment: plan.environment,
+                                  workingDirectory: prefix.directory)
+            if run.verb == .waitForExitAndRun {
+                _ = try? runner.run(wait)
+            } else if !Self.wait(for: wait, atMost: Self.runVerbServerWait) {
+                log?("programs still running in the prefix after \(Int(Self.runVerbServerWait)) s: returned to Steam anyway")
+            }
         }
         return status.get()
+    }
+
+    /// How long a `run` launch waits for Wine's server to end (see runForSteam).
+    static let runVerbServerWait: TimeInterval = 30
+
+    /// Runs `plan` and waits for it at most `seconds`; true when it ended in time, else it is
+    /// stopped and false.
+    static func wait(for plan: LaunchPlan, atMost seconds: TimeInterval) -> Bool {
+        let process = Process()
+        process.executableURL = plan.executable
+        process.arguments = plan.arguments
+        process.environment = plan.environment
+        process.currentDirectoryURL = plan.workingDirectory
+        process.standardInput = FileHandle.nullDevice
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        let ended = DispatchSemaphore(value: 0)
+        process.terminationHandler = { _ in ended.signal() }
+        guard (try? process.run()) != nil else { return false }
+        if ended.wait(timeout: .now() + seconds) == .success { return true }
+        process.terminate()
+        return false
     }
 }

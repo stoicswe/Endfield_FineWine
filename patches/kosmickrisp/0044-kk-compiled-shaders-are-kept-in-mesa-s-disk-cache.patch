@@ -1,0 +1,101 @@
+kk: compiled shaders are kept in Mesa's disk cache
+
+KosmicKrisp made no disk cache, and vkd3d-proton passes no VkPipelineCache (it leaves
+compiled pipelines to the driver), so every start of a game redid the NIR and MSL work for
+every pipeline. The physical device now makes Mesa's disk cache ("kosmickrisp"), and the
+device makes the in-memory cache Mesa's pipeline code uses when the application passes none,
+so shaders reach the disk cache. The cache key is the driver build's hash plus what changes
+the MSL without changing the build: driconf workaround settings, disabled workarounds,
+FW_KK_UNROLL_LIMIT, FW_KK_PACK_MSL and the GPU's name. A new driver build starts with a cold
+cache. FW_KK_DISK_CACHE=0 turns it off; Mesa's own MESA_SHADER_CACHE_* settings apply.
+
+Test: tests/runtime/d3d12-dxil-draw.c through vkd3d-proton on KosmicKrisp; DS2 ran with it
+(driver build "v7", 2026-12-04). Not yet checked: that a second start is served from it.
+
+Generated-by: LLM
+
+diff --git a/src/kosmickrisp/vulkan/kk_device.c b/src/kosmickrisp/vulkan/kk_device.c
+--- a/src/kosmickrisp/vulkan/kk_device.c
++++ b/src/kosmickrisp/vulkan/kk_device.c
+@@ -345,6 +345,18 @@ kk_CreateDevice(VkPhysicalDevice physicalDevice,
+       dev->has_queue = true;
+    }
+ 
++   /* FineWine: the cache Mesa's pipeline code uses when the application passes
++    * none (vkd3d-proton does not: it leaves compiled pipelines to the driver).
++    * Without it nothing reached the disk cache. */
++   struct vk_pipeline_cache_create_info cache_info = {
++      .weak_ref = true,
++   };
++   dev->vk.mem_cache = vk_pipeline_cache_create(&dev->vk, &cache_info, NULL);
++   if (dev->vk.mem_cache == NULL) {
++      result = VK_ERROR_OUT_OF_HOST_MEMORY;
++      goto fail_queue;
++   }
++
+    result = kk_device_init_meta(dev);
+    if (result != VK_SUCCESS)
+       goto fail_mem_cache;
+@@ -393,6 +405,8 @@ fail_query_table:
+ fail_meta:
+    kk_device_finish_meta(dev);
+ fail_mem_cache:
++   vk_pipeline_cache_destroy(dev->vk.mem_cache, NULL);
++fail_queue:
+    if (dev->has_queue) {
+       kk_queue_finish(dev, &dev->queue);
+       dev->has_queue = false;
+@@ -473,6 +487,7 @@ kk_DestroyDevice(VkDevice _device, const VkAllocationCallbacks *pAllocator)
+ 
+    /* Meta first since it may destroy Vulkan objects */
+    kk_device_finish_meta(dev);
++   vk_pipeline_cache_destroy(dev->vk.mem_cache, NULL);
+    kk_device_finish_lib(dev);
+    kk_query_table_finish(dev, &dev->occlusion_queries);
+    kk_destroy_sampler_heap(dev, &dev->samplers);
+diff --git a/src/kosmickrisp/vulkan/kk_physical_device.c b/src/kosmickrisp/vulkan/kk_physical_device.c
+--- a/src/kosmickrisp/vulkan/kk_physical_device.c
++++ b/src/kosmickrisp/vulkan/kk_physical_device.c
+@@ -1096,6 +1096,42 @@ kk_physical_device_init_pipeline_cache(struct kk_physical_device *pdev)
+    STATIC_ASSERT(BLAKE3_KEY_LEN >= VK_UUID_SIZE);
+    memcpy(pdev->vk.properties.pipelineCacheUUID, blake3, VK_UUID_SIZE);
+    memcpy(pdev->vk.properties.shaderBinaryUUID, blake3, VK_UUID_SIZE);
++
++#ifdef ENABLE_SHADER_CACHE
++   /* FineWine: keep compiled shaders between runs (Mesa's disk cache), so a
++    * game's second start skips NIR and MSL work for every pipeline it saw.
++    * The key also covers what changes the MSL without changing the build:
++    * workaround settings, the forced-unroll limit, MSL packing, the GPU.
++    * FW_KK_DISK_CACHE=0 turns it off. */
++   const char *fw_cache = getenv("FW_KK_DISK_CACHE");
++   if (!(fw_cache && !strcmp(fw_cache, "0"))) {
++      blake3_hasher key;
++      _mesa_blake3_init(&key);
++      _mesa_blake3_update(&key, blake3, sizeof(blake3));
++      _mesa_blake3_update(&key, &instance->drirc.misc,
++                          sizeof(instance->drirc.misc));
++      _mesa_blake3_update(&key, &pdev->settings.disabled_workarounds,
++                          sizeof(pdev->settings.disabled_workarounds));
++      static const char *const fw_keys[] = {"FW_KK_UNROLL_LIMIT",
++                                            "FW_KK_PACK_MSL"};
++      for (unsigned i = 0; i < ARRAY_SIZE(fw_keys); i++) {
++         const char *v = getenv(fw_keys[i]);
++         _mesa_blake3_update(&key, fw_keys[i], strlen(fw_keys[i]) + 1);
++         if (v)
++            _mesa_blake3_update(&key, v, strlen(v) + 1);
++      }
++      char gpu[256] = {0};
++      mtl_device_get_name(pdev->mtl_dev_handle, gpu);
++      _mesa_blake3_update(&key, gpu, strlen(gpu));
++
++      unsigned char id[BLAKE3_KEY_LEN];
++      _mesa_blake3_final(&key, id);
++      char driver_id[BLAKE3_HEX_LEN];
++      _mesa_blake3_format(driver_id, id);
++
++      pdev->vk.disk_cache = disk_cache_create("kosmickrisp", driver_id, 0);
++   }
++#endif
+ }
+ 
+ static void

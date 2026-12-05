@@ -682,3 +682,29 @@ extension SteamPlayTests {
         }
     }
 }
+
+final class SteamRunServerWaitTests: XCTestCase {
+    private func plan(_ script: String) -> LaunchPlan {
+        LaunchPlan(executable: URL(fileURLWithPath: "/bin/sh"), arguments: ["-c", script], environment: [:],
+                   workingDirectory: nil)
+    }
+
+    func testAProgramThatEndsInTimeIsWaitedFor() {
+        let start = Date()
+        XCTAssertTrue(PrefixService.wait(for: plan("sleep 0.3"), atMost: 5))
+        XCTAssertGreaterThanOrEqual(Date().timeIntervalSince(start), 0.3)
+    }
+
+    func testAProgramThatOutlastsTheCapIsStopped() {
+        let start = Date()
+        XCTAssertFalse(PrefixService.wait(for: plan("sleep 10"), atMost: 0.5))
+        XCTAssertLessThan(Date().timeIntervalSince(start), 5)
+    }
+
+    func testAProgramThatCannotStartIsNotWaitedFor() {
+        let missing = LaunchPlan(executable: URL(fileURLWithPath: "/nonexistent/wineserver"), arguments: ["-w"],
+                                 environment: [:], workingDirectory: nil)
+        XCTAssertFalse(PrefixService.wait(for: missing, atMost: 5))
+    }
+}
+
