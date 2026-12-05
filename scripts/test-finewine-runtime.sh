@@ -415,6 +415,22 @@ else
   else
     fail "could not build tests/runtime/join-deadlock.c"; tail -n 3 "$WORK/join-deadlock-build.log"
   fi
+  # A builtin DLL loaded from a program's folder with a search limited to that folder finds its
+  # own imports in system32 (runtime patch 0127: The Division's d3dcompiler_47 needs wined3d,
+  # without which it turns Direct3D 12 off).
+  if "$MINGW" -O1 -o "$WORK/builtin-import-search-x64.exe" "$REPO/tests/runtime/builtin-import-search.c" >"$WORK/builtin-import-search-build.log" 2>&1 \
+     && "$MINGWA_CS" -O1 -o "$WORK/builtin-import-search-arm64.exe" "$REPO/tests/runtime/builtin-import-search.c" >>"$WORK/builtin-import-search-build.log" 2>&1; then
+    bad=""
+    for arch in x64 arm64; do
+      rm -rf "$WORK/builtin-import-search-$arch"
+      out="$("$RT/bin/wine" "$WORK/builtin-import-search-$arch.exe" "Z:$WORK/builtin-import-search-$arch" </dev/null 2>/dev/null | tr -d '\r' | grep '^builtin-import-search:' | tail -n 1)"
+      [ "$out" = "builtin-import-search: loaded=1 compile=1" ] || bad="$bad $arch: '$out';"
+    done
+    if [ -z "$bad" ]; then pass "a builtin loaded from a program's folder finds its imports in system32 (x64, ARM64)"
+    else fail "builtin import search:$bad"; fi
+  else
+    fail "could not build tests/runtime/builtin-import-search.c"; tail -n 3 "$WORK/builtin-import-search-build.log"
+  fi
   # Media playback (runtime patch 0060): Media Foundation's source reader decodes AAC audio, and
   # H.264 video when a clip can be made, through the runtime's GStreamer and macOS's own decoders,
   # for ARM64 and x64 programs. The sound is made with macOS's say and afconvert; the clip
