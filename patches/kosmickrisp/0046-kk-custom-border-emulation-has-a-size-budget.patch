@@ -4,11 +4,15 @@ The custom border colour emulation turns every sample into two (three for depth 
 branch. For a few D3D12 shaders with thousands of samples that is more than Metal's compiler can
 take: NVIDIA's shadow library in Tom Clancy's The Division (DirectX 12) has 5,600 samples, which
 became 33 MB of MSL that Metal took 210 s to compile (85 s without the emulation; measured
-outside the game), while the game sat on a black screen with no sound.
+outside the game), while the game sat on a black screen with no sound. Lesser shaders pay too:
+when The Division's graphics settings change, it builds about 1,300 new shaders (385 MB of MSL),
+and two thirds of that MSL is in shaders with more than 64 samples. Without the emulation, one
+of those (1.5 MB, ~350 samples) compiled in 1.7 s instead of 3.5 s. The whole batch froze the
+game long enough for its "keep these settings?" countdown to run out and revert them.
 
 Shaders whose samples, counting the loops that will be unrolled (marked "unroll" within
 FW_KK_UNROLL_LIMIT, or short enough for NIR's own rules), are more than FW_KK_CUSTOM_BORDER_LIMIT
-(default 1024; 0 = no limit) are left alone. For them a custom-border sampler's own Metal sampler
+(default 64; 0 = no limit) are left alone. For them a custom-border sampler's own Metal sampler
 now has the Metal border colour nearest to the custom one (transparent black unless opaque, then
 white or black by brightness); the emulation's clamp-to-1 sampler moves to a third plane, read
 through the descriptor's former pad16 (now clamp_1_sampler_index, the sampler itself for samplers
@@ -92,7 +96,7 @@ diff --git a/src/kosmickrisp/vulkan/kk_nir_lower_custom_border.c b/src/kosmickri
 + * Clancy's The Division) has 5,600, which became 33 MB of MSL that Metal
 + * took 210 s to compile (85 s without the emulation) while the game waited
 + * on a black screen. Shaders whose samples, counting the loops that will be
-+ * unrolled, are more than FW_KK_CUSTOM_BORDER_LIMIT (default 1024; 0 means no
++ * unrolled, are more than FW_KK_CUSTOM_BORDER_LIMIT (default 64; 0 means no
 + * limit) are left alone and get the Metal border colour nearest to a custom
 + * one (transparent black, opaque black or opaque white); with D3D12 that is
 + * exact for every border colour but the rare truly custom ones. */
@@ -102,7 +106,7 @@ diff --git a/src/kosmickrisp/vulkan/kk_nir_lower_custom_border.c b/src/kosmickri
 +   static int limit = -1;
 +   if (limit < 0) {
 +      const char *s = getenv("FW_KK_CUSTOM_BORDER_LIMIT");
-+      limit = s && *s ? atoi(s) : 1024;
++      limit = s && *s ? atoi(s) : 64;
 +      if (limit < 0)
 +         limit = 0;
 +   }

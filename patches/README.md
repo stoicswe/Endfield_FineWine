@@ -1467,11 +1467,15 @@ Each patch says how it was checked; all four are FineWine's own.
   pipeline), and MSL size. Off by default.
 - `0046-kk-custom-border-emulation-has-a-size-budget.patch`: FineWine's own. The custom border
   colour emulation doubles every sample (triples depth compares); shaders with more than
-  `FW_KK_CUSTOM_BORDER_LIMIT` samples (default 1024, counting loops that will be unrolled;
+  `FW_KK_CUSTOM_BORDER_LIMIT` samples (default 64, counting loops that will be unrolled;
   0 = no limit) skip it and get the Metal border colour nearest to the custom one (a
   custom-border sampler's own Metal sampler now has it; the emulation's clamp-to-1 sampler is a
   third plane). The Division's DX12 shadow shader (5,600 samples, 33 MB of MSL) took Metal
-  210 s to compile with the emulation, 85 s without. Part of the disk cache key. Test:
+  210 s to compile with the emulation, 85 s without. The default is 64 because a graphics
+  settings change in The Division builds ~385 MB of MSL, two thirds of it in shaders above 64
+  samples, where the emulation doubles Metal's compile time (one such shader: 3.5 s → 1.7 s).
+  The resulting freeze outlasted the game's "keep these settings?" countdown. Part of the disk
+  cache key. Test:
   `tests/kosmickrisp/custom-border.c`.
 - `0047-kk-null-descriptors-read-stand-in-textures-instead-of-branching.patch`: FineWine's own.
   With null descriptors (vkd3d-proton requires them) every texture instruction had its own
