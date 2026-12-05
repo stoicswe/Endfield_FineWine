@@ -37,8 +37,12 @@ deletion take it along with nothing extra to track; and the list for it existed 
   prefix's settings are applied (before each start). It skips a prefix that has something
   running (a game would lose its folder mid-way); the next start does it. If macOS refuses
   access to Documents, the prefix still gets its own (empty) folder.
-- While a prefix is still linked, the Game Files tab says it is being moved and offers Show
-  Mac Documents; afterwards the copy sheet copies more by hand.
+- The Game Files tab has no Documents card and no copy sheet (user decision 2026-12-05: not
+  useful); it lists files only. It is hidden until a game has written a settings file
+  (`GameFiles.hasSettingsFiles`: any INI/CFG/JSON/XML... in Documents, Saved Games or AppData,
+  Windows' own AppData folders skipped, a linked Documents not looked into), checked when the
+  prefix is opened, when a game in it stops and when FineWine comes to the front.
+  `DocumentsCopy` stays for the automatic move.
 - **Downloads** stays linked to the Mac's unless chosen: installers and launchers save there.
 
 ## Copying from the Mac's Documents

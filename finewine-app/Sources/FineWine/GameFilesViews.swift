@@ -3,8 +3,8 @@ import SwiftUI
 import FineWineCore
 
 /// The Game Files tab: what games keep in the prefix's user folders (Documents, Saved Games,
-/// AppData; Documents is always the prefix's own), with a way to bring more files over from the
-/// Mac's Documents, show them in the Finder and edit settings files.
+/// AppData; Documents is always the prefix's own): show them in the Finder and edit settings
+/// files. Shown only once a game has written a settings file (`GameFiles.hasSettingsFiles`).
 struct GameFilesTab: View {
     @EnvironmentObject private var model: AppModel
     @ObservedObject private var l10n = LanguageManager.shared
@@ -16,54 +16,15 @@ struct GameFilesTab: View {
     @State private var search = ""
     @State private var expanded: Set<String> = []
     @State private var editing: GameFile?
-    @State private var copying = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            documentsCard
             filesCard
         }
         .task(id: "\(root.rawValue)|\(prefix.metadata.appliedSettings?.foldersKeptInPrefix.map(\.rawValue) ?? [])") { await reload() }
         .sheet(item: $editing) { file in
             ConfigEditorSheet(prefix: prefix, file: file) { Task { await reload() } }
                 .environmentObject(model)
-        }
-        .sheet(isPresented: $copying) {
-            DocumentsCopySheet(prefix: prefix) { Task { await reload() } }
-                .environmentObject(model)
-        }
-    }
-
-    // MARK: Documents
-
-    private var documentsCard: some View {
-        Card(title: l10n.tr("gamefiles.documents_card"), symbol: linked ? "link" : "folder.fill.badge.person.crop",
-             footnote: l10n.tr("gamefiles.documents_kept_footnote")) {
-            if linked {
-                // Every prefix keeps its Documents; one that was running when FineWine started
-                // is moved over before its next start (PrefixService.keepDocumentsInPrefix).
-                Text(l10n.tr("gamefiles.documents_moving"))
-                    .fixedSize(horizontal: false, vertical: true)
-                HStack {
-                    Button(l10n.tr("gamefiles.show_mac_documents")) {
-                        NSWorkspace.shared.open(ProtectedMacFolder.documents.macURL())
-                    }
-                    .fwButton()
-                }
-            } else {
-                Text(l10n.tr("gamefiles.documents_kept"))
-                    .fixedSize(horizontal: false, vertical: true)
-                if let folder = GameFiles.folder(.documents, in: prefix.directory) {
-                    Text(LanguageManager.bidiIsolated(folder.path))
-                        .font(.footnote.monospaced()).foregroundStyle(.secondary).textSelection(.enabled)
-                }
-                HStack {
-                    Button(l10n.tr("app.show_in_finder")) { reveal(.documents) }.fwButton()
-                    Button(l10n.tr("gamefiles.copy_button")) { copying = true }
-                        .fwButton()
-                        .help(l10n.tr("gamefiles.copy_help"))
-                }
-            }
         }
     }
 
@@ -192,123 +153,5 @@ struct GameFilesTab: View {
         }.value
         linked = isLinked
         groups = found
-    }
-}
-
-// MARK: - Copying from the Mac's Documents
-
-/// Picks what to copy from the Mac's Documents into the prefix's own, and copies it. Nothing
-/// in the Mac's Documents is moved or deleted.
-struct DocumentsCopySheet: View {
-    @EnvironmentObject private var model: AppModel
-    @ObservedObject private var l10n = LanguageManager.shared
-    @Environment(\.dismiss) private var dismiss
-    let prefix: Prefix
-    var done: () -> Void
-
-    @State private var candidates: [DocumentsCopy.Candidate] = []
-    @State private var chosen: Set<String> = []
-    @State private var state: LoadState = .loading
-    @State private var copying = false
-
-    enum LoadState { case loading, ready, refused, missing }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text(l10n.tr("gamefiles.copy_title", prefix.name)).font(.title2.weight(.semibold))
-            Text(l10n.tr("gamefiles.copy_explain")).fixedSize(horizontal: false, vertical: true)
-            Group {
-                switch state {
-                case .loading:
-                    ProgressView().frame(maxWidth: .infinity, minHeight: 200)
-                case .refused:
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text(l10n.tr("gamefiles.copy_refused")).fixedSize(horizontal: false, vertical: true)
-                        Button(l10n.tr("macfolder.open_settings")) { MacFolderPermissions.openPrivacySettings() }.fwButton()
-                    }
-                    .frame(maxWidth: .infinity, minHeight: 120, alignment: .topLeading)
-                case .missing:
-                    Text(l10n.tr("gamefiles.copy_nothing")).foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, minHeight: 120, alignment: .topLeading)
-                case .ready:
-                    List(candidates) { item in
-                        Toggle(isOn: Binding(get: { chosen.contains(item.id) },
-                                             set: { if $0 { chosen.insert(item.id) } else { chosen.remove(item.id) } })) {
-                            HStack {
-                                Image(systemName: item.isFolder ? "folder" : "doc").foregroundStyle(.secondary)
-                                Text(item.relativePath).lineLimit(1).truncationMode(.middle)
-                                if item.suggested { Pill(text: l10n.tr("gamefiles.suggested"), tint: Look.accent) }
-                            }
-                        }
-                        .toggleStyle(.checkbox)
-                    }
-                    .frame(minHeight: 260)
-                }
-            }
-            HStack {
-                if copying { ProgressView().controlSize(.small) }
-                Spacer()
-                Button(l10n.tr("app.cancel")) { dismiss() }
-                    .fwButton()
-                    .keyboardShortcut(.cancelAction)
-                Button(l10n.tr("gamefiles.copy_action", chosen.count)) { copy() }
-                    .fwProminentButton()
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(chosen.isEmpty || copying || model.isRunning(prefix))
-            }
-        }
-        .padding(22)
-        .frame(width: 560)
-        .background { Backdrop() }
-        .task { await load() }
-    }
-
-    private func load() async {
-        let names = [prefix.name] + prefix.metadata.programs.map(\.name)
-            + prefix.metadata.programs.map { ($0.windowsPath.replacingOccurrences(of: "\\", with: "/") as NSString).lastPathComponent }
-        let documents = ProtectedMacFolder.documents.macURL()
-        // The first time, macOS asks whether FineWine may use Documents; this waits for it.
-        let (access, found) = await Task.detached { () -> (MacFolderAccess.Access, [DocumentsCopy.Candidate]) in
-            let access = MacFolderAccess.access(to: documents)
-            guard access == .allowed else { return (access, []) }
-            return (access, DocumentsCopy.candidates(in: documents, matching: names))
-        }.value
-        switch access {
-        case .refused: state = .refused
-        case .missing: state = .missing
-        case .allowed:
-            candidates = found
-            chosen = Set(found.filter(\.suggested).map(\.id))
-            state = found.isEmpty ? .missing : .ready
-        }
-    }
-
-    private func copy() {
-        guard let target = GameFiles.folder(.documents, in: prefix.directory) else { return }
-        let paths = candidates.map(\.id).filter(chosen.contains)
-        let source = ProtectedMacFolder.documents.macURL()
-        copying = true
-        model.busy[prefix.id] = l10n.tr("gamefiles.copying")
-        Task {
-            let outcome = await Task.detached(priority: .userInitiated) { () -> Result<DocumentsCopy.Result, Error> in
-                Result { try DocumentsCopy.copy(paths, from: source, into: target) }
-            }.value
-            model.busy[prefix.id] = nil
-            copying = false
-            switch outcome {
-            case .success(let result):
-                var message = l10n.tr("gamefiles.copied_msg", result.copied)
-                if !result.skipped.isEmpty {
-                    let shown = result.skipped.prefix(8).joined(separator: "\n")
-                    message += "\n\n" + l10n.tr("gamefiles.skipped_msg", result.skipped.count) + "\n" + shown
-                    if result.skipped.count > 8 { message += "\n…" }
-                }
-                model.alert = AppAlert(title: l10n.tr("gamefiles.copied_title"), message: message)
-            case .failure(let error):
-                model.show(error, title: l10n.tr("gamefiles.err_copy"))
-            }
-            done()
-            dismiss()
-        }
     }
 }

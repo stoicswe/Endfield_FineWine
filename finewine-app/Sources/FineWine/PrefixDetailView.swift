@@ -32,6 +32,10 @@ struct PrefixDetailView: View {
     @ObservedObject private var l10n = LanguageManager.shared
     let prefix: Prefix
     @State private var tab: Tab = .programs
+    /// The Game Files tab shows once a game has written a settings file into the prefix.
+    @State private var hasGameFiles = false
+
+    private var tabs: [Tab] { Tab.allCases.filter { $0 != .files || hasGameFiles } }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -61,6 +65,19 @@ struct PrefixDetailView: View {
             }
             .disabled(model.busy[prefix.id] != nil)
         }
+        // Looked at again when the prefix is opened, when a game in it stops and when FineWine
+        // comes to the front.
+        .task(id: "\(prefix.id)|\(model.running[prefix.id]?.count ?? 0)") { await checkGameFiles() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            Task { await checkGameFiles() }
+        }
+    }
+
+    private func checkGameFiles() async {
+        let directory = prefix.directory
+        let found = await Task.detached(priority: .utility) { GameFiles.hasSettingsFiles(in: directory) }.value
+        hasGameFiles = found
+        if !found && tab == .files { tab = .programs }
     }
 
     /// Switches to the tab a link or the menu bar asked for, once.
@@ -143,7 +160,7 @@ struct PrefixDetailView: View {
                 }
             }
             Picker("Section", selection: $tab) {
-                ForEach(Tab.allCases) { Text($0.localizedTitle).tag($0) }
+                ForEach(tabs) { Text($0.localizedTitle).tag($0) }
             }
             .pickerStyle(.segmented)
             .labelsHidden()

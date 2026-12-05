@@ -90,6 +90,30 @@ public enum GameFiles {
         return scan(folder: folder, ignoring: root.ignoredFolders, limit: limit)
     }
 
+    /// Whether any game has written a settings file (INI, CFG, JSON, XML...) into one of the
+    /// prefix's user folders yet: the Game Files tab shows only then. Stops at the first one.
+    public static func hasSettingsFiles(in prefix: URL) -> Bool {
+        let fm = FileManager.default
+        for root in GameFileRoot.allCases {
+            guard let folder = folder(root, in: prefix),
+                  (try? fm.destinationOfSymbolicLink(atPath: folder.path)) == nil,
+                  let walk = fm.enumerator(at: folder, includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey],
+                                           options: [.skipsHiddenFiles], errorHandler: { _, _ in true }) else { continue }
+            let base = folder.standardizedFileURL.path
+            for case let url as URL in walk {
+                let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+                if values?.isSymbolicLink == true { continue }
+                if values?.isRegularFile != true {
+                    let relative = url.standardizedFileURL.path.dropFirst(base.count + 1)
+                    if !relative.contains("/"), root.ignoredFolders.contains(relative.lowercased()) { walk.skipDescendants() }
+                    continue
+                }
+                if settingsExtensions.contains(url.pathExtension.lowercased()) { return true }
+            }
+        }
+        return false
+    }
+
     static func scan(folder: URL, ignoring ignored: Set<String> = [], limit: Int = 4000) -> [GameFileGroup] {
         let fm = FileManager.default
         guard (try? fm.destinationOfSymbolicLink(atPath: folder.path)) == nil else { return [] }

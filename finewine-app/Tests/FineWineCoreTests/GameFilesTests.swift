@@ -136,6 +136,22 @@ final class GameFilesTests: XCTestCase {
 
     // MARK: Listing
 
+    func testTheTabShowsOnlyOnceAGameWroteASettingsFile() throws {
+        let sandbox = Sandbox()
+        let prefix = sandbox.root.appendingPathComponent("prefix", isDirectory: true)
+        let user = prefix.appendingPathComponent("drive_c/users/\(NSUserName())", isDirectory: true)
+        let mac = sandbox.root.appendingPathComponent("mac-docs", isDirectory: true)
+        sandbox.write(Data("x".utf8), to: mac.appendingPathComponent("My Games/G/settings.ini"))
+        try FileManager.default.createDirectory(at: user, withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(at: user.appendingPathComponent("Documents"), withDestinationURL: mac)
+        XCTAssertFalse(GameFiles.hasSettingsFiles(in: prefix), "a linked Documents is not looked into")
+        sandbox.write(Data("x".utf8), to: user.appendingPathComponent("AppData/Local/Microsoft/junk.ini"))
+        sandbox.write(Data([0]).self, to: user.appendingPathComponent("Saved Games/G/1.sav"))
+        XCTAssertFalse(GameFiles.hasSettingsFiles(in: prefix), "Windows' own folders and saves alone do not count")
+        sandbox.write(Data("{}".utf8), to: user.appendingPathComponent("AppData/LocalLow/Studio/Game/prefs.json"))
+        XCTAssertTrue(GameFiles.hasSettingsFiles(in: prefix))
+    }
+
     func testFilesAreGroupedByGameAndLinksAreNotFollowed() throws {
         let sandbox = Sandbox()
         let prefix = sandbox.root.appendingPathComponent("prefix", isDirectory: true)
