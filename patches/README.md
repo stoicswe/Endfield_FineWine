@@ -1428,6 +1428,11 @@ Each patch says how it was checked; all four are FineWine's own.
   vkCreateGraphicsPipelines / vkCreateComputePipelines counts its pipelines into runtime 0117's
   pipeline counters, as "from cache" when no shader set was compiled on its thread meanwhile
   (`kk_fw_pipelines.c`); vk_meta's pipelines are left out. Carries the 72-byte header.
+- `0041-kk-msl-values-are-declared-where-they-are-defined.patch`: FineWine's own. nir_to_msl
+  declares an SSA value at its definition (`float t5 = ...;`) instead of at the top of the
+  function, when every use is inside the loop, if or function its block is in. Metal's SROA
+  and inliner were most of the compile time with 55,000 top-level locals: DEATH STRANDING 2's
+  biggest shader compiles in 12 s instead of 22 s.
 
 ## `vkd3d-proton/` — vkd3d-proton, Direct3D 12 on KosmicKrisp
 
