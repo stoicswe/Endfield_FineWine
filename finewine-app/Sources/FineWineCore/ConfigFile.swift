@@ -81,6 +81,8 @@ public enum ConfigFormat: String, CaseIterable, Sendable {
     case keyValue
     case json
     case xml
+    /// A Lua table: `{ name = value, ["name"] = value, }` (Snowdrop games such as The Division).
+    case lua
     /// Only as text.
     case text
 
@@ -92,7 +94,9 @@ public enum ConfigFormat: String, CaseIterable, Sendable {
         case "json", "jsonc": return .json
         case "xml", "config", "xaml", "plist", "manifest": return .xml
         case "ini", "inf": return .ini
+        case "lua": return .lua
         case "cfg", "conf", "properties", "prefs", "txt", "set", "settings", "opt", "":
+            if first == "{", LuaParser.looksLikeLua(text) { return .lua }
             if first == "{" || first == "[" && !text.contains("=") { return .json }
             if first == "<" { return .xml }
             if text.range(of: #"(?m)^\s*\[[^\]\n]+\]\s*$"#, options: .regularExpression) != nil { return .ini }
@@ -154,6 +158,7 @@ public struct ConfigDocument: Sendable {
         case .keyValue: entries = LineParser.parse(text, sections: true, spaceSeparated: true)
         case .json: var scanner = JSONScanner(text); entries = scanner.parse()
         case .xml: var scanner = XMLScanner(text); entries = scanner.parse()
+        case .lua: entries = LuaParser.parse(text)
         case .text: entries = nil
         }
         guard let entries, !entries.isEmpty else { return nil }
@@ -214,7 +219,7 @@ public struct ConfigDocument: Sendable {
 
 // MARK: - INI and name=value lines
 
-private enum LineParser {
+enum LineParser {
     static func parse(_ text: String, sections: Bool, spaceSeparated: Bool) -> [ConfigEntry]? {
         var entries: [ConfigEntry] = []
         var section = ""
@@ -278,6 +283,85 @@ private enum LineParser {
         if ["true", "false"].contains(lower) { return .bool }
         if Double(value) != nil { return .number }
         return .text
+    }
+}
+
+// MARK: - Lua tables
+
+/// `name = value,` lines of a Lua table, one value to a line; `name = {` opens a nested table
+/// (a section), `}` closes it. Strings keep their quotes in the file, numbers and true/false
+/// are written as they are.
+enum LuaParser {
+    static func looksLikeLua(_ text: String) -> Bool {
+        text.range(of: #"(?m)^\s*(\["[^"\n]+"\]|[A-Za-z_][A-Za-z0-9_]*)\s*=[^=]"#, options: .regularExpression) != nil
+    }
+
+    static func parse(_ text: String) -> [ConfigEntry]? {
+        var entries: [ConfigEntry] = []
+        var stack: [String] = []
+        var depth = 0
+        let scalars = text.unicodeScalars
+        var lineStart = scalars.startIndex
+        while lineStart < scalars.endIndex {
+            var lineEnd = lineStart
+            while lineEnd < scalars.endIndex, scalars[lineEnd] != "\n" { lineEnd = scalars.index(after: lineEnd) }
+            let next = lineEnd < scalars.endIndex ? scalars.index(after: lineEnd) : lineEnd
+            defer { lineStart = next }
+            var start = lineStart, end = lineEnd
+            if start == text.startIndex, start < end, scalars[start] == "\u{FEFF}" { start = scalars.index(after: start) }
+            while start < end, LineParser.isSpace(scalars[start]) { start = scalars.index(after: start) }
+            while end > start, LineParser.isSpace(scalars[scalars.index(before: end)]) || scalars[scalars.index(before: end)] == "\r" {
+                end = scalars.index(before: end)
+            }
+            guard start < end else { continue }
+            let line = String(scalars[start..<end])
+            if line.hasPrefix("--") { continue }
+            if line == "{" { depth += 1; continue }
+            if line.hasPrefix("}") {
+                if depth > stack.count { depth -= 1 } else if !stack.isEmpty { stack.removeLast(); depth -= 1 }
+                continue
+            }
+            guard let eq = line.firstIndex(of: "=") else { continue }
+            var key = line[..<eq].trimmingCharacters(in: .whitespaces)
+            if key.hasPrefix("["), key.hasSuffix("]") {
+                key = String(key.dropFirst().dropLast())
+                if key.count >= 2, key.hasPrefix("\""), key.hasSuffix("\"") { key = String(key.dropFirst().dropLast()) }
+            }
+            guard !key.isEmpty else { continue }
+            // the value, without a trailing comma (or semicolon) and a -- comment
+            var valueStart = start
+            while scalars[valueStart] != "=" { valueStart = scalars.index(after: valueStart) }
+            valueStart = scalars.index(after: valueStart)
+            while valueStart < end, LineParser.isSpace(scalars[valueStart]) { valueStart = scalars.index(after: valueStart) }
+            // a -- comment outside quotes ends the value
+            var valueEnd = valueStart
+            var quote: Unicode.Scalar?
+            while valueEnd < end {
+                let c = scalars[valueEnd]
+                if let q = quote { if c == q { quote = nil } }
+                else if c == "\"" || c == "'" { quote = c }
+                else if c == "-", scalars.index(after: valueEnd) < end, scalars[scalars.index(after: valueEnd)] == "-" { break }
+                valueEnd = scalars.index(after: valueEnd)
+            }
+            while valueEnd > valueStart, LineParser.isSpace(scalars[scalars.index(before: valueEnd)]) { valueEnd = scalars.index(before: valueEnd) }
+            if valueEnd > valueStart, [",", ";"].contains(scalars[scalars.index(before: valueEnd)]) { valueEnd = scalars.index(before: valueEnd) }
+            while valueEnd > valueStart, LineParser.isSpace(scalars[scalars.index(before: valueEnd)]) { valueEnd = scalars.index(before: valueEnd) }
+            let raw = String(scalars[valueStart..<valueEnd])
+            if raw == "{" { stack.append(key); depth += 1; continue }
+            if raw.hasPrefix("{") { continue } // a table on one line: not offered
+            guard !raw.isEmpty else { continue }
+            var range = valueStart..<valueEnd
+            if raw.count >= 2, let q = raw.first, q == "\"" || q == "'", raw.last == q,
+               !raw.dropFirst().dropLast().contains(q), !raw.contains("\\") {
+                range = scalars.index(after: valueStart)..<scalars.index(before: valueEnd)
+            } else if raw.first == "\"" || raw.first == "'" {
+                continue
+            }
+            let value = String(scalars[range])
+            entries.append(ConfigEntry(id: entries.count, section: stack.joined(separator: "."), key: key, value: value,
+                                       kind: LineParser.kind(of: value), range: range, style: .raw))
+        }
+        return entries
     }
 }
 
