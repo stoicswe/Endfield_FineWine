@@ -808,11 +808,47 @@ extension PrefixService {
         done.wait()
         endDialogAnswerer(answerer)
         log?("the program ended with \(status.get())")
-        // Steam counts the game as running until this returns: wait for everything it started.
+        // Steam counts the game as running until this returns: wait for everything it started,
+        // except a publisher's launcher that stays open after the game (LauncherCompanions).
         if run.verb == .waitForExitAndRun, let server = runtime.wineserverBinary {
-            _ = try? runner.run(LaunchPlan(executable: server, arguments: ["-w"], environment: plan.environment,
-                                           workingDirectory: prefix.directory))
+            waitForPrefix(server: server, environment: plan.environment, prefix: prefix, log: log)
         }
         return status.get()
+    }
+
+    /// Waits until the prefix has no programs left (`wineserver -w`). When for
+    /// `LauncherCompanions.gracePeriod` only launchers have been left, shuts it down instead.
+    func waitForPrefix(server: URL, environment: [String: String], prefix: Prefix,
+                       log: (@Sendable (String) -> Void)?) {
+        let waiter = Process()
+        waiter.executableURL = server
+        waiter.arguments = ["-w"]
+        waiter.environment = environment
+        waiter.currentDirectoryURL = prefix.directory
+        waiter.standardOutput = FileHandle.nullDevice
+        waiter.standardError = FileHandle.nullDevice
+        guard (try? waiter.run()) != nil else { return }
+        var onlyLaunchersSince: Date?
+        while waiter.isRunning {
+            Thread.sleep(forTimeInterval: 2)
+            guard waiter.isRunning else { break }
+            let launchers = LauncherCompanions.onlyCompanionsLeft(
+                commands: LauncherCompanions.systemCommands(prefixDirectory: prefix.directory))
+            guard !launchers.isEmpty else { onlyLaunchersSince = nil; continue }
+            let since = onlyLaunchersSince ?? Date()
+            onlyLaunchersSince = since
+            guard Date().timeIntervalSince(since) >= LauncherCompanions.gracePeriod else { continue }
+            log?("only \(launchers.joined(separator: ", ")) left after the game: shutting the prefix down")
+            let kill = Process()
+            kill.executableURL = server
+            kill.arguments = ["-k"]
+            kill.environment = environment
+            kill.currentDirectoryURL = prefix.directory
+            kill.standardOutput = FileHandle.nullDevice
+            kill.standardError = FileHandle.nullDevice
+            if (try? kill.run()) != nil { kill.waitUntilExit() }
+            break
+        }
+        waiter.waitUntilExit()
     }
 }
