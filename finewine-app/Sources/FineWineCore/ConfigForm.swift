@@ -47,26 +47,36 @@ public enum ConfigForm {
         // Type="Bool" Value="false" />`) are one setting; their other attributes and the
         // elements listing an enum's values are not shown on their own.
         var hidden = Set<Int>()
+        // by the id of the element's first attribute: the setting it is shown as, and where
+        var collapsed: [Int: (section: String, setting: ConfigSetting)] = [:]
         if document.format == .xml {
             let byElement = Dictionary(grouping: document.entries.filter { if case .xmlAttribute = $0.style { return true }; return false },
                                        by: \.section)
             for entry in document.entries {
-                guard case .xmlAttribute = entry.style, let attributes = byElement[entry.section],
+                guard case .xmlAttribute = entry.style, !hidden.contains(entry.id), let attributes = byElement[entry.section],
                       attributes.first?.id == entry.id,
-                      let name = attributes.first(where: { nameKeys.contains($0.key.lowercased()) }),
                       let value = attributes.first(where: { valueKeys.contains($0.key.lowercased()) }) else { continue }
+                // `<OPTION Name="Bloom" Value="true" />`, or an element holding just a value
+                // (`<DISPLAYNAME Value="..." />`), named by the element
+                let elementName = entry.section.split(separator: "/").last.map { String($0.split(separator: "[").first ?? $0) } ?? ""
+                let named = attributes.first(where: { nameKeys.contains($0.key.lowercased()) })
+                guard named != nil || attributes.count == 1 else { continue }
+                let name = named?.value ?? elementName
+                let label = named?.value ?? humanized(elementName)
                 let type = attributes.first { $0.key.lowercased() == "type" }?.value.lowercased()
-                let options = enumOptions(below: entry.section, in: document.entries, hiding: &hidden)
-                var control = control(for: value.value, key: name.value)
+                let options = named == nil ? [] : enumOptions(below: entry.section, in: document.entries, hiding: &hidden)
+                var control = control(for: value.value, key: name)
                 if type == "bool" || type == "boolean", let toggle = toggle(for: value.value) { control = toggle }
                 else if !options.isEmpty { control = .choice(options.contains(value.value) ? options : [value.value] + options) }
                 else if type == "string" { control = .text }
                 attributes.forEach { hidden.insert($0.id) }
-                add(parent(of: entry.section), ConfigSetting(id: value.id, label: name.value, key: name.value,
-                                                             value: value.value, control: control))
+                collapsed[entry.id] = (parent(of: entry.section),
+                                       ConfigSetting(id: value.id, label: label, key: name, value: value.value, control: control))
             }
         }
-        for entry in document.entries where !hidden.contains(entry.id) {
+        for entry in document.entries {
+            if let (section, setting) = collapsed[entry.id] { add(section, setting); continue }
+            guard !hidden.contains(entry.id) else { continue }
             add(entry.section, ConfigSetting(id: entry.id, label: label(for: entry.key, isBool: entry.kind == .bool),
                                              key: entry.key, value: entry.value, control: control(for: entry.value, key: entry.key)))
         }

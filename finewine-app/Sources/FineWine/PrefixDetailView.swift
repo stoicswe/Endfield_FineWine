@@ -74,8 +74,8 @@ struct PrefixDetailView: View {
     }
 
     private func checkGameFiles() async {
-        let directory = prefix.directory
-        let found = await Task.detached(priority: .utility) { GameFiles.hasSettingsFiles(in: directory) }.value
+        let prefix = prefix
+        let found = await Task.detached(priority: .utility) { GameFiles.hasSettingsFiles(for: prefix) }.value
         hasGameFiles = found
         if !found && tab == .files { tab = .programs }
     }

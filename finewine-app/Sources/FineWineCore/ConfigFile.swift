@@ -298,8 +298,8 @@ enum LuaParser {
 
     static func parse(_ text: String) -> [ConfigEntry]? {
         var entries: [ConfigEntry] = []
-        var stack: [String] = []
-        var depth = 0
+        // the tables open around the line: a name for `name = {`, nil for a bare `{`
+        var open: [String?] = []
         let scalars = text.unicodeScalars
         var lineStart = scalars.startIndex
         while lineStart < scalars.endIndex {
@@ -316,11 +316,8 @@ enum LuaParser {
             guard start < end else { continue }
             let line = String(scalars[start..<end])
             if line.hasPrefix("--") { continue }
-            if line == "{" { depth += 1; continue }
-            if line.hasPrefix("}") {
-                if depth > stack.count { depth -= 1 } else if !stack.isEmpty { stack.removeLast(); depth -= 1 }
-                continue
-            }
+            if line == "{" { open.append(nil); continue }
+            if line.hasPrefix("}") { if !open.isEmpty { open.removeLast() }; continue }
             guard let eq = line.firstIndex(of: "=") else { continue }
             var key = line[..<eq].trimmingCharacters(in: .whitespaces)
             if key.hasPrefix("["), key.hasSuffix("]") {
@@ -347,7 +344,7 @@ enum LuaParser {
             if valueEnd > valueStart, [",", ";"].contains(scalars[scalars.index(before: valueEnd)]) { valueEnd = scalars.index(before: valueEnd) }
             while valueEnd > valueStart, LineParser.isSpace(scalars[scalars.index(before: valueEnd)]) { valueEnd = scalars.index(before: valueEnd) }
             let raw = String(scalars[valueStart..<valueEnd])
-            if raw == "{" { stack.append(key); depth += 1; continue }
+            if raw == "{" { open.append(key); continue }
             if raw.hasPrefix("{") { continue } // a table on one line: not offered
             guard !raw.isEmpty else { continue }
             var range = valueStart..<valueEnd
@@ -358,7 +355,7 @@ enum LuaParser {
                 continue
             }
             let value = String(scalars[range])
-            entries.append(ConfigEntry(id: entries.count, section: stack.joined(separator: "."), key: key, value: value,
+            entries.append(ConfigEntry(id: entries.count, section: open.compactMap { $0 }.joined(separator: "."), key: key, value: value,
                                        kind: LineParser.kind(of: value), range: range, style: .raw))
         }
         return entries

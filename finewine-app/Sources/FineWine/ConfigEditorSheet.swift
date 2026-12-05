@@ -2,8 +2,8 @@ import AppKit
 import SwiftUI
 import FineWineCore
 
-/// Edits a game's settings file: as names and values where its format is known (INI, CFG,
-/// JSON, XML, name=value), else as text. Values are changed in place, so the rest of the file
+/// Edits a game's settings file: as a native settings screen where its format is known (INI,
+/// CFG, JSON, XML, Lua tables, name=value; `ConfigForm`), or raw, as the file's text. Values are changed in place, so the rest of the file
 /// stays as the game wrote it. The file is backed up before every write
 /// (`GameFileBackups`), and writing while the prefix runs needs a confirmation: a game that is
 /// running usually writes its settings again when it quits.
@@ -26,6 +26,7 @@ struct ConfigEditorSheet: View {
     @State private var changes: [Int: String] = [:]
     @State private var mode: Mode = .values
     @State private var search = ""
+    @State private var selectedSection: String?
     @State private var problem: String?
     @State private var notice: String?
     @State private var backups: [GameFileBackups.Backup] = []
@@ -52,7 +53,7 @@ struct ConfigEditorSheet: View {
             } else {
                 toolbar
                 if mode == .values, let document {
-                    valuesList(document)
+                    settingsForm(document)
                 } else {
                     if mode == .values {
                         Text(l10n.tr("editor.no_values", formatName(format)))
@@ -172,79 +173,152 @@ struct ConfigEditorSheet: View {
         }
     }
 
-    // MARK: Values
+    // MARK: Settings
 
-    private struct SectionGroup: Identifiable {
-        let id: String
-        var entries: [ConfigEntry]
-    }
-
-    private func sections(_ document: ConfigDocument) -> [SectionGroup] {
+    /// The settings screen: the file's sections in a sidebar (when there are several) and their
+    /// values as native controls in a grouped form, all worked out from the file (`ConfigForm`).
+    private func settingsForm(_ document: ConfigDocument) -> some View {
+        let all = ConfigForm.sections(for: document)
         let needle = search.trimmingCharacters(in: .whitespaces)
-        var order: [String] = []
-        var bySection: [String: [ConfigEntry]] = [:]
-        for entry in document.entries {
-            if !needle.isEmpty,
-               !(entry.key.localizedCaseInsensitiveContains(needle) || entry.section.localizedCaseInsensitiveContains(needle)
-                 || (changes[entry.id] ?? entry.value).localizedCaseInsensitiveContains(needle)) { continue }
-            if bySection[entry.section] == nil { order.append(entry.section) }
-            bySection[entry.section, default: []].append(entry)
+        let visible: [ConfigFormSection]
+        if !needle.isEmpty {
+            visible = all.compactMap { section in
+                if sectionTitle(section).localizedCaseInsensitiveContains(needle) { return section }
+                var section = section
+                section.settings = section.settings.filter {
+                    $0.label.localizedCaseInsensitiveContains(needle) || $0.key.localizedCaseInsensitiveContains(needle)
+                        || (changes[$0.id] ?? $0.value).localizedCaseInsensitiveContains(needle)
+                }
+                return section.settings.isEmpty ? nil : section
+            }
+        } else if all.count > 1 {
+            visible = all.filter { $0.id == (selectedSection ?? all.first?.id) }
+        } else {
+            visible = all
         }
-        return order.map { SectionGroup(id: $0, entries: bySection[$0] ?? []) }
+        return HStack(spacing: 0) {
+            if all.count > 1 {
+                List(selection: Binding(get: { selectedSection ?? all.first?.id }, set: { selectedSection = $0 })) {
+                    ForEach(all) { section in
+                        HStack {
+                            Label(sectionTitle(section), systemImage: symbol(for: section))
+                            Spacer()
+                            let edited = section.settings.filter { changes[$0.id] != nil }.count
+                            if edited > 0 { Text("\(edited)").font(.caption).foregroundStyle(.secondary) }
+                        }
+                        .tag(Optional(section.id))
+                    }
+                }
+                .listStyle(.sidebar)
+                .frame(width: 220)
+                .disabled(!needle.isEmpty)
+                .opacity(needle.isEmpty ? 1 : 0.5)
+                Divider()
+            }
+            if visible.isEmpty {
+                Text(l10n.tr("gamefiles.no_match", file.url.lastPathComponent))
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                Form {
+                    ForEach(visible) { section in
+                        Section(all.count > 1 && needle.isEmpty ? "" : sectionTitle(section)) {
+                            ForEach(section.settings) { settingRow($0) }
+                        }
+                    }
+                }
+                .formStyle(.grouped)
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 8))
+        .overlay(RoundedRectangle(cornerRadius: 8).stroke(.separator))
     }
 
-    private func valuesList(_ document: ConfigDocument) -> some View {
-        List {
-            ForEach(sections(document)) { section in
-                Section(section.id.isEmpty ? l10n.tr("editor.top_level") : section.id) {
-                    ForEach(section.entries) { entry in valueRow(entry) }
+    private func sectionTitle(_ section: ConfigFormSection) -> String {
+        section.title.isEmpty ? l10n.tr("editor.top_level") : section.title
+    }
+
+    private func symbol(for section: ConfigFormSection) -> String {
+        let name = (section.id + " " + section.title).lowercased()
+        let symbols: [([String], String)] = [
+            (["graphic", "video", "display", "render", "gfx", "screen", "resolution", "quality", "shadow"], "display"),
+            (["audio", "sound", "volume", "music", "voice"], "speaker.wave.2"),
+            (["input", "control", "key", "bind", "mouse", "gamepad", "controller"], "keyboard"),
+            (["network", "online", "server", "net"], "network"),
+            (["account", "user", "profile", "player"], "person.crop.circle"),
+            (["language", "locale", "text", "subtitle"], "character.bubble"),
+            (["game", "gameplay", "difficulty"], "gamecontroller"),
+        ]
+        return symbols.first { $0.0.contains(where: name.contains) }?.1 ?? "slider.horizontal.3"
+    }
+
+    @ViewBuilder
+    private func settingRow(_ setting: ConfigSetting) -> some View {
+        let current = changes[setting.id] ?? setting.value
+        let text = Binding(get: { changes[setting.id] ?? setting.value }, set: { set(setting, $0) })
+        switch setting.control {
+        case .toggle(let on, let off):
+            Toggle(isOn: Binding(get: { current.lowercased() == on.lowercased() }, set: { set(setting, $0 ? on : off) })) {
+                rowLabel(setting)
+            }
+            .toggleStyle(.switch)
+        case .choice(let options):
+            Picker(selection: text) {
+                ForEach(options.contains(current) ? options : options + [current], id: \.self) { Text($0).tag($0) }
+            } label: {
+                rowLabel(setting)
+            }
+            .pickerStyle(.menu)
+        case .integer, .decimal:
+            LabeledContent {
+                HStack(spacing: 4) {
+                    TextField(setting.label, text: text)
+                        .labelsHidden()
+                        .multilineTextAlignment(.trailing)
+                        .monospacedDigit()
+                        .frame(width: 110)
+                    Stepper(setting.label,
+                            onIncrement: { set(setting, ConfigForm.stepped(current, by: 1, control: setting.control)) },
+                            onDecrement: { set(setting, ConfigForm.stepped(current, by: -1, control: setting.control)) })
+                        .labelsHidden()
+                }
+            } label: {
+                rowLabel(setting)
+            }
+        case .text:
+            LabeledContent {
+                TextField(setting.label, text: text)
+                    .labelsHidden()
+                    .frame(minWidth: 220)
+            } label: {
+                rowLabel(setting)
+            }
+        }
+    }
+
+    private func rowLabel(_ setting: ConfigSetting) -> some View {
+        let changed = changes[setting.id] != nil
+        return VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 6) {
+                Text(setting.label)
+                if changed {
+                    Button { changes[setting.id] = nil } label: {
+                        Image(systemName: "arrow.uturn.backward.circle.fill").foregroundStyle(Look.accent)
+                    }
+                    .buttonStyle(.borderless)
+                    .help(l10n.tr("editor.revert_value", setting.value))
                 }
             }
-        }
-        .listStyle(.inset(alternatesRowBackgrounds: true))
-        .clipShape(RoundedRectangle(cornerRadius: 8))
-    }
-
-    private func valueRow(_ entry: ConfigEntry) -> some View {
-        let changed = changes[entry.id] != nil
-        return HStack(spacing: 10) {
-            Circle().fill(changed ? Look.accent : .clear).frame(width: 6, height: 6)
-            Text(entry.key)
-                .font(.body.monospaced())
-                .lineLimit(1).truncationMode(.middle)
-                .frame(width: 260, alignment: .leading)
-                .help(entry.section.isEmpty ? entry.key : "\(entry.section) › \(entry.key)")
-            if entry.kind == .bool, ["true", "false"].contains((changes[entry.id] ?? entry.value).lowercased()) {
-                Toggle(isOn: Binding(
-                    get: { (changes[entry.id] ?? entry.value).lowercased() == "true" },
-                    set: { on in
-                        // keeps the case the file uses (True, TRUE, true)
-                        let word = on ? "true" : "false"
-                        let styled = entry.value.first?.isUppercase == true
-                            ? (entry.value == entry.value.uppercased() ? word.uppercased() : word.capitalized) : word
-                        set(entry, styled)
-                    })) { EmptyView() }
-                    .toggleStyle(.switch)
-                    .labelsHidden()
-                Spacer()
-            } else {
-                TextField(entry.key, text: Binding(get: { changes[entry.id] ?? entry.value }, set: { set(entry, $0) }))
-                    .textFieldStyle(.roundedBorder)
-                    .font(.body.monospaced())
-                    .labelsHidden()
-            }
-            if changed {
-                Button { changes[entry.id] = nil } label: { Image(systemName: "arrow.uturn.backward") }
-                    .buttonStyle(.borderless)
-                    .help(l10n.tr("editor.revert_value", entry.value))
+            if setting.key != setting.label {
+                Text(setting.key).font(.caption.monospaced()).foregroundStyle(.secondary).textSelection(.enabled)
             }
         }
     }
 
-    private func set(_ entry: ConfigEntry, _ value: String) {
+    private func set(_ setting: ConfigSetting, _ value: String) {
         problem = nil
         notice = nil
-        changes[entry.id] = value == entry.value ? nil : value
+        changes[setting.id] = value == setting.value ? nil : value
     }
 
     // MARK: Modes and formats
