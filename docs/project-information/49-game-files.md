@@ -5,7 +5,7 @@ have not been tried by hand in the app.** Pieces:
 
 | Piece | Where |
 |---|---|
-| New prefixes keep Documents inside them | `PrefixService.keepingDocuments` (called from `createPrefix`) |
+| Every prefix keeps Documents inside it (no setting) | `PrefixSettings.foldersKeptInPrefix` (always holds `.documents`), `PrefixService.keepDocumentsInPrefix`, `AppModel.keepDocumentsInEveryPrefix` |
 | Listing games' files, backups and writes, copying from the Mac's Documents | `finewine-app/Sources/FineWineCore/GameFiles.swift` |
 | Reading settings files as values and changing them in place | `finewine-app/Sources/FineWineCore/ConfigFile.swift` |
 | Game Files tab, copy sheet | `finewine-app/Sources/FineWine/GameFilesViews.swift` |
@@ -19,19 +19,27 @@ Division put `My Games/<Game>` among the user's own files, behind macOS privacy 
 [47](47-mac-folder-privacy.md)). The cleanest place for a prefix's own Documents is the one Wine
 already uses: a real folder at `drive_c/users/<user>/Documents`. Wine only links a user folder
 that does not exist, so it stays; it is part of the prefix, so snapshots, copies, moves and
-deletion take it along with nothing extra to track; and the setting for it existed already
-(`PrefixSettings.foldersKeptInPrefix`, the "Windows folders" card).
+deletion take it along with nothing extra to track; and the list for it existed already
+(`PrefixSettings.foldersKeptInPrefix`).
 
-- **New prefixes** made in FineWine (also the Steam tool's) get `.documents` in
-  `foldersKeptInPrefix`; after `wineboot --init` the link is replaced by an empty folder
-  (`keepDesktopInPrefix`, then `applySettings`). A prefix made from a profile takes the
-  profile's setting as it is. Imported bottles, copies and older prefixes are unchanged: a
-  prefix stored without the key still reads as linked.
-- **Downloads** stays linked to the Mac's: installers and launchers save there for the user.
-- **Existing prefixes** opt in on the Game Files tab ("Keep Documents in This Prefix…", refused
-  while the prefix runs) or with the toggle on the Configuration tab. Both only replace the
-  link with an empty folder: the Mac's Documents is never touched. The tab then offers the copy
-  sheet.
+- **Always, for every prefix (user decision 2026-12-05): there is no setting.**
+  `foldersKeptInPrefix` always holds `.documents`: the default, every assignment and decoding
+  (a prefix stored without the key, or with a list without it, reads with it) add it. The
+  Configuration tab's "Windows folders" card only offers Downloads.
+- **New prefixes**: after `wineboot --init` the link is replaced by an empty folder
+  (`keepDesktopInPrefix`, then `applySettings`).
+- **Prefixes made before, imported bottles, copies**: `keepDocumentsInPrefix` replaces the link
+  with a folder of the prefix's own and, when the link pointed at the Mac's Documents, copies
+  in the folders the copy sheet would suggest (`DocumentsCopy.names(for:)`: the prefix's name,
+  its programs' names and exe names; folders only), so a game's settings and saves come along.
+  It copies, never moves: the Mac's Documents is untouched. It runs for every such prefix at
+  app start (`AppModel.keepDocumentsInEveryPrefix`, in the background) and again whenever the
+  prefix's settings are applied (before each start). It skips a prefix that has something
+  running (a game would lose its folder mid-way); the next start does it. If macOS refuses
+  access to Documents, the prefix still gets its own (empty) folder.
+- While a prefix is still linked, the Game Files tab says it is being moved and offers Show
+  Mac Documents; afterwards the copy sheet copies more by hand.
+- **Downloads** stays linked to the Mac's unless chosen: installers and launchers save there.
 
 ## Copying from the Mac's Documents
 
@@ -78,6 +86,7 @@ byte-for-byte unchanged, and stays readable with every value changed.
 ## Not tried by hand
 
 The tab, the editor and the copy sheet in the running app (only built); the macOS prompt for
-Documents when the copy sheet opens; a new prefix made in the app and started with a game; the
-Division prefix itself (left alone: another session was debugging it). Text fields in the
+Documents when the copy sheet opens or the start-up move first reads it; a new prefix made in
+the app and started with a game; the start-up move of the user's existing prefixes (The
+Division's included). Text fields in the
 values list follow the Mac's smart-quote setting (only the text editor turns it off).

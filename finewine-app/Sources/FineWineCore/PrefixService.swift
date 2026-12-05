@@ -127,17 +127,43 @@ public struct PrefixService {
         return settings
     }
 
-    /// A new prefix keeps its Windows Documents folder inside it (`foldersKeptInPrefix`), so
-    /// that what games save there (`My Games/<Game>`: settings, saved games) stays with the
-    /// prefix, where the Game Files tab lists it, and macOS privacy never stands between a game
-    /// and its files. Only for a prefix made here without a profile: a profile's settings are
-    /// taken as they are, and imported bottles, copies and older prefixes keep their link to
-    /// the Mac's Documents until the user chooses otherwise.
+    /// Every prefix keeps its Windows Documents folder inside it (user decision 2026-12-05;
+    /// `PrefixSettings.foldersKeptInPrefix` always holds `.documents`).
     static func keepingDocuments(_ settings: PrefixSettings) -> PrefixSettings {
         guard !settings.foldersKeptInPrefix.contains(.documents) else { return settings }
         var settings = settings
         settings.foldersKeptInPrefix.append(.documents)
         return settings
+    }
+
+    /// Moves a prefix whose Documents is still a link to the Mac's own (one made before every
+    /// prefix kept its Documents) onto a folder of its own, and copies into it the folders of
+    /// the Mac's Documents that look like this prefix's games' (`DocumentsCopy`: `My Games/<Game>`
+    /// and others whose names match the prefix's or its programs'), so their settings and saved
+    /// games come along. Copies only: nothing in the Mac's Documents is moved or deleted, and the
+    /// Game Files tab can copy more later. Not done while anything runs in the prefix (a running
+    /// game would lose its folder mid-way): the next start does it. Returns what was copied, or
+    /// nil when nothing was moved.
+    @discardableResult
+    public func keepDocumentsInPrefix(_ prefix: Prefix,
+                                      home: URL = FileManager.default.homeDirectoryForCurrentUser) -> DocumentsCopy.Result? {
+        let fm = FileManager.default
+        guard MacFolderAccess.userFolders(.documents, in: prefix.directory)
+                .contains(where: { (try? fm.destinationOfSymbolicLink(atPath: $0.path)) != nil }),
+              findProcesses(prefix.directory).isEmpty else { return nil }
+        let linkedToMac = GameFiles.documentsLinkedToMac(in: prefix.directory, home: home)
+        guard MacFolderAccess.keepInPrefix(.documents, prefix: prefix.directory),
+              let target = GameFiles.folder(.documents, in: prefix.directory) else { return nil }
+        // A link somewhere else (not the Mac's Documents) is replaced too, with nothing to copy.
+        guard linkedToMac else { return DocumentsCopy.Result() }
+        let source = ProtectedMacFolder.documents.macURL(home: home)
+        // The first time, macOS may ask whether FineWine may use Documents; a refusal leaves the
+        // prefix with an empty Documents of its own.
+        guard MacFolderAccess.access(to: source) == .allowed else { return DocumentsCopy.Result() }
+        let paths = DocumentsCopy.candidates(in: source, matching: DocumentsCopy.names(for: prefix))
+            .filter { $0.suggested && $0.isFolder }.map(\.relativePath)
+        guard !paths.isEmpty else { return DocumentsCopy.Result() }
+        return (try? DocumentsCopy.copy(paths, from: source, into: target)) ?? DocumentsCopy.Result()
     }
 
     /// A new profile with the prefix's settings, as they are stored (applied or not). The prefix
@@ -165,7 +191,8 @@ public struct PrefixService {
             try MacFolderAccess.linkToMac(folder, prefix: prefix.directory)
         }
         for folder in prefix.metadata.settings.foldersKeptInPrefix {
-            MacFolderAccess.keepInPrefix(folder, prefix: prefix.directory)
+            if folder == .documents { keepDocumentsInPrefix(prefix) }
+            else { MacFolderAccess.keepInPrefix(folder, prefix: prefix.directory) }
         }
 
         let edits = prefix.metadata.settings.registryEdits(replacing: prefix.metadata.appliedSettings,
@@ -793,9 +820,11 @@ public struct PrefixService {
                 if (try? fm.moveItem(at: file, to: desktop.appendingPathComponent(file.lastPathComponent))) != nil { moved += 1 }
             }
         }
-        // The other user folders the prefix keeps inside it (see `PrefixSettings.foldersKeptInPrefix`).
+        // The other user folders the prefix keeps inside it (see `PrefixSettings.foldersKeptInPrefix`);
+        // Documents, always kept, with what the Mac's Documents has for the prefix's games.
         for folder in prefix.metadata.settings.foldersKeptInPrefix {
-            MacFolderAccess.keepInPrefix(folder, prefix: prefix.directory)
+            if folder == .documents { keepDocumentsInPrefix(prefix) }
+            else { MacFolderAccess.keepInPrefix(folder, prefix: prefix.directory) }
         }
         return moved
     }

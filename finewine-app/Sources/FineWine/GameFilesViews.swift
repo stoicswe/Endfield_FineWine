@@ -3,8 +3,8 @@ import SwiftUI
 import FineWineCore
 
 /// The Game Files tab: what games keep in the prefix's user folders (Documents, Saved Games,
-/// AppData), with a way to keep Documents inside the prefix, bring files over from the Mac's
-/// Documents, show them in the Finder and edit settings files.
+/// AppData; Documents is always the prefix's own), with a way to bring more files over from the
+/// Mac's Documents, show them in the Finder and edit settings files.
 struct GameFilesTab: View {
     @EnvironmentObject private var model: AppModel
     @ObservedObject private var l10n = LanguageManager.shared
@@ -17,7 +17,6 @@ struct GameFilesTab: View {
     @State private var expanded: Set<String> = []
     @State private var editing: GameFile?
     @State private var copying = false
-    @State private var confirmingKeep = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -33,26 +32,19 @@ struct GameFilesTab: View {
             DocumentsCopySheet(prefix: prefix) { Task { await reload() } }
                 .environmentObject(model)
         }
-        .confirmationDialog(l10n.tr("gamefiles.keep_confirm_title"), isPresented: $confirmingKeep) {
-            Button(l10n.tr("gamefiles.keep_action")) { keepDocuments() }
-        } message: {
-            Text(l10n.tr("gamefiles.keep_confirm_msg"))
-        }
     }
 
     // MARK: Documents
 
     private var documentsCard: some View {
         Card(title: l10n.tr("gamefiles.documents_card"), symbol: linked ? "link" : "folder.fill.badge.person.crop",
-             footnote: l10n.tr(linked ? "gamefiles.documents_linked_footnote" : "gamefiles.documents_kept_footnote")) {
+             footnote: l10n.tr("gamefiles.documents_kept_footnote")) {
             if linked {
-                Text(l10n.tr("gamefiles.documents_linked"))
+                // Every prefix keeps its Documents; one that was running when FineWine started
+                // is moved over before its next start (PrefixService.keepDocumentsInPrefix).
+                Text(l10n.tr("gamefiles.documents_moving"))
                     .fixedSize(horizontal: false, vertical: true)
                 HStack {
-                    Button(l10n.tr("gamefiles.keep_button")) { confirmingKeep = true }
-                        .fwProminentButton()
-                        .disabled(model.isRunning(prefix))
-                        .help(model.isRunning(prefix) ? l10n.tr("gamefiles.quit_first") : "")
                     Button(l10n.tr("gamefiles.show_mac_documents")) {
                         NSWorkspace.shared.open(ProtectedMacFolder.documents.macURL())
                     }
@@ -73,13 +65,6 @@ struct GameFilesTab: View {
                 }
             }
         }
-    }
-
-    private func keepDocuments() {
-        guard !model.isRunning(prefix) else { return }
-        let updated = MacFolderPermissions.shared.keep(.documents, in: prefix)
-        linked = GameFiles.documentsLinkedToMac(in: updated.directory)
-        if !linked { copying = true }
     }
 
     // MARK: Files

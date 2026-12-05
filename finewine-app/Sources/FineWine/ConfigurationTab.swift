@@ -491,7 +491,8 @@ struct ConfigurationTab: View {
             }
 
             Card(title: l10n.tr("config.folders_card"), symbol: "folder", footnote: l10n.tr("config.folders_footnote")) {
-                ForEach([ProtectedMacFolder.documents, .downloads]) { folder in
+                // Documents is always kept inside the prefix (PrefixSettings.foldersKeptInPrefix).
+                ForEach([ProtectedMacFolder.downloads]) { folder in
                     Toggle(isOn: Binding(
                         get: { draft.foldersKeptInPrefix.contains(folder) },
                         set: { keep in

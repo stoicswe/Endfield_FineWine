@@ -248,6 +248,13 @@ public enum DocumentsCopy {
         public let suggested: Bool
     }
 
+    /// The names a prefix's game folders are matched against: the prefix's, its programs' and
+    /// their executables'.
+    public static func names(for prefix: Prefix) -> [String] {
+        [prefix.name] + prefix.metadata.programs.map(\.name)
+            + prefix.metadata.programs.map { ($0.windowsPath.replacingOccurrences(of: "\\", with: "/") as NSString).lastPathComponent }
+    }
+
     /// What there is in the Mac's Documents to copy: its folders and files, with the folders
     /// in `My Games` one by one. Ones matching the prefix's name or its programs' come first and
     /// are suggested.
@@ -304,6 +311,11 @@ public enum DocumentsCopy {
         public var copied = 0
         /// Paths (in Documents) that were already in the prefix and were left as they are there.
         public var skipped: [String] = []
+
+        public init(copied: Int = 0, skipped: [String] = []) {
+            self.copied = copied
+            self.skipped = skipped
+        }
     }
 
     /// Copies the items (paths relative to `macDocuments`) into `prefixDocuments`, merging into
