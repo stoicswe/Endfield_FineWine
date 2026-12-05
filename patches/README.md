@@ -1444,8 +1444,8 @@ Each patch says how it was checked; all four are FineWine's own.
 - `0044-kk-compiled-shaders-are-kept-in-mesa-s-disk-cache.patch`: FineWine's own. Mesa's disk
   cache ("kosmickrisp") plus the device's in-memory pipeline cache (vkd3d-proton passes no
   VkPipelineCache), so a game's next start skips the NIR and MSL work. Keyed by the driver
-  build, driconf/workaround settings, `FW_KK_UNROLL_LIMIT`, `FW_KK_PACK_MSL` (since 0046 also
-  `FW_KK_CUSTOM_BORDER_LIMIT`) and the GPU; a new driver build starts cold.
+  build, driconf/workaround settings, `FW_KK_UNROLL_LIMIT`, `FW_KK_PACK_MSL` (since 0046/0047 also
+  `FW_KK_CUSTOM_BORDER_LIMIT`, `FW_KK_NULL_TEXTURES`) and the GPU; a new driver build starts cold.
   `FW_KK_DISK_CACHE=0` turns it off.
 - `0045-kk-compile-statistics-in-the-driver-log.patch`: FineWine's own, for measuring. With
   `FW_KK_COMPILE_STATS=1` the driver log gets one line per 10 s of compiling: count, summed
@@ -1459,6 +1459,16 @@ Each patch says how it was checked; all four are FineWine's own.
   third plane). The Division's DX12 shadow shader (5,600 samples, 33 MB of MSL) took Metal
   210 s to compile with the emulation, 85 s without. Part of the disk cache key. Test:
   `tests/kosmickrisp/custom-border.c`.
+- `0047-kk-null-descriptors-read-stand-in-textures-instead-of-branching.patch`: FineWine's own.
+  With null descriptors (vkd3d-proton requires them) every texture instruction had its own
+  branch around it. Now a handle used only by texture instructions points, when its descriptor
+  is null, at a 1x1 stand-in texture of the same type (2D, 2D array, 3D, cube, cube array ×
+  float, signed, unsigned, depth; resource IDs in the sampler table's last 32 slots, intrinsic
+  `load_null_texture_addr_kk`) and the results are zeroed with a select. Image loads, stores,
+  atomics, multisampled and buffer textures keep the branch. The Division's DX12 shadow shader:
+  85 s → 61 s of Metal compiling. `maxSamplerAllocationCount` 4096 → 4064.
+  `FW_KK_NULL_TEXTURES=0` restores the branches; part of the disk cache key. Test:
+  `tests/kosmickrisp/null-textures.c`.
 
 ## `vkd3d-proton/` — vkd3d-proton, Direct3D 12 on KosmicKrisp
 
