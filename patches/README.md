@@ -1444,12 +1444,21 @@ Each patch says how it was checked; all four are FineWine's own.
 - `0044-kk-compiled-shaders-are-kept-in-mesa-s-disk-cache.patch`: FineWine's own. Mesa's disk
   cache ("kosmickrisp") plus the device's in-memory pipeline cache (vkd3d-proton passes no
   VkPipelineCache), so a game's next start skips the NIR and MSL work. Keyed by the driver
-  build, driconf/workaround settings, `FW_KK_UNROLL_LIMIT`, `FW_KK_PACK_MSL` and the GPU; a new
-  driver build starts cold. `FW_KK_DISK_CACHE=0` turns it off.
+  build, driconf/workaround settings, `FW_KK_UNROLL_LIMIT`, `FW_KK_PACK_MSL` (since 0046 also
+  `FW_KK_CUSTOM_BORDER_LIMIT`) and the GPU; a new driver build starts cold.
+  `FW_KK_DISK_CACHE=0` turns it off.
 - `0045-kk-compile-statistics-in-the-driver-log.patch`: FineWine's own, for measuring. With
   `FW_KK_COMPILE_STATS=1` the driver log gets one line per 10 s of compiling: count, summed
   time, mean and longest per stage (shader sets, NIR+MSL, packing, Metal library, Metal
   pipeline), and MSL size. Off by default.
+- `0046-kk-custom-border-emulation-has-a-size-budget.patch`: FineWine's own. The custom border
+  colour emulation doubles every sample (triples depth compares); shaders with more than
+  `FW_KK_CUSTOM_BORDER_LIMIT` samples (default 1024, counting loops that will be unrolled;
+  0 = no limit) skip it and get the Metal border colour nearest to the custom one (a
+  custom-border sampler's own Metal sampler now has it; the emulation's clamp-to-1 sampler is a
+  third plane). The Division's DX12 shadow shader (5,600 samples, 33 MB of MSL) took Metal
+  210 s to compile with the emulation, 85 s without. Part of the disk cache key. Test:
+  `tests/kosmickrisp/custom-border.c`.
 
 ## `vkd3d-proton/` — vkd3d-proton, Direct3D 12 on KosmicKrisp
 
