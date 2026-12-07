@@ -105,6 +105,16 @@ cmd_apply(){
   echo "applied $n patches"
 }
 
+# macOS does not let programs read CTR_EL0 (an illegal instruction; Linux and Windows allow it).
+# FEX reads it in one place for Linux, which the Windows front ends never reach; FEX-2612 added
+# a second, reached at every start, until patches/fex/0017. A new read fails the build here.
+check_mrs(){
+  local n
+  n="$(llvm-objdump -d "$1" | grep -ciE 'mrs[[:space:]]+x[0-9]+, ctr_el0' || true)"
+  echo "CTR_EL0 reads in $(basename "$1"): $n"
+  [ "$n" -le 1 ] || die "$n CTR_EL0 reads in $1; expected at most 1 (see check_mrs)"
+}
+
 cmd_build(){
   log "Building FEX for Windows ARM64EC"
   [ -d "$SRC" ] || die "run 'fetch' first"
@@ -127,6 +137,7 @@ cmd_build(){
   left="$(llvm-objdump -d "$OBJ/Bin/libarm64ecfex.dll" | grep -E '\bx18\b' | grep -vc '%' || true)"
   echo "built: $OBJ/Bin/libarm64ecfex.dll (x18 instructions left: $left)"
   [ "$left" -le 2 ] || die "$left instructions still use x18; expected at most 2 (see the note above)"
+  check_mrs "$OBJ/Bin/libarm64ecfex.dll"
 
   # The same source again for 32-bit programs: FEX's WOW64 front end, libwow64fex.dll, an ARM64
   # DLL that Wine loads under the name xtajit.dll when a 32-bit x86 program starts. In this
@@ -144,6 +155,13 @@ cmd_build(){
   echo "built: $OBJ32/Bin/libwow64fex.dll (x18 instructions left: $left)"
   # three here: the two above and one more in the same prebuilt exception support (unw_getcontext)
   [ "$left" -le 3 ] || die "$left instructions still use x18 in the 32-bit front end; expected at most 3"
+  check_mrs "$OBJ32/Bin/libwow64fex.dll"
+}
+
+# Copies $1 to $2 through a staging file and a rename, so a process that has the old DLL open (a
+# test prefix being set up copies it into its system folder) never reads a half-written file.
+install_file(){
+  cp "$1" "$2.new" && mv -f "$2.new" "$2"
 }
 
 cmd_install(){
@@ -153,11 +171,11 @@ cmd_install(){
   [ -f "$OBJ/Bin/libarm64ecfex.dll" ] || die "run 'build' first"
   # Keep Wine's own placeholder emulator once, so the change can be undone.
   [ -f "$dir/xtajit64.dll.winestub" ] || cp "$dir/xtajit64.dll" "$dir/xtajit64.dll.winestub"
-  cp "$OBJ/Bin/libarm64ecfex.dll" "$dir/xtajit64.dll"
+  install_file "$OBJ/Bin/libarm64ecfex.dll" "$dir/xtajit64.dll"
   echo "installed: $dir/xtajit64.dll"
   # The 32-bit front end. Wine has no placeholder for this one.
   if [ -f "$OBJ32/Bin/libwow64fex.dll" ]; then
-    cp "$OBJ32/Bin/libwow64fex.dll" "$dir/xtajit.dll"
+    install_file "$OBJ32/Bin/libwow64fex.dll" "$dir/xtajit.dll"
     echo "installed: $dir/xtajit.dll"
   else
     echo "note: no 32-bit front end built; 32-bit programs will not run"

@@ -14,6 +14,8 @@ runs x64 programs, FEX_GUEST_BASE is 0 and every change below compiles to what w
 - Arm64 JIT: every guest memory operation forms its host address in a scratch register (the
   guest address zero-extended, with the base). x19 and x24 are taken out of the 32-bit register
   pool for that. Push, Pop, MemSet and MemCpy, which return addresses, keep those as guest ones.
+  Emulated (non-SVE) gathers move each element's address into the window: FEX-2612 gave 32-bit
+  guests AVX2, so 32-bit programs reach them now.
 - Core: guest code is read through the window when it is decoded, checked and hashed.
 - WOW64 module: the syscall bridge reads the guest's stack and return address through the
   window; guest addresses from the core become host addresses for the code tracker and back.
@@ -21,7 +23,7 @@ runs x64 programs, FEX_GUEST_BASE is 0 and every change below compiles to what w
 diff --git a/FEXCore/Source/Interface/Core/ArchHelpers/Arm64Emitter.cpp b/FEXCore/Source/Interface/Core/ArchHelpers/Arm64Emitter.cpp
 --- a/FEXCore/Source/Interface/Core/ArchHelpers/Arm64Emitter.cpp
 +++ b/FEXCore/Source/Interface/Core/ArchHelpers/Arm64Emitter.cpp
-@@ -245,7 +245,7 @@
+@@ -245,7 +245,7 @@ namespace x32 {
      REG_AF,
    };
  
@@ -30,7 +32,7 @@ diff --git a/FEXCore/Source/Interface/Core/ArchHelpers/Arm64Emitter.cpp b/FEXCor
      // All these callee saved
      ARMEmitter::Reg::r20,
      ARMEmitter::Reg::r21,
-@@ -263,8 +263,8 @@
+@@ -263,8 +263,8 @@ namespace x32 {
      ARMEmitter::Reg::r29,
      ARMEmitter::Reg::r30,
  
@@ -51,18 +53,18 @@ diff --git a/FEXCore/Source/Interface/Core/ArchHelpers/Arm64Emitter.h b/FEXCore/
  
  #include <FEXCore/Config/Config.h>
  
-@@ -46,6 +47,10 @@
- constexpr auto REG_AF = ARMEmitter::Reg::r27;
+@@ -47,6 +48,10 @@ constexpr auto REG_AF = ARMEmitter::Reg::r27;
  
  constexpr auto REG_CALLRET_SP = ARMEmitter::XReg::x25;
-+
+ 
 +// FineWine 32-bit: scratch registers for the host address of a guest memory access.
 +constexpr auto GUEST_ADDR_TMP1 = ARMEmitter::XReg::x19;
 +constexpr auto GUEST_ADDR_TMP2 = ARMEmitter::XReg::x24;
- 
++
  // Vector temporaries
  constexpr auto VTMP1 = ARMEmitter::VReg::v0;
-@@ -67,6 +72,11 @@
+ constexpr auto VTMP2 = ARMEmitter::VReg::v1;
+@@ -67,6 +72,11 @@ constexpr auto REG_AF = ARMEmitter::Reg::r24;
  
  constexpr auto REG_CALLRET_SP = ARMEmitter::XReg::x17;
  
@@ -77,7 +79,7 @@ diff --git a/FEXCore/Source/Interface/Core/ArchHelpers/Arm64Emitter.h b/FEXCore/
 diff --git a/FEXCore/Source/Interface/Core/Core.cpp b/FEXCore/Source/Interface/Core/Core.cpp
 --- a/FEXCore/Source/Interface/Core/Core.cpp
 +++ b/FEXCore/Source/Interface/Core/Core.cpp
-@@ -8,6 +8,7 @@
+@@ -8,6 +8,7 @@ desc: Glues Frontend, OpDispatcher and IR Opts & Compilation, LookupCache, Dispa
  $end_info$
  */
  
@@ -85,7 +87,7 @@ diff --git a/FEXCore/Source/Interface/Core/Core.cpp b/FEXCore/Source/Interface/C
  #include <cstdint>
  #ifdef ZYDIS_DISASSEMBLER
  #include <Zydis/Zydis.h>
-@@ -515,7 +516,7 @@
+@@ -515,7 +516,7 @@ static void IRDumper(FEXCore::Core::InternalThreadState* Thread, IR::IREmitter*
  }
  
  bool ContextImpl::CheckIfBlockIsCacheable(FEXCore::Core::InternalThreadState& Thread, uint64_t GuestRIP, uint64_t MaxInst) {
@@ -94,7 +96,7 @@ diff --git a/FEXCore/Source/Interface/Core/Core.cpp b/FEXCore/Source/Interface/C
  }
  
  ContextImpl::GenerateIRResult
-@@ -543,7 +544,7 @@
+@@ -543,7 +544,7 @@ ContextImpl::GenerateIR(FEXCore::Core::InternalThreadState* Thread, uint64_t Gue
    }
  
    if (!HasCustomIR) {
@@ -103,7 +105,7 @@ diff --git a/FEXCore/Source/Interface/Core/Core.cpp b/FEXCore/Source/Interface/C
  
      Thread->FrontendDecoder->DecodeLoop(GuestCode);
  
-@@ -611,7 +612,7 @@
+@@ -611,7 +612,7 @@ ContextImpl::GenerateIR(FEXCore::Core::InternalThreadState* Thread, uint64_t Gue
  
  #ifdef ZYDIS_DISASSEMBLER
          if (FEXCore::Config::Get_X86DISASSEMBLE()) {
@@ -112,7 +114,7 @@ diff --git a/FEXCore/Source/Interface/Core/Core.cpp b/FEXCore/Source/Interface/C
            ZydisDisassembledInstruction ZydisInst;
            if (ZYAN_SUCCESS(ZydisDisassembleIntel(ZydisMachineMode, InstAddress, InstBytes, DecodedInfo->InstSize, &ZydisInst))) {
              LogMan::Msg::IFmt("    {:#x}: {}", InstAddress, ZydisInst.text);
-@@ -642,7 +643,7 @@
+@@ -642,7 +643,7 @@ ContextImpl::GenerateIR(FEXCore::Core::InternalThreadState* Thread, uint64_t Gue
          }
  
          if (Config.SMCChecks == FEXCore::Config::CONFIG_SMC_FULL || Block.ForceFullSMCDetection) {
@@ -121,7 +123,7 @@ diff --git a/FEXCore/Source/Interface/Core/Core.cpp b/FEXCore/Source/Interface/C
            auto InstAddressReg = Thread->OpDispatcher->_EntrypointOffset(GPRSize, InstAddress - GuestRIP);
  
            auto Value = FEXCore::Utils::crc32(ExistingCodePtr, DecodedInfo->InstSize);
-@@ -1181,9 +1182,9 @@
+@@ -1181,9 +1182,9 @@ void ContextImpl::MonoBackpatcherWrite(FEXCore::Core::CpuStateFrame* Frame, uint
      auto lk = GuardSignalDeferringSection(CTX->CodeInvalidationMutex, Thread);
  
      if (Size == 8) {
@@ -136,7 +138,7 @@ diff --git a/FEXCore/Source/Interface/Core/Core.cpp b/FEXCore/Source/Interface/C
 diff --git a/FEXCore/Source/Interface/Core/JIT/AtomicOps.cpp b/FEXCore/Source/Interface/Core/JIT/AtomicOps.cpp
 --- a/FEXCore/Source/Interface/Core/JIT/AtomicOps.cpp
 +++ b/FEXCore/Source/Interface/Core/JIT/AtomicOps.cpp
-@@ -20,7 +20,7 @@
+@@ -20,7 +20,7 @@ DEF_OP(CASPair) {
    auto Expected1 = GetReg(Op->ExpectedHi);
    auto Desired0 = GetReg(Op->DesiredLo);
    auto Desired1 = GetReg(Op->DesiredHi);
@@ -145,7 +147,7 @@ diff --git a/FEXCore/Source/Interface/Core/JIT/AtomicOps.cpp b/FEXCore/Source/In
  
    const auto EmitSize = IROp->ElementSize == IR::OpSize::i64Bit ? ARMEmitter::Size::i64Bit : ARMEmitter::Size::i32Bit;
    if (CTX->HostFeatures.SupportsAtomics) {
-@@ -99,7 +99,7 @@
+@@ -99,7 +99,7 @@ DEF_OP(CAS) {
  
    auto Expected = GetReg(Op->Expected);
    auto Desired = GetReg(Op->Desired);
@@ -154,7 +156,7 @@ diff --git a/FEXCore/Source/Interface/Core/JIT/AtomicOps.cpp b/FEXCore/Source/In
    auto Dst = GetReg(Node);
  
    if (CTX->HostFeatures.SupportsAtomics) {
-@@ -146,7 +146,7 @@
+@@ -146,7 +146,7 @@ DEF_OP(AtomicSwap) {
                                                                                                                                   "d CAS "
                                                                                                                                   "size");
  
@@ -163,7 +165,7 @@ diff --git a/FEXCore/Source/Interface/Core/JIT/AtomicOps.cpp b/FEXCore/Source/In
    auto Src = GetReg(Op->Value);
  
    const auto EmitSize = ConvertSize(IROp);
-@@ -172,7 +172,7 @@
+@@ -172,7 +172,7 @@ DEF_OP(AtomicFetchAdd) {
    const auto EmitSize = ConvertSize(IROp);
    const auto SubEmitSize = ConvertSubRegSize8(IROp->Size);
  
@@ -172,7 +174,7 @@ diff --git a/FEXCore/Source/Interface/Core/JIT/AtomicOps.cpp b/FEXCore/Source/In
    auto Src = GetReg(Op->Value);
  
    if (CTX->HostFeatures.SupportsAtomics) {
-@@ -193,7 +193,7 @@
+@@ -193,7 +193,7 @@ DEF_OP(AtomicFetchSub) {
    const auto EmitSize = ConvertSize(IROp);
    const auto SubEmitSize = ConvertSubRegSize8(IROp->Size);
  
@@ -181,7 +183,7 @@ diff --git a/FEXCore/Source/Interface/Core/JIT/AtomicOps.cpp b/FEXCore/Source/In
    auto Src = GetReg(Op->Value);
  
    if (CTX->HostFeatures.SupportsAtomics) {
-@@ -215,7 +215,7 @@
+@@ -215,7 +215,7 @@ DEF_OP(AtomicFetchAnd) {
    const auto EmitSize = ConvertSize(IROp);
    const auto SubEmitSize = ConvertSubRegSize8(IROp->Size);
  
@@ -190,7 +192,7 @@ diff --git a/FEXCore/Source/Interface/Core/JIT/AtomicOps.cpp b/FEXCore/Source/In
    auto Src = GetReg(Op->Value);
  
    if (CTX->HostFeatures.SupportsAtomics) {
-@@ -237,7 +237,7 @@
+@@ -237,7 +237,7 @@ DEF_OP(AtomicFetchCLR) {
    const auto EmitSize = ConvertSize(IROp);
    const auto SubEmitSize = ConvertSubRegSize8(IROp->Size);
  
@@ -199,7 +201,7 @@ diff --git a/FEXCore/Source/Interface/Core/JIT/AtomicOps.cpp b/FEXCore/Source/In
    auto Src = GetReg(Op->Value);
  
    if (CTX->HostFeatures.SupportsAtomics) {
-@@ -258,7 +258,7 @@
+@@ -258,7 +258,7 @@ DEF_OP(AtomicFetchOr) {
    const auto EmitSize = ConvertSize(IROp);
    const auto SubEmitSize = ConvertSubRegSize8(IROp->Size);
  
@@ -208,7 +210,7 @@ diff --git a/FEXCore/Source/Interface/Core/JIT/AtomicOps.cpp b/FEXCore/Source/In
    auto Src = GetReg(Op->Value);
  
    if (CTX->HostFeatures.SupportsAtomics) {
-@@ -279,7 +279,7 @@
+@@ -279,7 +279,7 @@ DEF_OP(AtomicFetchXor) {
    const auto EmitSize = ConvertSize(IROp);
    const auto SubEmitSize = ConvertSubRegSize8(IROp->Size);
  
@@ -217,7 +219,7 @@ diff --git a/FEXCore/Source/Interface/Core/JIT/AtomicOps.cpp b/FEXCore/Source/In
    auto Src = GetReg(Op->Value);
  
    if (CTX->HostFeatures.SupportsAtomics) {
-@@ -300,7 +300,7 @@
+@@ -300,7 +300,7 @@ DEF_OP(AtomicFetchNeg) {
    const auto EmitSize = ConvertSize(IROp);
    const auto SubEmitSize = ConvertSubRegSize8(IROp->Size);
  
@@ -229,7 +231,7 @@ diff --git a/FEXCore/Source/Interface/Core/JIT/AtomicOps.cpp b/FEXCore/Source/In
 diff --git a/FEXCore/Source/Interface/Core/JIT/BranchOps.cpp b/FEXCore/Source/Interface/Core/JIT/BranchOps.cpp
 --- a/FEXCore/Source/Interface/Core/JIT/BranchOps.cpp
 +++ b/FEXCore/Source/Interface/Core/JIT/BranchOps.cpp
-@@ -344,7 +344,7 @@
+@@ -344,7 +344,7 @@ DEF_OP(Thunk) {
  
  DEF_OP(ValidateCode) {
    auto Op = IROp->C<IR::IROp_ValidateCode>();
@@ -241,7 +243,7 @@ diff --git a/FEXCore/Source/Interface/Core/JIT/BranchOps.cpp b/FEXCore/Source/In
 diff --git a/FEXCore/Source/Interface/Core/JIT/JITClass.h b/FEXCore/Source/Interface/Core/JIT/JITClass.h
 --- a/FEXCore/Source/Interface/Core/JIT/JITClass.h
 +++ b/FEXCore/Source/Interface/Core/JIT/JITClass.h
-@@ -321,6 +321,9 @@
+@@ -337,6 +337,9 @@ private:
    }
  
    [[nodiscard]]
@@ -254,12 +256,10 @@ diff --git a/FEXCore/Source/Interface/Core/JIT/JITClass.h b/FEXCore/Source/Inter
 diff --git a/FEXCore/Source/Interface/Core/JIT/MemoryOps.cpp b/FEXCore/Source/Interface/Core/JIT/MemoryOps.cpp
 --- a/FEXCore/Source/Interface/Core/JIT/MemoryOps.cpp
 +++ b/FEXCore/Source/Interface/Core/JIT/MemoryOps.cpp
-@@ -582,6 +582,16 @@
-       stp<ARMEmitter::IndexType::OFFSET>(VTMP1.Q(), VTMP1.Q(), STATE.R(), Op->Offset + i);
-     }
+@@ -584,6 +584,16 @@ DEF_OP(ContextClear) {
    }
-+}
-+
+ }
+ 
 +ARMEmitter::Register Arm64JITCore::GuestMemBase(ARMEmitter::Register Addr, ARMEmitter::XRegister Tmp) {
 +  if (!FEX_GUEST_BASE) {
 +    return Addr;
@@ -268,10 +268,12 @@ diff --git a/FEXCore/Source/Interface/Core/JIT/MemoryOps.cpp b/FEXCore/Source/In
 +  mov(ARMEmitter::Size::i32Bit, Tmp.R(), Addr);
 +  orr(ARMEmitter::Size::i64Bit, Tmp.R(), Tmp.R(), FEX_GUEST_BASE);
 +  return Tmp.R();
- }
- 
++}
++
  ARMEmitter::ExtendedMemOperand Arm64JITCore::GenerateMemOperand(
-@@ -705,7 +715,7 @@
+   IR::OpSize AccessSize, ARMEmitter::Register Base, IR::OrderedNodeWrapper Offset, IR::MemOffsetType OffsetType, uint8_t OffsetScale) {
+   if (Offset.IsInvalid()) {
+@@ -705,7 +715,7 @@ DEF_OP(LoadMem) {
    const auto Op = IROp->C<IR::IROp_LoadMem>();
    const auto OpSize = IROp->Size;
  
@@ -280,7 +282,7 @@ diff --git a/FEXCore/Source/Interface/Core/JIT/MemoryOps.cpp b/FEXCore/Source/In
    const auto MemSrc = GenerateMemOperand(OpSize, MemReg, Op->Offset, Op->OffsetType, Op->OffsetScale);
  
    if (Op->Class == IR::RegClass::GPR) {
-@@ -740,7 +750,7 @@
+@@ -740,7 +750,7 @@ DEF_OP(LoadMem) {
  
  DEF_OP(LoadMemPair) {
    const auto Op = IROp->C<IR::IROp_LoadMemPair>();
@@ -289,7 +291,7 @@ diff --git a/FEXCore/Source/Interface/Core/JIT/MemoryOps.cpp b/FEXCore/Source/In
  
    if (Op->Class == IR::RegClass::GPR) {
      const auto Dst1 = GetReg(Op->OutValue1);
-@@ -768,7 +778,7 @@
+@@ -768,7 +778,7 @@ DEF_OP(LoadMemTSO) {
    const auto Op = IROp->C<IR::IROp_LoadMemTSO>();
    const auto OpSize = IROp->Size;
  
@@ -298,7 +300,7 @@ diff --git a/FEXCore/Source/Interface/Core/JIT/MemoryOps.cpp b/FEXCore/Source/In
  
    if (Op->Class == IR::RegClass::GPR) {
      LOGMAN_THROW_A_FMT(Op->Offset.IsInvalid() || CTX->HostFeatures.SupportsTSOImm9, "unexpected offset");
-@@ -866,7 +876,7 @@
+@@ -866,7 +876,7 @@ DEF_OP(VLoadVectorMasked) {
  
    const auto Dst = GetVReg(Node);
    const auto MaskReg = GetVReg(Op->Mask);
@@ -307,7 +309,7 @@ diff --git a/FEXCore/Source/Interface/Core/JIT/MemoryOps.cpp b/FEXCore/Source/In
  
    if (HostSupportsSVE128 || HostSupportsSVE256) {
      const auto MemSrc = GenerateSVEMemOperand(OpSize, MemReg, Op->Offset, Op->OffsetType, Op->OffsetScale);
-@@ -969,7 +979,7 @@
+@@ -969,7 +979,7 @@ DEF_OP(VStoreVectorMasked) {
  
    const auto RegData = GetVReg(Op->Data);
    const auto MaskReg = GetVReg(Op->Mask);
@@ -316,7 +318,21 @@ diff --git a/FEXCore/Source/Interface/Core/JIT/MemoryOps.cpp b/FEXCore/Source/In
    if (HostSupportsSVE128 || HostSupportsSVE256) {
      const auto MemDst = GenerateSVEMemOperand(OpSize, MemReg, Op->Offset, Op->OffsetType, Op->OffsetScale);
  
-@@ -1233,7 +1243,7 @@
+@@ -1150,6 +1160,13 @@ void Arm64JITCore::Emulate128BitGather(IR::OpSize Size, IR::OpSize ElementSize,
+       }
+     }
+ 
++    if (FEX_GUEST_BASE) {
++      // FineWine 32-bit: the element's address is a guest one; load through the window. Since
++      // FEX-2612 32-bit guests have AVX2, so their gathers come here (the host has no SVE).
++      mov(ARMEmitter::Size::i32Bit, TempMemReg.R(), TempMemReg.R());
++      orr(ARMEmitter::Size::i64Bit, TempMemReg.R(), TempMemReg.R(), FEX_GUEST_BASE);
++    }
++
+     // Now that the address is calculated. Do the load.
+     switch (ElementSize) {
+     case IR::OpSize::i8Bit: ld1<ARMEmitter::SubRegSize::i8Bit>(ResultReg.Q(), i, TempMemReg); break;
+@@ -1233,7 +1250,7 @@ DEF_OP(VLoadVectorGatherMasked) {
      if (BaseAddr.has_value() || OffsetScale != 1) {
        ARMEmitter::Register AddrReg = TMP1;
        if (BaseAddr.has_value()) {
@@ -325,7 +341,7 @@ diff --git a/FEXCore/Source/Interface/Core/JIT/MemoryOps.cpp b/FEXCore/Source/In
        } else {
          ///< OpcodeDispatcher didn't provide a Base address while SVE requires one.
          LoadConstant(ARMEmitter::Size::i64Bit, AddrReg, 0);
-@@ -1368,7 +1378,7 @@
+@@ -1368,7 +1385,7 @@ DEF_OP(VLoadVectorElement) {
  
    const auto Dst = GetVReg(Node);
    const auto DstSrc = GetVReg(Op->DstSrc);
@@ -334,7 +350,7 @@ diff --git a/FEXCore/Source/Interface/Core/JIT/MemoryOps.cpp b/FEXCore/Source/In
  
    LOGMAN_THROW_A_FMT(ElementSize == IR::OpSize::i8Bit || ElementSize == IR::OpSize::i16Bit || ElementSize == IR::OpSize::i32Bit ||
                         ElementSize == IR::OpSize::i64Bit || ElementSize == IR::OpSize::i128Bit,
-@@ -1405,7 +1415,7 @@
+@@ -1405,7 +1422,7 @@ DEF_OP(VStoreVectorElement) {
    const auto ElementSize = IROp->ElementSize;
  
    const auto Value = GetVReg(Op->Value);
@@ -343,7 +359,7 @@ diff --git a/FEXCore/Source/Interface/Core/JIT/MemoryOps.cpp b/FEXCore/Source/In
  
    LOGMAN_THROW_A_FMT(ElementSize == IR::OpSize::i8Bit || ElementSize == IR::OpSize::i16Bit || ElementSize == IR::OpSize::i32Bit ||
                         ElementSize == IR::OpSize::i64Bit || ElementSize == IR::OpSize::i128Bit,
-@@ -1440,7 +1450,7 @@
+@@ -1440,7 +1457,7 @@ DEF_OP(VBroadcastFromMem) {
    const auto ElementSize = IROp->ElementSize;
  
    const auto Dst = GetVReg(Node);
@@ -352,7 +368,7 @@ diff --git a/FEXCore/Source/Interface/Core/JIT/MemoryOps.cpp b/FEXCore/Source/In
  
    LOGMAN_THROW_A_FMT(ElementSize == IR::OpSize::i8Bit || ElementSize == IR::OpSize::i16Bit || ElementSize == IR::OpSize::i32Bit ||
                         ElementSize == IR::OpSize::i64Bit || ElementSize == IR::OpSize::i128Bit,
-@@ -1485,6 +1495,20 @@
+@@ -1485,6 +1502,20 @@ DEF_OP(Push) {
    const auto AddrSrc = GetReg(Op->Addr);
    const auto Dst = GetReg(Node);
  
@@ -373,7 +389,7 @@ diff --git a/FEXCore/Source/Interface/Core/JIT/MemoryOps.cpp b/FEXCore/Source/In
    bool NeedsMoveAfterwards = false;
    if (Dst != AddrSrc) {
      if (Dst == Src) {
-@@ -1570,6 +1594,17 @@
+@@ -1570,6 +1601,17 @@ DEF_OP(PushTwo) {
    auto Src2 = GetReg(Op->Value2);
    const auto Dst = GetReg(Op->Addr);
  
@@ -391,11 +407,10 @@ diff --git a/FEXCore/Source/Interface/Core/JIT/MemoryOps.cpp b/FEXCore/Source/In
    switch (ValueSize) {
    case 4: {
      stp<ARMEmitter::IndexType::PRE>(Src1.W(), Src2.W(), Dst, -2 * ValueSize);
-@@ -1593,6 +1628,19 @@
-   const auto Dst = GetReg(Op->OutValue);
+@@ -1594,6 +1636,19 @@ DEF_OP(Pop) {
  
    LOGMAN_THROW_A_FMT(Dst != Addr, "Invalid");
-+
+ 
 +  if (FEX_GUEST_BASE) {
 +    const auto Host = GuestMemBase(Addr);
 +    switch (Size) {
@@ -408,10 +423,11 @@ diff --git a/FEXCore/Source/Interface/Core/JIT/MemoryOps.cpp b/FEXCore/Source/In
 +    add(ARMEmitter::Size::i32Bit, Addr, Addr, Size);
 +    return;
 +  }
- 
++
    switch (Size) {
    case 1: {
-@@ -1633,6 +1681,17 @@
+     ldrb<ARMEmitter::IndexType::POST>(Dst.W(), Addr, Size);
+@@ -1633,6 +1688,17 @@ DEF_OP(PopTwo) {
    LOGMAN_THROW_A_FMT(Dst1 != Addr && Dst2 != Addr, "Invalid");
    LOGMAN_THROW_A_FMT(Dst1 != Dst2, "Invalid");
  
@@ -429,7 +445,7 @@ diff --git a/FEXCore/Source/Interface/Core/JIT/MemoryOps.cpp b/FEXCore/Source/In
    switch (Size) {
    case 4: {
      ldp<ARMEmitter::IndexType::POST>(Dst1.W(), Dst2.W(), Addr, 2 * Size);
-@@ -1653,7 +1712,7 @@
+@@ -1653,7 +1719,7 @@ DEF_OP(StoreMem) {
    const auto Op = IROp->C<IR::IROp_StoreMem>();
    const auto OpSize = IROp->Size;
  
@@ -438,7 +454,7 @@ diff --git a/FEXCore/Source/Interface/Core/JIT/MemoryOps.cpp b/FEXCore/Source/In
    const auto MemSrc = GenerateMemOperand(OpSize, MemReg, Op->Offset, Op->OffsetType, Op->OffsetScale);
  
    if (Op->Class == IR::RegClass::GPR) {
-@@ -1707,7 +1766,7 @@
+@@ -1707,7 +1773,7 @@ DEF_OP(StoreMemX87SVEOptPredicate) {
    LOGMAN_THROW_A_FMT(HostSupportsSVE128 || HostSupportsSVE256, "StoreMemX87SVEOptPredicate needs SVE support");
  
    const auto RegData = GetVReg(Op->Value);
@@ -447,7 +463,7 @@ diff --git a/FEXCore/Source/Interface/Core/JIT/MemoryOps.cpp b/FEXCore/Source/In
    const auto MemDst = ARMEmitter::SVEMemOperand(MemReg.X(), 0);
  
    switch (IROp->ElementSize) {
-@@ -1735,7 +1794,7 @@
+@@ -1735,7 +1801,7 @@ DEF_OP(LoadMemX87SVEOptPredicate) {
    const auto Op = IROp->C<IR::IROp_LoadMemX87SVEOptPredicate>();
    const auto Dst = GetVReg(Node);
    const auto Predicate = PRED_X87_SVEOPT;
@@ -456,7 +472,7 @@ diff --git a/FEXCore/Source/Interface/Core/JIT/MemoryOps.cpp b/FEXCore/Source/In
  
    LOGMAN_THROW_A_FMT(HostSupportsSVE128 || HostSupportsSVE256, "LoadMemX87SVEOptPredicate needs SVE support");
  
-@@ -1765,7 +1824,7 @@
+@@ -1765,7 +1831,7 @@ DEF_OP(LoadMemX87SVEOptPredicate) {
  DEF_OP(StoreMemPair) {
    const auto Op = IROp->C<IR::IROp_StoreMemPair>();
    const auto OpSize = IROp->Size;
@@ -465,7 +481,7 @@ diff --git a/FEXCore/Source/Interface/Core/JIT/MemoryOps.cpp b/FEXCore/Source/In
  
    if (Op->Class == IR::RegClass::GPR) {
      const auto Src1 = GetZeroableReg(Op->Value1);
-@@ -1792,7 +1851,7 @@
+@@ -1792,7 +1858,7 @@ DEF_OP(StoreMemTSO) {
    const auto Op = IROp->C<IR::IROp_StoreMemTSO>();
    const auto OpSize = IROp->Size;
  
@@ -474,7 +490,7 @@ diff --git a/FEXCore/Source/Interface/Core/JIT/MemoryOps.cpp b/FEXCore/Source/In
  
    if (Op->Class == IR::RegClass::GPR) {
      LOGMAN_THROW_A_FMT(Op->Offset.IsInvalid() || CTX->HostFeatures.SupportsTSOImm9, "unexpected offset");
-@@ -1895,6 +1954,11 @@
+@@ -1895,6 +1961,11 @@ DEF_OP(MemSet) {
      const auto Prefix = GetReg(Op->Prefix);
      add(TMP2, Prefix.X(), MemReg.X());
    }
@@ -486,7 +502,7 @@ diff --git a/FEXCore/Source/Interface/Core/JIT/MemoryOps.cpp b/FEXCore/Source/In
  
    if (!DirectionIsInline) {
      // Backward or forwards implementation depends on flag
-@@ -2129,6 +2193,12 @@
+@@ -2129,6 +2200,12 @@ DEF_OP(MemCpy) {
    mov(TMP1, Length.X());
    mov(TMP2, MemRegDest.X());
    mov(TMP3, MemRegSrc.X());
@@ -499,7 +515,7 @@ diff --git a/FEXCore/Source/Interface/Core/JIT/MemoryOps.cpp b/FEXCore/Source/In
  
    // TMP1 = Length
    // TMP2 = Dest
-@@ -2409,7 +2479,7 @@
+@@ -2409,7 +2486,7 @@ DEF_OP(CacheLineClear) {
  
    auto Op = IROp->C<IR::IROp_CacheLineClear>();
  
@@ -508,7 +524,7 @@ diff --git a/FEXCore/Source/Interface/Core/JIT/MemoryOps.cpp b/FEXCore/Source/In
  
    // Clear dcache only
    // icache doesn't matter here since the guest application shouldn't be calling clflush on JIT code.
-@@ -2439,7 +2509,7 @@
+@@ -2439,7 +2516,7 @@ DEF_OP(CacheLineClean) {
  
    auto Op = IROp->C<IR::IROp_CacheLineClean>();
  
@@ -517,7 +533,7 @@ diff --git a/FEXCore/Source/Interface/Core/JIT/MemoryOps.cpp b/FEXCore/Source/In
  
    // Clean dcache only
    // check host cacheline size again x86_64 size to ensure at least 64 bytes are cleaned
-@@ -2458,7 +2528,7 @@
+@@ -2458,7 +2535,7 @@ DEF_OP(CacheLineClean) {
  DEF_OP(CacheLineZero) {
    auto Op = IROp->C<IR::IROp_CacheLineZero>();
  
@@ -526,7 +542,7 @@ diff --git a/FEXCore/Source/Interface/Core/JIT/MemoryOps.cpp b/FEXCore/Source/In
  
    if (CTX->HostFeatures.SupportsCLZERO) {
      // We can use this instruction directly
-@@ -2478,7 +2548,7 @@
+@@ -2478,7 +2555,7 @@ DEF_OP(CacheLineZero) {
  
  DEF_OP(Prefetch) {
    auto Op = IROp->C<IR::IROp_Prefetch>();
@@ -535,7 +551,7 @@ diff --git a/FEXCore/Source/Interface/Core/JIT/MemoryOps.cpp b/FEXCore/Source/In
  
    // Access size is only ever handled as 8-byte. Even though it is accesssed as a cacheline.
    const auto MemSrc = GenerateMemOperand(IR::OpSize::i64Bit, MemReg, Op->Offset, Op->OffsetType, Op->OffsetScale);
-@@ -2523,7 +2593,7 @@
+@@ -2523,7 +2600,7 @@ DEF_OP(VStoreNonTemporal) {
    const auto Is128Bit = OpSize == IR::OpSize::i128Bit;
  
    const auto Value = GetVReg(Op->Value);
@@ -544,7 +560,7 @@ diff --git a/FEXCore/Source/Interface/Core/JIT/MemoryOps.cpp b/FEXCore/Source/In
    const auto Offset = Op->Offset;
  
    if (Is256Bit) {
-@@ -2550,7 +2620,7 @@
+@@ -2550,7 +2627,7 @@ DEF_OP(VStoreNonTemporalPair) {
    const auto ValueLow = GetVReg(Op->ValueLow);
    const auto ValueHigh = GetVReg(Op->ValueHigh);
  
@@ -553,7 +569,7 @@ diff --git a/FEXCore/Source/Interface/Core/JIT/MemoryOps.cpp b/FEXCore/Source/In
    const auto Offset = Op->Offset;
  
    stnp(ValueLow.Q(), ValueHigh.Q(), MemReg, Offset);
-@@ -2565,7 +2635,7 @@
+@@ -2565,7 +2642,7 @@ DEF_OP(VLoadNonTemporal) {
    const auto Is128Bit = OpSize == IR::OpSize::i128Bit;
  
    const auto Dst = GetVReg(Node);
@@ -562,113 +578,6 @@ diff --git a/FEXCore/Source/Interface/Core/JIT/MemoryOps.cpp b/FEXCore/Source/In
    const auto Offset = Op->Offset;
  
    if (Is256Bit) {
-diff --git a/Source/Windows/Common/InvalidationTracker.cpp b/Source/Windows/Common/InvalidationTracker.cpp
---- a/Source/Windows/Common/InvalidationTracker.cpp
-+++ b/Source/Windows/Common/InvalidationTracker.cpp
-@@ -1,5 +1,7 @@
- // SPDX-License-Identifier: MIT
- 
-+#include <FEXCore/Core/GuestBase.h>
-+#include <algorithm>
- #include <FEXCore/Utils/LogManager.h>
- #include <FEXCore/Utils/TypeDefines.h>
- #include <FEXCore/Utils/SignalScopeGuards.h>
-@@ -332,6 +334,19 @@
- 
- void InvalidationTracker::InvalidateIntervalInternalLocked(uint64_t Address, uint64_t Size) {
-   // NOTE: This assumes CodeInvalidationMutex is locked by the caller
-+  if (FEX_GUEST_BASE) {
-+    // FineWine 32-bit: this tracker works in host addresses, the core in guest ones. Only the
-+    // part of the range that is inside the guest's window holds guest code.
-+    const uint64_t WindowEnd = FEX_GUEST_BASE + (1ULL << 32);
-+    const uint64_t End = Size > ~0ULL - Address ? ~0ULL : Address + Size;
-+    const uint64_t ClippedStart = std::max<uint64_t>(Address, FEX_GUEST_BASE);
-+    const uint64_t ClippedEnd = std::min<uint64_t>(End, WindowEnd);
-+    if (ClippedStart >= ClippedEnd) {
-+      return;
-+    }
-+    Address = ClippedStart - FEX_GUEST_BASE;
-+    Size = ClippedEnd - ClippedStart;
-+  }
-   CTX.InvalidateCodeBuffersCodeRange(Address, Size);
-   for (auto Thread : Threads) {
-     CTX.InvalidateThreadCachedCodeRange(Thread.second, Address, Size);
-diff --git a/Source/Windows/WOW64/Module.cpp b/Source/Windows/WOW64/Module.cpp
---- a/Source/Windows/WOW64/Module.cpp
-+++ b/Source/Windows/WOW64/Module.cpp
-@@ -8,6 +8,7 @@
- 
- // Thanks to André Zwing, whose ideas from https://github.com/AndreRH/hangover this code is based upon
- 
-+#include <FEXCore/Core/GuestBase.h>
- #include <FEXCore/fextl/fmt.h>
- #include <FEXCore/Core/X86Enums.h>
- #include <FEXCore/Core/SignalDelegator.h>
-@@ -489,26 +490,26 @@
-   WowSyscallHandler() = default;
- 
-   static void HandleSyscallImpl(FEXCore::Core::CpuStateFrame* Frame) {
--    const uint64_t ReturnRIP = *(uint32_t*)(Frame->State.gregs[FEXCore::X86State::REG_RSP]); // Return address from the stack
-+    const uint64_t ReturnRIP = *FEXCore::GuestPtr<uint32_t>(Frame->State.gregs[FEXCore::X86State::REG_RSP]); // Return address from the stack
-     uint64_t ReturnRSP = Frame->State.gregs[FEXCore::X86State::REG_RSP] + 4;                 // Stack pointer after popping return address
-     uint64_t ReturnRAX = 0;
- 
--    if (Frame->State.rip == (uint64_t)BridgeInstrs::UnixCall) {
-+    if (Frame->State.rip == FEXCore::GuestAddr((uint64_t)BridgeInstrs::UnixCall)) {
-       struct StackLayout {
-         unixlib_handle_t Handle;
-         UINT32 ID;
-         ULONG32 Args;
--      }* StackArgs = reinterpret_cast<StackLayout*>(ReturnRSP);
-+      }* StackArgs = FEXCore::GuestPtr<StackLayout>(ReturnRSP);
- 
-       Frame->State.gregs[FEXCore::X86State::REG_RSP] = ReturnRSP + sizeof(StackLayout);
-       Frame->State.rip = ReturnRIP;
- 
-       Context::FlushThreadStateContext();
-       Context::UnlockJITContext();
--      ReturnRAX = static_cast<uint64_t>(WineUnixCall(StackArgs->Handle, StackArgs->ID, ULongToPtr(StackArgs->Args)));
-+      ReturnRAX = static_cast<uint64_t>(WineUnixCall(StackArgs->Handle, StackArgs->ID, FEXCore::GuestPtr<void>(StackArgs->Args)));
-       Context::LockJITContext();
-       Frame->State.gregs[FEXCore::X86State::REG_RAX] = ReturnRAX;
--    } else if (Frame->State.rip == (uint64_t)BridgeInstrs::Syscall) {
-+    } else if (Frame->State.rip == FEXCore::GuestAddr((uint64_t)BridgeInstrs::Syscall)) {
-       const uint64_t EntryRAX = Frame->State.gregs[FEXCore::X86State::REG_RAX];
- 
-       Frame->State.gregs[FEXCore::X86State::REG_RSP] = ReturnRSP;
-@@ -517,7 +518,7 @@
-       Context::FlushThreadStateContext();
-       Context::UnlockJITContext();
-       Wow64ProcessPendingCrossProcessItems();
--      ReturnRAX = static_cast<uint64_t>(Wow64SystemServiceEx(static_cast<UINT>(EntryRAX), reinterpret_cast<UINT*>(ReturnRSP + 4)));
-+      ReturnRAX = static_cast<uint64_t>(Wow64SystemServiceEx(static_cast<UINT>(EntryRAX), FEXCore::GuestPtr<UINT>(ReturnRSP + 4)));
-       Context::LockJITContext();
-       Frame->State.gregs[FEXCore::X86State::REG_RAX] = ReturnRAX;
-     }
-@@ -537,11 +538,12 @@
-   }
- 
-   void MarkGuestExecutableRange(FEXCore::Core::InternalThreadState* Thread, uint64_t Start, uint64_t Length) override {
--    InvalidationTracker->ReprotectRWXIntervals(Start, Length);
-+    // The core speaks guest addresses, the tracker host ones.
-+    InvalidationTracker->ReprotectRWXIntervals(reinterpret_cast<uint64_t>(FEXCore::GuestPtr<void>(Start)), Length);
-   }
- 
-   void InvalidateGuestCodeRange(FEXCore::Core::InternalThreadState* Thread, uint64_t Start, uint64_t Length) override {
--    InvalidationTracker->InvalidateAlignedInterval(Start, Length, false);
-+    InvalidationTracker->InvalidateAlignedInterval(reinterpret_cast<uint64_t>(FEXCore::GuestPtr<void>(Start)), Length, false);
-   }
- 
-   void MarkOvercommitRange(uint64_t Start, uint64_t Length) override {
-@@ -872,7 +874,7 @@
-       FEXCORE_PROFILE_INSTANT_INCREMENT(Thread, AccumulatedSMCCount, 1);
-       if (InvalidationTracker->HandleRWXAccessViolation(Thread, Context->Pc, FaultAddress)) {
-         if (CTX->IsAddressInCodeBuffer(Thread, Context->Pc) && !CTX->IsCurrentBlockSingleInst(Thread) &&
--            CTX->IsAddressInCurrentBlock(Thread, FaultAddress & FEXCore::Utils::FEX_PAGE_MASK, FEXCore::Utils::FEX_PAGE_SIZE)) {
-+            CTX->IsAddressInCurrentBlock(Thread, FEXCore::GuestAddr(FaultAddress) & FEXCore::Utils::FEX_PAGE_MASK, FEXCore::Utils::FEX_PAGE_SIZE)) {
-           Context::ReconstructThreadState(Context);
-           LogMan::Msg::DFmt("Handled inline self-modifying code: pc: {:X} rip: {:X} fault: {:X}", Context->Pc,
-                             Thread->CurrentFrame->State.rip, FaultAddress);
 diff --git a/FEXCore/include/FEXCore/Core/GuestBase.h b/FEXCore/include/FEXCore/Core/GuestBase.h
 new file mode 100644
 --- /dev/null
@@ -700,3 +609,104 @@ new file mode 100644
 +  return FEX_GUEST_BASE ? (HostAddress & 0xFFFF'FFFFULL) : HostAddress;
 +}
 +} // namespace FEXCore
+diff --git a/Source/Windows/Common/InvalidationTracker.cpp b/Source/Windows/Common/InvalidationTracker.cpp
+--- a/Source/Windows/Common/InvalidationTracker.cpp
++++ b/Source/Windows/Common/InvalidationTracker.cpp
+@@ -1,5 +1,7 @@
+ // SPDX-License-Identifier: MIT
+ 
++#include <FEXCore/Core/GuestBase.h>
++#include <algorithm>
+ #include <FEXCore/Utils/LogManager.h>
+ #include <FEXCore/Utils/TypeDefines.h>
+ #include <FEXCore/Utils/SignalScopeGuards.h>
+@@ -332,6 +334,19 @@ void InvalidationTracker::InvalidateIntervalInternal(uint64_t Address, uint64_t
+ 
+ void InvalidationTracker::InvalidateIntervalInternalLocked(uint64_t Address, uint64_t Size) {
+   // NOTE: This assumes CodeInvalidationMutex is locked by the caller
++  if (FEX_GUEST_BASE) {
++    // FineWine 32-bit: this tracker works in host addresses, the core in guest ones. Only the
++    // part of the range that is inside the guest's window holds guest code.
++    const uint64_t WindowEnd = FEX_GUEST_BASE + (1ULL << 32);
++    const uint64_t End = Size > ~0ULL - Address ? ~0ULL : Address + Size;
++    const uint64_t ClippedStart = std::max<uint64_t>(Address, FEX_GUEST_BASE);
++    const uint64_t ClippedEnd = std::min<uint64_t>(End, WindowEnd);
++    if (ClippedStart >= ClippedEnd) {
++      return;
++    }
++    Address = ClippedStart - FEX_GUEST_BASE;
++    Size = ClippedEnd - ClippedStart;
++  }
+   CTX.InvalidateCodeBuffersCodeRange(Address, Size);
+   for (auto Thread : Threads) {
+     CTX.InvalidateThreadCachedCodeRange(Thread.second, Address, Size);
+diff --git a/Source/Windows/WOW64/Module.cpp b/Source/Windows/WOW64/Module.cpp
+--- a/Source/Windows/WOW64/Module.cpp
++++ b/Source/Windows/WOW64/Module.cpp
+@@ -8,6 +8,7 @@ $end_info$
+ 
+ // Thanks to André Zwing, whose ideas from https://github.com/AndreRH/hangover this code is based upon
+ 
++#include <FEXCore/Core/GuestBase.h>
+ #include <FEXCore/fextl/fmt.h>
+ #include <FEXCore/Core/X86Enums.h>
+ #include <FEXCore/Core/SignalDelegator.h>
+@@ -540,7 +541,7 @@ public:
+   WowSyscallHandler() = default;
+ 
+   static void HandleSyscallImpl(FEXCore::Core::CpuStateFrame* Frame) {
+-    const uint32_t ReturnRIP = *(uint32_t*)(Frame->State.gregs[FEXCore::X86State::REG_RSP]); // Return address from the stack
++    const uint32_t ReturnRIP = *FEXCore::GuestPtr<uint32_t>(Frame->State.gregs[FEXCore::X86State::REG_RSP]); // Return address from the stack
+     uint32_t ReturnRSP = Frame->State.gregs[FEXCore::X86State::REG_RSP] + 4;                 // Stack pointer after popping return address
+     uint32_t ReturnRAX = 0;
+ 
+@@ -549,14 +550,14 @@ public:
+         unixlib_handle_t Handle;
+         UINT32 ID;
+         ULONG32 Args;
+-      }* StackArgs = reinterpret_cast<StackLayout*>(ReturnRSP);
++      }* StackArgs = FEXCore::GuestPtr<StackLayout>(ReturnRSP);
+ 
+       Frame->State.gregs[FEXCore::X86State::REG_RSP] = ReturnRSP + sizeof(StackLayout);
+       Frame->State.rip = ReturnRIP;
+ 
+       Context::FlushThreadStateContext();
+       Context::UnlockJITContext();
+-      ReturnRAX = static_cast<uint32_t>(WineUnixCall(StackArgs->Handle, StackArgs->ID, ULongToPtr(StackArgs->Args)));
++      ReturnRAX = static_cast<uint32_t>(WineUnixCall(StackArgs->Handle, StackArgs->ID, FEXCore::GuestPtr<void>(StackArgs->Args)));
+       Context::LockJITContext();
+       Frame->State.gregs[FEXCore::X86State::REG_RAX] = ReturnRAX;
+     } else if (Frame->State.rip == static_cast<uint32_t>(reinterpret_cast<uintptr_t>(BridgeInstrs::Syscall))) {
+@@ -568,7 +569,7 @@ public:
+       Context::FlushThreadStateContext();
+       Context::UnlockJITContext();
+       Wow64ProcessPendingCrossProcessItems();
+-      ReturnRAX = static_cast<uint32_t>(Wow64SystemServiceEx(static_cast<UINT>(EntryRAX), reinterpret_cast<UINT*>(ReturnRSP + 4)));
++      ReturnRAX = static_cast<uint32_t>(Wow64SystemServiceEx(static_cast<UINT>(EntryRAX), FEXCore::GuestPtr<UINT>(ReturnRSP + 4)));
+       Context::LockJITContext();
+       Frame->State.gregs[FEXCore::X86State::REG_RAX] = ReturnRAX;
+     }
+@@ -588,11 +589,12 @@ public:
+   }
+ 
+   void MarkGuestExecutableRange(FEXCore::Core::InternalThreadState* Thread, uint64_t Start, uint64_t Length) override {
+-    InvalidationTracker->ReprotectRWXIntervals(Start, Length);
++    // The core speaks guest addresses, the tracker host ones.
++    InvalidationTracker->ReprotectRWXIntervals(reinterpret_cast<uint64_t>(FEXCore::GuestPtr<void>(Start)), Length);
+   }
+ 
+   void InvalidateGuestCodeRange(FEXCore::Core::InternalThreadState* Thread, uint64_t Start, uint64_t Length) override {
+-    InvalidationTracker->InvalidateAlignedInterval(Start, Length, false);
++    InvalidationTracker->InvalidateAlignedInterval(reinterpret_cast<uint64_t>(FEXCore::GuestPtr<void>(Start)), Length, false);
+   }
+ 
+   void MarkOvercommitRange(uint64_t Start, uint64_t Length) override {
+@@ -926,7 +928,7 @@ bool BTCpuResetToConsistentStateImpl(EXCEPTION_POINTERS* Ptrs) {
+       FEXCORE_PROFILE_INSTANT_INCREMENT(Thread, AccumulatedSMCCount, 1);
+       if (InvalidationTracker->HandleRWXAccessViolation(Thread, Context->Pc, FaultAddress)) {
+         if (CTX->IsAddressInCodeBuffer(Thread, Context->Pc) && !CTX->IsCurrentBlockSingleInst(Thread) &&
+-            CTX->IsAddressInCurrentBlock(Thread, FaultAddress & FEXCore::Utils::FEX_PAGE_MASK, FEXCore::Utils::FEX_PAGE_SIZE)) {
++            CTX->IsAddressInCurrentBlock(Thread, FEXCore::GuestAddr(FaultAddress) & FEXCore::Utils::FEX_PAGE_MASK, FEXCore::Utils::FEX_PAGE_SIZE)) {
+           Context::ReconstructThreadState(Context);
+           LogMan::Msg::DFmt("Handled inline self-modifying code: pc: {:X} rip: {:X} fault: {:X}", Context->Pc,
+                             Thread->CurrentFrame->State.rip, FaultAddress);

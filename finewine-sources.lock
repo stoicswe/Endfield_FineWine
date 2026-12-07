@@ -20,7 +20,8 @@ WINE_TAG=wine-11.21
 WINE_COMMIT=2528aff26208257fdbf980666a4f0e66d47563ce
 
 # FEX, x64 emulation (scripts/build-fex.sh), from github.com/FEX-Emu/FEX
-FEX_COMMIT=ea43314f040633c76fb5891ff31d8a7c3dc533b8
+# release FEX-2612 (tag FEX-2612, 2026-12-04)
+FEX_COMMIT=76adaa0f69d5534cd4d6978983d3a165ae39242c
 
 # llvm-mingw, the Windows compiler for FEX and DXMT (scripts/build-fex.sh toolchain),
 # a release archive from github.com/mstorsjo/llvm-mingw
@@ -106,8 +107,8 @@ BREW_OSSLSIGNCODE_MAJOR=2
 # github.com/ValveSoftware/Proton at this commit, with the files in
 # runtime-extras/steam-bridge/lsteamclient copied over it. The digest is of the extracted
 # lsteamclient folder (names and contents), because the archive's own bytes can change.
-STEAM_BRIDGE_PROTON_COMMIT=164e0ccd2ea2b1ec2e5d08dc97f65b184c2539ca
-STEAM_BRIDGE_LSTEAMCLIENT_DIGEST=b286df1df46a70d9e2cc674676afcc6e08b1a56ce472e5add0932b86940657bf
+STEAM_BRIDGE_PROTON_COMMIT=9b2d233cff80aa4070bcd0b75eb784bee7d691e4
+STEAM_BRIDGE_LSTEAMCLIENT_DIGEST=9fa883109e3637727d7201ddeefe41ad1c3706383dec15712904c8d83112ff32
 # Headers the steam.exe helper is compiled against, each from its own Valve repository at the
 # commit Proton 9.0 uses (Proton's archive has those folders empty).
 STEAM_BRIDGE_OPENVR_COMMIT=f51d87ecf8f7903e859b0aa4d617ff1e5f33db5a
@@ -127,7 +128,7 @@ GLDIRECT_COMMIT=69ed709afc1d5a839aec76963a398ffc2f60d6f2
 # commit of its main branch (27.0.0-devel). Patches: patches/kosmickrisp.
 MESA_GIT=https://gitlab.freedesktop.org/mesa/mesa.git
 MESA_VERSION=27.0.0-devel
-MESA_COMMIT=681b4df9a55dd94315f87011ea9a6ec27d3a96bb
+MESA_COMMIT=71b1ea636178819bbe21d5915e9cdd21c06452e7
 
 # What Mesa's build needs for KosmicKrisp (scripts/build-kosmickrisp.sh deps), built as static
 # libraries for macOS 26.0. Mesa compiles the driver's built-in shader code with a tool of its

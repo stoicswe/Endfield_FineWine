@@ -277,7 +277,7 @@ index 1cef7d8..5fef7a7 100644
 +    virtual int32_t GetCachedRelayTicket( uint32_t, void *, uint32_t ) = 0;
 +    virtual void PostConnectionStateMsg( const void *, uint32_t ) = 0;
 +    virtual int8_t GetSTUNServer( int32_t, char *, uint32_t ) = 0;
-+    virtual uint32_t AllowDirectConnectToPeer( const SteamNetworkingIdentity_144 * ) = 0;
++    virtual uint32_t AllowDirectConnectToPeer( const SteamNetworkingIdentity * ) = 0;
 +    virtual uint64_t BeginAsyncRequestFakeIP( int32_t ) = 0;
 +#endif /* __cplusplus */
 +};
@@ -508,14 +508,14 @@ index 9c5cdb5..fb929ed 100644
 +{
 +    struct u_iface u_iface;
 +    uint32_t _ret;
-+    const SteamNetworkingIdentity_144 *identityRemote;
++    const SteamNetworkingIdentity *identityRemote;
 +};
 +
 +struct wow64_ISteamNetworkingSocketsSerialized_SteamNetworkingSocketsSerialized005_AllowDirectConnectToPeer_params
 +{
 +    struct u_iface u_iface;
 +    uint32_t _ret;
-+    W32_PTR(const SteamNetworkingIdentity_144 *identityRemote, identityRemote, const SteamNetworkingIdentity_144 *);
++    W32_PTR(const SteamNetworkingIdentity *identityRemote, identityRemote, const SteamNetworkingIdentity *);
 +};
 +
 +struct ISteamNetworkingSocketsSerialized_SteamNetworkingSocketsSerialized005_BeginAsyncRequestFakeIP_params
@@ -691,7 +691,7 @@ index 64c038c..cbf2d07 100644
 +    return params._ret;
 +}
 +
-+uint32_t __thiscall winISteamNetworkingSocketsSerialized_SteamNetworkingSocketsSerialized005_AllowDirectConnectToPeer(struct w_iface *_this, const SteamNetworkingIdentity_144 *identityRemote)
++uint32_t __thiscall winISteamNetworkingSocketsSerialized_SteamNetworkingSocketsSerialized005_AllowDirectConnectToPeer(struct w_iface *_this, const SteamNetworkingIdentity *identityRemote)
 +{
 +    struct ISteamNetworkingSocketsSerialized_SteamNetworkingSocketsSerialized005_AllowDirectConnectToPeer_params params =
 +    {
