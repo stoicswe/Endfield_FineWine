@@ -10,10 +10,84 @@ its LUID. DXMT made its own from Metal's registry id while Wine (and Vulkan thro
 report Wine's. DXGI and NVAPI now report Wine's when Wine has exactly one adapter, so all
 four agree (checked with a test program that asks all four).
 
+diff --git a/src/dxgi/dxgi_adapter.cpp b/src/dxgi/dxgi_adapter.cpp
+index bdc91da..8cc96b0 100644
+--- a/src/dxgi/dxgi_adapter.cpp
++++ b/src/dxgi/dxgi_adapter.cpp
+@@ -9,6 +9,7 @@
+ #include "dxgi_object.hpp"
+ #include "d3d10_1.h"
+ #include "Metal.hpp"
++#include "util_d3dkmt.h"
+ 
+ namespace dxmt {
+ 
+@@ -20,6 +21,10 @@ const GUID kWineDXGIAdapterUUID = {0x17399d75,
+ Com<IDXGIOutput> CreateOutput(IMTLDXGIAdapter *pAadapter, HMONITOR monitor, DxgiOptions &options);
+ 
+ LUID GetAdapterLuid(WMT::Device device) {
++  // FineWine: Wine's own id for the adapter when it has one (see FineWineAdapterLuid)
++  LUID wine_luid;
++  if (FineWineAdapterLuid(&wine_luid))
++    return wine_luid;
+     // NOTE: use big-endian registryID, be consistent with MVK
+   return std::bit_cast<LUID>(__builtin_bswap64(device.registryID()));
+ }
+diff --git a/src/nvapi/nvapi.cpp b/src/nvapi/nvapi.cpp
+index e20b7f6..069360d 100644
+--- a/src/nvapi/nvapi.cpp
++++ b/src/nvapi/nvapi.cpp
+@@ -6,6 +6,7 @@
+ #include "util_string.hpp"
+ #include "winemetal.h"
+ #include "wsi_monitor.hpp"
++#include "util_d3dkmt.h"
+ #include <string>
+ #define __NVAPI_EMPTY_SAL
+ #include "nvapi.h"
+@@ -297,6 +298,18 @@ NvAPI_EnumLogicalGPUs(NvLogicalGpuHandle nvGPUHandle[NVAPI_MAX_LOGICAL_GPUS], Nv
+   return NVAPI_OK;
+ }
+ 
++// FineWine: Streamline asks for this before anything else about a GPU and gives up on the
++// adapter without it. A logical GPU is its one physical GPU here, as NvAPI_EnumLogicalGPUs
++// already has it.
++NVAPI_INTERFACE
++NvAPI_GetLogicalGPUFromPhysicalGPU(NvPhysicalGpuHandle hPhysicalGPU, NvLogicalGpuHandle *pLogicalGPU) {
++  if (!hPhysicalGPU || !pLogicalGPU)
++    return NVAPI_INVALID_ARGUMENT;
++
++  *pLogicalGPU = (NvLogicalGpuHandle)hPhysicalGPU;
++  return NVAPI_OK;
++}
++
+ NVAPI_INTERFACE
+ NvAPI_GetPhysicalGPUsFromDisplay(NvDisplayHandle hNvDisp, NvPhysicalGpuHandle nvGPUHandle[NVAPI_MAX_PHYSICAL_GPUS], NvU32 *pGpuCount) {
+   if (!hNvDisp || !nvGPUHandle || !pGpuCount)
+@@ -732,6 +745,9 @@ GetAdapterLuid(WMT::Device device) {
+   /**
+   TODO: duplicated impl in `dxgi_adapter.cpp`
+   */
++  LUID wine_luid;
++  if (FineWineAdapterLuid(&wine_luid))
++    return wine_luid;
+   return std::bit_cast<LUID>(__builtin_bswap64(device.registryID()));
+ }
+ 
+@@ -899,6 +915,8 @@ extern "C" __cdecl void *nvapi_QueryInterface(NvU32 id) {
+     return (void *)&NvAPI_GPU_GetAdapterIdFromPhysicalGpu;
+   case 0x842b066e:
+     return (void *)&NvAPI_GPU_GetLogicalGpuInfo;
++  case 0xadd604d1:
++    return (void *)&NvAPI_GetLogicalGPUFromPhysicalGPU;
+   default:
+     break;
+   }
 diff --git a/src/util/util_d3dkmt.h b/src/util/util_d3dkmt.h
+index 31782ea..b09ccf3 100644
 --- a/src/util/util_d3dkmt.h
 +++ b/src/util/util_d3dkmt.h
-@@ -653,4 +653,51 @@
+@@ -653,4 +653,51 @@ extern "C"
    }
  }
  
@@ -67,75 +141,3 @@ diff --git a/src/util/util_d3dkmt.h b/src/util/util_d3dkmt.h
 +  *luid = cached;
 +  return true;
 +}
-diff --git a/src/nvapi/nvapi.cpp b/src/nvapi/nvapi.cpp
---- a/src/nvapi/nvapi.cpp
-+++ b/src/nvapi/nvapi.cpp
-@@ -6,6 +6,7 @@
- #include "util_string.hpp"
- #include "winemetal.h"
- #include "wsi_monitor.hpp"
-+#include "util_d3dkmt.h"
- #include <string>
- #define __NVAPI_EMPTY_SAL
- #include "nvapi.h"
-@@ -293,7 +294,19 @@
-   for (unsigned i = 0; i < adapter_count; i++) {
-     nvGPUHandle[i] = (NvLogicalGpuHandle)devices.object(i).registryID();
-   }
-+
-+  return NVAPI_OK;
-+}
-+
-+// FineWine: Streamline asks for this before anything else about a GPU and gives up on the
-+// adapter without it. A logical GPU is its one physical GPU here, as NvAPI_EnumLogicalGPUs
-+// already has it.
-+NVAPI_INTERFACE
-+NvAPI_GetLogicalGPUFromPhysicalGPU(NvPhysicalGpuHandle hPhysicalGPU, NvLogicalGpuHandle *pLogicalGPU) {
-+  if (!hPhysicalGPU || !pLogicalGPU)
-+    return NVAPI_INVALID_ARGUMENT;
- 
-+  *pLogicalGPU = (NvLogicalGpuHandle)hPhysicalGPU;
-   return NVAPI_OK;
- }
- 
-@@ -732,6 +745,9 @@
-   /**
-   TODO: duplicated impl in `dxgi_adapter.cpp`
-   */
-+  LUID wine_luid;
-+  if (FineWineAdapterLuid(&wine_luid))
-+    return wine_luid;
-   return std::bit_cast<LUID>(__builtin_bswap64(device.registryID()));
- }
- 
-@@ -899,6 +915,8 @@
-     return (void *)&NvAPI_GPU_GetAdapterIdFromPhysicalGpu;
-   case 0x842b066e:
-     return (void *)&NvAPI_GPU_GetLogicalGpuInfo;
-+  case 0xadd604d1:
-+    return (void *)&NvAPI_GetLogicalGPUFromPhysicalGPU;
-   default:
-     break;
-   }
-diff --git a/src/dxgi/dxgi_adapter.cpp b/src/dxgi/dxgi_adapter.cpp
---- a/src/dxgi/dxgi_adapter.cpp
-+++ b/src/dxgi/dxgi_adapter.cpp
-@@ -8,6 +8,7 @@
- #include "dxgi_object.hpp"
- #include "d3d10_1.h"
- #include "Metal.hpp"
-+#include "util_d3dkmt.h"
- 
- namespace dxmt {
- 
-@@ -19,6 +20,10 @@
- Com<IDXGIOutput> CreateOutput(IMTLDXGIAdapter *pAadapter, HMONITOR monitor, DxgiOptions &options);
- 
- LUID GetAdapterLuid(WMT::Device device) {
-+  // FineWine: Wine's own id for the adapter when it has one (see FineWineAdapterLuid)
-+  LUID wine_luid;
-+  if (FineWineAdapterLuid(&wine_luid))
-+    return wine_luid;
-     // NOTE: use big-endian registryID, be consistent with MVK
-   return std::bit_cast<LUID>(__builtin_bswap64(device.registryID()));
- }

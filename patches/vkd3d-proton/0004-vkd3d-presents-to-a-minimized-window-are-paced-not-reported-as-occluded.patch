@@ -28,12 +28,16 @@ capabilities that were never filled in.
 The occlusion query in Present and the state that only fed it are removed; DXGI_PRESENT_TEST
 always returns S_OK.
 
+Since vkd3d-proton 91320c7 (2026-12-07) that removal is upstream (020fc94): Present no longer
+reports occlusion, and a test present returns S_OK for DXVK's DXGI to judge. What this patch
+still adds is the pacing of blank presents and asking for the surface capabilities first.
+
 Origin: Mach9's vkd3d-proton (github.com/athei/vkd3d-proton, branch macos-patched), commit
 0ca2a9f03bef0a71b6426ad9f1331f21f08324a5 by Alexander Theißen, "vkd3d: Pace presents to a minimized window instead of reporting occlusion.",
 applied to vkd3d-proton 71cae09 with no change to the code. LGPL 2.1 or later, as vkd3d-proton.
 
 diff --git a/libs/vkd3d/swapchain.c b/libs/vkd3d/swapchain.c
-index e7987f2..68f7ac9 100644
+index dd088bd..6dfdbd8 100644
 --- a/libs/vkd3d/swapchain.c
 +++ b/libs/vkd3d/swapchain.c
 @@ -135,6 +135,9 @@ struct present_wait_entry
@@ -46,16 +50,7 @@ index e7987f2..68f7ac9 100644
      bool present_timing_enabled;
  };
  
-@@ -264,8 +267,6 @@ struct dxgi_vk_swap_chain
- 
-         struct vkd3d_swapchain_info pipeline;
- 
--        uint32_t is_occlusion_state; /* Updated atomically. */
--
-         /* State tracking in present tasks on how to deal with swapchain recreation. */
-         bool force_swapchain_recreation;
-         bool is_surface_lost;
-@@ -349,6 +350,7 @@ struct dxgi_vk_swap_chain
+@@ -347,6 +350,7 @@ struct dxgi_vk_swap_chain
          pthread_cond_t cond;
          pthread_mutex_t lock;
          bool skip_waits;
@@ -63,7 +58,7 @@ index e7987f2..68f7ac9 100644
  
          struct
          {
-@@ -361,6 +363,9 @@ struct dxgi_vk_swap_chain
+@@ -359,6 +363,9 @@ struct dxgi_vk_swap_chain
           * accessed by wait thread. */
          uint64_t timing_domain_counter;
          uint64_t timing_property_counter;
@@ -73,7 +68,7 @@ index e7987f2..68f7ac9 100644
      } wait_thread;
  };
  
-@@ -510,7 +515,8 @@ static void dxgi_vk_swap_chain_drain_queue(struct dxgi_vk_swap_chain *chain)
+@@ -508,7 +515,8 @@ static void dxgi_vk_swap_chain_drain_queue(struct dxgi_vk_swap_chain *chain)
  }
  
  static void dxgi_vk_swap_chain_push_present_id(struct dxgi_vk_swap_chain *chain,
@@ -83,7 +78,7 @@ index e7987f2..68f7ac9 100644
  {
      struct present_wait_entry *entry;
      pthread_mutex_lock(&chain->wait_thread.lock);
-@@ -520,6 +526,7 @@ static void dxgi_vk_swap_chain_push_present_id(struct dxgi_vk_swap_chain *chain,
+@@ -518,6 +526,7 @@ static void dxgi_vk_swap_chain_push_present_id(struct dxgi_vk_swap_chain *chain,
      entry->id = present_id;
      entry->present_count = present_count;
      entry->begin_frame_time_ns = begin_frame_time_ns;
@@ -91,7 +86,7 @@ index e7987f2..68f7ac9 100644
      entry->present_timing_enabled = present_timing_enabled;
      pthread_cond_signal(&chain->wait_thread.cond);
      pthread_mutex_unlock(&chain->wait_thread.lock);
-@@ -543,7 +550,13 @@ static void dxgi_vk_swap_chain_cleanup_low_latency(struct dxgi_vk_swap_chain *ch
+@@ -541,7 +550,13 @@ static void dxgi_vk_swap_chain_cleanup_low_latency(struct dxgi_vk_swap_chain *ch
  
  static void dxgi_vk_swap_chain_cleanup_waiter_thread(struct dxgi_vk_swap_chain *chain)
  {
@@ -106,79 +101,7 @@ index e7987f2..68f7ac9 100644
      pthread_join(chain->wait_thread.thread, NULL);
      pthread_mutex_destroy(&chain->wait_thread.lock);
      pthread_cond_destroy(&chain->wait_thread.cond);
-@@ -1002,51 +1015,6 @@ static void dxgi_vk_swap_chain_set_hdr_metadata(struct dxgi_vk_swap_chain *chain
-     VK_CALL(vkSetHdrMetadataEXT(chain->queue->device->vk_device, 1, &chain->present.vk_swapchain, &hdr_metadata));
- }
- 
--#ifdef _WIN32
--static bool dxgi_vk_swap_chain_present_task_is_idle(struct dxgi_vk_swap_chain *chain)
--{
--    uint64_t presented_count = vkd3d_atomic_uint64_load_explicit(&chain->present.present_count, vkd3d_memory_order_acquire);
--    return presented_count == chain->user.present_count;
--}
--
--static bool dxgi_vk_swap_chain_is_occluded(struct dxgi_vk_swap_chain *chain)
--{
--    const struct vkd3d_vk_device_procs *vk_procs = &chain->queue->device->vk_procs;
--    VkPhysicalDevice vk_physical_device = chain->queue->device->vk_physical_device;
--    VkSurfaceCapabilitiesKHR surface_caps;
--
--    VK_CALL(vkGetPhysicalDeviceSurfaceCapabilitiesKHR(vk_physical_device, chain->vk_surface, &surface_caps));
--    /* Win32 jank, when these are 0 we cannot create a swapchain. */
--    return surface_caps.maxImageExtent.width == 0 || surface_caps.maxImageExtent.height == 0;
--}
--#endif
--
--static bool dxgi_vk_swap_chain_present_is_occluded(struct dxgi_vk_swap_chain *chain, UINT flags)
--{
--#ifdef _WIN32
--    uint32_t occlusion_state = vkd3d_atomic_uint32_load_explicit(&chain->present.is_occlusion_state,
--            vkd3d_memory_order_relaxed);
--
--    /* If we are already occluded, or the app is explicitly testing for occlusion,
--     * query the surface directly when the present task is idle to detect state changes.
--     * In the steady non-occluded state, rely on observed behavior from the presentation thread
--     * to avoid an expensive vkGetPhysicalDeviceSurfaceCapabilitiesKHR roundtrip on every present. */
--    if ((occlusion_state || (flags & DXGI_PRESENT_TEST)) && dxgi_vk_swap_chain_present_task_is_idle(chain))
--    {
--        occlusion_state = dxgi_vk_swap_chain_is_occluded(chain);
--        vkd3d_atomic_uint32_store_explicit(&chain->present.is_occlusion_state, occlusion_state,
--                vkd3d_memory_order_relaxed);
--    }
--
--    return occlusion_state != 0;
--#else
--    /* Irrelevant on native build. */
--    (void)chain;
--    (void)flags;
--    return false;
--#endif
--}
--
- static void dxgi_vk_swap_chain_present_callback(void *chain);
- 
- static void dxgi_vk_swap_chain_wait_internal_handle(struct dxgi_vk_swap_chain *chain, bool low_latency_enable)
-@@ -1128,8 +1096,9 @@ static HRESULT STDMETHODCALLTYPE dxgi_vk_swap_chain_Present(IDXGIVkSwapChain2 *i
-             iface, SyncInterval, PresentFlags, pPresentParameters);
-     (void)pPresentParameters;
- 
--    if (dxgi_vk_swap_chain_present_is_occluded(chain, PresentFlags))
--        return DXGI_STATUS_OCCLUDED;
-+    /* A D3D12 swap chain is not occluded when its window is minimized. Such a
-+     * present is queued like any other and paced as if it had been displayed,
-+     * so there is nothing for a test present to report. */
-     if (PresentFlags & DXGI_PRESENT_TEST)
-         return S_OK;
- 
-@@ -2099,7 +2068,6 @@ static void dxgi_vk_swap_chain_recreate_swapchain_in_present_task(struct dxgi_vk
-     VkSurfaceFormatKHR surface_format;
-     VkImageViewCreateInfo view_info;
-     uint32_t override_image_count;
--    bool new_occlusion_state;
-     char count_env[16];
-     VkResult vr;
-     uint32_t i;
-@@ -2110,6 +2078,25 @@ static void dxgi_vk_swap_chain_recreate_swapchain_in_present_task(struct dxgi_vk
+@@ -2061,6 +2076,25 @@ static void dxgi_vk_swap_chain_recreate_swapchain_in_present_task(struct dxgi_vk
      if (chain->present.is_surface_lost)
          return;
  
@@ -204,25 +127,22 @@ index e7987f2..68f7ac9 100644
      /* Hard evidence that we're going ahead with swapchain creation, demote any existing LL2 chain
       * that is not ourselves. */
      d3d12_device_notify_vk_swapchain_creation(chain->queue->device, chain);
-@@ -2126,17 +2113,8 @@ static void dxgi_vk_swap_chain_recreate_swapchain_in_present_task(struct dxgi_vk
+@@ -2077,14 +2111,8 @@ static void dxgi_vk_swap_chain_recreate_swapchain_in_present_task(struct dxgi_vk
      }
      pthread_mutex_unlock(&chain->properties.lock);
  
 -    VK_CALL(vkGetPhysicalDeviceSurfaceCapabilitiesKHR(vk_physical_device, chain->vk_surface, &surface_caps));
      dxgi_vk_swap_chain_update_wait_timing_capabilities(chain);
  
--    /* Win32 quirk. Minimized windows have maximum extents of zero. */
--    new_occlusion_state = surface_caps.maxImageExtent.width == 0 || surface_caps.maxImageExtent.height == 0;
--    vkd3d_atomic_uint32_store_explicit(&chain->present.is_occlusion_state, (uint32_t)new_occlusion_state, vkd3d_memory_order_relaxed);
--
--    /* There is nothing to do. We'll do a dummy present. */
--    if (new_occlusion_state)
+-    /* Win32 quirk. Minimized windows have maximum extents of zero.
+-     * Nothing we can do about it. We'll do a dummy present which pumps latency fences and such. */
+-    if (surface_caps.maxImageExtent.width == 0 || surface_caps.maxImageExtent.height == 0)
 -        return;
 -
      /* Sanity check, this cannot happen on Win32 surfaces, but could happen on Wayland. */
      if (surface_caps.currentExtent.width == UINT32_MAX || surface_caps.currentExtent.height == UINT32_MAX)
      {
-@@ -3155,12 +3133,28 @@ static void dxgi_vk_swap_chain_present_iteration(struct dxgi_vk_swap_chain *chai
+@@ -3103,12 +3131,28 @@ static void dxgi_vk_swap_chain_present_iteration(struct dxgi_vk_swap_chain *chai
      }
  }
  
@@ -252,7 +172,7 @@ index e7987f2..68f7ac9 100644
  }
  
  static void dxgi_vk_swap_chain_delay_next_frame(struct dxgi_vk_swap_chain *chain, uint64_t current_time_ns);
-@@ -3605,6 +3599,26 @@ static void dxgi_vk_swap_chain_delay_next_frame(struct dxgi_vk_swap_chain *chain
+@@ -3553,6 +3597,26 @@ static void dxgi_vk_swap_chain_delay_next_frame(struct dxgi_vk_swap_chain *chain
      }
  }
  
@@ -279,7 +199,7 @@ index e7987f2..68f7ac9 100644
  static void *dxgi_vk_swap_chain_wait_worker(void *chain_)
  {
      struct dxgi_vk_swap_chain *chain = chain_;
-@@ -3658,11 +3672,16 @@ static void *dxgi_vk_swap_chain_wait_worker(void *chain_)
+@@ -3606,11 +3670,16 @@ static void *dxgi_vk_swap_chain_wait_worker(void *chain_)
          else
          {
              dxgi_vk_swap_chain_drain_complete_semaphore(chain, entry.present_count);
@@ -297,14 +217,3 @@ index e7987f2..68f7ac9 100644
              dxgi_vk_swap_chain_delay_next_frame(chain, end_frame_time_ns);
  
          /* If we're rendering with IMMEDIATE, we ignore present timing. */
-@@ -3914,10 +3933,6 @@ static HRESULT dxgi_vk_swap_chain_init(struct dxgi_vk_swap_chain *chain, IDXGIVk
-     if (FAILED(hr = dxgi_vk_swap_chain_create_surface(chain, pFactory)))
-         goto cleanup_common;
- 
--#ifdef _WIN32
--    chain->present.is_occlusion_state = dxgi_vk_swap_chain_is_occluded(chain);
--#endif
--
-     if (FAILED(hr = dxgi_vk_swap_chain_init_sync_objects(chain)))
-         goto cleanup_surface;
- 

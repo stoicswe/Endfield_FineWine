@@ -246,7 +246,7 @@ index d02fcb2..307b426 100644
      * enqueueing in the trampolines since they can never be replayed. */
     bool one_time_submit;
 diff --git a/src/kosmickrisp/vulkan/kk_cmd_draw.c b/src/kosmickrisp/vulkan/kk_cmd_draw.c
-index bd62a17..28faa1b 100644
+index 6cf546c..f69d4cd 100644
 --- a/src/kosmickrisp/vulkan/kk_cmd_draw.c
 +++ b/src/kosmickrisp/vulkan/kk_cmd_draw.c
 @@ -12,6 +12,7 @@
@@ -266,7 +266,7 @@ index bd62a17..28faa1b 100644
  
  #include "vulkan/runtime/vk_render_pass.h"
  #include "vulkan/util/vk_format.h"
-@@ -1211,22 +1214,131 @@ kk_flush_pipeline(struct kk_cmd_buffer *cmd)
+@@ -1212,22 +1215,131 @@ kk_flush_pipeline(struct kk_cmd_buffer *cmd)
     }
  }
  
@@ -407,7 +407,7 @@ index bd62a17..28faa1b 100644
  }
  
  static uint64_t
-@@ -1238,6 +1350,10 @@ kk_heap(struct kk_cmd_buffer *cmd)
+@@ -1239,6 +1351,10 @@ kk_heap(struct kk_cmd_buffer *cmd)
  
     /* We need to free all allocations after each command buffer execution */
     if (!cmd->uses_heap) {
@@ -418,7 +418,7 @@ index bd62a17..28faa1b 100644
        /* Wait for the stages that use the heap in other command buffers. */
        struct mtl_compute_encoder *enc = cs_get_compute(cmd);
        mtl_barrier_after_queue_stages(enc, MTL_STAGE_DISPATCH | MTL_STAGE_VERTEX,
-@@ -1250,7 +1366,7 @@ kk_heap(struct kk_cmd_buffer *cmd)
+@@ -1251,7 +1367,7 @@ kk_heap(struct kk_cmd_buffer *cmd)
                                            MTL_STAGE_DISPATCH,
                                            MTL_VISIBILITY_OPTION_RESOURCE_ALIAS);
  
@@ -427,7 +427,7 @@ index bd62a17..28faa1b 100644
  
        /* Zeroing the allocated index frees everything. Force compute encoder
         * since this path is only taken by tessellation, GS and unroll, which
-@@ -1270,7 +1386,7 @@ kk_heap(struct kk_cmd_buffer *cmd)
+@@ -1271,7 +1387,7 @@ kk_heap(struct kk_cmd_buffer *cmd)
        cmd->uses_heap = true;
     }
  
@@ -436,7 +436,7 @@ index bd62a17..28faa1b 100644
  }
  
  /* GPU-generated indices are allocated from the heap, past its header */
-@@ -1283,7 +1399,7 @@ kk_heap_indices(struct kk_cmd_buffer *cmd)
+@@ -1284,7 +1400,7 @@ kk_heap_indices(struct kk_cmd_buffer *cmd)
     /* TODO_KOSMICKRISP Self-contained until we have rodata at the device. */
     return (struct kk_addr_range){
        .addr = heap + sizeof(struct poly_heap),
@@ -445,7 +445,7 @@ index bd62a17..28faa1b 100644
     };
  }
  
-@@ -1427,7 +1543,7 @@ kk_upload_tess_params(struct kk_cmd_buffer *cmd, struct poly_tess_params *out,
+@@ -1428,7 +1544,7 @@ kk_upload_tess_params(struct kk_cmd_buffer *cmd, struct poly_tess_params *out,
  
     /* heap is allocated by kk_heap */
     /* TODO_KOSMICKRISP Self-contained until we have rodata at the device. */
@@ -454,7 +454,7 @@ index bd62a17..28faa1b 100644
  
     if (!kk_grid_is_indirect(draw->grid)) {
        unsigned in_patches = draw->grid.size.x / args.input_patch_size;
-@@ -3240,8 +3356,9 @@ kk_cmd_draw_generated(struct kk_cmd_buffer *cmd,
+@@ -3241,8 +3357,9 @@ kk_cmd_draw_generated(struct kk_cmd_buffer *cmd,
  
        if (!emulated)
           data.prim = u_decomposed_prim(data.prim);

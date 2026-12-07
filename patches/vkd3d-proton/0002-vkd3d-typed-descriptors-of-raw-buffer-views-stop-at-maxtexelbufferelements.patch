@@ -34,10 +34,10 @@ index 90e7a36..b3d6ec8 100644
  static inline const char *debugstr_guid(const GUID *guid)
  {
 diff --git a/libs/vkd3d/resource.c b/libs/vkd3d/resource.c
-index e48cb74..fbea272 100644
+index 856664c..aa4d9a5 100644
 --- a/libs/vkd3d/resource.c
 +++ b/libs/vkd3d/resource.c
-@@ -6342,8 +6342,8 @@ static bool vkd3d_buffer_view_get_aligned_view(
+@@ -6252,8 +6252,8 @@ static bool vkd3d_buffer_view_get_aligned_view(
          struct d3d12_device *device, struct d3d12_resource *resource,
          DXGI_FORMAT format, unsigned int vk_flags,
          VkDeviceSize first_element, VkDeviceSize num_elements,
@@ -48,7 +48,7 @@ index e48cb74..fbea272 100644
  {
      const struct vkd3d_format *vkd3d_format;
      VkDeviceSize max_resource_elements;
-@@ -6380,7 +6380,25 @@ static bool vkd3d_buffer_view_get_aligned_view(
+@@ -6290,7 +6290,25 @@ static bool vkd3d_buffer_view_get_aligned_view(
          /* Requantizing the typed offset is shaky business if we overflow max_elements when doing so.
           * We can always fall back to 0 offset for the difficult and rare cases. */
  
@@ -75,7 +75,7 @@ index e48cb74..fbea272 100644
          {
              FIXME("Application is attempting to use more elements in a typed buffer (%llu) than supported by device (%llu).\n",
                    (unsigned long long)num_elements, (unsigned long long)max_elements);
-@@ -6420,6 +6438,23 @@ static bool vkd3d_buffer_view_get_aligned_view(
+@@ -6330,6 +6348,23 @@ static bool vkd3d_buffer_view_get_aligned_view(
      return true;
  }
  
@@ -99,7 +99,7 @@ index e48cb74..fbea272 100644
  static bool d3d12_resource_desc_supports_heap_raw_ssbo(struct d3d12_device *device,
          uint32_t stride, bool raw)
  {
-@@ -6704,6 +6739,7 @@ static void vkd3d_create_buffer_srv(vkd3d_cpu_descriptor_va_t desc_va,
+@@ -6614,6 +6649,7 @@ static void vkd3d_create_buffer_srv(vkd3d_cpu_descriptor_va_t desc_va,
      struct vkd3d_view *view = NULL;
      uint32_t vk_write_count = 0;
      struct d3d12_desc_split d;
@@ -107,7 +107,7 @@ index e48cb74..fbea272 100644
      unsigned int vk_flags;
      bool is_byte_address;
      uint32_t info_index;
-@@ -6883,18 +6919,20 @@ static void vkd3d_create_buffer_srv(vkd3d_cpu_descriptor_va_t desc_va,
+@@ -6793,18 +6829,20 @@ static void vkd3d_create_buffer_srv(vkd3d_cpu_descriptor_va_t desc_va,
              addr_info.pNext = NULL;
              addr_info.address = d.view->info.buffer.va;
              addr_info.range = d.view->info.buffer.range;
@@ -131,7 +131,7 @@ index e48cb74..fbea272 100644
  
                      if (!addr_info.format)
                      {
-@@ -6903,6 +6941,8 @@ static void vkd3d_create_buffer_srv(vkd3d_cpu_descriptor_va_t desc_va,
+@@ -6813,6 +6851,8 @@ static void vkd3d_create_buffer_srv(vkd3d_cpu_descriptor_va_t desc_va,
                      }
                  }
              }
@@ -140,7 +140,7 @@ index e48cb74..fbea272 100644
              payload = d3d12_descriptor_heap_get_mapped_payload(d.heap, binding.set, d.offset);
              VK_CALL(vkGetDescriptorEXT(device->vk_device, &get_info,
                      device->device_info.descriptor_buffer_properties.robustUniformTexelBufferDescriptorSize,
-@@ -6916,7 +6956,7 @@ static void vkd3d_create_buffer_srv(vkd3d_cpu_descriptor_va_t desc_va,
+@@ -6826,7 +6866,7 @@ static void vkd3d_create_buffer_srv(vkd3d_cpu_descriptor_va_t desc_va,
              vk_flags = vkd3d_view_flags_from_d3d12_buffer_srv_flags(desc->Buffer.Flags);
              if (!vkd3d_buffer_view_get_aligned_view(device, resource, desc->Format, vk_flags,
                      desc->Buffer.FirstElement, desc->Buffer.NumElements, desc->Buffer.StructureByteStride,
@@ -149,7 +149,7 @@ index e48cb74..fbea272 100644
                  return;
  
              descriptor_info[vk_write_count].buffer_view = view ? view->vk_buffer_view : VK_NULL_HANDLE;
-@@ -7813,6 +7853,7 @@ static void vkd3d_create_buffer_uav(vkd3d_cpu_descriptor_va_t desc_va, struct d3
+@@ -7723,6 +7763,7 @@ static void vkd3d_create_buffer_uav(vkd3d_cpu_descriptor_va_t desc_va, struct d3
      VkDescriptorGetInfoEXT get_info;
      struct vkd3d_view *view = NULL;
      struct d3d12_desc_split d;
@@ -157,7 +157,7 @@ index e48cb74..fbea272 100644
      uint32_t descriptor_index;
      uint32_t counter_offset;
      bool is_byte_address;
-@@ -7964,19 +8005,21 @@ static void vkd3d_create_buffer_uav(vkd3d_cpu_descriptor_va_t desc_va, struct d3
+@@ -7874,19 +7915,21 @@ static void vkd3d_create_buffer_uav(vkd3d_cpu_descriptor_va_t desc_va, struct d3
              addr_info.pNext = NULL;
              addr_info.address = d.view->info.buffer.va;
              addr_info.range = d.view->info.buffer.range;
@@ -182,7 +182,7 @@ index e48cb74..fbea272 100644
  
                      if (!addr_info.format)
                      {
-@@ -7986,6 +8029,9 @@ static void vkd3d_create_buffer_uav(vkd3d_cpu_descriptor_va_t desc_va, struct d3
+@@ -7896,6 +7939,9 @@ static void vkd3d_create_buffer_uav(vkd3d_cpu_descriptor_va_t desc_va, struct d3
                  }
              }
  
@@ -192,7 +192,7 @@ index e48cb74..fbea272 100644
              payload = d3d12_descriptor_heap_get_mapped_payload(d.heap, binding.set, d.offset);
              VK_CALL(vkGetDescriptorEXT(device->vk_device, &get_info,
                      device->device_info.descriptor_buffer_properties.robustStorageTexelBufferDescriptorSize,
-@@ -7999,7 +8045,7 @@ static void vkd3d_create_buffer_uav(vkd3d_cpu_descriptor_va_t desc_va, struct d3
+@@ -7909,7 +7955,7 @@ static void vkd3d_create_buffer_uav(vkd3d_cpu_descriptor_va_t desc_va, struct d3
  
              if (!vkd3d_buffer_view_get_aligned_view(device, resource, desc->Format, flags,
                      desc->Buffer.FirstElement, desc->Buffer.NumElements,

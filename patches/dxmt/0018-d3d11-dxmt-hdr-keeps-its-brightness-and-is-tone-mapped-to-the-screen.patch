@@ -25,9 +25,10 @@ can go up to its current EDR headroom; without CAEDRMetadata, more is clipped. S
 FINEWINE_HDR_LOG=1 prints what the layer was given (tests/runtime/hdr-swapchain.c).
 
 diff --git a/src/d3d11/d3d11_swapchain.cpp b/src/d3d11/d3d11_swapchain.cpp
+index 8dec41f..a2d0741 100644
 --- a/src/d3d11/d3d11_swapchain.cpp
 +++ b/src/d3d11/d3d11_swapchain.cpp
-@@ -1141,7 +1141,8 @@
+@@ -1141,7 +1141,8 @@ public:
    HRESULT STDMETHODCALLTYPE SetHDRMetaData(DXGI_HDR_METADATA_TYPE Type,
                                             UINT Size,
                                             void *pMetaData) override {
@@ -38,9 +39,10 @@ diff --git a/src/d3d11/d3d11_swapchain.cpp b/src/d3d11/d3d11_swapchain.cpp
        presenter->changeHDRMetadata(nullptr);
        return S_OK;
 diff --git a/src/dxmt/dxmt_command.metal b/src/dxmt/dxmt_command.metal
+index c52a949..9bf365c 100644
 --- a/src/dxmt/dxmt_command.metal
 +++ b/src/dxmt/dxmt_command.metal
-@@ -351,18 +351,20 @@
+@@ -351,18 +351,20 @@ float3 to_srgb(float3 linear) {
    else if (present_with_hdr_metadata)
      output_rgb = output_rgb * 80; // to nits
    if (present_with_hdr_metadata) {
@@ -72,9 +74,10 @@ diff --git a/src/dxmt/dxmt_command.metal b/src/dxmt/dxmt_command.metal
    output_rgb *= edr_scale;
    if (present_hdr_pq)
 diff --git a/src/dxmt/dxmt_presenter.cpp b/src/dxmt/dxmt_presenter.cpp
+index e5aec04..d5d9e1d 100644
 --- a/src/dxmt/dxmt_presenter.cpp
 +++ b/src/dxmt/dxmt_presenter.cpp
-@@ -121,29 +121,37 @@
+@@ -121,29 +121,37 @@ Presenter::synchronizeLayerProperties() {
                                                     : nullptr;
    if (unlikely(!pso_valid.test_and_set())) {
      frame_presented_.wait(frame_requested_);
@@ -100,9 +103,7 @@ diff --git a/src/dxmt/dxmt_presenter.cpp b/src/dxmt/dxmt_presenter.cpp
    metadata.edr_scale = 1.0;
 -  metadata.max_content_luminance = 10000;
 -  metadata.max_display_luminance = display_edr_value_.maximum_potential_edr_color_component_value * 100;
-+  metadata.max_display_luminance = headroom * 100;
-+  metadata.max_content_luminance = potential * 100;
- 
+-
 -  if (is_hdr) {
 -    metadata.edr_scale = display_edr_value_.maximum_edr_color_component_value /
 -                display_edr_value_.maximum_potential_edr_color_component_value;
@@ -113,6 +114,9 @@ diff --git a/src/dxmt/dxmt_presenter.cpp b/src/dxmt/dxmt_presenter.cpp
 -           hdr_metadata->max_mastering_luminance, hdr_metadata->max_frame_average_light_level}
 -      );
 -    }
++  metadata.max_display_luminance = headroom * 100;
++  metadata.max_content_luminance = potential * 100;
++
 +  if (is_hdr && hdr_metadata) {
 +    uint32_t peak = std::max<uint32_t>(
 +        {hdr_metadata->max_content_light_level, hdr_metadata->max_mastering_luminance}
@@ -126,9 +130,10 @@ diff --git a/src/dxmt/dxmt_presenter.cpp b/src/dxmt/dxmt_presenter.cpp
      metadata.edr_scale *= 0.8;
  
 diff --git a/src/winemetal/unix/winemetal_unix.c b/src/winemetal/unix/winemetal_unix.c
+index f2b9a26..dd80a05 100644
 --- a/src/winemetal/unix/winemetal_unix.c
 +++ b/src/winemetal/unix/winemetal_unix.c
-@@ -1549,6 +1549,11 @@
+@@ -1549,6 +1549,11 @@ _MTLDevice_newSpatialScaler(void *obj) {
    desc.inputHeight = info->input_height;
    desc.outputWidth = info->output_width;
    desc.outputHeight = info->output_height;
@@ -140,7 +145,7 @@ diff --git a/src/winemetal/unix/winemetal_unix.c b/src/winemetal/unix/winemetal_
    params->ret = (obj_handle_t)[desc newSpatialScalerWithDevice:(id<MTLDevice>)params->device];
    [desc release];
    return STATUS_SUCCESS;
-@@ -2375,6 +2380,10 @@
+@@ -2468,6 +2473,10 @@ _MetalLayer_setColorSpace(void *obj) {
      layer.colorspace = ref;
      layer.wantsExtendedDynamicRangeContent = WMT_COLORSPACE_IS_HDR(colorspace);
      CGColorSpaceRelease(ref);

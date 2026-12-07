@@ -43,7 +43,7 @@ application never resets, and of pools no allocator comes back to, are not swept
 Generated-by: LLM
 ---
 diff --git a/src/kosmickrisp/bridge/mtl_command_buffer.h b/src/kosmickrisp/bridge/mtl_command_buffer.h
-index aba61d00c2..f9161834b8 100644
+index aba61d0..f916183 100644
 --- a/src/kosmickrisp/bridge/mtl_command_buffer.h
 +++ b/src/kosmickrisp/bridge/mtl_command_buffer.h
 @@ -12,6 +12,9 @@
@@ -57,7 +57,7 @@ index aba61d00c2..f9161834b8 100644
  void mtl_begin_command_buffer(mtl_command_buffer *command_buffer,
                                mtl_command_allocator *allocator);
 diff --git a/src/kosmickrisp/bridge/mtl_command_buffer.m b/src/kosmickrisp/bridge/mtl_command_buffer.m
-index fe387fd5a7..e5f648b914 100644
+index fe387fd..e5f648b 100644
 --- a/src/kosmickrisp/bridge/mtl_command_buffer.m
 +++ b/src/kosmickrisp/bridge/mtl_command_buffer.m
 @@ -20,6 +20,15 @@
@@ -77,7 +77,7 @@ index fe387fd5a7..e5f648b914 100644
  mtl_begin_command_buffer(mtl_command_buffer *command_buffer,
                           mtl_command_allocator *allocator)
 diff --git a/src/kosmickrisp/bridge/stubs/mtl_command_buffer.c b/src/kosmickrisp/bridge/stubs/mtl_command_buffer.c
-index 56f01e73ef..f86d23d2a5 100644
+index 56f01e7..f86d23d 100644
 --- a/src/kosmickrisp/bridge/stubs/mtl_command_buffer.c
 +++ b/src/kosmickrisp/bridge/stubs/mtl_command_buffer.c
 @@ -11,6 +11,12 @@ mtl_command_allocator_reset(mtl_command_allocator *allocator)
@@ -94,10 +94,10 @@ index 56f01e73ef..f86d23d2a5 100644
  mtl_begin_command_buffer(mtl_command_buffer *command_buffer,
                           mtl_command_allocator *allocator)
 diff --git a/src/kosmickrisp/vulkan/kk_cmd_buffer.c b/src/kosmickrisp/vulkan/kk_cmd_buffer.c
-index eae4d7ce37..451ae12ffe 100644
+index 961d341..b884adc 100644
 --- a/src/kosmickrisp/vulkan/kk_cmd_buffer.c
 +++ b/src/kosmickrisp/vulkan/kk_cmd_buffer.c
-@@ -69,7 +69,24 @@ kk_cmd_release_resources(struct kk_device *dev, struct kk_cmd_buffer *cmd)
+@@ -73,7 +73,24 @@ kk_cmd_release_resources(struct kk_device *dev, struct kk_cmd_buffer *cmd)
     util_dynarray_clear(&cmd->metal_objects);
  }
  
@@ -123,7 +123,7 @@ index eae4d7ce37..451ae12ffe 100644
  static void
  end_recording(struct kk_cmd_buffer *cmd)
  {
-@@ -105,8 +122,6 @@ end_recording(struct kk_cmd_buffer *cmd)
+@@ -113,8 +130,6 @@ end_recording(struct kk_cmd_buffer *cmd)
     cs_end(cmd);
     kk_fw_hang_cmd_end(cmd);
     mtl_end_command_buffer(cmd->metal.cmd_buf);
@@ -132,7 +132,7 @@ index eae4d7ce37..451ae12ffe 100644
  }
  
  static void
-@@ -121,6 +136,7 @@ kk_destroy_cmd_buffer(struct vk_command_buffer *vk_cmd_buffer)
+@@ -129,6 +144,7 @@ kk_destroy_cmd_buffer(struct vk_command_buffer *vk_cmd_buffer)
  
     /* Ensure closed command buffer for safe returns to pool */
     end_recording(cmd);
@@ -140,7 +140,7 @@ index eae4d7ce37..451ae12ffe 100644
     if (cmd->metal.cmd_buf)
        kk_cmd_pool_return_cmd_buf(pool, cmd->metal.cmd_buf);
     cmd->metal.cmd_buf = NULL;
-@@ -203,6 +219,7 @@ kk_reset_cmd_buffer_internal(struct kk_cmd_buffer *cmd)
+@@ -212,6 +228,7 @@ kk_reset_cmd_buffer_internal(struct kk_cmd_buffer *cmd)
  
     /* Ensure closed command buffer so we can start it again */
     end_recording(cmd);
@@ -148,7 +148,7 @@ index eae4d7ce37..451ae12ffe 100644
     kk_cmd_release_resources(dev, cmd);
  
     cmd->uploader.bo = NULL;
-@@ -265,7 +282,8 @@ kk_BeginCommandBuffer(VkCommandBuffer commandBuffer,
+@@ -274,7 +291,8 @@ kk_BeginCommandBuffer(VkCommandBuffer commandBuffer,
        pBeginInfo->flags & VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
  
     /* vk_command_buffer_begin will reset the command buffer meaning the
@@ -159,7 +159,7 @@ index eae4d7ce37..451ae12ffe 100644
        cmd->metal.allocator = kk_cmd_pool_get_allocator(pool);
  
 diff --git a/src/kosmickrisp/vulkan/kk_cmd_pool.c b/src/kosmickrisp/vulkan/kk_cmd_pool.c
-index e2c2fc81d2..08b814fa1d 100644
+index e2c2fc8..08b814f 100644
 --- a/src/kosmickrisp/vulkan/kk_cmd_pool.c
 +++ b/src/kosmickrisp/vulkan/kk_cmd_pool.c
 @@ -7,11 +7,18 @@
@@ -359,7 +359,7 @@ index e2c2fc81d2..08b814fa1d 100644
  
  void
 diff --git a/src/kosmickrisp/vulkan/kk_cmd_pool.h b/src/kosmickrisp/vulkan/kk_cmd_pool.h
-index 479e70e0a7..ffa9d999b9 100644
+index 479e70e..ffa9d99 100644
 --- a/src/kosmickrisp/vulkan/kk_cmd_pool.h
 +++ b/src/kosmickrisp/vulkan/kk_cmd_pool.h
 @@ -12,11 +12,29 @@

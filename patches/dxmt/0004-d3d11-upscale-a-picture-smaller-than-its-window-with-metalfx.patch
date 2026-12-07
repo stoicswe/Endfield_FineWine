@@ -15,9 +15,10 @@ The Metal bridge reports a layer's size in display pixels for this (two fields a
 WMTLayerProps, filled in by getProps).
 
 diff --git a/src/d3d11/d3d11_swapchain.cpp b/src/d3d11/d3d11_swapchain.cpp
+index 53559c8..a9ab858 100644
 --- a/src/d3d11/d3d11_swapchain.cpp
 +++ b/src/d3d11/d3d11_swapchain.cpp
-@@ -140,7 +140,12 @@
+@@ -140,7 +140,12 @@ public:
      }
  
      if constexpr (EnableMetalFX) {
@@ -31,7 +32,7 @@ diff --git a/src/d3d11/d3d11_swapchain.cpp b/src/d3d11/d3d11_swapchain.cpp
      }
  
      presenter = Rc(new Presenter(pDevice->GetMTLDevice(), layer_weak_,
-@@ -501,6 +506,10 @@
+@@ -501,6 +506,10 @@ public:
        backbuffer_desc_.Height = desc_.Height;
      }
  
@@ -42,7 +43,7 @@ diff --git a/src/d3d11/d3d11_swapchain.cpp b/src/d3d11/d3d11_swapchain.cpp
      ApplyLayerProps();
  
      backbuffer_desc_.Format = desc_.Format;
-@@ -515,24 +524,8 @@
+@@ -515,24 +524,8 @@ public:
      backbuffer_->Release();
  
      if constexpr (EnableMetalFX) {
@@ -68,11 +69,10 @@ diff --git a/src/d3d11/d3d11_swapchain.cpp b/src/d3d11/d3d11_swapchain.cpp
      }
  
      return S_OK;
-@@ -578,7 +571,108 @@
- 
+@@ -579,6 +572,107 @@ public:
      return S_OK;
    };
-+
+ 
 +  /* FineWine: the size the picture is upscaled to with MetalFX before it is shown: the back
 +   * buffer's own size when there is nothing to do.
 +   *
@@ -163,7 +163,7 @@ diff --git a/src/d3d11/d3d11_swapchain.cpp b/src/d3d11/d3d11_swapchain.cpp
 +      CreateUpscaler();
 +    }
 +  }
- 
++
 +  double LayerWidth() {
 +    if constexpr (EnableMetalFX) { if (fx_width_) return fx_width_; }
 +    return desc_.Width;
@@ -177,7 +177,7 @@ diff --git a/src/d3d11/d3d11_swapchain.cpp b/src/d3d11/d3d11_swapchain.cpp
    void ApplyLayerProps() {
      auto target_color_space =
          ConvertColorSpace(desc_.Format == DXGI_FORMAT_R16G16B16A16_FLOAT
-@@ -586,8 +680,8 @@
+@@ -586,8 +680,8 @@ public:
                                : colorspace_,
                            LayerSupportEDR());
      if (presenter->changeLayerProperties(
@@ -188,21 +188,21 @@ diff --git a/src/d3d11/d3d11_swapchain.cpp b/src/d3d11/d3d11_swapchain.cpp
          ))
        device_context_->WaitUntilGPUIdle();
    };
-@@ -779,7 +873,13 @@
+@@ -779,7 +873,13 @@ public:
        auto output = static_cast<MTLDXGIOutput *>(target_.ptr());
        presenter->changeGammaRamp(output->GetGammaRamp());
      }
 +    bool upscaling = false;
-     if constexpr (EnableMetalFX) {
++    if constexpr (EnableMetalFX) {
 +      RecheckUpscaledSize();
 +      upscaling = metalfx_scaler.ptr() != nullptr && upscaled_backbuffer_.ptr() != nullptr;
 +    }
-+    if constexpr (EnableMetalFX) {
+     if constexpr (EnableMetalFX) {
 +      if (upscaling)
        chunk->emitcc([
          this, vsync_duration, backbuffer = backbuffer_->texture(),
          sync_state = SyncFrame(++presentation_count_),
-@@ -797,7 +897,8 @@
+@@ -797,7 +897,8 @@ public:
          ReleaseSemaphore(present_semaphore_, 1, nullptr);
          this->UpdateStatistics(ctx.queue().statistics, ctx.currentFrameId());
        });
@@ -212,7 +212,7 @@ diff --git a/src/d3d11/d3d11_swapchain.cpp b/src/d3d11/d3d11_swapchain.cpp
        chunk->emitcc([
          this, vsync_duration, state = presenter->synchronizeLayerProperties(),
          sync_state = SyncFrame(++presentation_count_),
-@@ -1091,6 +1192,9 @@
+@@ -1091,6 +1192,9 @@ private:
    std::conditional<EnableMetalFX, Rc<SpatialScaler>, std::monostate>::type metalfx_scaler;
    std::conditional<EnableMetalFX, Com<D3D11ResourceCommon>, std::monostate>::type upscaled_backbuffer_;
    float scale_factor = 1.0;
@@ -222,7 +222,7 @@ diff --git a/src/d3d11/d3d11_swapchain.cpp b/src/d3d11/d3d11_swapchain.cpp
  };
  
  HRESULT
-@@ -1124,7 +1228,9 @@
+@@ -1124,7 +1228,9 @@ CreateSwapChain(
    if (ConvertSwapChainFormat(pDesc->Format) == WMTPixelFormatInvalid) {
      return E_INVALIDARG;
    }
@@ -233,23 +233,11 @@ diff --git a/src/d3d11/d3d11_swapchain.cpp b/src/d3d11/d3d11_swapchain.cpp
      if (pDevice->GetMTLDevice().supportsFXSpatialScaler()) {
        *ppSwapChain = new MTLD3D11SwapChain<true>(
            pFactory, pDevice, layer_factory.ptr(), hWnd, pDesc, pFullscreenDesc
-diff --git a/src/winemetal/winemetal.h b/src/winemetal/winemetal.h
---- a/src/winemetal/winemetal.h
-+++ b/src/winemetal/winemetal.h
-@@ -1773,6 +1773,9 @@
-   bool display_sync_enabled;
-   bool framebuffer_only;
-   enum WMTPixelFormat pixel_format;
-+  /* FineWine: the size of the layer on screen in display pixels; filled in by getProps only */
-+  double native_width;
-+  double native_height;
- };
- 
- WINEMETAL_API void MetalLayer_setProps(obj_handle_t layer, const struct WMTLayerProps *props);
 diff --git a/src/winemetal/unix/winemetal_unix.c b/src/winemetal/unix/winemetal_unix.c
+index 218f9e4..d0cbf07 100644
 --- a/src/winemetal/unix/winemetal_unix.c
 +++ b/src/winemetal/unix/winemetal_unix.c
-@@ -1666,6 +1666,21 @@
+@@ -1666,6 +1666,21 @@ _MetalLayer_getProps(void *obj) {
    props->drawable_height = layer.drawableSize.height;
    props->drawable_width = layer.drawableSize.width;
    props->pixel_format = layer.pixelFormat;
@@ -271,3 +259,17 @@ diff --git a/src/winemetal/unix/winemetal_unix.c b/src/winemetal/unix/winemetal_
    return STATUS_SUCCESS;
  }
  
+diff --git a/src/winemetal/winemetal.h b/src/winemetal/winemetal.h
+index 97fffc7..bff4d53 100644
+--- a/src/winemetal/winemetal.h
++++ b/src/winemetal/winemetal.h
+@@ -1773,6 +1773,9 @@ struct WMTLayerProps {
+   bool display_sync_enabled;
+   bool framebuffer_only;
+   enum WMTPixelFormat pixel_format;
++  /* FineWine: the size of the layer on screen in display pixels; filled in by getProps only */
++  double native_width;
++  double native_height;
+ };
+ 
+ WINEMETAL_API void MetalLayer_setProps(obj_handle_t layer, const struct WMTLayerProps *props);

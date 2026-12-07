@@ -30,7 +30,7 @@ Origin: Mach9's vkd3d-proton (github.com/athei/vkd3d-proton, branch macos-patche
 applied to vkd3d-proton 71cae09 with no change to the code. LGPL 2.1 or later, as vkd3d-proton.
 
 diff --git a/libs/vkd3d/swapchain.c b/libs/vkd3d/swapchain.c
-index 26029d7..672c753 100644
+index 71043d5..ba8cc72 100644
 --- a/libs/vkd3d/swapchain.c
 +++ b/libs/vkd3d/swapchain.c
 @@ -367,6 +367,18 @@ struct dxgi_vk_swap_chain
@@ -174,7 +174,7 @@ index 26029d7..672c753 100644
  }
  
  static void dxgi_vk_swap_chain_cleanup_surface(struct dxgi_vk_swap_chain *chain)
-@@ -3195,6 +3315,9 @@ static void dxgi_vk_swap_chain_signal_waitable_handle(struct dxgi_vk_swap_chain
+@@ -3193,6 +3313,9 @@ static void dxgi_vk_swap_chain_signal_waitable_handle(struct dxgi_vk_swap_chain
  
      dxgi_vk_swap_chain_push_present_id(chain, present_count, present_id, chain->request.begin_frame_time_ns,
              blank_interval_ns, chain->present.present_target_enabled);
@@ -184,7 +184,7 @@ index 26029d7..672c753 100644
  }
  
  static void dxgi_vk_swap_chain_delay_next_frame(struct dxgi_vk_swap_chain *chain, uint64_t current_time_ns);
-@@ -3668,7 +3791,6 @@ static void *dxgi_vk_swap_chain_wait_worker(void *chain_)
+@@ -3666,7 +3789,6 @@ static void *dxgi_vk_swap_chain_wait_worker(void *chain_)
      struct vkd3d_queue_timeline_trace_cookie cookie;
      struct present_wait_entry entry;
      uint64_t end_frame_time_ns = 0;
@@ -192,7 +192,7 @@ index 26029d7..672c753 100644
  
      vkd3d_set_thread_name("vkd3d-swapchain-sync");
  
-@@ -3741,24 +3863,11 @@ static void *dxgi_vk_swap_chain_wait_worker(void *chain_)
+@@ -3739,24 +3861,11 @@ static void *dxgi_vk_swap_chain_wait_worker(void *chain_)
  
          dxgi_vk_swap_chain_update_frame_statistics(chain, entry.present_count, entry.id);
  
@@ -222,7 +222,7 @@ index 26029d7..672c753 100644
  
          if (vkd3d_native_sync_handle_is_valid(chain->frame_latency_event_internal))
              vkd3d_native_sync_handle_release(chain->frame_latency_event_internal, 1);
-@@ -3791,12 +3900,18 @@ static HRESULT dxgi_vk_swap_chain_init_waiter_thread(struct dxgi_vk_swap_chain *
+@@ -3789,12 +3898,18 @@ static HRESULT dxgi_vk_swap_chain_init_waiter_thread(struct dxgi_vk_swap_chain *
      pthread_mutex_init(&chain->wait_thread.lock, NULL);
      pthread_cond_init(&chain->wait_thread.cond, NULL);
  

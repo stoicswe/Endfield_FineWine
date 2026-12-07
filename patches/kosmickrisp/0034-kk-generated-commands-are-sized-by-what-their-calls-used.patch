@@ -310,10 +310,10 @@ index 92b2775..837397c 100644
           kk_cmd_bind_root_to_argument_table(
              cmd, bufs.roots + (uint64_t)i * bufs.root_stride_B);
 diff --git a/src/kosmickrisp/vulkan/kk_cmd_draw.c b/src/kosmickrisp/vulkan/kk_cmd_draw.c
-index cf46def..bbcbc9e 100644
+index 852d79a..82a9cfa 100644
 --- a/src/kosmickrisp/vulkan/kk_cmd_draw.c
 +++ b/src/kosmickrisp/vulkan/kk_cmd_draw.c
-@@ -3698,8 +3698,16 @@ kk_cmd_preprocess_draw_generated(
+@@ -3699,8 +3699,16 @@ kk_cmd_preprocess_draw_generated(
        no = "off";
     else if (state_cmd->state.cond_render.enabled)
        no = "conditional rendering";
@@ -332,7 +332,7 @@ index cf46def..bbcbc9e 100644
  
     struct kk_dgc_buffers bufs = {0};
     struct kk_draw_command data = {0};
-@@ -3715,6 +3723,9 @@ kk_cmd_preprocess_draw_generated(
+@@ -3716,6 +3724,9 @@ kk_cmd_preprocess_draw_generated(
     if (!no && !kk_dgc_prepare(state_cmd, layout, info, &params, &bufs))
        no = "no preprocess buffer or memory";
     if (!no) {
@@ -342,7 +342,7 @@ index cf46def..bbcbc9e 100644
        /* With per-sequence root tables only the preprocessing kernel reads
         * the template: in that command buffer's memory then (and the state
         * words in the preprocess buffer), so the state command buffer may be
-@@ -3732,8 +3743,7 @@ kk_cmd_preprocess_draw_generated(
+@@ -3733,8 +3744,7 @@ kk_cmd_preprocess_draw_generated(
     void *icb = NULL;
     uint64_t icb_id = 0;
     uint32_t base = 0;
@@ -352,7 +352,7 @@ index cf46def..bbcbc9e 100644
        no = "no indirect command buffer within the budget";
  
     if (!no) {
-@@ -3769,10 +3779,10 @@ kk_cmd_preprocess_draw_generated(
+@@ -3770,10 +3780,10 @@ kk_cmd_preprocess_draw_generated(
                             .layout = layout,
                             .max_seq = info->maxSequenceCount,
                          }));
@@ -367,7 +367,7 @@ index cf46def..bbcbc9e 100644
                         state_cmd->dgc_icb.arena.cap,
                         cmd == state_cmd ? "" : " (another command buffer)");
     return true;
-@@ -3846,13 +3856,35 @@ kk_cmd_draw_generated(struct kk_cmd_buffer *cmd,
+@@ -3847,13 +3857,35 @@ kk_cmd_draw_generated(struct kk_cmd_buffer *cmd,
  
     struct kk_draw_command data = kk_dgc_draw_command(cmd, vk, info, &bufs);
  

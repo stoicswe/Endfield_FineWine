@@ -21,10 +21,10 @@ logged once per shader.
 Generated-by: LLM
 
 diff --git a/src/kosmickrisp/vulkan/kk_cmd_draw.c b/src/kosmickrisp/vulkan/kk_cmd_draw.c
-index bbcbc9e..6550269 100644
+index 82a9cfa..790a784 100644
 --- a/src/kosmickrisp/vulkan/kk_cmd_draw.c
 +++ b/src/kosmickrisp/vulkan/kk_cmd_draw.c
-@@ -3374,6 +3374,11 @@ kk_dgc_icb_draw_no(struct kk_cmd_buffer *cmd, struct kk_draw_command *data)
+@@ -3375,6 +3375,11 @@ kk_dgc_icb_draw_no(struct kk_cmd_buffer *cmd, struct kk_draw_command *data)
     if (!dev->dgc_icb.on)
        return "off";
  
@@ -36,7 +36,7 @@ index bbcbc9e..6550269 100644
     /* GS, tessellation and transform feedback emulation: per-sequence
      * compute passes */
     if (cmd->state.shaders[MESA_SHADER_TESS_EVAL])
-@@ -3818,6 +3823,18 @@ kk_cmd_draw_preprocessed(struct kk_cmd_buffer *cmd,
+@@ -3819,6 +3824,18 @@ kk_cmd_draw_preprocessed(struct kk_cmd_buffer *cmd,
  
     kk_flush_gfx_state(cmd);
  

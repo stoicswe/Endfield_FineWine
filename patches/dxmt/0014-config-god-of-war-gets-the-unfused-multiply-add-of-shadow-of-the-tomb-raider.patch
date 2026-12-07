@@ -20,9 +20,10 @@ references, a per-game hook that is not ported. The costs of this setting are on
 instruction per mad, in this game only. Not run with the game here.
 
 diff --git a/src/util/config/config.cpp b/src/util/config/config.cpp
+index 2e68c2d..66f4e67 100644
 --- a/src/util/config/config.cpp
 +++ b/src/util/config/config.cpp
-@@ -62,6 +62,11 @@
+@@ -62,6 +62,11 @@ namespace dxmt {
      { R"(\\SotTR\.exe$)", {{
        { "d3d11.defuseFma",   "True" },
      }} },

@@ -23,6 +23,9 @@ then waited for ever on the log file's lock: a 32-bit program hung on its first 
   a PE completion queue, goes through guest(). Every other value it hands back is a handle the
   PE side only stores.
 
+mtld3d v0.18.0 added one more pointer the PE side hands over, screen_sizes_ptr in
+AttachMetalLayerParams (the device's screen-size box); it goes through host() like the others.
+
 host() leaves 64-bit values alone, so applying it twice, or to an address the unix side made
 itself, changes nothing. The base is 0 in every process that is not 32-bit and in every other
 Wine, and the PE build (a Windows target) has no window at all: nothing changes there.
@@ -70,10 +73,10 @@ index d1ca933..5e3eaee 100644
          loop {
              tail.next.store(head, Ordering::Relaxed);
 diff --git a/unix/shared/src/lib.rs b/unix/shared/src/lib.rs
-index f44a67f..840031c 100644
+index 7341cd7..3eff75f 100644
 --- a/unix/shared/src/lib.rs
 +++ b/unix/shared/src/lib.rs
-@@ -28,6 +28,7 @@ pub mod texture_views;
+@@ -31,6 +31,7 @@ pub mod texture_views;
  pub mod trig;
  pub mod tsc;
  pub mod upload_feedback;
@@ -118,11 +121,162 @@ index 4ebf477..c86ec8b 100644
              };
              cell.publish();
          }
+diff --git a/unix/shared/src/wow_window.rs b/unix/shared/src/wow_window.rs
+new file mode 100644
+index 0000000..c38e08c
+--- /dev/null
++++ b/unix/shared/src/wow_window.rs
+@@ -0,0 +1,145 @@
++//! FineWine: the addresses of a 32-bit program in a memory window above 4 GB.
++//!
++//! An arm64 Mac process has no memory below 4 GB, so a FineWine Wine runtime
++//! puts a 32-bit (WoW64) program's whole 4 GB address space in a window at a
++//! base that is a multiple of 4 GB: the program's address `A` is the host
++//! address `base + A`. The runtime's `ntdll.so` exports the base as
++//! `__wine_wow_window_base` (an `unsigned __int64`), which it sets while the
++//! 32-bit main image is mapped, before any DLL loads, and which stays 0 in
++//! every other process and in every other Wine, where this module changes
++//! nothing.
++//!
++//! The i386 PE side sends its pointers as 32-bit values in `u64` fields (thunk
++//! parameters, frame packets, command streams, counters it shares). Every one
++//! of them goes through [`host`] before the unix side dereferences it, and every
++//! address the unix side stores where the PE side reads it back goes through
++//! [`guest`]. A 64-bit process never has memory below 4 GB on macOS, so the
++//! rule `[64 KiB, 4 GiB)` -> `base + A` cannot touch a real host pointer there;
++//! and with base 0 both functions return their argument.
++
++#[cfg(target_os = "macos")]
++mod imp {
++    use core::sync::atomic::{AtomicU64, Ordering};
++
++    /// Not read yet. No real base is odd, since it is a multiple of 4 GiB.
++    const UNREAD: u64 = 1;
++    static BASE: AtomicU64 = AtomicU64::new(UNREAD);
++
++    const SYMBOL: &core::ffi::CStr = c"__wine_wow_window_base";
++
++    // dyld's image list (libSystem), declared here: the libc crate marks its
++    // bindings deprecated in favour of another crate.
++    unsafe extern "C" {
++        fn _dyld_image_count() -> u32;
++        fn _dyld_get_image_name(index: u32) -> *const libc::c_char;
++    }
++
++    fn lookup() -> u64 {
++        // SAFETY: dlsym with RTLD_DEFAULT and a NUL-terminated name only looks
++        // the symbol up; it is the address of ntdll.so's exported u64.
++        let mut address = unsafe { libc::dlsym(libc::RTLD_DEFAULT, SYMBOL.as_ptr()) };
++        if address.is_null() {
++            address = lookup_in_ntdll();
++        }
++        if address.is_null() {
++            return 0;
++        }
++        // SAFETY: the symbol is a naturally aligned u64 in ntdll.so's data,
++        // mapped for the life of the process; ntdll.so writes it only while
++        // the main image is mapped, before this library can be loaded.
++        unsafe { core::ptr::read_volatile(address.cast::<u64>()) }
++    }
++
++    /// The symbol from the `ntdll.so` already loaded, if Wine loaded it with
++    /// `RTLD_LOCAL`, which keeps it out of an `RTLD_DEFAULT` search.
++    fn lookup_in_ntdll() -> *mut libc::c_void {
++        // SAFETY: dyld's image list is read through its own accessors, and
++        // every name it hands back is a NUL-terminated path it keeps.
++        unsafe {
++            let count = _dyld_image_count();
++            for index in 0..count {
++                let name = _dyld_get_image_name(index);
++                if name.is_null() {
++                    continue;
++                }
++                let path = core::ffi::CStr::from_ptr(name).to_bytes();
++                if !path.ends_with(b"/ntdll.so") {
++                    continue;
++                }
++                let handle = libc::dlopen(name, libc::RTLD_NOLOAD | libc::RTLD_LAZY);
++                if handle.is_null() {
++                    continue;
++                }
++                let address = libc::dlsym(handle, SYMBOL.as_ptr());
++                libc::dlclose(handle);
++                if !address.is_null() {
++                    return address;
++                }
++            }
++        }
++        core::ptr::null_mut()
++    }
++
++    #[inline]
++    pub fn base() -> u64 {
++        let base = BASE.load(Ordering::Relaxed);
++        if base != UNREAD {
++            return base;
++        }
++        let base = lookup();
++        BASE.store(base, Ordering::Relaxed);
++        base
++    }
++}
++
++#[cfg(not(target_os = "macos"))]
++mod imp {
++    #[inline]
++    pub const fn base() -> u64 {
++        0
++    }
++}
++
++/// The 32-bit program's window base in this process, 0 when there is none.
++#[inline]
++#[must_use]
++pub fn base() -> u64 {
++    imp::base()
++}
++
++/// The host address of an address the PE side sent.
++///
++/// A value in `[64 KiB, 4 GiB)` is a 32-bit program's address and gets the
++/// window base; 0, small sentinels and every 64-bit value stay as they are.
++#[inline]
++#[must_use]
++pub fn host(address: u64) -> u64 {
++    if (0x1_0000..0x1_0000_0000).contains(&address) {
++        let base = base();
++        if base != 0 {
++            return address | base;
++        }
++    }
++    address
++}
++
++/// [`host`] as a pointer.
++#[inline]
++#[must_use]
++pub fn host_ptr<T>(address: u64) -> *mut T {
++    host(address) as usize as *mut T
++}
++
++/// The address the PE side sees for a host address inside the window.
++///
++/// Anything outside the window (unix-side memory, handles) keeps its 64-bit
++/// value, which the PE side only stores and sends back.
++#[inline]
++#[must_use]
++pub fn guest(address: u64) -> u64 {
++    let base = base();
++    if base != 0 && address >= base && address - base < 0x1_0000_0000 {
++        return address - base;
++    }
++    address
++}
 diff --git a/unix/unix/src/draw.rs b/unix/unix/src/draw.rs
-index 66e9c7c..705bd3c 100644
+index 1e59ca7..389d1b5 100644
 --- a/unix/unix/src/draw.rs
 +++ b/unix/unix/src/draw.rs
-@@ -1472,7 +1472,7 @@ fn emit_draw_view(
+@@ -1539,7 +1539,7 @@ fn emit_draw_view(
          });
      match vertex_source {
          VertexView::Up { record, .. } => {
@@ -131,7 +285,7 @@ index 66e9c7c..705bd3c 100644
              let size = record.size;
              if usize::try_from(size).is_ok_and(|size| size > SET_BYTES_MAX) {
                  enc.bump_up_vertex_oversized();
-@@ -1499,7 +1499,7 @@ fn emit_draw_view(
+@@ -1566,7 +1566,7 @@ fn emit_draw_view(
                  }
                  let (buffer_handle, staged) = enc.ensure_vbib_mtl_buffer(
                      BufferId::from_raw(b.buffer),
@@ -140,7 +294,7 @@ index 66e9c7c..705bd3c 100644
                      b.length,
                      b.generation,
                  );
-@@ -1698,7 +1698,7 @@ fn emit_draw_view(
+@@ -1765,7 +1765,7 @@ fn emit_draw_view(
              base_vertex,
          } => {
              let buffer_id = BufferId::from_raw(record.buffer);
@@ -149,7 +303,7 @@ index 66e9c7c..705bd3c 100644
              let backing_len = record.length;
              let backing_generation = record.generation;
              let offset = record.offset;
-@@ -1782,7 +1782,10 @@ fn emit_draw_view(
+@@ -1849,7 +1849,10 @@ fn emit_draw_view(
              // copies indices into the Metal upload ring. No intermediate native
              // CPU allocation is needed.
              enc.bump_up_indexed();
@@ -161,7 +315,7 @@ index 66e9c7c..705bd3c 100644
              enc.emit_command(Command::draw_indexed_primitives_up(
                  metal_prim,
                  index_count,
-@@ -1803,7 +1806,10 @@ fn emit_draw_view(
+@@ -1870,7 +1873,10 @@ fn emit_draw_view(
              // replay time, so it goes to the same inline-index draw form
              // without a second copy. The vertices were bound above: the
              // caller's buffers, or `VertexView::Up` bytes.
@@ -174,10 +328,10 @@ index 66e9c7c..705bd3c 100644
                  metal_prim,
                  index_count,
 diff --git a/unix/unix/src/encoder.rs b/unix/unix/src/encoder.rs
-index 6477a3e..cb6514e 100644
+index 8a20eaf..b9da922 100644
 --- a/unix/unix/src/encoder.rs
 +++ b/unix/unix/src/encoder.rs
-@@ -1953,7 +1953,11 @@ impl FrameEncoder {
+@@ -1981,7 +1981,11 @@ impl FrameEncoder {
          };
          let staged = matches!(mode, BufferMapMode::Staged);
          let desc = BufferCreateDesc {
@@ -189,8 +343,8 @@ index 6477a3e..cb6514e 100644
 +            },
              length: warmup.backing_len,
              id: warmup.buffer_id,
-             storage_mode: buffer_storage_mode(self.gpu_caps.unified_memory),
-@@ -2010,7 +2014,11 @@ impl FrameEncoder {
+             storage_mode: StorageMode::Shared,
+@@ -2038,7 +2042,11 @@ impl FrameEncoder {
                      mtl_buffer: if staged { MetalHandle::NULL } else { handle },
                      device_buffer: if staged { handle } else { MetalHandle::NULL },
                      is_staged: staged,
@@ -204,7 +358,7 @@ index 6477a3e..cb6514e 100644
                      backing_generation: if staged { 0 } else { warmup.backing_generation },
                      last_submit_seq: current_seq,
 diff --git a/unix/unix/src/encoder/ops.rs b/unix/unix/src/encoder/ops.rs
-index 66dae4a..a067b55 100644
+index badf3c7..61a12b9 100644
 --- a/unix/unix/src/encoder/ops.rs
 +++ b/unix/unix/src/encoder/ops.rs
 @@ -115,7 +115,7 @@ fn execute_control(
@@ -225,7 +379,7 @@ index 66dae4a..a067b55 100644
                      r.length,
                  )),
              )?;
-@@ -423,7 +423,9 @@ fn retained_bytes(span: &records::ByteSpan) -> Result<&[u8], WireError> {
+@@ -440,7 +440,9 @@ fn retained_bytes(span: &records::ByteSpan) -> Result<&[u8], WireError> {
      Ok(unsafe { std::slice::from_raw_parts(address as *const u8, length) })
  }
  fn checked_address(address: u64, length: usize, alignment: usize) -> Result<usize, WireError> {
@@ -237,10 +391,10 @@ index 66dae4a..a067b55 100644
          || !address.is_multiple_of(alignment)
          || address.checked_add(length).is_none()
 diff --git a/unix/unix/src/encoder_service.rs b/unix/unix/src/encoder_service.rs
-index 60f4f8b..7c901ab 100644
+index 7199c60..cd06975 100644
 --- a/unix/unix/src/encoder_service.rs
 +++ b/unix/unix/src/encoder_service.rs
-@@ -328,7 +328,10 @@ pub extern "C" fn create_handler(args: *mut core::ffi::c_void) -> i32 {
+@@ -368,7 +368,10 @@ pub extern "C" fn create_handler(args: *mut core::ffi::c_void) -> i32 {
      // SAFETY: creation retains the immutable config bytes for this synchronous call;
      // the nonempty range was checked above and contains only byte-aligned values.
      let bytes = unsafe {
@@ -252,7 +406,7 @@ index 60f4f8b..7c901ab 100644
      };
      let (config, caps, path) = match decode_settings(bytes) {
          Ok(settings) => settings,
-@@ -340,18 +343,24 @@ pub extern "C" fn create_handler(args: *mut core::ffi::c_void) -> i32 {
+@@ -380,19 +383,25 @@ pub extern "C" fn create_handler(args: *mut core::ffi::c_void) -> i32 {
      let context = EncoderContext {
          device_handle: params.device,
          record_handle: params.record_handle,
@@ -272,6 +426,7 @@ index 60f4f8b..7c901ab 100644
 +        largest_free_word_ptr: mtld3d_shared::wow_window::host(params.largest_free_word_ptr),
 +        guest_page_bytes_ptr: mtld3d_shared::wow_window::host(params.guest_page_bytes_ptr),
 +        guest_pool_bytes_ptr: mtld3d_shared::wow_window::host(params.guest_pool_bytes_ptr),
+         vertex_float_rows,
      };
 -    match EncoderService::new(context, config, caps, path, params.source_clock_ptr) {
 +    match EncoderService::new(
@@ -287,7 +442,7 @@ index 60f4f8b..7c901ab 100644
              params.runtime = Box::into_raw(Box::new(service)) as u64;
              params.result = D3D_OK;
          }
-@@ -478,11 +487,11 @@ pub extern "C" fn submit_handler(args: *mut core::ffi::c_void) -> i32 {
+@@ -519,11 +528,11 @@ pub extern "C" fn submit_handler(args: *mut core::ffi::c_void) -> i32 {
      // SAFETY: the device API lock retains and serializes this live service handle.
      let service = unsafe { EncoderService::from_handle(params.runtime) };
      let frame = EncodedFrame {
@@ -302,7 +457,7 @@ index 60f4f8b..7c901ab 100644
          mode,
          failure_ptr: service.failure_ptr,
          programs: Arc::clone(&service.programs),
-@@ -547,7 +556,7 @@ pub extern "C" fn control_handler(args: *mut core::ffi::c_void) -> i32 {
+@@ -589,7 +598,7 @@ pub extern "C" fn control_handler(args: *mut core::ffi::c_void) -> i32 {
                  // SAFETY: the API call retains the validated texture handle list until return.
                  unsafe {
                      std::slice::from_raw_parts(
@@ -312,10 +467,10 @@ index 60f4f8b..7c901ab 100644
                      )
                  }
 diff --git a/unix/unix/src/handlers.rs b/unix/unix/src/handlers.rs
-index d255f06..0e17102 100644
+index a8b7fd7..b434a1c 100644
 --- a/unix/unix/src/handlers.rs
 +++ b/unix/unix/src/handlers.rs
-@@ -85,8 +85,12 @@ pub extern "C" fn write_log_handler(args: *mut c_void) -> i32 {
+@@ -88,8 +88,12 @@ pub extern "C" fn write_log_handler(args: *mut c_void) -> i32 {
      }
      // SAFETY: PE supplied `ptr`/`len` as a byte slice valid for the call
      // duration; the pointer is non-zero per the check above.
@@ -330,7 +485,7 @@ index d255f06..0e17102 100644
      match params.kind {
          LogLineKind::Ordinary => crate::log_file::write_all(bytes),
          LogLineKind::FaultReport => crate::log_file::write_fault(bytes),
-@@ -120,11 +124,17 @@ pub extern "C" fn open_log_handler(args: *mut c_void) -> i32 {
+@@ -123,11 +127,17 @@ pub extern "C" fn open_log_handler(args: *mut c_void) -> i32 {
      // SAFETY: PE supplied `dir_ptr`/`dir_len` as a byte slice valid for the
      // call duration; the pointer is non-zero per the check above.
      let dir = unsafe {
@@ -350,7 +505,7 @@ index d255f06..0e17102 100644
      };
      let (Ok(dir), Ok(stem)) = (core::str::from_utf8(dir), core::str::from_utf8(stem)) else {
          warn!(target: LOG_TARGET, "OpenLog: the location is not UTF-8, logging to stderr");
-@@ -148,7 +158,9 @@ fn borrowed_utf8<'a>(ptr: u64, len: u32) -> Result<Option<&'a str>, ()> {
+@@ -151,7 +161,9 @@ fn borrowed_utf8<'a>(ptr: u64, len: u32) -> Result<Option<&'a str>, ()> {
      }
      // SAFETY: the PE caller retains the byte-aligned buffer of `len` bytes at
      // `ptr` through this call.
@@ -361,7 +516,7 @@ index d255f06..0e17102 100644
      std::str::from_utf8(bytes).map(Some).map_err(|_| ())
  }
  
-@@ -207,8 +219,12 @@ pub extern "C" fn get_device_info_handler(args: *mut c_void) -> i32 {
+@@ -203,8 +215,12 @@ pub extern "C" fn get_device_info_handler(args: *mut c_void) -> i32 {
              // SAFETY: PE side supplied `name_ptr`/`name_buf_len` as a writable
              // `u8` buffer it owns for the unix-call duration; `buf_len` fits its
              // allocation per the wire contract.
@@ -376,7 +531,7 @@ index d255f06..0e17102 100644
              buf[..copy_len].copy_from_slice(&name_bytes[..copy_len]);
              buf[copy_len] = 0;
              params.name_len = u64::try_from(copy_len).expect("name copy len fits u64");
-@@ -264,7 +280,7 @@ pub extern "C" fn create_command_queue_handler(args: *mut c_void) -> i32 {
+@@ -273,7 +289,7 @@ pub extern "C" fn create_command_queue_handler(args: *mut c_void) -> i32 {
          // valid for the call duration; the pointer is non-zero per the check.
          let bytes = unsafe {
              core::slice::from_raw_parts(
@@ -385,22 +540,22 @@ index d255f06..0e17102 100644
                  params.gate_file_len as usize,
              )
          };
-@@ -310,9 +326,11 @@ pub extern "C" fn attach_metal_layer_handler(args: *mut c_void) -> i32 {
+@@ -318,10 +334,10 @@ pub extern "C" fn attach_metal_layer_handler(args: *mut c_void) -> i32 {
          },
          hdr_enable: params.hdr_enable != 0,
          color_space: params.color_space,
 -        backing_scale_sink_ptr: params.backing_scale_ptr,
 -        cursor_kick_sink_ptr: params.cursor_kick_ptr,
 -        client_surface_request_sink_ptr: params.client_surface_request_ptr,
+-        screen_sizes_sink_ptr: params.screen_sizes_ptr,
 +        backing_scale_sink_ptr: mtld3d_shared::wow_window::host(params.backing_scale_ptr),
 +        cursor_kick_sink_ptr: mtld3d_shared::wow_window::host(params.cursor_kick_ptr),
-+        client_surface_request_sink_ptr: mtld3d_shared::wow_window::host(
-+            params.client_surface_request_ptr,
-+        ),
++        client_surface_request_sink_ptr: mtld3d_shared::wow_window::host(params.client_surface_request_ptr),
++        screen_sizes_sink_ptr: mtld3d_shared::wow_window::host(params.screen_sizes_ptr),
          software_cursor: params.software_cursor,
      };
-     if let Some((view, layer, caps)) = metal::attach_metal_layer(params.device_handle, request) {
-@@ -422,7 +440,10 @@ pub extern "C" fn set_cursor_overlay_handler(args: *mut c_void) -> i32 {
+     if let Some((view, layer, caps)) = metal::attach_metal_layer(params.device_handle, &request) {
+@@ -438,7 +454,10 @@ pub extern "C" fn set_cursor_overlay_handler(args: *mut c_void) -> i32 {
          // valid for the call duration; the pointer is non-zero per the branch
          // and the length was just checked against the sprite's geometry.
          Some(unsafe {
@@ -412,7 +567,7 @@ index d255f06..0e17102 100644
          })
      };
      if metal::set_cursor_overlay(&params, pixels) {
-@@ -638,7 +659,7 @@ pub extern "C" fn blit_texture_to_buffer_handler(args: *mut c_void) -> i32 {
+@@ -654,7 +673,7 @@ pub extern "C" fn blit_texture_to_buffer_handler(args: *mut c_void) -> i32 {
          record: &record,
          device_handle: params.device_handle,
          tex_handle: params.tex_handle,
@@ -421,7 +576,7 @@ index d255f06..0e17102 100644
          dst_len: params.dst_len,
          mip_level: params.mip_level,
          slice: params.slice,
-@@ -757,7 +778,10 @@ pub extern "C" fn destroy_resources_bulk_handler(args: *mut c_void) -> i32 {
+@@ -812,7 +831,10 @@ pub extern "C" fn destroy_resources_bulk_handler(args: *mut c_void) -> i32 {
      // SAFETY: PE supplied `handles_ptr` as a `[u64; count]` valid for the
      // call duration; the handles are read-only here.
      let slice = unsafe {
@@ -434,10 +589,10 @@ index d255f06..0e17102 100644
      destroy_resources_bulk(params.kind, slice);
      STATUS_SUCCESS
 diff --git a/unix/unix/src/metal/buffer.rs b/unix/unix/src/metal/buffer.rs
-index ee4ab2e..42c11a2 100644
+index 3a89117..ac0d870 100644
 --- a/unix/unix/src/metal/buffer.rs
 +++ b/unix/unix/src/metal/buffer.rs
-@@ -105,7 +105,9 @@ pub fn create_buffer(
+@@ -104,7 +104,9 @@ pub fn create_buffer(
              MTLResourceOptions::StorageModeShared
          }
      };
@@ -449,10 +604,10 @@ index ee4ab2e..42c11a2 100644
              target: LOG_TARGET,
              "create_buffer: backing_ptr null (kind={:?} id={:#x})",
 diff --git a/unix/unix/src/metal/command.rs b/unix/unix/src/metal/command.rs
-index 06f50e4..5d3ff11 100644
+index 4aad79b..21bfc1a 100644
 --- a/unix/unix/src/metal/command.rs
 +++ b/unix/unix/src/metal/command.rs
-@@ -259,7 +259,9 @@ pub fn wait_for_gpu_retire(
+@@ -260,7 +260,9 @@ pub fn wait_for_gpu_retire(
      // SAFETY: PE-side `Arc<AtomicU64>::as_ptr()` was handed across; the Arc
      // outlives every in-flight command buffer that references it (device
      // teardown drains pending cmdbufs before dropping the Arc).
@@ -463,7 +618,7 @@ index 06f50e4..5d3ff11 100644
      let through = if atomic.load(Ordering::Acquire) >= target_seq {
          target_seq
      } else {
-@@ -436,7 +438,9 @@ fn record_failed_submit(
+@@ -437,7 +439,9 @@ fn record_failed_submit(
          // pointer. The Arc is kept alive for the device's lifetime, and all
          // command buffers that reference it are drained on device teardown
          // before the Arc drops.
@@ -474,7 +629,7 @@ index 06f50e4..5d3ff11 100644
          atomic.fetch_max(seq, Ordering::Release);
      }
  }
-@@ -597,7 +601,8 @@ pub fn advance_counter(pointer: u64, seq: u64) {
+@@ -600,7 +604,8 @@ pub fn advance_counter(pointer: u64, seq: u64) {
      if pointer != 0 {
          // SAFETY: SubmitFrame carries stable PE AtomicU64 pointers kept live
          // through this call and every registered command buffer's completion.
@@ -484,7 +639,7 @@ index 06f50e4..5d3ff11 100644
          counter.fetch_max(seq, Ordering::Release);
      }
  }
-@@ -2737,7 +2742,8 @@ fn encode_pass(
+@@ -2759,7 +2764,8 @@ fn encode_pass(
          // valid for the call duration per the PassDescriptor wire contract.
          let blits = unsafe {
              core::slice::from_raw_parts(
@@ -494,7 +649,7 @@ index 06f50e4..5d3ff11 100644
                  pass.leading_blits_count as usize,
              )
          };
-@@ -2971,7 +2977,7 @@ fn encode_pass(
+@@ -2987,7 +2993,7 @@ fn encode_pass(
          // valid for the call duration per the PassDescriptor wire contract.
          let commands = unsafe {
              core::slice::from_raw_parts(
@@ -503,7 +658,7 @@ index 06f50e4..5d3ff11 100644
                  pass.command_count as usize,
              )
          };
-@@ -3030,7 +3036,9 @@ fn encode_pass(
+@@ -3046,7 +3052,9 @@ fn encode_pass(
                      encoder.setViewport(viewport);
                  }
                  Some(CommandType::SetVertexBytes) => {
@@ -514,7 +669,7 @@ index 06f50e4..5d3ff11 100644
                      if let Some(ptr) = ptr {
                          let length = to_usize(cmd.param_c);
                          if length > SET_BYTES_MAX {
-@@ -3280,7 +3288,8 @@ fn encode_pass(
+@@ -3296,7 +3304,8 @@ fn encode_pass(
                      }
                  }
                  Some(CommandType::SetVertexBytesAt) => {
@@ -524,7 +679,7 @@ index 06f50e4..5d3ff11 100644
                      if ptr.is_null() {
                          continue;
                      }
-@@ -3293,7 +3302,8 @@ fn encode_pass(
+@@ -3309,7 +3318,8 @@ fn encode_pass(
                      }
                  }
                  Some(CommandType::SetFragmentBytesAt) => {
@@ -534,7 +689,7 @@ index 06f50e4..5d3ff11 100644
                      if ptr.is_null() {
                          continue;
                      }
-@@ -3425,7 +3435,9 @@ fn encode_pass(
+@@ -3441,7 +3451,9 @@ fn encode_pass(
                  Some(CommandType::DrawIndexedPrimitivesUp) => {
                      let prim_type =
                          mtl_primitive_type_or_fallback(cmd.param_a, "DrawIndexedPrimitivesUp");
@@ -545,7 +700,7 @@ index 06f50e4..5d3ff11 100644
                          continue;
                      };
                      let byte_len = to_usize(cmd.param_c);
-@@ -3817,7 +3829,7 @@ pub fn blit_texture_to_buffer(args: &BlitArgs<'_>) -> bool {
+@@ -4115,7 +4127,7 @@ pub fn blit_texture_to_buffer(args: &BlitArgs<'_>) -> bool {
          return false;
      };
  
@@ -555,7 +710,7 @@ index 06f50e4..5d3ff11 100644
          return false;
      };
 diff --git a/unix/unix/src/metal/submission.rs b/unix/unix/src/metal/submission.rs
-index a4e2ef8..8005ae8 100644
+index ef8b9d7..50a843e 100644
 --- a/unix/unix/src/metal/submission.rs
 +++ b/unix/unix/src/metal/submission.rs
 @@ -52,7 +52,10 @@ impl RetirementCounter {
@@ -583,10 +738,10 @@ index a4e2ef8..8005ae8 100644
      }
  }
 diff --git a/unix/unix/src/shader_programs.rs b/unix/unix/src/shader_programs.rs
-index 785721c..81f145f 100644
+index 9e55803..5ca76eb 100644
 --- a/unix/unix/src/shader_programs.rs
 +++ b/unix/unix/src/shader_programs.rs
-@@ -68,7 +68,10 @@ impl ProgramRegistry {
+@@ -71,7 +71,10 @@ impl ProgramRegistry {
          // SAFETY: the caller guarantees readable initialized tokens for this call; the range
          // checks above reject null, overflow, misalignment and oversized slices.
          let tokens = unsafe {
@@ -596,9 +751,9 @@ index 785721c..81f145f 100644
 +                params.token_count as usize,
 +            )
          };
-         let shader = match parse_shader(&params.stage, &tokens) {
+         let shader = match parse_shader(&params.stage, &tokens, self.vertex_float_rows) {
              Ok(shader) => shader,
-@@ -102,7 +105,9 @@ impl ProgramRegistry {
+@@ -105,7 +108,9 @@ impl ProgramRegistry {
              registration
          };
          for (index, semantic) in shader.input_semantics.into_iter().enumerate() {
@@ -610,10 +765,10 @@ index 785721c..81f145f 100644
              // exclusive writable access to this buffer, and index is less than its capacity.
              unsafe { OutPtr::write_opt(out, semantic) };
 diff --git a/windows/core/src/encoder_draw.rs b/windows/core/src/encoder_draw.rs
-index 4c9b424..10d992f 100644
+index 5692e22..9c21611 100644
 --- a/windows/core/src/encoder_draw.rs
 +++ b/windows/core/src/encoder_draw.rs
-@@ -687,7 +687,8 @@ fn read_optional_bytes(reader: &mut SnapshotReader<'_>) -> Result<Option<Scratch
+@@ -688,7 +688,8 @@ fn read_optional_bytes(reader: &mut SnapshotReader<'_>) -> Result<Option<Scratch
      if usize::try_from(record.length).map_err(|_| WireError::InvalidValue)? > isize::MAX as usize {
          return Err(WireError::InvalidValue);
      }
@@ -658,10 +813,10 @@ index 6099d7e..7e9922f 100644
          unsafe { ScratchSlice::from_raw_parts(address, self.length) }
      }
 diff --git a/windows/core/src/encoder_packet/metadata.rs b/windows/core/src/encoder_packet/metadata.rs
-index 25d8ce3..fbae687 100644
+index dfe4770..a283ad0 100644
 --- a/windows/core/src/encoder_packet/metadata.rs
 +++ b/windows/core/src/encoder_packet/metadata.rs
-@@ -434,7 +434,8 @@ impl<'a> FrameView<'a> {
+@@ -429,7 +429,8 @@ impl<'a> FrameView<'a> {
      #[cfg(perf_tracking)]
      pub fn perf(&self) -> Result<Option<&'a FramePerfPayload>, WireError> {
          let source = &self.header.perf;
@@ -672,7 +827,7 @@ index 25d8ce3..fbae687 100644
              || source.count != 1
              || address == 0
 diff --git a/windows/core/src/encoder_packet/replay.rs b/windows/core/src/encoder_packet/replay.rs
-index 922a0bc..a27fe96 100644
+index 5c70322..ebe10df 100644
 --- a/windows/core/src/encoder_packet/replay.rs
 +++ b/windows/core/src/encoder_packet/replay.rs
 @@ -192,7 +192,8 @@ impl CommandCursor {
@@ -855,154 +1010,3 @@ index 3f77f91..0199354 100644
          completion.publish();
      }
  }
-diff --git a/unix/shared/src/wow_window.rs b/unix/shared/src/wow_window.rs
-new file mode 100644
-index 0000000..c38e08c
---- /dev/null
-+++ b/unix/shared/src/wow_window.rs
-@@ -0,0 +1,145 @@
-+//! FineWine: the addresses of a 32-bit program in a memory window above 4 GB.
-+//!
-+//! An arm64 Mac process has no memory below 4 GB, so a FineWine Wine runtime
-+//! puts a 32-bit (WoW64) program's whole 4 GB address space in a window at a
-+//! base that is a multiple of 4 GB: the program's address `A` is the host
-+//! address `base + A`. The runtime's `ntdll.so` exports the base as
-+//! `__wine_wow_window_base` (an `unsigned __int64`), which it sets while the
-+//! 32-bit main image is mapped, before any DLL loads, and which stays 0 in
-+//! every other process and in every other Wine, where this module changes
-+//! nothing.
-+//!
-+//! The i386 PE side sends its pointers as 32-bit values in `u64` fields (thunk
-+//! parameters, frame packets, command streams, counters it shares). Every one
-+//! of them goes through [`host`] before the unix side dereferences it, and every
-+//! address the unix side stores where the PE side reads it back goes through
-+//! [`guest`]. A 64-bit process never has memory below 4 GB on macOS, so the
-+//! rule `[64 KiB, 4 GiB)` -> `base + A` cannot touch a real host pointer there;
-+//! and with base 0 both functions return their argument.
-+
-+#[cfg(target_os = "macos")]
-+mod imp {
-+    use core::sync::atomic::{AtomicU64, Ordering};
-+
-+    /// Not read yet. No real base is odd, since it is a multiple of 4 GiB.
-+    const UNREAD: u64 = 1;
-+    static BASE: AtomicU64 = AtomicU64::new(UNREAD);
-+
-+    const SYMBOL: &core::ffi::CStr = c"__wine_wow_window_base";
-+
-+    // dyld's image list (libSystem), declared here: the libc crate marks its
-+    // bindings deprecated in favour of another crate.
-+    unsafe extern "C" {
-+        fn _dyld_image_count() -> u32;
-+        fn _dyld_get_image_name(index: u32) -> *const libc::c_char;
-+    }
-+
-+    fn lookup() -> u64 {
-+        // SAFETY: dlsym with RTLD_DEFAULT and a NUL-terminated name only looks
-+        // the symbol up; it is the address of ntdll.so's exported u64.
-+        let mut address = unsafe { libc::dlsym(libc::RTLD_DEFAULT, SYMBOL.as_ptr()) };
-+        if address.is_null() {
-+            address = lookup_in_ntdll();
-+        }
-+        if address.is_null() {
-+            return 0;
-+        }
-+        // SAFETY: the symbol is a naturally aligned u64 in ntdll.so's data,
-+        // mapped for the life of the process; ntdll.so writes it only while
-+        // the main image is mapped, before this library can be loaded.
-+        unsafe { core::ptr::read_volatile(address.cast::<u64>()) }
-+    }
-+
-+    /// The symbol from the `ntdll.so` already loaded, if Wine loaded it with
-+    /// `RTLD_LOCAL`, which keeps it out of an `RTLD_DEFAULT` search.
-+    fn lookup_in_ntdll() -> *mut libc::c_void {
-+        // SAFETY: dyld's image list is read through its own accessors, and
-+        // every name it hands back is a NUL-terminated path it keeps.
-+        unsafe {
-+            let count = _dyld_image_count();
-+            for index in 0..count {
-+                let name = _dyld_get_image_name(index);
-+                if name.is_null() {
-+                    continue;
-+                }
-+                let path = core::ffi::CStr::from_ptr(name).to_bytes();
-+                if !path.ends_with(b"/ntdll.so") {
-+                    continue;
-+                }
-+                let handle = libc::dlopen(name, libc::RTLD_NOLOAD | libc::RTLD_LAZY);
-+                if handle.is_null() {
-+                    continue;
-+                }
-+                let address = libc::dlsym(handle, SYMBOL.as_ptr());
-+                libc::dlclose(handle);
-+                if !address.is_null() {
-+                    return address;
-+                }
-+            }
-+        }
-+        core::ptr::null_mut()
-+    }
-+
-+    #[inline]
-+    pub fn base() -> u64 {
-+        let base = BASE.load(Ordering::Relaxed);
-+        if base != UNREAD {
-+            return base;
-+        }
-+        let base = lookup();
-+        BASE.store(base, Ordering::Relaxed);
-+        base
-+    }
-+}
-+
-+#[cfg(not(target_os = "macos"))]
-+mod imp {
-+    #[inline]
-+    pub const fn base() -> u64 {
-+        0
-+    }
-+}
-+
-+/// The 32-bit program's window base in this process, 0 when there is none.
-+#[inline]
-+#[must_use]
-+pub fn base() -> u64 {
-+    imp::base()
-+}
-+
-+/// The host address of an address the PE side sent.
-+///
-+/// A value in `[64 KiB, 4 GiB)` is a 32-bit program's address and gets the
-+/// window base; 0, small sentinels and every 64-bit value stay as they are.
-+#[inline]
-+#[must_use]
-+pub fn host(address: u64) -> u64 {
-+    if (0x1_0000..0x1_0000_0000).contains(&address) {
-+        let base = base();
-+        if base != 0 {
-+            return address | base;
-+        }
-+    }
-+    address
-+}
-+
-+/// [`host`] as a pointer.
-+#[inline]
-+#[must_use]
-+pub fn host_ptr<T>(address: u64) -> *mut T {
-+    host(address) as usize as *mut T
-+}
-+
-+/// The address the PE side sees for a host address inside the window.
-+///
-+/// Anything outside the window (unix-side memory, handles) keeps its 64-bit
-+/// value, which the PE side only stores and sends back.
-+#[inline]
-+#[must_use]
-+pub fn guest(address: u64) -> u64 {
-+    let base = base();
-+    if base != 0 && address >= base && address - base < 0x1_0000_0000 {
-+        return address - base;
-+    }
-+    address
-+}

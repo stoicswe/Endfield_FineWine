@@ -13,9 +13,11 @@ It is now one of the optional instance extensions. Nothing else changes: the swa
 already handled the colour spaces and HDR10 metadata (vkSetHdrMetadataEXT, with
 VK_EXT_hdr_metadata, which the device already enables).
 
+diff --git a/libs/d3d12core/main.c b/libs/d3d12core/main.c
+index fa299e3..9b9ebd7 100644
 --- a/libs/d3d12core/main.c
 +++ b/libs/d3d12core/main.c
-@@ -584,6 +584,9 @@
+@@ -584,6 +584,9 @@ static HRESULT vkd3d_create_instance_global(struct vkd3d_instance **out_instance
          VK_KHR_SURFACE_MAINTENANCE_1_EXTENSION_NAME,
          VK_EXT_SURFACE_MAINTENANCE_1_EXTENSION_NAME,
          VK_KHR_GET_SURFACE_CAPABILITIES_2_EXTENSION_NAME,

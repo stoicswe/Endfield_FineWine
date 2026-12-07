@@ -10,9 +10,10 @@ why it failed to start; it removes a difference from the two games that do. See 
 patch 0057 for what the game needs to start at all.
 
 diff --git a/src/util/config/config.cpp b/src/util/config/config.cpp
+index 36cc140..2e68c2d 100644
 --- a/src/util/config/config.cpp
 +++ b/src/util/config/config.cpp
-@@ -41,7 +41,9 @@
+@@ -41,7 +41,9 @@ namespace dxmt {
  
  
    const static ProfileList g_profiles = {{

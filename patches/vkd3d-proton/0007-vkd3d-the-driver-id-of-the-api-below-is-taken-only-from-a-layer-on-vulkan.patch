@@ -20,10 +20,10 @@ Origin: Mach9's vkd3d-proton (github.com/athei/vkd3d-proton, branch macos-patche
 applied to vkd3d-proton 71cae09 with no change to the code. LGPL 2.1 or later, as vkd3d-proton.
 
 diff --git a/libs/vkd3d/device.c b/libs/vkd3d/device.c
-index 08b9e26..eab2aa6 100644
+index 53da50d..c872979 100644
 --- a/libs/vkd3d/device.c
 +++ b/libs/vkd3d/device.c
-@@ -1876,8 +1876,12 @@ static void vkd3d_physical_device_info_init(struct vkd3d_physical_device_info *i
+@@ -1884,8 +1884,12 @@ static void vkd3d_physical_device_info_init(struct vkd3d_physical_device_info *i
  
      info->supports_opacity_micromap = info->opacity_micromap_features.micromap;
  

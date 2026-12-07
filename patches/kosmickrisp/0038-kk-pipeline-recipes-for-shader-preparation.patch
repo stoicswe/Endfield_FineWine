@@ -51,6 +51,7 @@ app's ShaderPreparation (FineWine Core) and patches/README.md.
 Generated-by: LLM
 ---
 diff --git a/src/kosmickrisp/bridge/mtl_compiler.m b/src/kosmickrisp/bridge/mtl_compiler.m
+index e08766b..aa72310 100644
 --- a/src/kosmickrisp/bridge/mtl_compiler.m
 +++ b/src/kosmickrisp/bridge/mtl_compiler.m
 @@ -21,6 +21,12 @@
@@ -66,12 +67,10 @@ diff --git a/src/kosmickrisp/bridge/mtl_compiler.m b/src/kosmickrisp/bridge/mtl_
  #include <pthread.h>
  #include <limits.h>
  #include <string.h>
-@@ -317,8 +323,400 @@
-    if (!fw_building)
-       pthread_cond_broadcast(&fw_gate_cond);
+@@ -319,6 +325,398 @@
     pthread_mutex_unlock(&fw_gate_lock);
-+}
-+
+ }
+ 
 +
 +/* FineWine: pipeline recipes (FW_KK_RECIPES_DIR, set by the app when shader
 + * preparation or shader list syncing is on).
@@ -275,8 +274,8 @@ diff --git a/src/kosmickrisp/bridge/mtl_compiler.m b/src/kosmickrisp/bridge/mtl_
 +      rel = [std substringFromIndex:base.length + 1];
 +   fw_rec.cache_rel = [rel retain];
 +   return fw_rec.cache_rel;
- }
- 
++}
++
 +/* What Metal puts into a library's compile options besides the options
 + * themselves (see above): the main bundle's resource folder and the modules
 + * cache path, written so that another prefix folder or user cache folder can

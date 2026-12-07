@@ -10,6 +10,7 @@ together).
 Generated-by: LLM
 
 diff --git a/src/winemetal/unix/finewine_shader_activity.h b/src/winemetal/unix/finewine_shader_activity.h
+index e4b1710..fc8deb1 100644
 --- a/src/winemetal/unix/finewine_shader_activity.h
 +++ b/src/winemetal/unix/finewine_shader_activity.h
 @@ -1,4 +1,4 @@
@@ -18,7 +19,7 @@ diff --git a/src/winemetal/unix/finewine_shader_activity.h b/src/winemetal/unix/
   * The block is defined and exported by Wine's win32u.so; winemac.drv draws an overlay from it.
   * Graphics layers (DXMT, mtld3d, MoltenVK, KosmicKrisp) copy this file verbatim.
   * Per compile: two atomic adds and one atomic load. No locks, no allocation, no syscalls.
-@@ -24,6 +24,11 @@
+@@ -24,6 +24,11 @@ struct finewine_shader_activity
      uint32_t reserved;     /* 0 */
      void   (*wake)(void);  /* atomic: set by winemac once Cocoa runs, NULL before.
                                Only signals a CFRunLoopSource: thread-safe, no allocation, never blocks. */
@@ -30,7 +31,7 @@ diff --git a/src/winemetal/unix/finewine_shader_activity.h b/src/winemetal/unix/
  };
  static inline struct finewine_shader_activity *finewine_shader_activity_get(void)
  {
-@@ -54,6 +59,25 @@
+@@ -54,6 +59,25 @@ static inline void finewine_shader_compile_end(struct finewine_shader_activity *
  {
      if (a) __atomic_fetch_add(&a->finished, 1, __ATOMIC_RELEASE);
  }

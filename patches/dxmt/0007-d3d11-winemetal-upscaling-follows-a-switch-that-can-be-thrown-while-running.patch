@@ -8,7 +8,24 @@ FINEWINE_METALFX_AUTO=0 starts with it off, and the state of the notification
 "finewine.metalfx.<process id>" overrides that (1 on, 2 off). MoltenVK reads the same switch
 (patches/moltenvk/0006); the Mac driver's View menu and the FineWine app set it.
 
+diff --git a/src/d3d11/d3d11_swapchain.cpp b/src/d3d11/d3d11_swapchain.cpp
+index a9ab858..8dec41f 100644
+--- a/src/d3d11/d3d11_swapchain.cpp
++++ b/src/d3d11/d3d11_swapchain.cpp
+@@ -1230,7 +1230,10 @@ CreateSwapChain(
+   }
+   /* FineWine: also when nothing asked for it, so that a picture smaller than its window is
+    * upscaled by MetalFX (ChooseUpscaledSize); such a swap chain costs nothing otherwise. */
+-  if (env::getEnvVar("DXMT_METALFX_SPATIAL_SWAPCHAIN") == "1" || env::getEnvVar("FINEWINE_METALFX_AUTO") != "0") {
++  /* FINEWINE_METALFX_AUTO=0 only says that upscaling starts switched off: the switch can be
++   * thrown while the program runs (the Metal bridge reads it, see getProps), so the swap
++   * chain is this kind either way. FINEWINE_METALFX_SWAPCHAIN=0 asks for the plain kind. */
++  if (env::getEnvVar("DXMT_METALFX_SPATIAL_SWAPCHAIN") == "1" || env::getEnvVar("FINEWINE_METALFX_SWAPCHAIN") != "0") {
+     if (pDevice->GetMTLDevice().supportsFXSpatialScaler()) {
+       *ppSwapChain = new MTLD3D11SwapChain<true>(
+           pFactory, pDevice, layer_factory.ptr(), hWnd, pDesc, pFullscreenDesc
 diff --git a/src/winemetal/unix/winemetal_unix.c b/src/winemetal/unix/winemetal_unix.c
+index d0cbf07..ee0ebc1 100644
 --- a/src/winemetal/unix/winemetal_unix.c
 +++ b/src/winemetal/unix/winemetal_unix.c
 @@ -9,8 +9,41 @@
@@ -53,7 +70,7 @@ diff --git a/src/winemetal/unix/winemetal_unix.c b/src/winemetal/unix/winemetal_
  #include "../airconv_thunks.h"
  
  typedef int NTSTATUS;
-@@ -1680,6 +1713,10 @@
+@@ -1680,6 +1713,10 @@ _MetalLayer_getProps(void *obj) {
        scale = 1;
      props->native_width = size.width * scale;
      props->native_height = size.height * scale;
@@ -64,18 +81,3 @@ diff --git a/src/winemetal/unix/winemetal_unix.c b/src/winemetal/unix/winemetal_
    }
    return STATUS_SUCCESS;
  }
-diff --git a/src/d3d11/d3d11_swapchain.cpp b/src/d3d11/d3d11_swapchain.cpp
---- a/src/d3d11/d3d11_swapchain.cpp
-+++ b/src/d3d11/d3d11_swapchain.cpp
-@@ -1230,7 +1230,10 @@
-   }
-   /* FineWine: also when nothing asked for it, so that a picture smaller than its window is
-    * upscaled by MetalFX (ChooseUpscaledSize); such a swap chain costs nothing otherwise. */
--  if (env::getEnvVar("DXMT_METALFX_SPATIAL_SWAPCHAIN") == "1" || env::getEnvVar("FINEWINE_METALFX_AUTO") != "0") {
-+  /* FINEWINE_METALFX_AUTO=0 only says that upscaling starts switched off: the switch can be
-+   * thrown while the program runs (the Metal bridge reads it, see getProps), so the swap
-+   * chain is this kind either way. FINEWINE_METALFX_SWAPCHAIN=0 asks for the plain kind. */
-+  if (env::getEnvVar("DXMT_METALFX_SPATIAL_SWAPCHAIN") == "1" || env::getEnvVar("FINEWINE_METALFX_SWAPCHAIN") != "0") {
-     if (pDevice->GetMTLDevice().supportsFXSpatialScaler()) {
-       *ppSwapChain = new MTLD3D11SwapChain<true>(
-           pFactory, pDevice, layer_factory.ptr(), hWnd, pDesc, pFullscreenDesc

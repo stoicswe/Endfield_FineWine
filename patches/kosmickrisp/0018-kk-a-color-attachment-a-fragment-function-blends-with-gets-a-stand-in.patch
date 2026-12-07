@@ -109,7 +109,7 @@ index 57990b1..88cbc37 100644
     struct kk_attachment stencil_att;
     struct kk_attachment fsr_att;
 diff --git a/src/kosmickrisp/vulkan/kk_cmd_draw.c b/src/kosmickrisp/vulkan/kk_cmd_draw.c
-index 138b854..d17a2f5 100644
+index 3c21ef4..5934ae2 100644
 --- a/src/kosmickrisp/vulkan/kk_cmd_draw.c
 +++ b/src/kosmickrisp/vulkan/kk_cmd_draw.c
 @@ -208,13 +208,40 @@ vk_clear_color_value_to_mtl_clear_color(union VkClearColorValue color,
@@ -205,7 +205,7 @@ index 138b854..d17a2f5 100644
  
     if (render->depth_att.iview) {
        const struct kk_image_view *iview = render->depth_att.iview;
-@@ -1027,12 +1087,40 @@ kk_flush_render_pass(struct kk_cmd_buffer *cmd)
+@@ -1028,12 +1088,40 @@ kk_flush_render_pass(struct kk_cmd_buffer *cmd)
           kk_apply_attachment_store_ops(cmd, true);
  
           kk_set_color_attachments(
@@ -247,7 +247,7 @@ index 138b854..d17a2f5 100644
     /* If render pass state changes and the pass is currently active, end the
      * current encoder and prepare to restart it */
     bool active_render = cmd->metal.render != NULL;
-@@ -1091,6 +1179,8 @@ kk_flush_pipeline(struct kk_cmd_buffer *cmd)
+@@ -1092,6 +1180,8 @@ kk_flush_pipeline(struct kk_cmd_buffer *cmd)
           pass_formats[logical_index] =
              vk_format_to_mtl_pixel_format(render->color_att[i].vk_format);
        }

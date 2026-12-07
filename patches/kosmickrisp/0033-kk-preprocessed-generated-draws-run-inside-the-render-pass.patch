@@ -96,10 +96,10 @@ is not changed here (the same before this patch: the unroll copied index values 
 Generated-by: LLM
 ---
 diff --git a/src/kosmickrisp/vulkan/kk_cmd_buffer.c b/src/kosmickrisp/vulkan/kk_cmd_buffer.c
-index 0e7ebc1..19744d2 100644
+index b884adc..5eddfe7 100644
 --- a/src/kosmickrisp/vulkan/kk_cmd_buffer.c
 +++ b/src/kosmickrisp/vulkan/kk_cmd_buffer.c
-@@ -620,6 +620,17 @@ cs_end(struct kk_cmd_buffer *cmd)
+@@ -624,6 +624,17 @@ cs_end(struct kk_cmd_buffer *cmd)
     }
  
     if (cmd->metal.compute) {
@@ -117,7 +117,7 @@ index 0e7ebc1..19744d2 100644
        end_encoder(cmd, cmd->metal.compute);
        cmd->metal.compute = NULL;
        cmd->dgc_icb.compute_gen++;
-@@ -909,6 +920,7 @@ kk_push_constants(UNUSED struct kk_cmd_buffer *cmd,
+@@ -913,6 +924,7 @@ kk_push_constants(UNUSED struct kk_cmd_buffer *cmd,
                    const VkPushConstantsInfoKHR *info)
  {
     memcpy(desc->root.push + info->offset, info->pValues, info->size);
@@ -125,7 +125,7 @@ index 0e7ebc1..19744d2 100644
     desc->root_dirty = true;
  }
  
-@@ -1045,7 +1057,9 @@ kk_upload_descriptor_root(struct kk_cmd_buffer *cmd,
+@@ -1049,7 +1061,9 @@ kk_upload_descriptor_root(struct kk_cmd_buffer *cmd,
  {
     struct kk_descriptor_state *desc = kk_get_descriptors_state(cmd, bind_point);
     struct kk_root_descriptor_table *root = &desc->root;
@@ -708,10 +708,10 @@ index c0a8d29..92b2775 100644
  
     if (icb) {
 diff --git a/src/kosmickrisp/vulkan/kk_cmd_draw.c b/src/kosmickrisp/vulkan/kk_cmd_draw.c
-index 0d733af..cf46def 100644
+index 03bd146..852d79a 100644
 --- a/src/kosmickrisp/vulkan/kk_cmd_draw.c
 +++ b/src/kosmickrisp/vulkan/kk_cmd_draw.c
-@@ -1690,6 +1690,100 @@ kk_upload_geometry_params(struct kk_cmd_buffer *cmd,
+@@ -1691,6 +1691,100 @@ kk_upload_geometry_params(struct kk_cmd_buffer *cmd,
     return kk_pool_upload(cmd, &params, sizeof(params), 8).gpu;
  }
  
@@ -812,7 +812,7 @@ index 0d733af..cf46def 100644
  static void
  kk_flush_dynamic_state(struct kk_cmd_buffer *cmd)
  {
-@@ -1793,35 +1887,13 @@ kk_flush_dynamic_state(struct kk_cmd_buffer *cmd)
+@@ -1794,35 +1888,13 @@ kk_flush_dynamic_state(struct kk_cmd_buffer *cmd)
         * - Clamp On, Clip On:
         *     Use Metal's clip mode, and emulate clamp in the fragment shader.
         */
@@ -849,7 +849,7 @@ index 0d733af..cf46def 100644
        desc->root_dirty = true;
     }
  
-@@ -1857,22 +1929,7 @@ kk_flush_dynamic_state(struct kk_cmd_buffer *cmd)
+@@ -1858,22 +1930,7 @@ kk_flush_dynamic_state(struct kk_cmd_buffer *cmd)
  
     if (IS_DIRTY(VI) || IS_DIRTY(VI_BINDINGS_VALID) ||
         IS_DIRTY(VI_BINDING_STRIDES) || gfx->dirty & KK_DIRTY_VB) {
@@ -873,7 +873,7 @@ index 0d733af..cf46def 100644
        desc->root_dirty = true;
     }
  
-@@ -3447,47 +3504,60 @@ kk_draw_generated_icb(struct kk_cmd_buffer *cmd, struct kk_dgc_icb_slot *slot,
+@@ -3448,47 +3505,60 @@ kk_draw_generated_icb(struct kk_cmd_buffer *cmd, struct kk_dgc_icb_slot *slot,
     cmd->keep_heap = keep_heap;
  }
  
@@ -967,7 +967,7 @@ index 0d733af..cf46def 100644
     struct kk_draw_command data = {
        .prim = vk_topology_to_mesa(dyn->ia.primitive_topology),
        .upload_mask = build_per_draw_upload_mask(cmd),
-@@ -3496,10 +3566,285 @@ kk_cmd_draw_generated(struct kk_cmd_buffer *cmd,
+@@ -3497,10 +3567,285 @@ kk_cmd_draw_generated(struct kk_cmd_buffer *cmd,
        .indirect = true,
        .indexed = indexed,
        .draw_count = info->maxSequenceCount,
@@ -1255,7 +1255,7 @@ index 0d733af..cf46def 100644
  
     /* FineWine: through an indirect command buffer when it can */
     const char *no_icb = kk_dgc_icb_draw_no(cmd, &data);
-@@ -3509,6 +3854,23 @@ kk_cmd_draw_generated(struct kk_cmd_buffer *cmd,
+@@ -3510,6 +3855,23 @@ kk_cmd_draw_generated(struct kk_cmd_buffer *cmd,
     kk_dgc_icb_log(cmd, KK_DGC_ICB_RENDER, info->maxSequenceCount, icb, no_icb);
     params.icb = icb != NULL;
  

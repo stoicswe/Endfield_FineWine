@@ -28,9 +28,10 @@ nearest Metal ones below the shader's 18 samples). The old driver passes the sam
 Generated-by: LLM
 
 diff --git a/src/kosmickrisp/vulkan/kk_descriptor_set.c b/src/kosmickrisp/vulkan/kk_descriptor_set.c
+index a7355bb..adbba5b 100644
 --- a/src/kosmickrisp/vulkan/kk_descriptor_set.c
 +++ b/src/kosmickrisp/vulkan/kk_descriptor_set.c
-@@ -112,12 +112,14 @@
+@@ -112,12 +112,14 @@ get_sampled_image_view_desc(VkDescriptorType descriptor_type,
           desc[plane].sampler_lod_max_fp16 = sampler->lod_max_fp16;
           desc[plane].sampler_minmax_flags = sampler->minmax_flags;
           desc[plane].clamp_0_sampler_index_or_negative = -1;
@@ -47,9 +48,10 @@ diff --git a/src/kosmickrisp/vulkan/kk_descriptor_set.c b/src/kosmickrisp/vulkan
           assert(desc[0].clamp_0_sampler_index_or_negative >= 0 &&
                  "we have a border colour");
 diff --git a/src/kosmickrisp/vulkan/kk_descriptor_types.h b/src/kosmickrisp/vulkan/kk_descriptor_types.h
+index 6c6b96d..a530c16 100644
 --- a/src/kosmickrisp/vulkan/kk_descriptor_types.h
 +++ b/src/kosmickrisp/vulkan/kk_descriptor_types.h
-@@ -29,7 +29,9 @@
+@@ -29,7 +29,9 @@ struct kk_sampled_image_descriptor {
     uint16_t sampler_minmax_flags;
     uint32_t border[4];
     uint16_t image_flags;
@@ -61,20 +63,20 @@ diff --git a/src/kosmickrisp/vulkan/kk_descriptor_types.h b/src/kosmickrisp/vulk
     uint64_t pad_to_power_2[2];
  };
 diff --git a/src/kosmickrisp/vulkan/kk_nir_lower_custom_border.c b/src/kosmickrisp/vulkan/kk_nir_lower_custom_border.c
+index 63c931e..825e234 100644
 --- a/src/kosmickrisp/vulkan/kk_nir_lower_custom_border.c
 +++ b/src/kosmickrisp/vulkan/kk_nir_lower_custom_border.c
-@@ -17,7 +17,10 @@
+@@ -17,6 +17,9 @@
  #include "nir_builtin_builder.h"
  
  #include "stdbool.h"
 +#include "stdlib.h"
- 
-+#include "util/log.h"
 +
++#include "util/log.h"
+ 
  static nir_def *
  query_custom_border(nir_builder *b, nir_tex_instr *tex)
- {
-@@ -96,6 +99,11 @@
+@@ -96,6 +99,11 @@ lower(nir_builder *b, nir_tex_instr *tex, UNUSED void *_data)
     if (tex->is_sparse && !uses_are_alu(&tex->def))
        return false;
  
@@ -86,7 +88,7 @@ diff --git a/src/kosmickrisp/vulkan/kk_nir_lower_custom_border.c b/src/kosmickri
     b->cursor = nir_after_instr(&tex->instr);
     nir_def *has_custom = has_custom_border(b, tex);
  
-@@ -217,8 +225,125 @@
+@@ -217,8 +225,125 @@ lower(nir_builder *b, nir_tex_instr *tex, UNUSED void *_data)
     return true;
  }
  
@@ -213,9 +215,10 @@ diff --git a/src/kosmickrisp/vulkan/kk_nir_lower_custom_border.c b/src/kosmickri
     return nir_shader_tex_pass(nir, lower, nir_metadata_none, NULL);
  }
 diff --git a/src/kosmickrisp/vulkan/kk_nir_lower_descriptors.c b/src/kosmickrisp/vulkan/kk_nir_lower_descriptors.c
+index f953fb1..e3dd268 100644
 --- a/src/kosmickrisp/vulkan/kk_nir_lower_descriptors.c
 +++ b/src/kosmickrisp/vulkan/kk_nir_lower_descriptors.c
-@@ -686,6 +686,9 @@
+@@ -686,6 +686,9 @@ lower_tex(nir_builder *b, nir_tex_instr *tex,
        if (clamp_to_0)
           offs = offsetof(struct kk_sampled_image_descriptor,
                           clamp_0_sampler_index_or_negative);
@@ -226,9 +229,10 @@ diff --git a/src/kosmickrisp/vulkan/kk_nir_lower_descriptors.c b/src/kosmickrisp
        nir_def *index = load_resource_deref_desc(
           b, 1, 16, nir_src_as_deref(nir_src_for_ssa(sampler)),
 diff --git a/src/kosmickrisp/vulkan/kk_physical_device.c b/src/kosmickrisp/vulkan/kk_physical_device.c
+index a75a6dd..1da8325 100644
 --- a/src/kosmickrisp/vulkan/kk_physical_device.c
 +++ b/src/kosmickrisp/vulkan/kk_physical_device.c
-@@ -1113,7 +1113,8 @@
+@@ -1113,7 +1113,8 @@ kk_physical_device_init_pipeline_cache(struct kk_physical_device *pdev)
        _mesa_blake3_update(&key, &pdev->settings.disabled_workarounds,
                            sizeof(pdev->settings.disabled_workarounds));
        static const char *const fw_keys[] = {"FW_KK_UNROLL_LIMIT",
@@ -239,9 +243,10 @@ diff --git a/src/kosmickrisp/vulkan/kk_physical_device.c b/src/kosmickrisp/vulka
           const char *v = getenv(fw_keys[i]);
           _mesa_blake3_update(&key, fw_keys[i], strlen(fw_keys[i]) + 1);
 diff --git a/src/kosmickrisp/vulkan/kk_sampler.c b/src/kosmickrisp/vulkan/kk_sampler.c
+index 285698f..2e149f9 100644
 --- a/src/kosmickrisp/vulkan/kk_sampler.c
 +++ b/src/kosmickrisp/vulkan/kk_sampler.c
-@@ -154,6 +154,25 @@
+@@ -154,6 +154,25 @@ kk_sampler_create(struct kk_device *dev,
     return sampler;
  }
  
@@ -267,7 +272,7 @@ diff --git a/src/kosmickrisp/vulkan/kk_sampler.c b/src/kosmickrisp/vulkan/kk_sam
  VKAPI_ATTR VkResult VKAPI_CALL
  kk_CreateSampler(VkDevice device, const VkSamplerCreateInfo *pCreateInfo,
                   const VkAllocationCallbacks *pAllocator, VkSampler *pSampler)
-@@ -172,8 +191,28 @@
+@@ -172,8 +191,28 @@ kk_CreateSampler(VkDevice device, const VkSamplerCreateInfo *pCreateInfo,
                          uses_border(pCreateInfo) &&
                          is_border_color_custom(pCreateInfo->borderColor);
  
@@ -296,7 +301,7 @@ diff --git a/src/kosmickrisp/vulkan/kk_sampler.c b/src/kosmickrisp/vulkan/kk_sam
     result = kk_sampler_heap_add(dev, packed, &sampler->planes[0].hw);
     if (result != VK_SUCCESS) {
        kk_DestroySampler(device, kk_sampler_to_handle(sampler), pAllocator);
-@@ -212,7 +251,8 @@
+@@ -212,7 +251,8 @@ kk_CreateSampler(VkDevice device, const VkSamplerCreateInfo *pCreateInfo,
        }
     } else if (custom_border) {
        /* If the sampler uses custom border colours, we need both clamp-to-1
@@ -306,7 +311,7 @@ diff --git a/src/kosmickrisp/vulkan/kk_sampler.c b/src/kosmickrisp/vulkan/kk_sam
         */
        packed.border_color = MTL_SAMPLER_BORDER_COLOR_TRANSPARENT_BLACK;
        result = kk_sampler_heap_add(dev, packed, &sampler->planes[1].hw);
-@@ -220,26 +260,17 @@
+@@ -220,26 +260,17 @@ kk_CreateSampler(VkDevice device, const VkSamplerCreateInfo *pCreateInfo,
           kk_DestroySampler(device, kk_sampler_to_handle(sampler), pAllocator);
           return result;
        }
@@ -341,9 +346,10 @@ diff --git a/src/kosmickrisp/vulkan/kk_sampler.c b/src/kosmickrisp/vulkan/kk_sam
        sampler->has_border = true;
     }
 diff --git a/src/kosmickrisp/vulkan/kk_sampler.h b/src/kosmickrisp/vulkan/kk_sampler.h
+index c082303..564e853 100644
 --- a/src/kosmickrisp/vulkan/kk_sampler.h
 +++ b/src/kosmickrisp/vulkan/kk_sampler.h
-@@ -30,9 +30,12 @@
+@@ -30,9 +30,12 @@ struct kk_sampler {
     uint16_t lod_max_fp16;
     uint16_t minmax_flags;
  
@@ -358,9 +364,10 @@ diff --git a/src/kosmickrisp/vulkan/kk_sampler.h b/src/kosmickrisp/vulkan/kk_sam
  
  VK_DEFINE_NONDISP_HANDLE_CASTS(kk_sampler, vk.base, VkSampler,
 diff --git a/src/kosmickrisp/vulkan/kk_shader.h b/src/kosmickrisp/vulkan/kk_shader.h
+index 2135ce6..784c647 100644
 --- a/src/kosmickrisp/vulkan/kk_shader.h
 +++ b/src/kosmickrisp/vulkan/kk_shader.h
-@@ -233,6 +233,7 @@
+@@ -233,6 +233,7 @@ bool kk_nir_lower_fs_multiview(nir_shader *nir, uint32_t view_mask);
  /* Indicates that the sampler should be overridden to clamp to 0 instead of 1 */
  #define KK_TEXTURE_FLAG_CLAMP_TO_0 (1 << 0)
  #define KK_TEXTURE_FLAG_MINMAX_DONE (1 << 1)

@@ -55,10 +55,10 @@ index fdb3d28..71b0ff4 100644
    - ``optimize_e5r9g9b9`` to use allowGPUOptimizedContents with this format, which causes some CTS tests for vkCmdCopyImage() to fail
  
 diff --git a/src/compiler/nir/nir.c b/src/compiler/nir/nir.c
-index 393cbb8..4d2f3f8 100644
+index ee42f5e..23a8302 100644
 --- a/src/compiler/nir/nir.c
 +++ b/src/compiler/nir/nir.c
-@@ -3495,6 +3495,7 @@ nir_tex_instr_need_sampler(const nir_tex_instr *instr)
+@@ -3549,6 +3549,7 @@ nir_tex_instr_need_sampler(const nir_tex_instr *instr)
     case nir_texop_samples_identical:
     case nir_texop_descriptor_amd:
     case nir_texop_image_min_lod_agx:
@@ -66,7 +66,7 @@ index 393cbb8..4d2f3f8 100644
     case nir_texop_fragment_mask_fetch_amd:
     case nir_texop_fragment_fetch_amd:
     case nir_texop_txs_lod0_intel:
-@@ -3564,6 +3565,7 @@ nir_tex_instr_result_size(const nir_tex_instr *instr)
+@@ -3618,6 +3619,7 @@ nir_tex_instr_result_size(const nir_tex_instr *instr)
     case nir_texop_lod_bias:
     case nir_texop_fragment_mask_fetch_amd:
     case nir_texop_image_min_lod_agx:
@@ -74,7 +74,7 @@ index 393cbb8..4d2f3f8 100644
     case nir_texop_has_custom_border_color_agx:
     case nir_texop_sparse_residency_intel:
     case nir_texop_sparse_residency_txf_intel:
-@@ -3622,6 +3624,7 @@ nir_tex_instr_is_query(const nir_tex_instr *instr)
+@@ -3676,6 +3678,7 @@ nir_tex_instr_is_query(const nir_tex_instr *instr)
     case nir_texop_custom_border_color_agx:
     case nir_texop_has_custom_border_color_agx:
     case nir_texop_sampler_minmax_kk:
@@ -83,10 +83,10 @@ index 393cbb8..4d2f3f8 100644
     case nir_texop_tex_type_nv:
     case nir_texop_sample_pos_nv:
 diff --git a/src/compiler/nir/nir.h b/src/compiler/nir/nir.h
-index 34c0e12..fe081a7 100644
+index 1605ad8..8642688 100644
 --- a/src/compiler/nir/nir.h
 +++ b/src/compiler/nir/nir.h
-@@ -2704,6 +2704,8 @@ typedef enum nir_texop {
+@@ -2706,6 +2706,8 @@ typedef enum nir_texop {
     nir_texop_custom_border_color_agx,
     /** Returns the sampler's emulated min/max reduction flags */
     nir_texop_sampler_minmax_kk,
@@ -110,10 +110,10 @@ index 5be1ec6..4c34f0f 100644
        fprintf(fp, "hdr_dim_nv ");
        break;
 diff --git a/src/compiler/nir/nir_validate.c b/src/compiler/nir/nir_validate.c
-index ae3954b..6f806e3 100644
+index c7d4a0c..8320452 100644
 --- a/src/compiler/nir/nir_validate.c
 +++ b/src/compiler/nir/nir_validate.c
-@@ -1110,6 +1110,9 @@ validate_tex_src_texture_deref(nir_tex_instr *instr, validate_state *state,
+@@ -1119,6 +1119,9 @@ validate_tex_src_texture_deref(nir_tex_instr *instr, validate_state *state,
     case nir_texop_custom_border_color_agx:
     case nir_texop_sampler_minmax_kk:
        break;

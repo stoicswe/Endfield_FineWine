@@ -16,10 +16,10 @@ Origin: Mach9's vkd3d-proton (github.com/athei/vkd3d-proton, branch macos-patche
 applied to vkd3d-proton 71cae09 with no change to the code. LGPL 2.1 or later, as vkd3d-proton.
 
 diff --git a/libs/vkd3d/swapchain.c b/libs/vkd3d/swapchain.c
-index 2c6e9c7..e7987f2 100644
+index 14e8f01..dd088bd 100644
 --- a/libs/vkd3d/swapchain.c
 +++ b/libs/vkd3d/swapchain.c
-@@ -867,13 +867,16 @@ static HRESULT STDMETHODCALLTYPE dxgi_vk_swap_chain_ChangeProperties(IDXGIVkSwap
+@@ -865,13 +865,16 @@ static HRESULT STDMETHODCALLTYPE dxgi_vk_swap_chain_ChangeProperties(IDXGIVkSwap
  
      chain->desc = *pDesc;
  
@@ -37,7 +37,7 @@ index 2c6e9c7..e7987f2 100644
          return S_OK;
      }
  
-@@ -889,12 +892,8 @@ static HRESULT STDMETHODCALLTYPE dxgi_vk_swap_chain_ChangeProperties(IDXGIVkSwap
+@@ -887,12 +890,8 @@ static HRESULT STDMETHODCALLTYPE dxgi_vk_swap_chain_ChangeProperties(IDXGIVkSwap
          return hr;
      }
  

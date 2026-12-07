@@ -87,10 +87,10 @@ index 474f28a..ed70800 100644
  mtl_set_visibility_result_mode(mtl_render_encoder *encoder,
                                 enum mtl_visibility_result_mode mode,
 diff --git a/src/kosmickrisp/vulkan/kk_cmd_draw.c b/src/kosmickrisp/vulkan/kk_cmd_draw.c
-index 945172f..09a9ead 100644
+index cfd9ce0..be32198 100644
 --- a/src/kosmickrisp/vulkan/kk_cmd_draw.c
 +++ b/src/kosmickrisp/vulkan/kk_cmd_draw.c
-@@ -1496,6 +1496,17 @@ kk_flush_dynamic_state(struct kk_cmd_buffer *cmd)
+@@ -1497,6 +1497,17 @@ kk_flush_dynamic_state(struct kk_cmd_buffer *cmd)
        }
     }
  

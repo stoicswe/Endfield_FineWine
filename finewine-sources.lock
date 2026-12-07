@@ -29,7 +29,7 @@ MINGW_VERSION=20261202
 MINGW_SHA256=cbf33e0d169989c45f250c01e22f6db85471def1c53474a9b408419de2f2e4fa
 
 # DXMT, Direct3D 10/11 on Metal (scripts/build-dxmt.sh), from github.com/3Shain/dxmt
-DXMT_COMMIT=0df86108348bab2aaa5c4610a5eb63a9de9047ac
+DXMT_COMMIT=0060b56d03e841f345dd6c261342b43a8cf8ad4a
 
 # LLVM 15, whose libraries DXMT links (scripts/build-dxmt.sh llvm), from github.com/llvm/llvm-project
 DXMT_LLVM_TAG=llvmorg-15.0.7
@@ -42,11 +42,11 @@ DXMT_LLVM_COMMIT=8dfdcc7b7bf66834a761bd8de445840ef68e4d1a
 # which the FineWine build does not use. The Mac side, mtld3d.so, is built from the commit the
 # release's tag points at, with patches/mtld3d (32-bit programs), using the crates its
 # unix/Cargo.lock pins and a Rust of at least MTLD3D_RUSTC_MIN (its workspace's rust-version;
-# built and tested with Homebrew's rustc 1.100.0 on 2026-11-28).
-MTLD3D_VERSION=v0.15.5
-MTLD3D_COMMIT=553d7588fdba673db2151dab3574ae1348fe3152
-MTLD3D_SHA256=7891b4aa01db634315308bc922bb300d1706528adb9f4e828067001542540bef
-MTLD3D_RUSTC_MIN=1.99
+# built and tested with Homebrew's rustc 1.100.1 on 2026-12-07).
+MTLD3D_VERSION=v0.18.0
+MTLD3D_COMMIT=af2c9fb38c3d3ea43e73680f95e64ccdf95feb7b
+MTLD3D_SHA256=6e1cfe1dba44e35d14d74a8179ac1b81f92553cce7c10d55d1c02d92b04cf828
+MTLD3D_RUSTC_MIN=1.100
 MTLD3D_GIT=https://github.com/athei/mtld3d.git
 
 # MoltenVK, FineWine flavour (MVK_FLAVOR=finewine scripts/build-moltenvk.sh), from
@@ -128,7 +128,7 @@ GLDIRECT_COMMIT=69ed709afc1d5a839aec76963a398ffc2f60d6f2
 # commit of its main branch (27.0.0-devel). Patches: patches/kosmickrisp.
 MESA_GIT=https://gitlab.freedesktop.org/mesa/mesa.git
 MESA_VERSION=27.0.0-devel
-MESA_COMMIT=71b1ea636178819bbe21d5915e9cdd21c06452e7
+MESA_COMMIT=8212596db45d97ba2c330788d89d606408fe3e96
 
 # What Mesa's build needs for KosmicKrisp (scripts/build-kosmickrisp.sh deps), built as static
 # libraries for macOS 26.0. Mesa compiles the driver's built-in shader code with a tool of its
@@ -152,12 +152,13 @@ MESA_PYTHON_PACKAGES=Mako==1.4.3 MarkupSafe==3.0.4 PyYAML==6.0.4 packaging==26.4
 
 # vkd3d-proton, Direct3D 12 on Vulkan: a second Direct3D 12 backend beside Wine's vkd3d, used
 # with KosmicKrisp (scripts/build-vkd3d-proton.sh), from
-# github.com/HansKristian-Work/vkd3d-proton. Its submodules (dxil-spirv b540c8a with dxbc-spirv
-# d82d9ea, SPIRV-Cross be71ee8 and SPIRV-Tools 199cb20, and the Khronos Vulkan-Headers ee2ec5f
-# and SPIRV-Headers f88a2d7) are pinned by this commit; the script stops if one is elsewhere.
+# github.com/HansKristian-Work/vkd3d-proton. Its submodules (dxil-spirv 7ce4a2d with dxbc-spirv
+# ffb2ce3, SPIRV-Cross c8eacd0, SPIRV-Tools ce1291d and spirv-headers f6f78c7, and the Khronos
+# Vulkan-Headers ee2ec5f and SPIRV-Headers f88a2d7) are pinned by this commit; the script stops
+# if one is elsewhere.
 # Patches: patches/vkd3d-proton.
 VKD3D_PROTON_GIT=https://github.com/HansKristian-Work/vkd3d-proton.git
-VKD3D_PROTON_COMMIT=71cae091b06571e51446cf2a937f0b04c237c04d
+VKD3D_PROTON_COMMIT=91320c71a02fcd8852d427c73c8e7cd2351cdb14
 
 # Wine Mono, Wine's .NET Framework (scripts/build-wine-mono.sh), the release archive from
 # dl.winehq.org/wine/wine-mono, the version Wine 12.0-rc1 asks for (WINE_MONO_VERSION in

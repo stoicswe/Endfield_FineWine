@@ -17,6 +17,7 @@ disk cache patch); +fwoverlay traces the text.
 Generated-by: LLM
 
 diff --git a/src/kosmickrisp/vulkan/finewine_shader_activity.h b/src/kosmickrisp/vulkan/finewine_shader_activity.h
+index e4b1710..fc8deb1 100644
 --- a/src/kosmickrisp/vulkan/finewine_shader_activity.h
 +++ b/src/kosmickrisp/vulkan/finewine_shader_activity.h
 @@ -1,4 +1,4 @@
@@ -25,7 +26,7 @@ diff --git a/src/kosmickrisp/vulkan/finewine_shader_activity.h b/src/kosmickrisp
   * The block is defined and exported by Wine's win32u.so; winemac.drv draws an overlay from it.
   * Graphics layers (DXMT, mtld3d, MoltenVK, KosmicKrisp) copy this file verbatim.
   * Per compile: two atomic adds and one atomic load. No locks, no allocation, no syscalls.
-@@ -24,6 +24,11 @@
+@@ -24,6 +24,11 @@ struct finewine_shader_activity
      uint32_t reserved;     /* 0 */
      void   (*wake)(void);  /* atomic: set by winemac once Cocoa runs, NULL before.
                                Only signals a CFRunLoopSource: thread-safe, no allocation, never blocks. */
@@ -37,11 +38,10 @@ diff --git a/src/kosmickrisp/vulkan/finewine_shader_activity.h b/src/kosmickrisp
  };
  static inline struct finewine_shader_activity *finewine_shader_activity_get(void)
  {
-@@ -53,6 +58,25 @@
- static inline void finewine_shader_compile_end(struct finewine_shader_activity *a)
+@@ -54,6 +59,25 @@ static inline void finewine_shader_compile_end(struct finewine_shader_activity *
  {
      if (a) __atomic_fetch_add(&a->finished, 1, __ATOMIC_RELEASE);
-+}
+ }
 +static inline struct finewine_shader_activity *finewine_shader_pipeline_begin(void)
 +{
 +    struct finewine_shader_activity *a = finewine_shader_activity_get();
@@ -60,11 +60,13 @@ diff --git a/src/kosmickrisp/vulkan/finewine_shader_activity.h b/src/kosmickrisp
 +    if (!a) return;
 +    if (cached) __atomic_fetch_add(&a->pipelines_cached, 1, __ATOMIC_RELAXED);
 +    __atomic_fetch_add(&a->pipelines_finished, 1, __ATOMIC_RELEASE);
- }
++}
  static inline void finewine_shader_queue_add(int64_t delta)
  {
+     struct finewine_shader_activity *a = finewine_shader_activity_get();
 diff --git a/src/kosmickrisp/vulkan/kk_fw_pipelines.c b/src/kosmickrisp/vulkan/kk_fw_pipelines.c
 new file mode 100644
+index 0000000..cf2eeac
 --- /dev/null
 +++ b/src/kosmickrisp/vulkan/kk_fw_pipelines.c
 @@ -0,0 +1,73 @@
@@ -142,9 +144,10 @@ new file mode 100644
 +   return result;
 +}
 diff --git a/src/kosmickrisp/vulkan/kk_shader.c b/src/kosmickrisp/vulkan/kk_shader.c
+index df66698..de1dfb8 100644
 --- a/src/kosmickrisp/vulkan/kk_shader.c
 +++ b/src/kosmickrisp/vulkan/kk_shader.c
-@@ -2572,6 +2572,9 @@
+@@ -2572,6 +2572,9 @@ kk_compile_shaders(struct vk_device *device, uint32_t shader_count,
                     const VkAllocationCallbacks *pAllocator,
                     struct vk_shader **shaders_out)
  {
@@ -155,6 +158,7 @@ diff --git a/src/kosmickrisp/vulkan/kk_shader.c b/src/kosmickrisp/vulkan/kk_shad
     struct kk_device *dev = container_of(device, struct kk_device, vk);
     struct kk_physical_device *pdev = kk_device_physical(dev);
 diff --git a/src/kosmickrisp/vulkan/kk_shader_activity.h b/src/kosmickrisp/vulkan/kk_shader_activity.h
+index ae49d74..556f3c1 100644
 --- a/src/kosmickrisp/vulkan/kk_shader_activity.h
 +++ b/src/kosmickrisp/vulkan/kk_shader_activity.h
 @@ -22,6 +22,10 @@
@@ -169,9 +173,10 @@ diff --git a/src/kosmickrisp/vulkan/kk_shader_activity.h b/src/kosmickrisp/vulka
  kk_shader_compile_begin(void)
  {
 diff --git a/src/kosmickrisp/vulkan/meson.build b/src/kosmickrisp/vulkan/meson.build
+index b46d039..4ce87e9 100644
 --- a/src/kosmickrisp/vulkan/meson.build
 +++ b/src/kosmickrisp/vulkan/meson.build
-@@ -63,6 +63,7 @@
+@@ -63,6 +63,7 @@ kk_files = files(
    'kk_cmd_dgc.c',
    'kk_dgc_icb.c',
    'kk_fw_hang.c',

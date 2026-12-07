@@ -968,7 +968,7 @@ index 0000000..d35d431
 +   return false;
 +}
 diff --git a/src/kosmickrisp/vulkan/kk_cmd_buffer.c b/src/kosmickrisp/vulkan/kk_cmd_buffer.c
-index 4e96e45..351c270 100644
+index 4c57c82..437a55c 100644
 --- a/src/kosmickrisp/vulkan/kk_cmd_buffer.c
 +++ b/src/kosmickrisp/vulkan/kk_cmd_buffer.c
 @@ -8,6 +8,7 @@
@@ -992,7 +992,7 @@ index 4e96e45..351c270 100644
  }
  
  /* Ends Metal command buffer recording and returns allocator to pool for reuse */
-@@ -125,6 +132,7 @@ kk_destroy_cmd_buffer(struct vk_command_buffer *vk_cmd_buffer)
+@@ -129,6 +136,7 @@ kk_destroy_cmd_buffer(struct vk_command_buffer *vk_cmd_buffer)
     util_dynarray_fini(&cmd->post_render_writes);
     util_dynarray_fini(&cmd->ts_resolves);
     util_dynarray_fini(&cmd->ts_stage_map);
@@ -1000,7 +1000,7 @@ index 4e96e45..351c270 100644
  
     vk_free(&pool->vk.alloc, cmd);
  }
-@@ -168,6 +176,7 @@ kk_create_cmd_buffer(struct vk_command_pool *vk_pool,
+@@ -172,6 +180,7 @@ kk_create_cmd_buffer(struct vk_command_pool *vk_pool,
     }
  
     cmd->large_bos = UTIL_DYNARRAY_INIT;
@@ -1008,7 +1008,7 @@ index 4e96e45..351c270 100644
  
     cmd->vk.dynamic_graphics_state.vi = &cmd->state.gfx._dynamic_vi;
     cmd->vk.dynamic_graphics_state.ms.sample_locations =
-@@ -873,6 +882,15 @@ kk_CmdPushConstants2KHR(VkCommandBuffer commandBuffer,
+@@ -877,6 +886,15 @@ kk_CmdPushConstants2KHR(VkCommandBuffer commandBuffer,
  {
     VK_FROM_HANDLE(kk_cmd_buffer, cmd, commandBuffer);
  

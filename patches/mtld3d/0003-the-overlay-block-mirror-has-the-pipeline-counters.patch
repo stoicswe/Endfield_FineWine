@@ -8,9 +8,10 @@ of at least 72 bytes, which the runtime it ships with has).
 Generated-by: LLM
 
 diff --git a/unix/unix/src/shader_activity.rs b/unix/unix/src/shader_activity.rs
+index b970c12..e440d85 100644
 --- a/unix/unix/src/shader_activity.rs
 +++ b/unix/unix/src/shader_activity.rs
-@@ -39,9 +39,13 @@
+@@ -39,9 +39,13 @@ pub struct ShaderActivity {
      _reserved: u32,
      /// `void (*wake)(void)`: signals a run-loop source, never blocks or allocates.
      wake: AtomicPtr<c_void>,

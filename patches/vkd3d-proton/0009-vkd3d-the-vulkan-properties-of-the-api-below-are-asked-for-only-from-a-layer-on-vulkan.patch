@@ -28,10 +28,10 @@ structure's chain, or at least clear it); this patch makes vkd3d-proton independ
 Origin: FineWine. LGPL 2.1 or later, as vkd3d-proton.
 
 diff --git a/libs/vkd3d/device.c b/libs/vkd3d/device.c
-index 6e6cb20..b294aa1 100644
+index 6e0f19e..1e3b4ad 100644
 --- a/libs/vkd3d/device.c
 +++ b/libs/vkd3d/device.c
-@@ -1495,12 +1495,6 @@ static void vkd3d_physical_device_info_init(struct vkd3d_physical_device_info *i
+@@ -1496,12 +1496,6 @@ static void vkd3d_physical_device_info_init(struct vkd3d_physical_device_info *i
          layered_props_list.layeredApiCount = 1;
          layered_props_list.pLayeredApis = &layered_props;
          vk_prepend_struct(&info->properties2, &layered_props_list);
@@ -44,7 +44,7 @@ index 6e6cb20..b294aa1 100644
      }
  
      if (vulkan_info->KHR_maintenance8)
-@@ -1876,12 +1870,46 @@ static void vkd3d_physical_device_info_init(struct vkd3d_physical_device_info *i
+@@ -1884,12 +1878,46 @@ static void vkd3d_physical_device_info_init(struct vkd3d_physical_device_info *i
  
      info->supports_opacity_micromap = info->opacity_micromap_features.micromap;
  

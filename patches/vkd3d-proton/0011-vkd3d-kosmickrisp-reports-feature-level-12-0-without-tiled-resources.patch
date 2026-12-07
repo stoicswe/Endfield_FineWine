@@ -21,10 +21,10 @@ at 0.
 Origin: FineWine. LGPL 2.1 or later, as vkd3d-proton.
 
 diff --git a/libs/vkd3d/device.c b/libs/vkd3d/device.c
-index 51fa926..e5c5596 100644
+index bf476c4..f2dcb2c 100644
 --- a/libs/vkd3d/device.c
 +++ b/libs/vkd3d/device.c
-@@ -9764,6 +9764,27 @@ static void d3d12_device_caps_init_feature_level(struct d3d12_device *device)
+@@ -9851,6 +9851,27 @@ static void d3d12_device_caps_init_feature_level(struct d3d12_device *device)
              caps->options.TypedUAVLoadAdditionalFormats)
          caps->max_feature_level = D3D_FEATURE_LEVEL_12_0;
  

@@ -52,10 +52,10 @@ views, min/max samplers) and vulkan-device, d3d12-clear and d3d12-dxil-draw pass
 Not checked: multisampled attachments, multiview, and the game itself.
 
 diff --git a/src/kosmickrisp/vulkan/kk_cmd_draw.c b/src/kosmickrisp/vulkan/kk_cmd_draw.c
-index a46ab4f..138b854 100644
+index b81b8ed..3c21ef4 100644
 --- a/src/kosmickrisp/vulkan/kk_cmd_draw.c
 +++ b/src/kosmickrisp/vulkan/kk_cmd_draw.c
-@@ -1077,7 +1077,23 @@ kk_flush_pipeline(struct kk_cmd_buffer *cmd)
+@@ -1078,7 +1078,23 @@ kk_flush_pipeline(struct kk_cmd_buffer *cmd)
  
     if (IS_SHADER_DIRTY(VERTEX)) {
        struct kk_shader *vs = cmd->state.shaders[MESA_SHADER_VERTEX];

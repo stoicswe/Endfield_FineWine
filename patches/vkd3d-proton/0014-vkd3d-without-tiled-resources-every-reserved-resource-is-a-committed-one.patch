@@ -18,10 +18,10 @@ and a 1024x1024 2D texture are created; GetResourceTiling, UpdateTileMappings an
 CopyTileMappings return. No game with reserved resources was tried.
 
 diff --git a/libs/vkd3d/command.c b/libs/vkd3d/command.c
-index 2fa163c..40fd1df 100644
+index c97af6a..33150dc 100644
 --- a/libs/vkd3d/command.c
 +++ b/libs/vkd3d/command.c
-@@ -23891,6 +23891,14 @@ VKD3D_METHODENTRY(void) d3d12_command_queue_CopyTileMappings(ID3D12CommandQueue
+@@ -23899,6 +23899,14 @@ VKD3D_METHODENTRY(void) d3d12_command_queue_CopyTileMappings(ID3D12CommandQueue
              iface, dst_resource, dst_region_start_coordinate, src_resource,
              src_region_start_coordinate, region_size, flags);
  
@@ -37,10 +37,10 @@ index 2fa163c..40fd1df 100644
      sub.bind_sparse.mode = VKD3D_SPARSE_MEMORY_BIND_MODE_COPY;
      sub.bind_sparse.bind_count = region_size->NumTiles;
 diff --git a/libs/vkd3d/resource.c b/libs/vkd3d/resource.c
-index e19f287..cbea026 100644
+index 2c326d4..da95035 100644
 --- a/libs/vkd3d/resource.c
 +++ b/libs/vkd3d/resource.c
-@@ -2110,8 +2110,10 @@ static void d3d12_resource_get_tiling(struct d3d12_device *device, struct d3d12_
+@@ -2109,8 +2109,10 @@ static void d3d12_resource_get_tiling(struct d3d12_device *device, struct d3d12_
                  sizes = &size_table[i];
  
          /* Just have to hallucinate something reasonable. Pretend every LOD is standard layout.
@@ -53,7 +53,7 @@ index e19f287..cbea026 100644
          packed_mip_info->NumStandardMips = desc->MipLevels;
          packed_mip_info->NumTilesForPackedMips = 0;
          packed_mip_info->NumPackedMips = 0;
-@@ -2131,12 +2133,34 @@ static void d3d12_resource_get_tiling(struct d3d12_device *device, struct d3d12_
+@@ -2130,12 +2132,34 @@ static void d3d12_resource_get_tiling(struct d3d12_device *device, struct d3d12_
          }
          block_extent.depth = 1;
  
@@ -89,7 +89,7 @@ index e19f287..cbea026 100644
  
          tile_count = 0;
  
-@@ -2146,12 +2170,13 @@ static void d3d12_resource_get_tiling(struct d3d12_device *device, struct d3d12_
+@@ -2145,12 +2169,13 @@ static void d3d12_resource_get_tiling(struct d3d12_device *device, struct d3d12_
              VkExtent3D mip_extent = d3d12_resource_desc_get_subresource_extent(desc, format, mip_level);
              unsigned int tile_count_w = align(mip_extent.width, block_extent.width) / block_extent.width;
              unsigned int tile_count_h = align(mip_extent.height, block_extent.height) / block_extent.height;
@@ -105,7 +105,7 @@ index e19f287..cbea026 100644
          }
  
          *total_tile_count = tile_count;
-@@ -4900,6 +4925,25 @@ HRESULT d3d12_resource_create_reserved(struct d3d12_device *device,
+@@ -4810,6 +4835,25 @@ HRESULT d3d12_resource_create_reserved(struct d3d12_device *device,
      struct d3d12_resource *object;
      HRESULT hr;
  
