@@ -25,8 +25,8 @@ FEX_COMMIT=76adaa0f69d5534cd4d6978983d3a165ae39242c
 
 # llvm-mingw, the Windows compiler for FEX and DXMT (scripts/build-fex.sh toolchain),
 # a release archive from github.com/mstorsjo/llvm-mingw
-MINGW_VERSION=20260908
-MINGW_SHA256=d1dc5d1ecf3a3ced5ed5544c72f1acd0c8e84eb3024d520ecc6b143eec62a149
+MINGW_VERSION=20261202
+MINGW_SHA256=cbf33e0d169989c45f250c01e22f6db85471def1c53474a9b408419de2f2e4fa
 
 # DXMT, Direct3D 10/11 on Metal (scripts/build-dxmt.sh), from github.com/3Shain/dxmt
 DXMT_COMMIT=0df86108348bab2aaa5c4610a5eb63a9de9047ac
@@ -75,8 +75,8 @@ SDL2_SHA256=5f5993c530f084535c65a6879e9b26ad441169b3e25d789d83287040a9ca5165
 # pinned). Built by scripts/build-finewine-deps.sh with only those decoders, LGPL 2.1 or later.
 # The 6.1 series, because GStreamer's libav plugin 1.24.4 (CrossOver's) does not build against
 # FFmpeg 7 or newer: they took out fields and functions it uses. Move both together.
-FFMPEG_VERSION=6.1.6
-FFMPEG_SHA256=d4fcb164028dd3beee5d92c0ac72e46aac6973c75ea12dc14de07bf8f407370a
+FFMPEG_VERSION=6.1.7
+FFMPEG_SHA256=bda602e66efa78163a8c6d3280b984f75e680d6fe4d521761fa8d72c816e2e08
 
 # libogg, libvorbis and libtheora, for the Ogg container with Vorbis sound and Theora video
 # (GStreamer's oggdemux, vorbisdec and theoradec in gst-plugins-base), from Xiph.org's release
@@ -139,13 +139,13 @@ MESA_COMMIT=71b1ea636178819bbe21d5915e9cdd21c06452e7
 # the commit the translator names (spirv-headers-tag.conf), which is newer than the one
 # SPIRV-Tools names.
 MESA_SPIRV_HEADERS_GIT=https://github.com/KhronosGroup/SPIRV-Headers.git
-MESA_SPIRV_HEADERS_COMMIT=cb42dec3830d3ac67fa449ecdc0c0f73d5e74498
+MESA_SPIRV_HEADERS_COMMIT=5c6004e758e0c80185ef2cee93ae5c10fa342a5b
 MESA_SPIRV_TOOLS_GIT=https://github.com/KhronosGroup/SPIRV-Tools.git
 MESA_SPIRV_TOOLS_TAG=vulkan-sdk-1.4.363.0
 MESA_SPIRV_TOOLS_COMMIT=ef96ed763b43b59b33b31b362f09a02b729fa1c9
 MESA_SPIRV_LLVM_TRANSLATOR_GIT=https://github.com/KhronosGroup/SPIRV-LLVM-Translator.git
-MESA_SPIRV_LLVM_TRANSLATOR_TAG=v23.1.3
-MESA_SPIRV_LLVM_TRANSLATOR_COMMIT=db5855d76a0ff33228bcf48032b350b25dcdbcf2
+MESA_SPIRV_LLVM_TRANSLATOR_TAG=v23.1.4
+MESA_SPIRV_LLVM_TRANSLATOR_COMMIT=0a86eddc08bf94fd7336ec4cb486aa29d27ca54b
 # The Python packages Mesa's build scripts use, installed with pip into a Python environment
 # of the build's own (build/kosmickrisp-deps/venv).
 MESA_PYTHON_PACKAGES=Mako==1.4.3 MarkupSafe==3.0.4 PyYAML==6.0.4 packaging==26.4
