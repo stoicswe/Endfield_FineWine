@@ -21,10 +21,10 @@ With this the test passes every case, 30 runs out of 30 with rasterization disca
 of 20 with it on.
 
 diff --git a/src/kosmickrisp/vulkan/kk_cmd_draw.c b/src/kosmickrisp/vulkan/kk_cmd_draw.c
-index b974c08..945172f 100644
+index 1806f03..cfd9ce0 100644
 --- a/src/kosmickrisp/vulkan/kk_cmd_draw.c
 +++ b/src/kosmickrisp/vulkan/kk_cmd_draw.c
-@@ -2444,6 +2444,10 @@ kk_launch_gs_prerast(struct kk_cmd_buffer *cmd,
+@@ -2445,6 +2445,10 @@ kk_launch_gs_prerast(struct kk_cmd_buffer *cmd,
        mtl_compute_set_pipeline_state(enc, vs->pipeline.gfx.gs_count);
        kk_dispatch_compute(enc, grid_gs, local_size);
  
@@ -35,7 +35,7 @@ index b974c08..945172f 100644
        libkk_prefix_sum_geom(cmd, kk_grid_1d(1024u * gs->count_words), true,
                              geometry_params);
     }
-@@ -2869,10 +2873,20 @@ kk_CmdDrawIndirectByteCountEXT(VkCommandBuffer commandBuffer,
+@@ -2870,10 +2874,20 @@ kk_CmdDrawIndirectByteCountEXT(VkCommandBuffer commandBuffer,
     if (unlikely(!draw.gpu))
        return;
  

@@ -28,10 +28,10 @@ before the engine reads the setting, put back at the first frame, and the game r
 Engine games are untested.
 
 diff --git a/libs/vkd3d/device.c b/libs/vkd3d/device.c
-index e5c5596..62d33d0 100644
+index f2dcb2c..38e17f3 100644
 --- a/libs/vkd3d/device.c
 +++ b/libs/vkd3d/device.c
-@@ -10669,6 +10669,170 @@ static void d3d12_device_reserve_internal_sparse_queue(struct d3d12_device *devi
+@@ -10762,6 +10762,170 @@ static void d3d12_device_reserve_internal_sparse_queue(struct d3d12_device *devi
      }
  }
  
@@ -202,7 +202,7 @@ index e5c5596..62d33d0 100644
  static HRESULT d3d12_device_init(struct d3d12_device *device,
          struct vkd3d_instance *instance, const struct vkd3d_device_create_info *create_info)
  {
-@@ -10811,6 +10975,9 @@ static HRESULT d3d12_device_init(struct d3d12_device *device,
+@@ -10904,6 +11068,9 @@ static HRESULT d3d12_device_init(struct d3d12_device *device,
          IUnknown_AddRef(device->parent);
  
      d3d12_device_caps_init(device);
@@ -213,7 +213,7 @@ index e5c5596..62d33d0 100644
      vkd3d_init_shader_extensions(device);
      vkd3d_compute_shader_interface_key(device);
 diff --git a/libs/vkd3d/swapchain.c b/libs/vkd3d/swapchain.c
-index 672c753..883fb76 100644
+index ba8cc72..155b3b4 100644
 --- a/libs/vkd3d/swapchain.c
 +++ b/libs/vkd3d/swapchain.c
 @@ -1256,6 +1256,8 @@ static HRESULT STDMETHODCALLTYPE dxgi_vk_swap_chain_Present(IDXGIVkSwapChain2 *i
@@ -222,14 +222,14 @@ index 672c753..883fb76 100644
  
 +    vkd3d_re_engine_aliasing_fix_done();
 +
-     /* A D3D12 swap chain is not occluded when its window is minimized. Such a
-      * present is queued like any other and paced as if it had been displayed,
-      * so there is nothing for a test present to report. */
+     /* Defer this to DXVK DXGI since it checks the HWND directly. */
+     if (PresentFlags & DXGI_PRESENT_TEST)
+         return S_OK;
 diff --git a/libs/vkd3d/vkd3d_private.h b/libs/vkd3d/vkd3d_private.h
-index 19c1341..f41543d 100644
+index 87781b7..d9957e5 100644
 --- a/libs/vkd3d/vkd3d_private.h
 +++ b/libs/vkd3d/vkd3d_private.h
-@@ -7291,6 +7291,11 @@ bool vkd3d_application_requires_min16_denorms(void);
+@@ -7293,6 +7293,11 @@ bool vkd3d_application_requires_min16_denorms(void);
  bool vkd3d_application_attempts_complex_multiview(void);
  void d3d12_device_init_workarounds(struct d3d12_device *device);
  uint32_t vkd3d_get_instance_application_version(void);

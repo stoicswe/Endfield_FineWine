@@ -75,10 +75,10 @@ index c4a9cae..2e6ee31 100644
 +   grids[14] = 1;
  }
 diff --git a/src/kosmickrisp/vulkan/kk_cmd_buffer.c b/src/kosmickrisp/vulkan/kk_cmd_buffer.c
-index 351c270..4528e09 100644
+index 437a55c..a59f12d 100644
 --- a/src/kosmickrisp/vulkan/kk_cmd_buffer.c
 +++ b/src/kosmickrisp/vulkan/kk_cmd_buffer.c
-@@ -207,6 +207,7 @@ kk_reset_cmd_buffer_internal(struct kk_cmd_buffer *cmd)
+@@ -211,6 +211,7 @@ kk_reset_cmd_buffer_internal(struct kk_cmd_buffer *cmd)
  
     memset(&cmd->state, 0, sizeof(cmd->state));
     cmd->uses_heap = false;
@@ -109,10 +109,10 @@ index 78b3aa5..d02fcb2 100644
  
  void kk_cmd_release_dynamic_ds_state(struct kk_cmd_buffer *cmd);
 diff --git a/src/kosmickrisp/vulkan/kk_cmd_draw.c b/src/kosmickrisp/vulkan/kk_cmd_draw.c
-index 82ac4dc..59a39f9 100644
+index d2800cd..38c3102 100644
 --- a/src/kosmickrisp/vulkan/kk_cmd_draw.c
 +++ b/src/kosmickrisp/vulkan/kk_cmd_draw.c
-@@ -1458,8 +1458,7 @@ kk_upload_tess_params(struct kk_cmd_buffer *cmd, struct poly_tess_params *out,
+@@ -1459,8 +1459,7 @@ kk_upload_tess_params(struct kk_cmd_buffer *cmd, struct poly_tess_params *out,
        args.counts = addr + count_offs;
     } else {
        /* Allocate 3x indirect global+local grids for VS/TCS/tess */
@@ -122,7 +122,7 @@ index 82ac4dc..59a39f9 100644
  
        struct kk_ptr ptr = kk_pool_alloc(cmd, draw_stride_B, 4);
        gfx->tess.out_draws_addr = ptr.gpu;
-@@ -2390,6 +2389,7 @@ kk_launch_tess(struct kk_cmd_buffer *cmd, struct kk_draw_data draw)
+@@ -2391,6 +2390,7 @@ kk_launch_tess(struct kk_cmd_buffer *cmd, struct kk_draw_data draw)
           .vp = gfx->per_draw_data.vertex_params,
           .vertex_outputs = vs->info.outputs_written,
           .tcs_statistic = 0,
@@ -130,7 +130,7 @@ index 82ac4dc..59a39f9 100644
        };
  
        if (draw.index.el_size_B) {
-@@ -2404,12 +2404,10 @@ kk_launch_tess(struct kk_cmd_buffer *cmd, struct kk_draw_data draw)
+@@ -2405,12 +2405,10 @@ kk_launch_tess(struct kk_cmd_buffer *cmd, struct kk_draw_data draw)
                                         MTL_STAGE_DISPATCH,
                                         MTL_VISIBILITY_OPTION_RESOURCE_ALIAS);
  
@@ -147,7 +147,7 @@ index 82ac4dc..59a39f9 100644
     } else {
        uint32_t patches = draw.grid.size.x / input_patch_size;
        grid_vs = grid_tcs = kk_grid_2d(draw.grid.size.x, draw.grid.size.y);
-@@ -2753,6 +2751,9 @@ kk_draw_flushed(struct kk_cmd_buffer *cmd, struct kk_draw_command *data,
+@@ -2754,6 +2752,9 @@ kk_draw_flushed(struct kk_cmd_buffer *cmd, struct kk_draw_command *data,
      * So we can use the chained stages there. */
     kk_cmd_barrier_chain_clear_stage(cmd, MTL_STAGE_VERTEX);
  
@@ -157,7 +157,7 @@ index 82ac4dc..59a39f9 100644
     for (uint32_t i = 0; i < data->draw_count; i++) {
        struct kk_draw_data draw_data = build_draw_data(cmd, data, i);
        uint64_t root = roots && roots->base ? roots->base + i * roots->stride_B : 0;
-@@ -2786,6 +2787,8 @@ kk_draw_flushed(struct kk_cmd_buffer *cmd, struct kk_draw_command *data,
+@@ -2787,6 +2788,8 @@ kk_draw_flushed(struct kk_cmd_buffer *cmd, struct kk_draw_command *data,
  
        kk_dispatch_draw(cmd, draw_data);
     }
@@ -166,7 +166,7 @@ index 82ac4dc..59a39f9 100644
  }
  
  static void
-@@ -3225,18 +3228,24 @@ kk_cmd_draw_generated(struct kk_cmd_buffer *cmd,
+@@ -3226,18 +3229,24 @@ kk_cmd_draw_generated(struct kk_cmd_buffer *cmd,
     kk_set_draw_state(cmd, &data);
  
     if (params.has_ib && data.indexed) {

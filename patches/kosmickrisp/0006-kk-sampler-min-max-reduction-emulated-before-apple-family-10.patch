@@ -71,10 +71,10 @@ wrong.
 Generated-by: LLM
 
 diff --git a/src/compiler/nir/nir.c b/src/compiler/nir/nir.c
-index 87722d7..393cbb8 100644
+index 31eff07..ee42f5e 100644
 --- a/src/compiler/nir/nir.c
 +++ b/src/compiler/nir/nir.c
-@@ -3555,6 +3555,9 @@ nir_tex_instr_result_size(const nir_tex_instr *instr)
+@@ -3609,6 +3609,9 @@ nir_tex_instr_result_size(const nir_tex_instr *instr)
     case nir_texop_lod:
        return 2;
  
@@ -84,7 +84,7 @@ index 87722d7..393cbb8 100644
     case nir_texop_texture_samples:
     case nir_texop_query_levels:
     case nir_texop_samples_identical:
-@@ -3618,6 +3621,7 @@ nir_tex_instr_is_query(const nir_tex_instr *instr)
+@@ -3672,6 +3675,7 @@ nir_tex_instr_is_query(const nir_tex_instr *instr)
     case nir_texop_image_min_lod_agx:
     case nir_texop_custom_border_color_agx:
     case nir_texop_has_custom_border_color_agx:
@@ -93,10 +93,10 @@ index 87722d7..393cbb8 100644
     case nir_texop_tex_type_nv:
     case nir_texop_sample_pos_nv:
 diff --git a/src/compiler/nir/nir.h b/src/compiler/nir/nir.h
-index 3e76665..34c0e12 100644
+index f0394a8..1605ad8 100644
 --- a/src/compiler/nir/nir.h
 +++ b/src/compiler/nir/nir.h
-@@ -2702,6 +2702,8 @@ typedef enum nir_texop {
+@@ -2704,6 +2704,8 @@ typedef enum nir_texop {
     nir_texop_has_custom_border_color_agx,
     /** Returns the sampler's custom border colour (if has_custom_border_agx) */
     nir_texop_custom_border_color_agx,
@@ -120,10 +120,10 @@ index 75b6715..5be1ec6 100644
        fprintf(fp, "hdr_dim_nv ");
        break;
 diff --git a/src/compiler/nir/nir_validate.c b/src/compiler/nir/nir_validate.c
-index b6cbf44..ae3954b 100644
+index c9dd228..c7d4a0c 100644
 --- a/src/compiler/nir/nir_validate.c
 +++ b/src/compiler/nir/nir_validate.c
-@@ -1108,6 +1108,7 @@ validate_tex_src_texture_deref(nir_tex_instr *instr, validate_state *state,
+@@ -1117,6 +1117,7 @@ validate_tex_src_texture_deref(nir_tex_instr *instr, validate_state *state,
     case nir_texop_descriptor_amd:
     case nir_texop_sampler_descriptor_amd:
     case nir_texop_custom_border_color_agx:

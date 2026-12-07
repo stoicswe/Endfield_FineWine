@@ -57,7 +57,7 @@ index dc76d7f..3e9f1ec 100644
  nir_fisnan(nir_builder *b, nir_def *x)
  {
 diff --git a/src/compiler/nir/nir_lower_tex.c b/src/compiler/nir/nir_lower_tex.c
-index 981e0d2..8616928 100644
+index 75daa76..12df64f 100644
 --- a/src/compiler/nir/nir_lower_tex.c
 +++ b/src/compiler/nir/nir_lower_tex.c
 @@ -112,7 +112,7 @@ static nir_def *
@@ -69,7 +69,7 @@ index 981e0d2..8616928 100644
        options->build_txs_lod0(b, tex, options->callback_data) :
        nir_get_texture_size(b, tex);
  }
-@@ -708,12 +708,11 @@ replace_gradient_with_lod(nir_builder *b, nir_def *lod, nir_tex_instr *tex)
+@@ -714,12 +714,11 @@ replace_gradient_with_lod(nir_builder *b, nir_def *lod, nir_tex_instr *tex)
     tex->op = nir_texop_txl;
  }
  
@@ -85,7 +85,7 @@ index 981e0d2..8616928 100644
  
     /* Use textureSize() to get the width and height of LOD 0 */
     nir_def *size = nir_i2f32(b,
-@@ -852,22 +851,16 @@ lower_gradient_cube_map(nir_builder *b, nir_tex_instr *tex,
+@@ -858,22 +857,16 @@ lower_gradient_cube_map(nir_builder *b, nir_tex_instr *tex,
                          nir_imm_float(b, 0.5f),
                          nir_flog2(b, nir_fmul(b, L, nir_fmul(b, L, M)))));
  
@@ -114,7 +114,7 @@ index 981e0d2..8616928 100644
  
     /* Use textureSize() to get the width and height of LOD 0 */
     unsigned component_mask;
-@@ -910,10 +903,23 @@ lower_gradient(nir_builder *b, nir_tex_instr *tex,
+@@ -916,10 +909,23 @@ lower_gradient(nir_builder *b, nir_tex_instr *tex,
     }
  
     /* lod = log2(rho).  We're ignoring GL state biases for now. */

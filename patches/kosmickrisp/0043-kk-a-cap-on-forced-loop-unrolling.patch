@@ -15,6 +15,7 @@ Test: tests/runtime/d3d12-dxil-draw.c through vkd3d-proton on KosmicKrisp; DS2 r
 Generated-by: LLM
 
 diff --git a/src/kosmickrisp/vulkan/kk_shader.c b/src/kosmickrisp/vulkan/kk_shader.c
+index d8a8f83..a6449da 100644
 --- a/src/kosmickrisp/vulkan/kk_shader.c
 +++ b/src/kosmickrisp/vulkan/kk_shader.c
 @@ -1826,6 +1826,71 @@ kk_compile_nir_shader(struct kk_device *dev, nir_shader *nir,

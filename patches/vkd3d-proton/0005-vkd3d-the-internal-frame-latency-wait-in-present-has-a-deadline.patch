@@ -26,7 +26,7 @@ c38bf81f11b3c15a7aeab9aad72773e5ef56883c by Alexander Theißen, "vkd3d: Bound th
 applied to vkd3d-proton 71cae09 with no change to the code. LGPL 2.1 or later, as vkd3d-proton.
 
 diff --git a/libs/vkd3d/swapchain.c b/libs/vkd3d/swapchain.c
-index 68f7ac9..26029d7 100644
+index 6dfdbd8..71043d5 100644
 --- a/libs/vkd3d/swapchain.c
 +++ b/libs/vkd3d/swapchain.c
 @@ -1017,6 +1017,13 @@ static void dxgi_vk_swap_chain_set_hdr_metadata(struct dxgi_vk_swap_chain *chain

@@ -12,9 +12,10 @@ Only the Direct3D 12 / Vulkan (MoltenVK and KosmicKrisp-via-vkd3d) path is touch
 generation is the shim's own report, not a real NVIDIA capability.
 
 diff --git a/src/nvngx/nvngx_moltenvk.cpp b/src/nvngx/nvngx_moltenvk.cpp
+index 054a66a..e06cde3 100644
 --- a/src/nvngx/nvngx_moltenvk.cpp
 +++ b/src/nvngx/nvngx_moltenvk.cpp
-@@ -439,6 +439,10 @@
+@@ -439,6 +439,10 @@ GetCapabilityParameters(NVNGXParameter **out_params) {
      p->Set("FrameGeneration.Available", 0u);
      p->Set("FrameGeneration.FeatureInitResult", (unsigned int)NVNGX_RESULT_FEATURE_NOT_SUPPORTED);
      p->Set("FrameGeneration.NeedsUpdatedDriver", 0);
@@ -25,7 +26,7 @@ diff --git a/src/nvngx/nvngx_moltenvk.cpp b/src/nvngx/nvngx_moltenvk.cpp
      return NVNGX_RESULT_OK;
    }
    p->Set("FrameGeneration.Available", 1u);
-@@ -447,6 +451,13 @@
+@@ -447,6 +451,13 @@ GetCapabilityParameters(NVNGXParameter **out_params) {
    p->Set("FrameGeneration.MinDriverVersionMinor", 0);
    p->Set("FrameGeneration.NeedsUpdatedDriver", 0);
    p->Set("DLSSG.MultiFrameCountMax", 1u);

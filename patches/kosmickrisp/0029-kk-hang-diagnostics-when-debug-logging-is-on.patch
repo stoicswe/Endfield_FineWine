@@ -417,7 +417,7 @@ index faf72bf..a6fdb97 100644
  
  #endif /* KK_DGC_H */
 diff --git a/src/kosmickrisp/vulkan/kk_cmd_buffer.c b/src/kosmickrisp/vulkan/kk_cmd_buffer.c
-index 4528e09..eae4d7c 100644
+index a59f12d..40c2268 100644
 --- a/src/kosmickrisp/vulkan/kk_cmd_buffer.c
 +++ b/src/kosmickrisp/vulkan/kk_cmd_buffer.c
 @@ -6,6 +6,7 @@
@@ -436,7 +436,7 @@ index 4528e09..eae4d7c 100644
  
     /* FineWine: what MetalFX work recorded here used (kk_cmd_metalfx.c). The
      * command buffer is reset or destroyed only once the GPU is done with it. */
-@@ -101,6 +103,7 @@ end_recording(struct kk_cmd_buffer *cmd)
+@@ -105,6 +107,7 @@ end_recording(struct kk_cmd_buffer *cmd)
     }
  
     cs_end(cmd);
@@ -444,7 +444,7 @@ index 4528e09..eae4d7c 100644
     mtl_end_command_buffer(cmd->metal.cmd_buf);
     kk_cmd_pool_return_allocator(kk_cmd_buffer_pool(cmd), cmd->metal.allocator);
     cmd->metal.allocator = NULL;
-@@ -208,6 +211,8 @@ kk_reset_cmd_buffer_internal(struct kk_cmd_buffer *cmd)
+@@ -212,6 +215,8 @@ kk_reset_cmd_buffer_internal(struct kk_cmd_buffer *cmd)
     memset(&cmd->state, 0, sizeof(cmd->state));
     cmd->uses_heap = false;
     cmd->keep_heap = false;
@@ -453,7 +453,7 @@ index 4528e09..eae4d7c 100644
  
     cmd->barrier.pending.after = 0u;
     cmd->barrier.pending.before = 0u;
-@@ -339,8 +344,10 @@ cs_start_render(struct kk_cmd_buffer *cmd)
+@@ -343,8 +348,10 @@ cs_start_render(struct kk_cmd_buffer *cmd)
     /* Ensure no other active encoder, aka compute */
     cs_end(cmd);
  
@@ -464,7 +464,7 @@ index 4528e09..eae4d7c 100644
  
     kk_cmd_flush_pending_barriers(cmd, cmd->metal.render);
     kk_encoder_update_debug(cmd, cmd->metal.render);
-@@ -401,7 +408,9 @@ cs_get_compute(struct kk_cmd_buffer *cmd)
+@@ -405,7 +412,9 @@ cs_get_compute(struct kk_cmd_buffer *cmd)
     }
  
     if (cmd->metal.compute == NULL) {
@@ -474,7 +474,7 @@ index 4528e09..eae4d7c 100644
        mtl_compute_set_argument_table(cmd->metal.compute, cmd->argument_table);
        kk_encoder_update_debug(cmd, cmd->metal.compute);
  
-@@ -429,8 +438,10 @@ end_encoder(struct kk_cmd_buffer *cmd, mtl_command_encoder *encoder)
+@@ -433,8 +442,10 @@ end_encoder(struct kk_cmd_buffer *cmd, mtl_command_encoder *encoder)
        mtl_barrier_after_stages(encoder, kk_enabled_stages(dev), MTL_STAGE_BLIT,
                                 MTL_VISIBILITY_OPTION_RESOURCE_ALIAS);
  
@@ -485,7 +485,7 @@ index 4528e09..eae4d7c 100644
  
     /* Fold the pending timestamp counter-heap resolves into `cmd_buf` */
     util_dynarray_foreach(&cmd->ts_resolves, struct kk_ts_resolve, r) {
-@@ -1061,6 +1072,7 @@ kk_dispatch_precomp(struct kk_cmd_buffer *cmd, struct kk_grid grid,
+@@ -1065,6 +1076,7 @@ kk_dispatch_precomp(struct kk_cmd_buffer *cmd, struct kk_grid grid,
  
     mtl_set_address(cmd->argument_table, data_gpu.gpu, 0u);
     mtl_compute_set_pipeline_state(encoder, prog->pipeline);
@@ -619,7 +619,7 @@ index d59ad73..c3e5b26 100644
     struct kk_descriptor_state *desc = &cmd->state.cs.descriptors;
     desc->root_dirty |= desc->root.cs.base_group[0] != 0;
 diff --git a/src/kosmickrisp/vulkan/kk_cmd_draw.c b/src/kosmickrisp/vulkan/kk_cmd_draw.c
-index 28faa1b..387f085 100644
+index f69d4cd..2b9c89b 100644
 --- a/src/kosmickrisp/vulkan/kk_cmd_draw.c
 +++ b/src/kosmickrisp/vulkan/kk_cmd_draw.c
 @@ -13,6 +13,7 @@
@@ -630,7 +630,7 @@ index 28faa1b..387f085 100644
  #include "kk_format.h"
  #include "kk_image_view.h"
  #include "kk_instance.h"
-@@ -2197,6 +2198,7 @@ static void
+@@ -2198,6 +2199,7 @@ static void
  kk_dispatch_draw(struct kk_cmd_buffer *cmd, struct kk_draw_data data)
  {
     mtl_render_encoder *enc = cs_get_render(cmd);
@@ -638,7 +638,7 @@ index 28faa1b..387f085 100644
  
     if (kk_grid_is_indirect(data.grid)) {
        if (data.index.el_size_B) {
-@@ -2495,6 +2497,8 @@ kk_launch_tess(struct kk_cmd_buffer *cmd, struct kk_draw_data draw)
+@@ -2496,6 +2498,8 @@ kk_launch_tess(struct kk_cmd_buffer *cmd, struct kk_draw_data draw)
     struct kk_tess_info info = gfx->tess.info;
  
     mtl_compute_encoder *enc = cs_get_compute(cmd);
@@ -647,7 +647,7 @@ index 28faa1b..387f085 100644
  
     /* Setup grids */
     if (kk_grid_is_indirect(draw.grid)) {
-@@ -2629,6 +2633,8 @@ kk_launch_gs_prerast(struct kk_cmd_buffer *cmd,
+@@ -2630,6 +2634,8 @@ kk_launch_gs_prerast(struct kk_cmd_buffer *cmd,
     enum mesa_prim mode = kk_gs_in_prim(cmd);
  
     mtl_compute_encoder *enc = cs_get_compute(cmd);
@@ -656,7 +656,7 @@ index 28faa1b..387f085 100644
  
     if (restart) {
        draw = kk_draw_without_restart(cmd, data, draw);
-@@ -2792,6 +2798,10 @@ kk_draw_flushed(struct kk_cmd_buffer *cmd, struct kk_draw_command *data,
+@@ -2793,6 +2799,10 @@ kk_draw_flushed(struct kk_cmd_buffer *cmd, struct kk_draw_command *data,
  {
     struct kk_device *dev = kk_cmd_buffer_device(cmd);
  
@@ -667,7 +667,7 @@ index 28faa1b..387f085 100644
     /* Convert to indirect and process predicates. Skip draw if we fail. */
     bool draw_was_predicated = data->predicate_count > 0;
     if (data->predicate_count > 0 && !kk_predicate_draws(cmd, data))
-@@ -3351,7 +3361,8 @@ kk_cmd_draw_generated(struct kk_cmd_buffer *cmd,
+@@ -3352,7 +3362,8 @@ kk_cmd_draw_generated(struct kk_cmd_buffer *cmd,
                         kk_heap(cmd), bufs.cmds, bufs.unrolled, bufs.ib_info,
                         bufs.cmd_stride_B / 4, data.restart,
                         emulated ? 1 : data.flatshade_first,

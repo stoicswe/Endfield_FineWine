@@ -103,10 +103,10 @@ index 36fd83f..676bf76 100644
                             const struct kk_indirect_commands_layout *layout,
                             const VkGeneratedCommandsInfoEXT *info);
 diff --git a/src/kosmickrisp/vulkan/kk_cmd_draw.c b/src/kosmickrisp/vulkan/kk_cmd_draw.c
-index 59a39f9..bd62a17 100644
+index 38c3102..6cf546c 100644
 --- a/src/kosmickrisp/vulkan/kk_cmd_draw.c
 +++ b/src/kosmickrisp/vulkan/kk_cmd_draw.c
-@@ -3236,6 +3236,7 @@ kk_cmd_draw_generated(struct kk_cmd_buffer *cmd,
+@@ -3237,6 +3237,7 @@ kk_cmd_draw_generated(struct kk_cmd_buffer *cmd,
                         bufs.cmd_stride_B / 4, data.restart,
                         emulated ? 1 : data.flatshade_first,
                         emulated ? MESA_PRIM_POINTS : data.prim);

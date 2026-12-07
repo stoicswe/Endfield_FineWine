@@ -535,7 +535,7 @@ index a6fdb97..78ff322 100644
     uint32_t max_seq;
     uint32_t stream_stride_dw;
 diff --git a/src/kosmickrisp/vulkan/kk_cmd_buffer.c b/src/kosmickrisp/vulkan/kk_cmd_buffer.c
-index eae4d7c..f700483 100644
+index 40c2268..961d341 100644
 --- a/src/kosmickrisp/vulkan/kk_cmd_buffer.c
 +++ b/src/kosmickrisp/vulkan/kk_cmd_buffer.c
 @@ -9,6 +9,7 @@
@@ -556,7 +556,7 @@ index eae4d7c..f700483 100644
  
     /* FineWine: what MetalFX work recorded here used (kk_cmd_metalfx.c). The
      * command buffer is reset or destroyed only once the GPU is done with it. */
-@@ -131,6 +135,7 @@ kk_destroy_cmd_buffer(struct vk_command_buffer *vk_cmd_buffer)
+@@ -135,6 +139,7 @@ kk_destroy_cmd_buffer(struct vk_command_buffer *vk_cmd_buffer)
     struct kk_device *dev = kk_cmd_buffer_device(cmd);
  
     kk_cmd_release_resources(dev, cmd);
@@ -564,7 +564,7 @@ index eae4d7c..f700483 100644
     util_dynarray_fini(&cmd->large_bos);
     util_dynarray_fini(&cmd->post_render_writes);
     util_dynarray_fini(&cmd->ts_resolves);
-@@ -599,6 +604,7 @@ cs_end(struct kk_cmd_buffer *cmd)
+@@ -603,6 +608,7 @@ cs_end(struct kk_cmd_buffer *cmd)
     if (cmd->metal.compute) {
        end_encoder(cmd, cmd->metal.compute);
        cmd->metal.compute = NULL;
@@ -789,10 +789,10 @@ index c3e5b26..c0a8d29 100644
  
     for (uint32_t i = 0; i < info->maxSequenceCount; i++) {
 diff --git a/src/kosmickrisp/vulkan/kk_cmd_draw.c b/src/kosmickrisp/vulkan/kk_cmd_draw.c
-index 387f085..0d733af 100644
+index 2b9c89b..03bd146 100644
 --- a/src/kosmickrisp/vulkan/kk_cmd_draw.c
 +++ b/src/kosmickrisp/vulkan/kk_cmd_draw.c
-@@ -2792,6 +2792,30 @@ struct kk_draw_roots {
+@@ -2793,6 +2793,30 @@ struct kk_draw_roots {
     uint32_t stride_B;
  };
  
@@ -823,7 +823,7 @@ index 387f085..0d733af 100644
  static void
  kk_draw_flushed(struct kk_cmd_buffer *cmd, struct kk_draw_command *data,
                  const struct kk_draw_roots *roots)
-@@ -2822,23 +2846,7 @@ kk_draw_flushed(struct kk_cmd_buffer *cmd, struct kk_draw_command *data,
+@@ -2823,23 +2847,7 @@ kk_draw_flushed(struct kk_cmd_buffer *cmd, struct kk_draw_command *data,
         * to the vertex/index buffers are visible to compute shaders. We can use
         * the emulated dependency chains here. */
  
@@ -848,7 +848,7 @@ index 387f085..0d733af 100644
     }
  
     /* Unroll geometry. Skip draw if we fail. */
-@@ -3297,6 +3305,148 @@ kk_CmdDrawIndexedIndirectCount2KHR(VkCommandBuffer commandBuffer,
+@@ -3298,6 +3306,148 @@ kk_CmdDrawIndexedIndirectCount2KHR(VkCommandBuffer commandBuffer,
     kk_draw(cmd, &data);
  }
  
@@ -997,7 +997,7 @@ index 387f085..0d733af 100644
  void
  kk_cmd_draw_generated(struct kk_cmd_buffer *cmd,
                        const struct kk_indirect_commands_layout *layout,
-@@ -3337,8 +3487,6 @@ kk_cmd_draw_generated(struct kk_cmd_buffer *cmd,
+@@ -3338,8 +3488,6 @@ kk_cmd_draw_generated(struct kk_cmd_buffer *cmd,
        params.attrib_count = slot;
     }
  
@@ -1006,7 +1006,7 @@ index 387f085..0d733af 100644
     bool indexed = vk->dgc_info & BITFIELD_BIT(MESA_VK_DGC_DRAW_INDEXED);
     struct kk_draw_command data = {
        .prim = vk_topology_to_mesa(dyn->ia.primitive_topology),
-@@ -3353,16 +3501,38 @@ kk_cmd_draw_generated(struct kk_cmd_buffer *cmd,
+@@ -3354,16 +3502,38 @@ kk_cmd_draw_generated(struct kk_cmd_buffer *cmd,
     };
     kk_set_draw_state(cmd, &data);
  

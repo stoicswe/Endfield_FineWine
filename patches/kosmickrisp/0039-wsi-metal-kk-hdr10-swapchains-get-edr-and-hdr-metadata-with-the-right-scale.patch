@@ -18,15 +18,30 @@ wsi/metal, kk: HDR10 swapchains get EDR; HDR swapchains get metadata with the ri
 
 FINEWINE_HDR_LOG=1 prints what an HDR swapchain gave the layer (tests/runtime/hdr-swapchain.c).
 
+diff --git a/src/kosmickrisp/bridge/mtl_metalfx.m b/src/kosmickrisp/bridge/mtl_metalfx.m
+index 572dc88..302e47e 100644
+--- a/src/kosmickrisp/bridge/mtl_metalfx.m
++++ b/src/kosmickrisp/bridge/mtl_metalfx.m
+@@ -544,8 +544,9 @@
+          case MTLPixelFormatRGBA16Float:
+          case MTLPixelFormatRGBA32Float:
+          case MTLPixelFormatRG11B10Float:
+-            /* What MoltenVK's FineWine patch does for float formats. */
+-            desc.colorProcessingMode = MTLFXSpatialScalerColorProcessingModeLinear;
++            /* What MoltenVK's FineWine patch does for float formats. FineWine: HDR mode, as
++             * float swapchains are scRGB (values above 1.0); it also takes SDR linear. */
++            desc.colorProcessingMode = MTLFXSpatialScalerColorProcessingModeHDR;
+             break;
+          default:
+             desc.colorProcessingMode =
 diff --git a/src/vulkan/wsi/wsi_common_metal_layer.m b/src/vulkan/wsi/wsi_common_metal_layer.m
+index 02bff96..81aab05 100644
 --- a/src/vulkan/wsi/wsi_common_metal_layer.m
 +++ b/src/vulkan/wsi/wsi_common_metal_layer.m
-@@ -83,6 +83,18 @@
-    }
- 
+@@ -85,6 +85,18 @@
     return VK_SUCCESS;
-+}
-+
+ }
+ 
 +/* FineWine: nits per 1.0 of a linear (float) buffer, for CAEDRMetadata. Windows' scRGB, which
 + * is what EXTENDED_SRGB_LINEAR carries for Direct3D games, has 1.0 at 80 nits. For PQ the
 + * system reads absolute nits from the encoding (Apple: 10,000 is assumed for normalized). */
@@ -37,9 +52,11 @@ diff --git a/src/vulkan/wsi/wsi_common_metal_layer.m b/src/vulkan/wsi/wsi_common
 +   if (name && CFEqual(name, kCGColorSpaceExtendedLinearSRGB))
 +      return 80.0f;
 +   return 10000.0f;
- }
- 
++}
++
  static VkResult
+ get_color_space_info(VkColorSpaceKHR color_space, CGColorSpaceRef *cg_color_space,
+                      bool *wants_edr)
 @@ -258,7 +270,31 @@
        metal_layer.pixelFormat = metal_format;
  
@@ -88,18 +105,3 @@ diff --git a/src/vulkan/wsi/wsi_common_metal_layer.m b/src/vulkan/wsi/wsi_common
        metal_layer.EDRMetadata = edr_metadata;
     }
  }
-diff --git a/src/kosmickrisp/bridge/mtl_metalfx.m b/src/kosmickrisp/bridge/mtl_metalfx.m
---- a/src/kosmickrisp/bridge/mtl_metalfx.m
-+++ b/src/kosmickrisp/bridge/mtl_metalfx.m
-@@ -544,8 +544,9 @@
-          case MTLPixelFormatRGBA16Float:
-          case MTLPixelFormatRGBA32Float:
-          case MTLPixelFormatRG11B10Float:
--            /* What MoltenVK's FineWine patch does for float formats. */
--            desc.colorProcessingMode = MTLFXSpatialScalerColorProcessingModeLinear;
-+            /* What MoltenVK's FineWine patch does for float formats. FineWine: HDR mode, as
-+             * float swapchains are scRGB (values above 1.0); it also takes SDR linear. */
-+            desc.colorProcessingMode = MTLFXSpatialScalerColorProcessingModeHDR;
-             break;
-          default:
-             desc.colorProcessingMode =

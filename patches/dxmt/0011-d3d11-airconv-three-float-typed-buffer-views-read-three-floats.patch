@@ -30,9 +30,10 @@ view: with the flag, element i of a view starting at element 2 came back as 3(2+
 any other game.
 
 diff --git a/src/airconv/airconv_public.h b/src/airconv/airconv_public.h
+index 9c4b6f3..72451e8 100644
 --- a/src/airconv/airconv_public.h
 +++ b/src/airconv/airconv_public.h
-@@ -36,6 +36,13 @@
+@@ -36,6 +36,13 @@ enum SM50_BINDING_INDEX: uint32_t {
    SM50_BINDING_INDEX_STATIC_SAMPLERS = 1,
  };
  
@@ -46,43 +47,11 @@ diff --git a/src/airconv/airconv_public.h b/src/airconv/airconv_public.h
  enum MTL_SM50_SHADER_ARGUMENT_FLAG : uint32_t {
    MTL_SM50_SHADER_ARGUMENT_BUFFER = 1 << 0,
    MTL_SM50_SHADER_ARGUMENT_TEXTURE = 1 << 1,
-diff --git a/src/airconv/nt/dxbc_converter_base.hpp b/src/airconv/nt/dxbc_converter_base.hpp
---- a/src/airconv/nt/dxbc_converter_base.hpp
-+++ b/src/airconv/nt/dxbc_converter_base.hpp
-@@ -23,6 +23,7 @@
- #include "llvm/IR/IRBuilder.h"
- #include "llvm/IR/Value.h"
- 
-+#include "../airconv_public.h"
- #include "../dxbc_instructions.hpp"
- #include "adt.hpp"
- #include "air_builder.hpp"
-@@ -470,9 +471,20 @@
- 
-   llvm::Value *
-   DecodeTextureBufferElement(llvm::Value *Metadata) {
--    return ir.CreateTrunc(ir.CreateLShr(Metadata, 32uLL), air.getIntTy());
-+    return ir.CreateAnd(
-+        ir.CreateTrunc(ir.CreateLShr(Metadata, 32uLL), air.getIntTy()), ~DXMT_TBUFFER_THREE_COMPONENTS
-+    );
-+  }
-+
-+  llvm::Value *
-+  DecodeTextureBufferThreeComponents(llvm::Value *Metadata) {
-+    return ir.CreateICmpSLT(Metadata, llvm::ConstantInt::get(Metadata->getType(), 0));
-   }
- 
-+  llvm::Value *ReadTextureBufferThreeComponents(
-+      TextureResourceHandle &Tex, llvm::Value *TexelX, llvm::Value *OOB, llvm::Value *Value
-+  );
-+
-   llvm::Value *ClampArrayIndex(llvm::Value *ShaderValue, llvm::Value *Metadata);
- 
-   llvm::Value *GetSamplePos(llvm::Value *SampleCount, llvm::Value *Index);
 diff --git a/src/airconv/nt/dxbc_converter_base.cpp b/src/airconv/nt/dxbc_converter_base.cpp
+index abd8621..1d2ae89 100644
 --- a/src/airconv/nt/dxbc_converter_base.cpp
 +++ b/src/airconv/nt/dxbc_converter_base.cpp
-@@ -1364,13 +1364,21 @@
+@@ -1364,13 +1364,21 @@ Converter::operator()(const InstLoad &load) {
    llvm::Value *SampleIndex = nullptr;
    llvm::Constant *Offset = nullptr;
    llvm::Value *OOB = nullptr;
@@ -104,7 +73,7 @@ diff --git a/src/airconv/nt/dxbc_converter_base.cpp b/src/airconv/nt/dxbc_conver
      break;
    case Texture::texture1d:
      Address = LoadOperand(load.src_address, kMaskComponentX);
-@@ -1426,7 +1434,45 @@
+@@ -1426,8 +1434,46 @@ Converter::operator()(const InstLoad &load) {
    auto [Value, Residency] =
        air.CreateRead(Tex->Texture, Tex->Handle, Address, ArrayIndex, SampleIndex, LOD, Tex->GlobalCoherent);
  
@@ -112,7 +81,7 @@ diff --git a/src/airconv/nt/dxbc_converter_base.cpp b/src/airconv/nt/dxbc_conver
 +    Value = ReadTextureBufferThreeComponents(*Tex, TexelX, OOB, Value);
 +
    StoreOperand(load.dst, MaskSwizzle(Value, GetMask(load.dst), Tex->Swizzle));
-+}
+ }
 +
 +/**
 +FineWine: a typed buffer view of R32G32B32_FLOAT, _UINT or _SINT is an R32 view in Metal (there is
@@ -147,10 +116,46 @@ diff --git a/src/airconv/nt/dxbc_converter_base.cpp b/src/airconv/nt/dxbc_conver
 +  Phi->addIncoming(Value, Current);
 +  Phi->addIncoming(ValueXYZ, ReadYZEnd);
 +  return Phi;
- }
++}
  void
  Converter::operator()(const InstLoadUAVTyped &load) {
+   using namespace llvm::air;
+diff --git a/src/airconv/nt/dxbc_converter_base.hpp b/src/airconv/nt/dxbc_converter_base.hpp
+index 1979314..169f2a3 100644
+--- a/src/airconv/nt/dxbc_converter_base.hpp
++++ b/src/airconv/nt/dxbc_converter_base.hpp
+@@ -23,6 +23,7 @@
+ #include "llvm/IR/IRBuilder.h"
+ #include "llvm/IR/Value.h"
+ 
++#include "../airconv_public.h"
+ #include "../dxbc_instructions.hpp"
+ #include "adt.hpp"
+ #include "air_builder.hpp"
+@@ -470,9 +471,20 @@ public:
+ 
+   llvm::Value *
+   DecodeTextureBufferElement(llvm::Value *Metadata) {
+-    return ir.CreateTrunc(ir.CreateLShr(Metadata, 32uLL), air.getIntTy());
++    return ir.CreateAnd(
++        ir.CreateTrunc(ir.CreateLShr(Metadata, 32uLL), air.getIntTy()), ~DXMT_TBUFFER_THREE_COMPONENTS
++    );
+   }
+ 
++  llvm::Value *
++  DecodeTextureBufferThreeComponents(llvm::Value *Metadata) {
++    return ir.CreateICmpSLT(Metadata, llvm::ConstantInt::get(Metadata->getType(), 0));
++  }
++
++  llvm::Value *ReadTextureBufferThreeComponents(
++      TextureResourceHandle &Tex, llvm::Value *TexelX, llvm::Value *OOB, llvm::Value *Value
++  );
++
+   llvm::Value *ClampArrayIndex(llvm::Value *ShaderValue, llvm::Value *Metadata);
+ 
+   llvm::Value *GetSamplePos(llvm::Value *SampleCount, llvm::Value *Index);
 diff --git a/src/d3d11/d3d11_buffer.cpp b/src/d3d11/d3d11_buffer.cpp
+index c354db3..7a805ca 100644
 --- a/src/d3d11/d3d11_buffer.cpp
 +++ b/src/d3d11/d3d11_buffer.cpp
 @@ -22,6 +22,7 @@
@@ -161,7 +166,7 @@ diff --git a/src/d3d11/d3d11_buffer.cpp b/src/d3d11/d3d11_buffer.cpp
  
  namespace dxmt {
  
-@@ -197,6 +198,13 @@
+@@ -197,6 +198,13 @@ public:
        size = finalDesc.Buffer.NumElements * format.BytesPerTexel;
        viewElementOffset = finalDesc.Buffer.FirstElement;
        viewElementWidth = finalDesc.Buffer.NumElements;
@@ -176,9 +181,10 @@ diff --git a/src/d3d11/d3d11_buffer.cpp b/src/d3d11/d3d11_buffer.cpp
  
      if (!ppView) {
 diff --git a/src/dxmt/dxmt_shader_cache.hpp b/src/dxmt/dxmt_shader_cache.hpp
+index 45dc2e0..34483a8 100644
 --- a/src/dxmt/dxmt_shader_cache.hpp
 +++ b/src/dxmt/dxmt_shader_cache.hpp
-@@ -7,7 +7,7 @@
+@@ -7,7 +7,7 @@ namespace dxmt {
  
  // FineWine: its patches change what airconv makes, so shaders cached by a build without them
  // (or with fewer of them) must not be used: the last two digits count those patches

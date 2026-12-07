@@ -53,7 +53,7 @@ Generated-by: LLM
 
 diff --git a/src/kosmickrisp/vulkan/finewine_shader_activity.h b/src/kosmickrisp/vulkan/finewine_shader_activity.h
 new file mode 100644
-index 0000000..1f069c5
+index 0000000..e4b1710
 --- /dev/null
 +++ b/src/kosmickrisp/vulkan/finewine_shader_activity.h
 @@ -0,0 +1,65 @@

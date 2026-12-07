@@ -15,6 +15,7 @@ Test: tests/runtime/d3d12-dxil-draw.c through vkd3d-proton on KosmicKrisp; DS2 r
 Generated-by: LLM
 
 diff --git a/src/kosmickrisp/vulkan/kk_device.c b/src/kosmickrisp/vulkan/kk_device.c
+index b098136..f752746 100644
 --- a/src/kosmickrisp/vulkan/kk_device.c
 +++ b/src/kosmickrisp/vulkan/kk_device.c
 @@ -345,6 +345,18 @@ kk_CreateDevice(VkPhysicalDevice physicalDevice,
@@ -54,6 +55,7 @@ diff --git a/src/kosmickrisp/vulkan/kk_device.c b/src/kosmickrisp/vulkan/kk_devi
     kk_query_table_finish(dev, &dev->occlusion_queries);
     kk_destroy_sampler_heap(dev, &dev->samplers);
 diff --git a/src/kosmickrisp/vulkan/kk_physical_device.c b/src/kosmickrisp/vulkan/kk_physical_device.c
+index 16629f6..a75a6dd 100644
 --- a/src/kosmickrisp/vulkan/kk_physical_device.c
 +++ b/src/kosmickrisp/vulkan/kk_physical_device.c
 @@ -1096,6 +1096,42 @@ kk_physical_device_init_pipeline_cache(struct kk_physical_device *pdev)

@@ -658,7 +658,7 @@ index 21f8bcc..d59ad73 100644
 +   kk_cmd_barrier_chain_clear_stage(cmd, MTL_STAGE_DISPATCH);
 +}
 diff --git a/src/kosmickrisp/vulkan/kk_cmd_draw.c b/src/kosmickrisp/vulkan/kk_cmd_draw.c
-index d17a2f5..82ac4dc 100644
+index 5934ae2..d2800cd 100644
 --- a/src/kosmickrisp/vulkan/kk_cmd_draw.c
 +++ b/src/kosmickrisp/vulkan/kk_cmd_draw.c
 @@ -11,6 +11,7 @@
@@ -669,7 +669,7 @@ index d17a2f5..82ac4dc 100644
  #include "kk_format.h"
  #include "kk_image_view.h"
  #include "kk_instance.h"
-@@ -1306,7 +1307,8 @@ struct kk_draw_command {
+@@ -1307,7 +1308,8 @@ struct kk_draw_command {
     bool indexed;
     bool restart;
     bool flatshade_first;
@@ -679,7 +679,7 @@ index d17a2f5..82ac4dc 100644
     uint32_t predicate_count;
     enum kk_predicate_op predicate_op[2];
     uint32_t draw_count;
-@@ -2241,6 +2243,9 @@ requires_unroll_flatshade(struct kk_cmd_buffer *cmd,
+@@ -2242,6 +2244,9 @@ requires_unroll_flatshade(struct kk_cmd_buffer *cmd,
  static bool
  requires_unroll(struct kk_cmd_buffer *cmd, struct kk_draw_command *data)
  {
@@ -689,7 +689,7 @@ index d17a2f5..82ac4dc 100644
     /* No need to unroll for tessellation. Robustness is handled by tessellator,
      * restart is not supported for patch lists, and flat-shading does not have a
      * well-defined vertex used when tessellating. A GS reads any index size and
-@@ -2662,19 +2667,17 @@ build_draw_data(struct kk_cmd_buffer *cmd, struct kk_draw_command *data,
+@@ -2663,19 +2668,17 @@ build_draw_data(struct kk_cmd_buffer *cmd, struct kk_draw_command *data,
     return draw;
  }
  
@@ -716,7 +716,7 @@ index d17a2f5..82ac4dc 100644
     /* Convert to indirect and process predicates. Skip draw if we fail. */
     bool draw_was_predicated = data->predicate_count > 0;
     if (data->predicate_count > 0 && !kk_predicate_draws(cmd, data))
-@@ -2752,10 +2755,14 @@ kk_draw(struct kk_cmd_buffer *cmd, struct kk_draw_command *data)
+@@ -2753,10 +2756,14 @@ kk_draw(struct kk_cmd_buffer *cmd, struct kk_draw_command *data)
  
     for (uint32_t i = 0; i < data->draw_count; i++) {
        struct kk_draw_data draw_data = build_draw_data(cmd, data, i);
@@ -733,7 +733,7 @@ index d17a2f5..82ac4dc 100644
  
        if (tess)
           draw_data = kk_launch_tess(cmd, draw_data);
-@@ -2771,13 +2778,35 @@ kk_draw(struct kk_cmd_buffer *cmd, struct kk_draw_command *data)
+@@ -2772,13 +2779,35 @@ kk_draw(struct kk_cmd_buffer *cmd, struct kk_draw_command *data)
  
        /* TODO_KOSMICKRISP Remove this once unroll, tess and any compute does not
         * split render pass */
@@ -770,7 +770,7 @@ index d17a2f5..82ac4dc 100644
  VKAPI_ATTR void VKAPI_CALL
  kk_CmdDraw(VkCommandBuffer commandBuffer, uint32_t vertexCount,
             uint32_t instanceCount, uint32_t firstVertex, uint32_t firstInstance)
-@@ -3138,3 +3167,87 @@ kk_CmdDrawIndexedIndirectCount2KHR(VkCommandBuffer commandBuffer,
+@@ -3139,3 +3168,87 @@ kk_CmdDrawIndexedIndirectCount2KHR(VkCommandBuffer commandBuffer,
  
     kk_draw(cmd, &data);
  }

@@ -359,7 +359,7 @@ index 0000000..ff0f1c3
 +   return progress;
 +}
 diff --git a/src/kosmickrisp/compiler/nir_to_msl.c b/src/kosmickrisp/compiler/nir_to_msl.c
-index 084fb29..4a87bdd 100644
+index f88d7fd..a49f452 100644
 --- a/src/kosmickrisp/compiler/nir_to_msl.c
 +++ b/src/kosmickrisp/compiler/nir_to_msl.c
 @@ -2059,6 +2059,20 @@ tex_to_msl(struct nir_to_msl_ctx *ctx, nir_tex_instr *tex)

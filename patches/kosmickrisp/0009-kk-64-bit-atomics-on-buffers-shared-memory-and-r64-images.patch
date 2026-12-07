@@ -48,7 +48,7 @@ format reports storage image and storage image atomic. kkprobe creates a device 
 extension (151). Before this patch the test found none of the three features.
 
 diff --git a/src/kosmickrisp/compiler/nir_to_msl.c b/src/kosmickrisp/compiler/nir_to_msl.c
-index 84174eb..044a88a 100644
+index 0753339..2699a53 100644
 --- a/src/kosmickrisp/compiler/nir_to_msl.c
 +++ b/src/kosmickrisp/compiler/nir_to_msl.c
 @@ -690,6 +690,9 @@ tex_type_name(nir_alu_type ty)
@@ -144,10 +144,10 @@ index 84174eb..044a88a 100644
        P(ctx, ".%s(", atomic_op_to_msl(nir_intrinsic_atomic_op(instr)));
        image_coord_swizzle(ctx, instr);
 diff --git a/src/kosmickrisp/vulkan/kk_cmd_buffer.c b/src/kosmickrisp/vulkan/kk_cmd_buffer.c
-index 6c313ca..4e96e45 100644
+index ed10963..4c57c82 100644
 --- a/src/kosmickrisp/vulkan/kk_cmd_buffer.c
 +++ b/src/kosmickrisp/vulkan/kk_cmd_buffer.c
-@@ -996,6 +996,7 @@ kk_upload_descriptor_root(struct kk_cmd_buffer *cmd,
+@@ -1000,6 +1000,7 @@ kk_upload_descriptor_root(struct kk_cmd_buffer *cmd,
        return 0u;
  
     root->addr = root_ptr.gpu;

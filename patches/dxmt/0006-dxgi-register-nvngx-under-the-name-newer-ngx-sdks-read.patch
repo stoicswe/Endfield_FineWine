@@ -10,9 +10,10 @@ and the game offered no DLSS. "NGXPath" is now written to the service key and th
 and removed with the rest when the stand-ins are off.
 
 diff --git a/src/dxgi/dxgi.cpp b/src/dxgi/dxgi.cpp
+index e9d8100..25240f8 100644
 --- a/src/dxgi/dxgi.cpp
 +++ b/src/dxgi/dxgi.cpp
-@@ -17,9 +17,13 @@
+@@ -17,9 +17,13 @@ static void InitializeVendorExtensionNV() {
  #ifdef __i386__
    return;
  #endif
@@ -27,7 +28,7 @@ diff --git a/src/dxgi/dxgi.cpp b/src/dxgi/dxgi.cpp
    WCHAR value3[] = L"C:\\Windows\\System32";
    if (RegCreateKeyExW(HKEY_LOCAL_MACHINE,
                        L"SOFTWARE\\NVIDIA Corporation\\Global", 0, nullptr, 0,
-@@ -29,18 +33,25 @@
+@@ -29,18 +33,25 @@ static void InitializeVendorExtensionNV() {
                        0, KEY_ALL_ACCESS, nullptr, &key2, nullptr) ||
        RegCreateKeyExW(HKEY_LOCAL_MACHINE,
                        L"SOFTWARE\\NVIDIA Corporation\\Global\\NGXCore", 0,
@@ -54,7 +55,7 @@ diff --git a/src/dxgi/dxgi.cpp b/src/dxgi/dxgi.cpp
      Logger::info("Vendor extension enabled: NVEXT");
      g_extension_enabled = VendorExtension::Nvidia;
    }
-@@ -48,6 +59,7 @@
+@@ -48,6 +59,7 @@ static void InitializeVendorExtensionNV() {
    if (key1) RegCloseKey(key1);
    if (key2) RegCloseKey(key2);
    if (key3) RegCloseKey(key3);

@@ -30,17 +30,17 @@ Only mtld3d.so changes; the release's PE side is used as it is. mtld3d's own `ma
 were not run with this patch.
 
 diff --git a/unix/unix/src/lib.rs b/unix/unix/src/lib.rs
-index 1e59114..4f18f6e 100644
+index da27e60..9f5e333 100644
 --- a/unix/unix/src/lib.rs
 +++ b/unix/unix/src/lib.rs
-@@ -12,6 +12,7 @@ mod hud_state;
- mod log_file;
+@@ -14,6 +14,7 @@ mod mach;
  mod main_thread_checker;
  mod metal;
+ mod scheduling;
 +mod shader_activity;
  mod shader_prewarm;
  mod shader_programs;
- mod stack_page;
+ 
 diff --git a/unix/unix/src/metal/pipeline.rs b/unix/unix/src/metal/pipeline.rs
 index dc717d8..40f4747 100644
 --- a/unix/unix/src/metal/pipeline.rs
@@ -57,10 +57,10 @@ index dc717d8..40f4747 100644
      let pipeline = match result {
          Ok(pso) => pso,
 diff --git a/unix/unix/src/metal/shader.rs b/unix/unix/src/metal/shader.rs
-index d8b5496..d1aeaef 100644
+index cd4f895..ee63312 100644
 --- a/unix/unix/src/metal/shader.rs
 +++ b/unix/unix/src/metal/shader.rs
-@@ -54,7 +54,10 @@ pub fn compile_shader_library(
+@@ -53,7 +53,10 @@ pub fn compile_shader_library(
      options.setMathMode(MTLMathMode::Fast);
      drop(preparation);
      let compile = mtld3d_shared::perf::NanosSetTimer::start(&raw mut timings.library_ns);
@@ -73,7 +73,7 @@ index d8b5496..d1aeaef 100644
          Ok(lib) => lib,
 diff --git a/unix/unix/src/shader_activity.rs b/unix/unix/src/shader_activity.rs
 new file mode 100644
-index 0000000..9cd5181
+index 0000000..b970c12
 --- /dev/null
 +++ b/unix/unix/src/shader_activity.rs
 @@ -0,0 +1,119 @@

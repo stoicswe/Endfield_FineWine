@@ -24,9 +24,10 @@ depth buffer on any refusal that goes away without it; here only on the size che
 count mismatch is still refused as on Windows. Compiled; not run with a game.
 
 diff --git a/src/d3d11/d3d11_context_impl.cpp b/src/d3d11/d3d11_context_impl.cpp
+index d2ef5d4..d3de127 100644
 --- a/src/d3d11/d3d11_context_impl.cpp
 +++ b/src/d3d11/d3d11_context_impl.cpp
-@@ -2645,7 +2645,8 @@
+@@ -2645,7 +2645,8 @@ public:
  
    bool
    ValidateSetRenderTargets(
@@ -36,7 +37,7 @@ diff --git a/src/d3d11/d3d11_context_impl.cpp b/src/d3d11/d3d11_context_impl.cpp
    ) {
      const MTL_RENDER_PASS_ATTACHMENT_DESC *ref = nullptr;
  
-@@ -2666,16 +2667,24 @@
+@@ -2666,16 +2667,24 @@ public:
          // TODO: render target type should be checked as well
          if (ref) {
            auto &props = rtv->description();
@@ -64,7 +65,7 @@ diff --git a/src/d3d11/d3d11_context_impl.cpp b/src/d3d11/d3d11_context_impl.cpp
            // render_target_array_length will be 1 only if all render targets are array
            render_target_array_length = std::min(render_target_array_length, props.RenderTargetArrayLength);
            width = std::min(width, props.Width);
-@@ -2841,9 +2850,24 @@
+@@ -2841,9 +2850,24 @@ public:
      bool should_invalidate_pass = false;
  
      if (NumRTVs != D3D11_KEEP_RENDER_TARGETS_AND_DEPTH_STENCIL) {
@@ -92,7 +93,7 @@ diff --git a/src/d3d11/d3d11_context_impl.cpp b/src/d3d11/d3d11_context_impl.cpp
        }
        auto &BoundRTVs = state_.OutputMerger.RTVs;
        constexpr unsigned RTVSlotCount = D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT;
-@@ -2876,6 +2900,7 @@
+@@ -2876,6 +2900,7 @@ public:
          }
          state_.OutputMerger.DSV = nullptr;
        }
@@ -100,7 +101,7 @@ diff --git a/src/d3d11/d3d11_context_impl.cpp b/src/d3d11/d3d11_context_impl.cpp
      }
  
      if (NumUAVs != D3D11_KEEP_UNORDERED_ACCESS_VIEWS) {
-@@ -2953,6 +2978,8 @@
+@@ -2953,6 +2978,8 @@ public:
      if (ppDepthStencilView) {
        if (state_.OutputMerger.DSV) {
          state_.OutputMerger.DSV->QueryInterface(IID_PPV_ARGS(ppDepthStencilView));
@@ -110,9 +111,10 @@ diff --git a/src/d3d11/d3d11_context_impl.cpp b/src/d3d11/d3d11_context_impl.cpp
          *ppDepthStencilView = nullptr;
        }
 diff --git a/src/d3d11/d3d11_context_state.hpp b/src/d3d11/d3d11_context_state.hpp
+index ce748ff..ea9084c 100644
 --- a/src/d3d11/d3d11_context_state.hpp
 +++ b/src/d3d11/d3d11_context_state.hpp
-@@ -108,6 +108,9 @@
+@@ -108,6 +108,9 @@ struct D3D11InputAssemblerStageState {
  struct D3D11OutputMergerStageState {
    Com<D3D11RenderTargetView, false> RTVs[D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT];
    Com<D3D11DepthStencilView, false> DSV;

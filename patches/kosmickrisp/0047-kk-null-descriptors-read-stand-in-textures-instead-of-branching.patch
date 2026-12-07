@@ -26,10 +26,23 @@ samples on the previous driver too, so it cannot be used for these.)
 
 Generated-by: LLM
 
+diff --git a/src/compiler/nir/nir_divergence_analysis.c b/src/compiler/nir/nir_divergence_analysis.c
+index e17994a..4986ec1 100644
+--- a/src/compiler/nir/nir_divergence_analysis.c
++++ b/src/compiler/nir/nir_divergence_analysis.c
+@@ -919,6 +919,7 @@ visit_intrinsic(nir_intrinsic_instr *instr, struct divergence_state *state)
+    case nir_intrinsic_load_texture_handle_kk:
+    case nir_intrinsic_load_depth_texture_kk:
+    case nir_intrinsic_load_sampler_handle_kk:
++   case nir_intrinsic_load_null_texture_addr_kk:
+    case nir_intrinsic_load_viewport_z_range_kk:
+    case nir_intrinsic_load_texture_scale:
+    case nir_intrinsic_load_inline_data_intel:
 diff --git a/src/compiler/nir/nir_intrinsics.py b/src/compiler/nir/nir_intrinsics.py
+index 342c74f..55de3b2 100644
 --- a/src/compiler/nir/nir_intrinsics.py
 +++ b/src/compiler/nir/nir_intrinsics.py
-@@ -3377,6 +3377,11 @@
+@@ -3410,6 +3410,11 @@ load("depth_texture_kk", [1], [IMAGE_DIM, IMAGE_ARRAY], [CAN_ELIMINATE])
  intrinsic("load_sampler_handle_kk", [1], 1, [],
            flags=[CAN_ELIMINATE, CAN_REORDER],
            bit_sizes=[16])
@@ -41,18 +54,112 @@ diff --git a/src/compiler/nir/nir_intrinsics.py b/src/compiler/nir/nir_intrinsic
  # Texture fence to ensure writes.
  image("fence_kk")
  # Store clip distance to vertex output.
-diff --git a/src/compiler/nir/nir_divergence_analysis.c b/src/compiler/nir/nir_divergence_analysis.c
---- a/src/compiler/nir/nir_divergence_analysis.c
-+++ b/src/compiler/nir/nir_divergence_analysis.c
-@@ -901,6 +901,7 @@
-    case nir_intrinsic_load_texture_handle_kk:
-    case nir_intrinsic_load_depth_texture_kk:
+diff --git a/src/kosmickrisp/bridge/mtl_texture.h b/src/kosmickrisp/bridge/mtl_texture.h
+index 16db679..2ae8706 100644
+--- a/src/kosmickrisp/bridge/mtl_texture.h
++++ b/src/kosmickrisp/bridge/mtl_texture.h
+@@ -37,4 +37,11 @@ mtl_texture *mtl_new_scratch_render_target(mtl_device *device, uint32_t width,
+                                            uint32_t height, uint32_t layers,
+                                            uint32_t sample_count);
+ 
++/* FineWine: a 1x1 texture that a sample through a null descriptor reads
++ * instead (see nir_to_msl.h); kind is an enum msl_null_texture_kind: float,
++ * signed, unsigned or depth. Never written: what it holds is never used. */
++mtl_texture *mtl_new_fw_null_texture(mtl_device *device,
++                                     enum mtl_texture_type type,
++                                     unsigned kind);
++
+ #endif /* MTL_TEXTURE_H */
+diff --git a/src/kosmickrisp/bridge/mtl_texture.m b/src/kosmickrisp/bridge/mtl_texture.m
+index ac04084..231d1f2 100644
+--- a/src/kosmickrisp/bridge/mtl_texture.m
++++ b/src/kosmickrisp/bridge/mtl_texture.m
+@@ -132,6 +132,36 @@
+    }
+ }
+ 
++mtl_texture *
++mtl_new_fw_null_texture(mtl_device *device, enum mtl_texture_type type,
++                        unsigned kind)
++{
++   @autoreleasepool {
++      static const MTLPixelFormat formats[] = {
++         MTLPixelFormatR8Unorm,
++         MTLPixelFormatR32Sint,
++         MTLPixelFormatR32Uint,
++         MTLPixelFormatDepth32Float,
++      };
++      if (kind >= sizeof(formats) / sizeof(formats[0]))
++         return NULL;
++      id<MTLDevice> dev = (id<MTLDevice>)device;
++      MTLTextureDescriptor *desc = [MTLTextureDescriptor new];
++      desc.textureType = (MTLTextureType)type;
++      desc.pixelFormat = formats[kind];
++      desc.width = 1;
++      desc.height = 1;
++      desc.depth = 1;
++      desc.arrayLength = 1;
++      desc.mipmapLevelCount = 1;
++      desc.storageMode = MTLStorageModePrivate;
++      desc.usage = MTLTextureUsageShaderRead;
++      id<MTLTexture> tex = [dev newTextureWithDescriptor:desc];
++      [desc release];
++      return tex;
++   }
++}
++
+ mtl_texture *
+ mtl_new_scratch_render_target(mtl_device *device, uint32_t width,
+                               uint32_t height, uint32_t layers,
+diff --git a/src/kosmickrisp/bridge/stubs/mtl_texture.c b/src/kosmickrisp/bridge/stubs/mtl_texture.c
+index 564b74f..c7695be 100644
+--- a/src/kosmickrisp/bridge/stubs/mtl_texture.c
++++ b/src/kosmickrisp/bridge/stubs/mtl_texture.c
+@@ -39,6 +39,13 @@ mtl_texture_replace_region(mtl_texture *texture, const void *host_ptr,
+ {
+ }
+ 
++mtl_texture *
++mtl_new_fw_null_texture(mtl_device *device, enum mtl_texture_type type,
++                        unsigned kind)
++{
++   return NULL;
++}
++
+ mtl_texture *
+ mtl_new_scratch_render_target(mtl_device *device, uint32_t width,
+                               uint32_t height, uint32_t layers,
+diff --git a/src/kosmickrisp/compiler/msl_type_inference.c b/src/kosmickrisp/compiler/msl_type_inference.c
+index 783ae14..e4939e6 100644
+--- a/src/kosmickrisp/compiler/msl_type_inference.c
++++ b/src/kosmickrisp/compiler/msl_type_inference.c
+@@ -391,6 +391,9 @@ infer_types_from_intrinsic(struct hash_table *types, nir_intrinsic_instr *instr)
     case nir_intrinsic_load_sampler_handle_kk:
+       set_type(types, &instr->def, TYPE_SAMPLER);
+       break;
 +   case nir_intrinsic_load_null_texture_addr_kk:
-    case nir_intrinsic_load_viewport_z_range_kk:
-    case nir_intrinsic_load_texture_scale:
-    case nir_intrinsic_load_inline_data_intel:
++      set_type(types, &instr->def, TYPE_UINT);
++      break;
+    case nir_intrinsic_store_clip_distance_kk:
+       set_type(types, &instr->src[0], TYPE_FLOAT);
+       break;
+diff --git a/src/kosmickrisp/compiler/nir_to_msl.c b/src/kosmickrisp/compiler/nir_to_msl.c
+index 2957698..15d6741 100644
+--- a/src/kosmickrisp/compiler/nir_to_msl.c
++++ b/src/kosmickrisp/compiler/nir_to_msl.c
+@@ -1637,6 +1637,10 @@ intrinsic_to_msl(struct nir_to_msl_ctx *ctx, nir_intrinsic_instr *instr)
+       src_to_msl(ctx, &instr->src[0]);
+       P(ctx, "];\n");
+       break;
++   case nir_intrinsic_load_null_texture_addr_kk:
++      P(ctx, "(ulong)(&sampler_table.handles[%u]);\n",
++        MSL_NULL_TEXTURE_BASE + nir_intrinsic_base(instr));
++      break;
+    case nir_intrinsic_load_constant_agx: {
+       const char *type = msl_type_for_def(ctx->types, &instr->def);
+       const char *no_component_type =
 diff --git a/src/kosmickrisp/compiler/nir_to_msl.h b/src/kosmickrisp/compiler/nir_to_msl.h
+index 454fc6b..9b93b40 100644
 --- a/src/kosmickrisp/compiler/nir_to_msl.h
 +++ b/src/kosmickrisp/compiler/nir_to_msl.h
 @@ -10,6 +10,51 @@
@@ -107,130 +214,11 @@ diff --git a/src/kosmickrisp/compiler/nir_to_msl.h b/src/kosmickrisp/compiler/ni
  enum pipe_format;
  struct vk_input_attachment_location_state;
  struct vk_color_attachment_location_state;
-diff --git a/src/kosmickrisp/compiler/nir_to_msl.c b/src/kosmickrisp/compiler/nir_to_msl.c
---- a/src/kosmickrisp/compiler/nir_to_msl.c
-+++ b/src/kosmickrisp/compiler/nir_to_msl.c
-@@ -1636,6 +1636,10 @@
-       P(ctx, "sampler_table.handles[");
-       src_to_msl(ctx, &instr->src[0]);
-       P(ctx, "];\n");
-+      break;
-+   case nir_intrinsic_load_null_texture_addr_kk:
-+      P(ctx, "(ulong)(&sampler_table.handles[%u]);\n",
-+        MSL_NULL_TEXTURE_BASE + nir_intrinsic_base(instr));
-       break;
-    case nir_intrinsic_load_constant_agx: {
-       const char *type = msl_type_for_def(ctx->types, &instr->def);
-diff --git a/src/kosmickrisp/compiler/msl_type_inference.c b/src/kosmickrisp/compiler/msl_type_inference.c
---- a/src/kosmickrisp/compiler/msl_type_inference.c
-+++ b/src/kosmickrisp/compiler/msl_type_inference.c
-@@ -391,6 +391,9 @@
-    case nir_intrinsic_load_sampler_handle_kk:
-       set_type(types, &instr->def, TYPE_SAMPLER);
-       break;
-+   case nir_intrinsic_load_null_texture_addr_kk:
-+      set_type(types, &instr->def, TYPE_UINT);
-+      break;
-    case nir_intrinsic_store_clip_distance_kk:
-       set_type(types, &instr->src[0], TYPE_FLOAT);
-       break;
-diff --git a/src/kosmickrisp/bridge/mtl_texture.h b/src/kosmickrisp/bridge/mtl_texture.h
---- a/src/kosmickrisp/bridge/mtl_texture.h
-+++ b/src/kosmickrisp/bridge/mtl_texture.h
-@@ -37,4 +37,11 @@
-                                            uint32_t height, uint32_t layers,
-                                            uint32_t sample_count);
- 
-+/* FineWine: a 1x1 texture that a sample through a null descriptor reads
-+ * instead (see nir_to_msl.h); kind is an enum msl_null_texture_kind: float,
-+ * signed, unsigned or depth. Never written: what it holds is never used. */
-+mtl_texture *mtl_new_fw_null_texture(mtl_device *device,
-+                                     enum mtl_texture_type type,
-+                                     unsigned kind);
-+
- #endif /* MTL_TEXTURE_H */
-diff --git a/src/kosmickrisp/bridge/mtl_texture.m b/src/kosmickrisp/bridge/mtl_texture.m
---- a/src/kosmickrisp/bridge/mtl_texture.m
-+++ b/src/kosmickrisp/bridge/mtl_texture.m
-@@ -133,6 +133,36 @@
- }
- 
- mtl_texture *
-+mtl_new_fw_null_texture(mtl_device *device, enum mtl_texture_type type,
-+                        unsigned kind)
-+{
-+   @autoreleasepool {
-+      static const MTLPixelFormat formats[] = {
-+         MTLPixelFormatR8Unorm,
-+         MTLPixelFormatR32Sint,
-+         MTLPixelFormatR32Uint,
-+         MTLPixelFormatDepth32Float,
-+      };
-+      if (kind >= sizeof(formats) / sizeof(formats[0]))
-+         return NULL;
-+      id<MTLDevice> dev = (id<MTLDevice>)device;
-+      MTLTextureDescriptor *desc = [MTLTextureDescriptor new];
-+      desc.textureType = (MTLTextureType)type;
-+      desc.pixelFormat = formats[kind];
-+      desc.width = 1;
-+      desc.height = 1;
-+      desc.depth = 1;
-+      desc.arrayLength = 1;
-+      desc.mipmapLevelCount = 1;
-+      desc.storageMode = MTLStorageModePrivate;
-+      desc.usage = MTLTextureUsageShaderRead;
-+      id<MTLTexture> tex = [dev newTextureWithDescriptor:desc];
-+      [desc release];
-+      return tex;
-+   }
-+}
-+
-+mtl_texture *
- mtl_new_scratch_render_target(mtl_device *device, uint32_t width,
-                               uint32_t height, uint32_t layers,
-                               uint32_t sample_count)
-diff --git a/src/kosmickrisp/bridge/stubs/mtl_texture.c b/src/kosmickrisp/bridge/stubs/mtl_texture.c
---- a/src/kosmickrisp/bridge/stubs/mtl_texture.c
-+++ b/src/kosmickrisp/bridge/stubs/mtl_texture.c
-@@ -40,6 +40,13 @@
- }
- 
- mtl_texture *
-+mtl_new_fw_null_texture(mtl_device *device, enum mtl_texture_type type,
-+                        unsigned kind)
-+{
-+   return NULL;
-+}
-+
-+mtl_texture *
- mtl_new_scratch_render_target(mtl_device *device, uint32_t width,
-                               uint32_t height, uint32_t layers,
-                               uint32_t sample_count)
-diff --git a/src/kosmickrisp/vulkan/kk_device.h b/src/kosmickrisp/vulkan/kk_device.h
---- a/src/kosmickrisp/vulkan/kk_device.h
-+++ b/src/kosmickrisp/vulkan/kk_device.h
-@@ -14,6 +14,7 @@
- #include "kk_queue.h"
- 
- #include "kosmickrisp/bridge/mtl_types.h"
-+#include "kosmickrisp/compiler/nir_to_msl.h"
- 
- #include "kosmickrisp/clc/kk_precompiled_shader.h"
- #include "libkk_shaders.h"
-@@ -138,6 +139,9 @@
-    struct vk_device_dispatch_table exposed_dispatch_table;
- 
-    struct kk_sampler_heap samplers;
-+   /* FineWine: the textures a null descriptor's samples read instead, in the
-+    * sampler table's last slots (see nir_to_msl.h) */
-+   mtl_texture *fw_null_textures[MSL_NULL_TEXTURE_SLOTS];
-    struct kk_query_table occlusion_queries;
- 
-    /* Track all heaps the user allocated so we can set them all as resident when
 diff --git a/src/kosmickrisp/vulkan/kk_device.c b/src/kosmickrisp/vulkan/kk_device.c
+index f752746..12bee69 100644
 --- a/src/kosmickrisp/vulkan/kk_device.c
 +++ b/src/kosmickrisp/vulkan/kk_device.c
-@@ -209,6 +209,65 @@
+@@ -209,6 +209,65 @@ kk_sampler_heap_add_locked(struct kk_device *dev, struct kk_sampler_heap *h,
     return VK_SUCCESS;
  }
  
@@ -296,7 +284,7 @@ diff --git a/src/kosmickrisp/vulkan/kk_device.c b/src/kosmickrisp/vulkan/kk_devi
  VkResult
  kk_sampler_heap_add(struct kk_device *dev, struct mtl_sampler_packed desc,
                      struct kk_rc_sampler **out)
-@@ -370,6 +429,10 @@
+@@ -370,6 +429,10 @@ kk_CreateDevice(VkPhysicalDevice physicalDevice,
     if (result != VK_SUCCESS)
        goto fail_query_table;
  
@@ -307,7 +295,7 @@ diff --git a/src/kosmickrisp/vulkan/kk_device.c b/src/kosmickrisp/vulkan/kk_devi
     result = kk_alloc_bo(dev, &dev->vk.base, KK_ATOMIC64_ARENA_SIZE, 8u,
                          &dev->atomic64.bo);
     if (result != VK_SUCCESS)
-@@ -399,6 +462,7 @@
+@@ -399,6 +462,7 @@ fail_atomic64:
     simple_mtx_destroy(&dev->atomic64.lock);
     kk_destroy_bo(dev, dev->atomic64.bo);
  fail_sampler_heap:
@@ -315,7 +303,7 @@ diff --git a/src/kosmickrisp/vulkan/kk_device.c b/src/kosmickrisp/vulkan/kk_devi
     kk_destroy_sampler_heap(dev, &dev->samplers);
  fail_query_table:
     kk_query_table_finish(dev, &dev->occlusion_queries);
-@@ -490,6 +554,7 @@
+@@ -490,6 +554,7 @@ kk_DestroyDevice(VkDevice _device, const VkAllocationCallbacks *pAllocator)
     vk_pipeline_cache_destroy(dev->vk.mem_cache, NULL);
     kk_device_finish_lib(dev);
     kk_query_table_finish(dev, &dev->occlusion_queries);
@@ -323,7 +311,30 @@ diff --git a/src/kosmickrisp/vulkan/kk_device.c b/src/kosmickrisp/vulkan/kk_devi
     kk_destroy_sampler_heap(dev, &dev->samplers);
  
     /* Geometry heap */
+diff --git a/src/kosmickrisp/vulkan/kk_device.h b/src/kosmickrisp/vulkan/kk_device.h
+index d925e99..197e4f5 100644
+--- a/src/kosmickrisp/vulkan/kk_device.h
++++ b/src/kosmickrisp/vulkan/kk_device.h
+@@ -14,6 +14,7 @@
+ #include "kk_queue.h"
+ 
+ #include "kosmickrisp/bridge/mtl_types.h"
++#include "kosmickrisp/compiler/nir_to_msl.h"
+ 
+ #include "kosmickrisp/clc/kk_precompiled_shader.h"
+ #include "libkk_shaders.h"
+@@ -138,6 +139,9 @@ struct kk_device {
+    struct vk_device_dispatch_table exposed_dispatch_table;
+ 
+    struct kk_sampler_heap samplers;
++   /* FineWine: the textures a null descriptor's samples read instead, in the
++    * sampler table's last slots (see nir_to_msl.h) */
++   mtl_texture *fw_null_textures[MSL_NULL_TEXTURE_SLOTS];
+    struct kk_query_table occlusion_queries;
+ 
+    /* Track all heaps the user allocated so we can set them all as resident when
 diff --git a/src/kosmickrisp/vulkan/kk_nir_lower_null_images.c b/src/kosmickrisp/vulkan/kk_nir_lower_null_images.c
+index 81071ec..0cb7eb6 100644
 --- a/src/kosmickrisp/vulkan/kk_nir_lower_null_images.c
 +++ b/src/kosmickrisp/vulkan/kk_nir_lower_null_images.c
 @@ -8,9 +8,14 @@
@@ -341,7 +352,7 @@ diff --git a/src/kosmickrisp/vulkan/kk_nir_lower_null_images.c b/src/kosmickrisp
  static nir_def *
  tex_handle_to_resource_id(nir_builder *b, nir_def *handle)
  {
-@@ -61,9 +66,100 @@
+@@ -61,9 +66,100 @@ get_is_null(nir_builder *b, nir_instr *instr, nir_def **def)
     return nir_ieq_imm(b, resource_id, 0);
  }
  
@@ -353,7 +364,7 @@ diff --git a/src/kosmickrisp/vulkan/kk_nir_lower_null_images.c b/src/kosmickrisp
 + * queries) take the stand-in's address when their descriptor is null, and
 + * those instructions' results are replaced by zero; image loads, stores and
 + * atomics keep their branch. FW_KK_NULL_TEXTURES=0 keeps every branch. */
- static bool
++static bool
 +fw_null_textures_on(void)
 +{
 +   static int on = -1;
@@ -432,7 +443,7 @@ diff --git a/src/kosmickrisp/vulkan/kk_nir_lower_null_images.c b/src/kosmickrisp
 +   return true;
 +}
 +
-+static bool
+ static bool
  lower(nir_builder *b, nir_instr *instr, UNUSED void *data)
  {
 +   if (instr->type == nir_instr_type_tex &&
@@ -442,7 +453,7 @@ diff --git a/src/kosmickrisp/vulkan/kk_nir_lower_null_images.c b/src/kosmickrisp
     b->cursor = nir_before_instr(instr);
  
     nir_def *def;
-@@ -100,8 +196,20 @@
+@@ -100,8 +196,20 @@ lower(nir_builder *b, nir_instr *instr, UNUSED void *data)
     return true;
  }
  
@@ -465,9 +476,10 @@ diff --git a/src/kosmickrisp/vulkan/kk_nir_lower_null_images.c b/src/kosmickrisp
 +   return progress;
  }
 diff --git a/src/kosmickrisp/vulkan/kk_physical_device.c b/src/kosmickrisp/vulkan/kk_physical_device.c
+index 1da8325..846e3a6 100644
 --- a/src/kosmickrisp/vulkan/kk_physical_device.c
 +++ b/src/kosmickrisp/vulkan/kk_physical_device.c
-@@ -615,8 +615,9 @@
+@@ -615,8 +615,9 @@ kk_get_device_properties(
     /* M1 and M2 are restricted to 1024 unique samplers, so there we advertise
      * the minimum allowed by spec. Otherwise, we advertise the maximum that fit
      * in our sampler table. */
@@ -478,7 +490,7 @@ diff --git a/src/kosmickrisp/vulkan/kk_physical_device.c b/src/kosmickrisp/vulka
                                : 4000;
  
     *properties = (struct vk_properties){
-@@ -1114,7 +1115,8 @@
+@@ -1114,7 +1115,8 @@ kk_physical_device_init_pipeline_cache(struct kk_physical_device *pdev)
                            sizeof(pdev->settings.disabled_workarounds));
        static const char *const fw_keys[] = {"FW_KK_UNROLL_LIMIT",
                                              "FW_KK_PACK_MSL",
@@ -489,9 +501,10 @@ diff --git a/src/kosmickrisp/vulkan/kk_physical_device.c b/src/kosmickrisp/vulka
           const char *v = getenv(fw_keys[i]);
           _mesa_blake3_update(&key, fw_keys[i], strlen(fw_keys[i]) + 1);
 diff --git a/src/kosmickrisp/vulkan/kk_shader.h b/src/kosmickrisp/vulkan/kk_shader.h
+index 784c647..a12a16b 100644
 --- a/src/kosmickrisp/vulkan/kk_shader.h
 +++ b/src/kosmickrisp/vulkan/kk_shader.h
-@@ -234,6 +234,9 @@
+@@ -234,6 +234,9 @@ bool kk_nir_lower_fs_multiview(nir_shader *nir, uint32_t view_mask);
  #define KK_TEXTURE_FLAG_CLAMP_TO_0 (1 << 0)
  #define KK_TEXTURE_FLAG_MINMAX_DONE (1 << 1)
  #define KK_TEXTURE_FLAG_CLAMP_TO_1 (1 << 2)

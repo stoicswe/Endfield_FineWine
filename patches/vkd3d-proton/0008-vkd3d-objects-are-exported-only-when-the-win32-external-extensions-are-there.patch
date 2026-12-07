@@ -55,10 +55,10 @@ index 8fabb24..8ff6fc5 100644
      open.NumAllocations = 1;
      open.pOpenAllocationInfo2 = &alloc;
 diff --git a/libs/vkd3d/device.c b/libs/vkd3d/device.c
-index eab2aa6..6e6cb20 100644
+index c872979..6e0f19e 100644
 --- a/libs/vkd3d/device.c
 +++ b/libs/vkd3d/device.c
-@@ -6771,6 +6771,13 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_CreateSharedHandle(d3d12_device_if
+@@ -6858,6 +6858,13 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_CreateSharedHandle(d3d12_device_if
              return S_OK;
          }
  
@@ -72,7 +72,7 @@ index eab2aa6..6e6cb20 100644
          if (attributes)
              FIXME("attributes %p not handled.\n", attributes);
          if (access)
-@@ -6842,6 +6849,13 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_CreateSharedHandle(d3d12_device_if
+@@ -6929,6 +6936,13 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_CreateSharedHandle(d3d12_device_if
              return S_OK;
          }
  
@@ -87,10 +87,10 @@ index eab2aa6..6e6cb20 100644
              FIXME("attributes %p not handled\n", attributes);
          if (access)
 diff --git a/libs/vkd3d/resource.c b/libs/vkd3d/resource.c
-index fbea272..e19f287 100644
+index aa4d9a5..2c326d4 100644
 --- a/libs/vkd3d/resource.c
 +++ b/libs/vkd3d/resource.c
-@@ -4476,6 +4476,10 @@ HRESULT d3d12_resource_create_committed(struct d3d12_device *device, const D3D12
+@@ -4386,6 +4386,10 @@ HRESULT d3d12_resource_create_committed(struct d3d12_device *device, const D3D12
                  import_info.name = NULL;
                  allocate_info.pNext = &import_info;
              }

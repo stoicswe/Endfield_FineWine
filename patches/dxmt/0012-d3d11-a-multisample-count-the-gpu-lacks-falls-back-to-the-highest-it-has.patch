@@ -27,9 +27,10 @@ run on this Mac's GPU outside Wine (a hand-made cs_5_0 ld_ms of a 4-sample textu
 read sample 3, indexes 0 and 2 read their own sample). Not run with a game.
 
 diff --git a/src/airconv/nt/dxbc_converter_base.cpp b/src/airconv/nt/dxbc_converter_base.cpp
+index 1d2ae89..1f72a51 100644
 --- a/src/airconv/nt/dxbc_converter_base.cpp
 +++ b/src/airconv/nt/dxbc_converter_base.cpp
-@@ -1426,6 +1426,15 @@
+@@ -1426,6 +1426,15 @@ Converter::operator()(const InstLoad &load) {
    if (!Offset->isNullValue())
      Address = ir.CreateAdd(Address, Offset);
  
@@ -46,9 +47,10 @@ diff --git a/src/airconv/nt/dxbc_converter_base.cpp b/src/airconv/nt/dxbc_conver
      Address = ir.CreateSelect(OOB, llvm::ConstantInt::getAllOnesValue(Address->getType()), Address);
  
 diff --git a/src/d3d11/d3d11_resource_helper.cpp b/src/d3d11/d3d11_resource_helper.cpp
+index 6624ed6..0458190 100644
 --- a/src/d3d11/d3d11_resource_helper.cpp
 +++ b/src/d3d11/d3d11_resource_helper.cpp
-@@ -432,11 +432,26 @@
+@@ -432,11 +432,26 @@ CreateMTLTextureDescriptorInternal(
        }
      } else {
        if (SampleCount > 1) {
@@ -77,9 +79,10 @@ diff --git a/src/d3d11/d3d11_resource_helper.cpp b/src/d3d11/d3d11_resource_help
            pDescOut->type = WMTTextureType2DMultisampleArray;
            pDescOut->array_length = ArraySize;
 diff --git a/src/dxmt/dxmt_shader_cache.hpp b/src/dxmt/dxmt_shader_cache.hpp
+index 34483a8..2994cc3 100644
 --- a/src/dxmt/dxmt_shader_cache.hpp
 +++ b/src/dxmt/dxmt_shader_cache.hpp
-@@ -7,7 +7,7 @@
+@@ -7,7 +7,7 @@ namespace dxmt {
  
  // FineWine: its patches change what airconv makes, so shaders cached by a build without them
  // (or with fewer of them) must not be used: the last two digits count those patches

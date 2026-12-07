@@ -21,9 +21,10 @@ cs_6_5 WaveMatch included).
 Generated-by: LLM
 
 diff --git a/src/kosmickrisp/compiler/nir_to_msl.c b/src/kosmickrisp/compiler/nir_to_msl.c
+index a49f452..2957698 100644
 --- a/src/kosmickrisp/compiler/nir_to_msl.c
 +++ b/src/kosmickrisp/compiler/nir_to_msl.c
-@@ -143,7 +143,57 @@
+@@ -143,6 +143,56 @@ emit_local_vars(struct nir_to_msl_ctx *ctx, nir_shader *shader)
     }
  }
  
@@ -40,7 +41,7 @@ diff --git a/src/kosmickrisp/compiler/nir_to_msl.c b/src/kosmickrisp/compiler/ni
 + * in (the loop, the if, or the function). Textures and values without an MSL
 + * type keep the old way.
 + */
- static bool
++static bool
 +cf_node_is_inside(nir_cf_node *node, nir_cf_node *scope)
 +{
 +   for (; node; node = node->parent) {
@@ -77,11 +78,10 @@ diff --git a/src/kosmickrisp/compiler/nir_to_msl.c b/src/kosmickrisp/compiler/ni
 +   }
 +}
 +
-+static bool
+ static bool
  is_register(nir_def *def)
  {
-    return ((nir_def_is_intrinsic(def)) &&
-@@ -1121,7 +1171,7 @@
+@@ -1121,7 +1171,7 @@ intrinsic_to_msl(struct nir_to_msl_ctx *ctx, nir_intrinsic_instr *instr)
  
     const nir_intrinsic_info *info = &nir_intrinsic_infos[instr->intrinsic];
     if (instrinsic_needs_dest_type(instr)) {
@@ -90,7 +90,7 @@ diff --git a/src/kosmickrisp/compiler/nir_to_msl.c b/src/kosmickrisp/compiler/ni
     }
     switch (instr->intrinsic) {
     case nir_intrinsic_decl_reg: {
-@@ -1862,7 +1912,7 @@
+@@ -1862,7 +1912,7 @@ tex_to_msl(struct nir_to_msl_ctx *ctx, nir_tex_instr *tex)
     // Projectors have to be lowered away to regular arithmetic
     assert(!nir_tex_get_src(tex, nir_tex_src_projector));
  
@@ -99,7 +99,7 @@ diff --git a/src/kosmickrisp/compiler/nir_to_msl.c b/src/kosmickrisp/compiler/ni
  
     switch (tex->op) {
     case nir_texop_tex:
-@@ -2151,10 +2201,17 @@
+@@ -2151,10 +2201,17 @@ instr_to_msl(struct nir_to_msl_ctx *ctx, nir_instr *instr)
        nir_alu_instr *alu = nir_instr_as_alu(instr);
        const char *math_mode = alu_fp_math_mode_pragma(ctx, alu);
        if (math_mode) {
@@ -118,7 +118,7 @@ diff --git a/src/kosmickrisp/compiler/nir_to_msl.c b/src/kosmickrisp/compiler/ni
        alu_to_msl(ctx, alu);
        P(ctx, ";\n");
        if (math_mode)
-@@ -2515,6 +2572,8 @@
+@@ -2512,6 +2569,8 @@ predeclare_ssa_values(struct nir_to_msl_ctx *ctx, nir_function_impl *impl)
           default:
              continue;
           }

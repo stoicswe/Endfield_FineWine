@@ -11,6 +11,7 @@ Test: DS2 with FW_KK_COMPILE_STATS=1 (driver build "v7", 2026-12-04).
 Generated-by: LLM
 
 diff --git a/src/kosmickrisp/bridge/mtl_compiler.h b/src/kosmickrisp/bridge/mtl_compiler.h
+index 4819520..8411a43 100644
 --- a/src/kosmickrisp/bridge/mtl_compiler.h
 +++ b/src/kosmickrisp/bridge/mtl_compiler.h
 @@ -22,6 +22,18 @@ void mtl_fw_pipeline_archive_write(void);
@@ -33,6 +34,7 @@ diff --git a/src/kosmickrisp/bridge/mtl_compiler.h b/src/kosmickrisp/bridge/mtl_
  /* Library */
  mtl_library *
 diff --git a/src/kosmickrisp/bridge/mtl_compiler.m b/src/kosmickrisp/bridge/mtl_compiler.m
+index aa72310..21bbacc 100644
 --- a/src/kosmickrisp/bridge/mtl_compiler.m
 +++ b/src/kosmickrisp/bridge/mtl_compiler.m
 @@ -312,6 +312,68 @@
@@ -139,6 +141,7 @@ diff --git a/src/kosmickrisp/bridge/mtl_compiler.m b/src/kosmickrisp/bridge/mtl_
        if (pipeline == nil) {
           mesa_loge("Failed to create MTLRenderPipelineState: %s", [error.localizedDescription UTF8String]);
 diff --git a/src/kosmickrisp/bridge/stubs/mtl_compiler.c b/src/kosmickrisp/bridge/stubs/mtl_compiler.c
+index 4ba5380..5d7a71f 100644
 --- a/src/kosmickrisp/bridge/stubs/mtl_compiler.c
 +++ b/src/kosmickrisp/bridge/stubs/mtl_compiler.c
 @@ -30,6 +30,23 @@ mtl_fw_build_end(void)
@@ -166,6 +169,7 @@ diff --git a/src/kosmickrisp/bridge/stubs/mtl_compiler.c b/src/kosmickrisp/bridg
  mtl_library *
  mtl_new_library(mtl_compiler *compiler, const char *src,
 diff --git a/src/kosmickrisp/vulkan/kk_shader.c b/src/kosmickrisp/vulkan/kk_shader.c
+index a6449da..e5e5d13 100644
 --- a/src/kosmickrisp/vulkan/kk_shader.c
 +++ b/src/kosmickrisp/vulkan/kk_shader.c
 @@ -1312,6 +1312,7 @@ kk_msl_pack(struct msl_compile_data *data)

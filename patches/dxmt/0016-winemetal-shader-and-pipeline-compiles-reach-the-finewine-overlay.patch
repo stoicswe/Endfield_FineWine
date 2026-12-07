@@ -49,7 +49,7 @@ index 6762d47..7c366f3 100644
      Task task;
 diff --git a/src/winemetal/unix/finewine_shader_activity.h b/src/winemetal/unix/finewine_shader_activity.h
 new file mode 100644
-index 0000000..1f069c5
+index 0000000..e4b1710
 --- /dev/null
 +++ b/src/winemetal/unix/finewine_shader_activity.h
 @@ -0,0 +1,65 @@
@@ -119,7 +119,7 @@ index 0000000..1f069c5
 +#endif
 +#endif
 diff --git a/src/winemetal/unix/winemetal_unix.c b/src/winemetal/unix/winemetal_unix.c
-index fd355b8..0f6d0ed 100644
+index a49b3be..f2b9a26 100644
 --- a/src/winemetal/unix/winemetal_unix.c
 +++ b/src/winemetal/unix/winemetal_unix.c
 @@ -47,6 +47,29 @@ finewine_upscaling_wanted(void) {
@@ -197,7 +197,7 @@ index fd355b8..0f6d0ed 100644
    params->ret_error = (obj_handle_t)[err retain];
  #if __MAC_OS_X_VERSION_MAX_ALLOWED >= 150000
    if (@available(macOS 15, *)) {
-@@ -1830,7 +1857,7 @@ static NTSTATUS
+@@ -1923,7 +1950,7 @@ static NTSTATUS
  thunk_SM50Compile(void *args) {
    struct sm50_compile_params *params = args;
  
@@ -206,7 +206,7 @@ index fd355b8..0f6d0ed 100644
  
    return STATUS_SUCCESS;
  }
-@@ -1875,9 +1902,9 @@ static NTSTATUS
+@@ -1968,9 +1995,9 @@ static NTSTATUS
  thunk_SM50CompileTessellationPipelineHull(void *args) {
    struct sm50_compile_tessellation_pipeline_hull_params *params = args;
  
@@ -219,7 +219,7 @@ index fd355b8..0f6d0ed 100644
  
    return STATUS_SUCCESS;
  }
-@@ -1886,9 +1913,9 @@ static NTSTATUS
+@@ -1979,9 +2006,9 @@ static NTSTATUS
  thunk_SM50CompileTessellationPipelineDomain(void *args) {
    struct sm50_compile_tessellation_pipeline_domain_params *params = args;
  
@@ -232,7 +232,7 @@ index fd355b8..0f6d0ed 100644
  
    return STATUS_SUCCESS;
  }
-@@ -1897,9 +1924,9 @@ static NTSTATUS
+@@ -1990,9 +2017,9 @@ static NTSTATUS
  thunk_SM50CompileGeometryPipelineVertex(void *args) {
    struct sm50_compile_geometry_pipeline_vertex_params *params = args;
  
@@ -245,7 +245,7 @@ index fd355b8..0f6d0ed 100644
  
    return STATUS_SUCCESS;
  }
-@@ -1908,9 +1935,9 @@ static NTSTATUS
+@@ -2001,9 +2028,9 @@ static NTSTATUS
  thunk_SM50CompileGeometryPipelineGeometry(void *args) {
    struct sm50_compile_geometry_pipeline_geometry_params *params = args;
  
@@ -258,7 +258,7 @@ index fd355b8..0f6d0ed 100644
  
    return STATUS_SUCCESS;
  }
-@@ -2159,10 +2186,10 @@ thunk32_SM50Compile(void *args) {
+@@ -2252,10 +2279,10 @@ thunk32_SM50Compile(void *args) {
    struct SM50_SHADER_COMPILATION_ARGUMENT_DATA32 *args32 = UInt32ToPtr(params->args);
    sm50_compilation_argument32_convert(&first_arg, args32);
  
@@ -273,7 +273,7 @@ index fd355b8..0f6d0ed 100644
  
    sm50_compilation_argument32_free(&first_arg);
  
-@@ -2194,10 +2221,10 @@ thunk32_SM50CompileTessellationPipelineHull(void *args) {
+@@ -2287,10 +2314,10 @@ thunk32_SM50CompileTessellationPipelineHull(void *args) {
    struct SM50_SHADER_COMPILATION_ARGUMENT_DATA32 *args32 = UInt32ToPtr(params->hull_args);
    sm50_compilation_argument32_convert(&first_arg, args32);
  
@@ -288,7 +288,7 @@ index fd355b8..0f6d0ed 100644
  
    sm50_compilation_argument32_free(&first_arg);
  
-@@ -2211,10 +2238,10 @@ thunk32_SM50CompileTessellationPipelineDomain(void *args) {
+@@ -2304,10 +2331,10 @@ thunk32_SM50CompileTessellationPipelineDomain(void *args) {
    struct SM50_SHADER_COMPILATION_ARGUMENT_DATA32 *args32 = UInt32ToPtr(params->domain_args);
    sm50_compilation_argument32_convert(&first_arg, args32);
  
@@ -303,7 +303,7 @@ index fd355b8..0f6d0ed 100644
  
    sm50_compilation_argument32_free(&first_arg);
  
-@@ -2228,10 +2255,10 @@ thunk32_SM50CompileGeometryPipelineVertex(void *args) {
+@@ -2321,10 +2348,10 @@ thunk32_SM50CompileGeometryPipelineVertex(void *args) {
    struct SM50_SHADER_COMPILATION_ARGUMENT_DATA32 *args32 = UInt32ToPtr(params->vertex_args);
    sm50_compilation_argument32_convert(&first_arg, args32);
  
@@ -318,7 +318,7 @@ index fd355b8..0f6d0ed 100644
  
    sm50_compilation_argument32_free(&first_arg);
  
-@@ -2245,10 +2272,10 @@ thunk32_SM50CompileGeometryPipelineGeometry(void *args) {
+@@ -2338,10 +2365,10 @@ thunk32_SM50CompileGeometryPipelineGeometry(void *args) {
    struct SM50_SHADER_COMPILATION_ARGUMENT_DATA32 *args32 = UInt32ToPtr(params->geometry_args);
    sm50_compilation_argument32_convert(&first_arg, args32);
  
@@ -333,7 +333,7 @@ index fd355b8..0f6d0ed 100644
  
    sm50_compilation_argument32_free(&first_arg);
  
-@@ -3251,6 +3278,13 @@ NTSTATUS _CacheWriter_alloc_init(void *obj);
+@@ -3344,6 +3371,13 @@ NTSTATUS _CacheWriter_alloc_init(void *obj);
  NTSTATUS _CacheWriter_set(void *obj);
  NTSTATUS _WMTSetMetalShaderCachePath(void *obj);
  
@@ -347,7 +347,7 @@ index fd355b8..0f6d0ed 100644
  const void *__wine_unix_call_funcs[] = {
      &_NSObject_retain,
      &_NSObject_release,
-@@ -3398,6 +3432,7 @@ const void *__wine_unix_call_funcs[] = {
+@@ -3491,6 +3525,7 @@ const void *__wine_unix_call_funcs[] = {
      &_MTLDevice_newIndirectCommandBuffer,
      &_MTLDevice_newLibraryWithSource,
      &_MTLTexture_getBytes,
@@ -355,7 +355,7 @@ index fd355b8..0f6d0ed 100644
  };
  
  #ifndef DXMT_NATIVE
-@@ -3548,5 +3583,6 @@ const void *__wine_unix_call_wow64_funcs[] = {
+@@ -3641,5 +3676,6 @@ const void *__wine_unix_call_wow64_funcs[] = {
      &_MTLDevice_newIndirectCommandBuffer,
      &_MTLDevice_newLibraryWithSource,
      &_MTLTexture_getBytes,

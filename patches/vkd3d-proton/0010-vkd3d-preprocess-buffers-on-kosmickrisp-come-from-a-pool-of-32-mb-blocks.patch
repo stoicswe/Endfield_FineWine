@@ -26,26 +26,11 @@ the test passes in all three. The runtime suite's KosmicKrisp and vkd3d-proton c
 
 Origin: FineWine. LGPL 2.1 or later, as vkd3d-proton.
 
-diff --git a/libs/vkd3d/vkd3d_private.h b/libs/vkd3d/vkd3d_private.h
-index 4058d2e..19c1341 100644
---- a/libs/vkd3d/vkd3d_private.h
-+++ b/libs/vkd3d/vkd3d_private.h
-@@ -2710,8 +2710,10 @@ struct d3d12_descriptor_pool_cache
- #define VKD3D_SCRATCH_BUFFER_SIZE_DEFAULT (1ull << 20)
- #define VKD3D_SCRATCH_BUFFER_SIZE_DGCC_PREPROCESS_NV (32ull << 20)
- #define VKD3D_SCRATCH_BUFFER_SIZE_PREPROCESS_NV (4ull << 20)
-+#define VKD3D_SCRATCH_BUFFER_SIZE_PREPROCESS_KK (32ull << 20)
- #define VKD3D_SCRATCH_BUFFER_COUNT_DEFAULT (32u)
- #define VKD3D_SCRATCH_BUFFER_COUNT_INDIRECT_PREPROCESS (128u)
-+#define VKD3D_SCRATCH_BUFFER_COUNT_INDIRECT_PREPROCESS_KK (32u)
- #define VKD3D_MAX_SCRATCH_BUFFER_COUNT (128u)
- 
- struct vkd3d_scratch_buffer
 diff --git a/libs/vkd3d/device.c b/libs/vkd3d/device.c
-index b294aa1..51fa926 100644
+index 1e3b4ad..bf476c4 100644
 --- a/libs/vkd3d/device.c
 +++ b/libs/vkd3d/device.c
-@@ -10611,6 +10611,23 @@ static void vkd3d_scratch_pool_init(struct d3d12_device *device)
+@@ -10704,6 +10704,23 @@ static void vkd3d_scratch_pool_init(struct d3d12_device *device)
       * Tuned for Starfield which is the "worst case scenario" so far. */
      device->scratch_pools[VKD3D_SCRATCH_POOL_KIND_INDIRECT_PREPROCESS].scratch_buffer_size =
              VKD3D_SCRATCH_BUFFER_COUNT_INDIRECT_PREPROCESS;
@@ -69,3 +54,18 @@ index b294aa1..51fa926 100644
  }
  
  static HRESULT d3d12_device_create_sparse_init_timeline(struct d3d12_device *device)
+diff --git a/libs/vkd3d/vkd3d_private.h b/libs/vkd3d/vkd3d_private.h
+index 93649f3..87781b7 100644
+--- a/libs/vkd3d/vkd3d_private.h
++++ b/libs/vkd3d/vkd3d_private.h
+@@ -2711,8 +2711,10 @@ struct d3d12_descriptor_pool_cache
+ #define VKD3D_SCRATCH_BUFFER_SIZE_DEFAULT (1ull << 20)
+ #define VKD3D_SCRATCH_BUFFER_SIZE_DGCC_PREPROCESS_NV (32ull << 20)
+ #define VKD3D_SCRATCH_BUFFER_SIZE_PREPROCESS_NV (4ull << 20)
++#define VKD3D_SCRATCH_BUFFER_SIZE_PREPROCESS_KK (32ull << 20)
+ #define VKD3D_SCRATCH_BUFFER_COUNT_DEFAULT (32u)
+ #define VKD3D_SCRATCH_BUFFER_COUNT_INDIRECT_PREPROCESS (128u)
++#define VKD3D_SCRATCH_BUFFER_COUNT_INDIRECT_PREPROCESS_KK (32u)
+ #define VKD3D_MAX_SCRATCH_BUFFER_COUNT (128u)
+ 
+ struct vkd3d_scratch_buffer
