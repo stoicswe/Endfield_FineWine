@@ -14,10 +14,10 @@ Wine's Vulkan layer replaces the driver's device name with the name Wine has for
 it takes FINEWINE_GPU_NAME as well; the ids there come from MoltenVK.
 
 diff --git a/dlls/win32u/vulkan.c b/dlls/win32u/vulkan.c
-index 062f30d..b94c922 100644
+index 6b359d23..1b009ed0 100644
 --- a/dlls/win32u/vulkan.c
 +++ b/dlls/win32u/vulkan.c
-@@ -1742,6 +1742,15 @@ static void get_physical_device_properties2( struct vulkan_physical_device *phys
+@@ -1779,6 +1779,15 @@ static void get_physical_device_properties2( struct vulkan_physical_device *phys
      device_luid_valid = get_gpu_info_from_uuid( uuid, &luid, &node_mask, properties2->properties.deviceName );
      if (!device_luid_valid) WARN( "luid for %s not found\n", debugstr_guid(uuid) );
  
@@ -34,10 +34,10 @@ index 062f30d..b94c922 100644
      {
          if (device_luid_valid) memcpy( &id->deviceLUID, &luid, sizeof(id->deviceLUID) );
 diff --git a/dlls/wined3d/adapter_gl.c b/dlls/wined3d/adapter_gl.c
-index 6a6416a..920cdee 100644
+index 69fe8437..1715cb2d 100644
 --- a/dlls/wined3d/adapter_gl.c
 +++ b/dlls/wined3d/adapter_gl.c
-@@ -3810,6 +3810,22 @@ static BOOL wined3d_adapter_init_gl_caps(struct wined3d_adapter_gl *adapter_gl,
+@@ -3811,6 +3811,22 @@ static BOOL wined3d_adapter_init_gl_caps(struct wined3d_adapter_gl *adapter_gl,
          if (!shared_bytes && GlobalMemoryStatusEx(&memory)) shared_bytes = memory.ullTotalPhys;
          apple_gpu.vendor = (enum wined3d_pci_vendor)0x106b;
          apple_gpu.device = (enum wined3d_pci_device)0;

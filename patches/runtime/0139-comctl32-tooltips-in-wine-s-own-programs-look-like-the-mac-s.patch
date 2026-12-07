@@ -1,0 +1,89 @@
+comctl32: tooltips in Wine's own programs look like the Mac's
+
+In Wine's own programs (the list of patch 0137), a plain tooltip (not a balloon, no title, and
+colours the program did not set) is drawn in the Mac's tooltip colours, light or dark, and gets
+rounded corners. Programs' tooltips are unchanged: a program may custom-draw over them or set
+its own colours, and the window region would clip what it draws. FINEWINE_MAC_CONTROLS=0 turns
+it off with the rest of the Mac-drawn controls.
+
+Generated-by: LLM
+
+diff --git a/dlls/comctl32/tooltips.c b/dlls/comctl32/tooltips.c
+index a37c54af..b5f9e4cb 100644
+--- a/dlls/comctl32/tooltips.c
++++ b/dlls/comctl32/tooltips.c
+@@ -101,6 +101,7 @@
+ #include "commctrl.h"
+ #include "comctl32.h"
+ #include "wine/debug.h"
++#include "../winemac.drv/maclook_client.h"
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(tooltips);
+ 
+@@ -129,6 +130,7 @@ typedef struct
+     UINT     uNumTools;
+     COLORREF   clrBk;
+     COLORREF   clrText;
++    BOOL     bMacRegion;  /* FineWine: the rounded region of a Mac tooltip is set */
+     HFONT    hFont;
+     HFONT    hStatusFont;
+     HFONT    hTitleFont;
+@@ -241,6 +243,18 @@ TOOLTIPS_notify_customdraw (DWORD dwDrawStage, NMTTCUSTOMDRAW *lpnmttcd)
+     return result;
+ }
+ 
++/* FineWine: in Wine's own programs (runtime patch 0137's list), a plain tooltip (no balloon,
++ * no title, colours the program did not choose) looks like a Mac's: the Mac's tooltip colours,
++ * light or dark, and rounded corners (runtime patch 0139). Programs' tooltips are unchanged, as
++ * a program may draw its own over them. FINEWINE_MAC_CONTROLS=0 turns it off. */
++static BOOL TOOLTIPS_IsMac (const TOOLTIPS_INFO *infoPtr)
++{
++    if (GetWindowLongW (infoPtr->hwndSelf, GWL_STYLE) & TTS_BALLOON) return FALSE;
++    if (infoPtr->pszTitle) return FALSE;
++    if (infoPtr->clrBk != comctl32_color.clrInfoBk || infoPtr->clrText != comctl32_color.clrInfoText) return FALSE;
++    return maclook_is_wine_ui_process () && maclook_controls_enabled ();
++}
++
+ static void
+ TOOLTIPS_Refresh (const TOOLTIPS_INFO *infoPtr, HDC hdc)
+ {
+@@ -260,10 +274,20 @@ TOOLTIPS_Refresh (const TOOLTIPS_INFO *infoPtr, HDC hdc)
+ 	uFlags |= DT_NOPREFIX;
+     GetClientRect (infoPtr->hwndSelf, &rc);
+ 
++    if (TOOLTIPS_IsMac (infoPtr))
++    {
++        BOOL dark = maclook_is_dark ();
++        hBrush = CreateSolidBrush (dark ? RGB(44, 44, 46) : RGB(246, 246, 246));
++        oldBkMode = SetBkMode (hdc, TRANSPARENT);
++        SetTextColor (hdc, dark ? RGB(235, 235, 235) : RGB(0, 0, 0));
++    }
++    else
++    {
+     hBrush = CreateSolidBrush(infoPtr->clrBk);
+ 
+     oldBkMode = SetBkMode (hdc, TRANSPARENT);
+     SetTextColor (hdc, infoPtr->clrText);
++    }
+     hOldFont = SelectObject (hdc, infoPtr->hFont);
+ 
+     /* Custom draw - Call PrePaint once initial properties set up     */
+@@ -808,6 +832,18 @@ TOOLTIPS_Show (TOOLTIPS_INFO *infoPtr, BOOL track_activate)
+          * it is no longer needed */
+     }
+ 
++    else if (TOOLTIPS_IsMac (infoPtr))
++    {
++        SetWindowRgn (infoPtr->hwndSelf, CreateRoundRectRgn (0, 0, rect.right - rect.left + 1,
++                      rect.bottom - rect.top + 1, 10, 10), FALSE);
++        infoPtr->bMacRegion = TRUE;
++    }
++    else if (infoPtr->bMacRegion)
++    {
++        SetWindowRgn (infoPtr->hwndSelf, NULL, FALSE);
++        infoPtr->bMacRegion = FALSE;
++    }
++
+     SetWindowPos (infoPtr->hwndSelf, NULL, rect.left, rect.top,
+         rect.right - rect.left, rect.bottom - rect.top, SWP_NOZORDER | SWP_NOACTIVATE);
+ 

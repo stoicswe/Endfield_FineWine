@@ -8,10 +8,10 @@ objects and crashed (a Chromium-based launcher's renderer, page fault in libcef)
 cleared by hand. tests/runtime/decommit.c checks it.
 
 diff --git a/dlls/ntdll/unix/virtual.c b/dlls/ntdll/unix/virtual.c
-index b61da59..12aa5e6 100644
+index 74676fd9..3e69f1df 100644
 --- a/dlls/ntdll/unix/virtual.c
 +++ b/dlls/ntdll/unix/virtual.c
-@@ -2097,7 +2115,33 @@ static NTSTATUS decommit_pages( struct file_view *view, char *base, size_t size
+@@ -2331,7 +2331,33 @@ static NTSTATUS decommit_pages( struct file_view *view, char *base, size_t size
      else host_end = ROUND_ADDR( base + size, host_page_mask );
  
      if (host_start < host_end) anon_mmap_fixed( host_start, host_end - host_start, PROT_NONE, 0 );
@@ -39,7 +39,7 @@ index b61da59..12aa5e6 100644
 +                memset( tail_start, 0, end - tail_start );
 +        }
 +    }
-     set_page_vprot_bits( base, size, 0, VPROT_COMMITTED );
+     reset_page_vprot( base, size );
 +    /* the pages touched above go back to what the remaining committed pages ask for */
 +    if (host_page_mask != page_mask) mprotect_range( base, size, 0, 0 );
      if (host_start < host_end) kernel_writewatch_register_range( view, host_start, host_end - host_start );

@@ -120,7 +120,7 @@ compile after the stuck guard fired keeps it up after the stuck compile ends).
 Origin: FineWine. LGPL 2.1 or later, as Wine.
 
 diff --git a/dlls/win32u/Makefile.in b/dlls/win32u/Makefile.in
-index 454fb25..cca2de4 100644
+index 454fb255..cca2de47 100644
 --- a/dlls/win32u/Makefile.in
 +++ b/dlls/win32u/Makefile.in
 @@ -28,6 +28,7 @@ SOURCES = \
@@ -133,7 +133,7 @@ index 454fb25..cca2de4 100644
  	gdiobj.c \
 diff --git a/dlls/win32u/finewine_shader.c b/dlls/win32u/finewine_shader.c
 new file mode 100644
-index 0000000..e54bf71
+index 00000000..e54bf712
 --- /dev/null
 +++ b/dlls/win32u/finewine_shader.c
 @@ -0,0 +1,41 @@
@@ -179,11 +179,11 @@ index 0000000..e54bf71
 +struct finewine_shader_activity finewine_shader_activity =
 +    { FINEWINE_SHADER_ACTIVITY_VERSION, sizeof(struct finewine_shader_activity) };
 diff --git a/dlls/winemac.drv/Makefile.in b/dlls/winemac.drv/Makefile.in
-index ca79b6a..04b5a35 100644
+index 8796d194..f7ee0d75 100644
 --- a/dlls/winemac.drv/Makefile.in
 +++ b/dlls/winemac.drv/Makefile.in
-@@ -26,6 +26,7 @@ SOURCES = \
- 	cocoa_filepanel.m \
+@@ -30,6 +30,7 @@ SOURCES = \
+ 	cocoa_gcmouse.m \
  	cocoa_main.m \
  	cocoa_opengl.m \
 +	cocoa_shaderoverlay.m \
@@ -191,10 +191,10 @@ index ca79b6a..04b5a35 100644
  	cocoa_window.m \
  	display.c \
 diff --git a/dlls/winemac.drv/cocoa_app.h b/dlls/winemac.drv/cocoa_app.h
-index 63dec37..2e8869b 100644
+index 27021b2f..2946bb14 100644
 --- a/dlls/winemac.drv/cocoa_app.h
 +++ b/dlls/winemac.drv/cocoa_app.h
-@@ -170,6 +170,10 @@ enum {
+@@ -170,6 +170,10 @@ @interface WineApplication : NSApplication
  
  void OnMainThreadAsync(dispatch_block_t block);
  
@@ -206,12 +206,12 @@ index 63dec37..2e8869b 100644
   * (cocoa_app.m). */
  BOOL macdrv_finewine_activation_fixes(void);
 diff --git a/dlls/winemac.drv/cocoa_app.m b/dlls/winemac.drv/cocoa_app.m
-index 8d5a50a..3d191e2 100644
+index c4968688..dacee4fc 100644
 --- a/dlls/winemac.drv/cocoa_app.m
 +++ b/dlls/winemac.drv/cocoa_app.m
-@@ -3353,6 +3353,8 @@ static void DisplayReconfigCallback(CGDirectDisplayID display, CGDisplayChangeSu
-     - (void)applicationDidFinishLaunching:(NSNotification *)notification
+@@ -3344,6 +3344,8 @@ - (void)applicationDidFinishLaunching:(NSNotification *)notification
      {
+         TRACE("\n");
          CGDisplayRegisterReconfigurationCallback(DisplayReconfigCallback, NULL);
 +        /* FineWine: from now on a shader compile anywhere in the process can wake the overlay */
 +        macdrv_shader_overlay_start();
@@ -220,7 +220,7 @@ index 8d5a50a..3d191e2 100644
      - (void)applicationDidBecomeActive:(NSNotification *)notification
 diff --git a/dlls/winemac.drv/cocoa_shaderoverlay.m b/dlls/winemac.drv/cocoa_shaderoverlay.m
 new file mode 100644
-index 0000000..450c627
+index 00000000..450c627b
 --- /dev/null
 +++ b/dlls/winemac.drv/cocoa_shaderoverlay.m
 @@ -0,0 +1,871 @@
@@ -1096,10 +1096,10 @@ index 0000000..450c627
 +
 +@end
 diff --git a/dlls/winemac.drv/cocoa_window.h b/dlls/winemac.drv/cocoa_window.h
-index de124fd..a3e1155 100644
+index 0c9e2821..c4afbc63 100644
 --- a/dlls/winemac.drv/cocoa_window.h
 +++ b/dlls/winemac.drv/cocoa_window.h
-@@ -118,6 +118,9 @@ int macdrv_finewine_fullscreen_mode(void);
+@@ -116,6 +116,9 @@ - (NSInteger) minimumLevelForActive:(BOOL)active;
      - (void) updateFullscreen;
      /* FineWine: full screen on the Space the user sees, in any of the ways (see cocoa_window.m) */
      - (BOOL) finewineIsFullScreenOnDisplay;
@@ -1110,10 +1110,10 @@ index de124fd..a3e1155 100644
      - (void) postKeyEvent:(NSEvent *)theEvent;
      - (void) postBroughtForwardEvent;
 diff --git a/dlls/winemac.drv/cocoa_window.m b/dlls/winemac.drv/cocoa_window.m
-index 8a25e07..ce2c780 100644
+index 7a2382ea..045dbc12 100644
 --- a/dlls/winemac.drv/cocoa_window.m
 +++ b/dlls/winemac.drv/cocoa_window.m
-@@ -1939,6 +1939,20 @@ - (BOOL) finewineIsFullScreenOnDisplay
+@@ -1944,6 +1944,20 @@ - (BOOL) finewineIsFullScreenOnDisplay
          return ([self styleMask] & NSWindowStyleMaskFullScreen) && !enteringFullScreen && !exitingFullScreen;
      }
  
@@ -1135,10 +1135,10 @@ index 8a25e07..ce2c780 100644
       * top-level window that is on screen, and only one per program: a second window covering
       * the screen (a backdrop behind the game, say) stays where it is. */
 diff --git a/include/Makefile.in b/include/Makefile.in
-index 2c5c420..e102bf7 100644
+index e2d414c8..8c655310 100644
 --- a/include/Makefile.in
 +++ b/include/Makefile.in
-@@ -1124,6 +1124,7 @@ SOURCES = \
+@@ -1126,6 +1126,7 @@ SOURCES = \
  	wine/epm.idl \
  	wine/exception.h \
  	wine/fil_data.idl \
@@ -1148,7 +1148,7 @@ index 2c5c420..e102bf7 100644
  	wine/hid.h \
 diff --git a/include/wine/finewine_shader_activity.h b/include/wine/finewine_shader_activity.h
 new file mode 100644
-index 0000000..1f069c5
+index 00000000..e4b17104
 --- /dev/null
 +++ b/include/wine/finewine_shader_activity.h
 @@ -0,0 +1,65 @@

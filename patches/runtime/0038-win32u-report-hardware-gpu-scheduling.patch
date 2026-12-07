@@ -6,9 +6,10 @@ generation is not offered without it. Metal schedules the GPU itself, so nothing
 promised that a program then does not get.
 
 diff --git a/dlls/win32u/d3dkmt.c b/dlls/win32u/d3dkmt.c
+index 63495f83..5456a1a8 100644
 --- a/dlls/win32u/d3dkmt.c
 +++ b/dlls/win32u/d3dkmt.c
-@@ -838,6 +838,19 @@
+@@ -1001,6 +1001,19 @@ NTSTATUS WINAPI NtGdiDdDDIQueryAdapterInfo( D3DKMT_QUERYADAPTERINFO *desc )
          *value = KMT_DRIVERVERSION_WDDM_3_1;
          return STATUS_SUCCESS;
      }

@@ -298,7 +298,7 @@
 "config.appearance_card" = "外观样式";
 "config.appearance_footnote" = "适用于使用标准 Windows 控件的界面（包括 Wine 工具）。游戏自绘界面不受影响。";
 "config.mac_appearance_title" = "匹配 macOS 风格";
-"config.mac_appearance_desc" = "Windows 原生控件自动应用 macOS 的明暗外观、主题强调色与系统字体，按钮、复选框、进度条和滚动条也按 Mac 的方式绘制。";
+"config.mac_appearance_desc" = "Windows 原生控件自动应用 macOS 的明暗外观与主题强调色，按钮、复选框、进度条和滚动条也按 Mac 的方式绘制。";
 "config.mac_icons_title" = "Mac 风格的应用图标";
 "config.mac_icons_desc" = "程序在程序坞中以其最大尺寸的图标显示，并放在与 Mac 应用相同的圆角方形上。此后创建的快捷方式应用也会一致。";
 "config.mac_file_dialogs_title" = "Mac 打开与存储面板";
@@ -309,6 +309,12 @@
 "config.mac_menus_desc" = "程序的右键菜单、托盘图标菜单和下拉列表以 Mac 菜单显示。程序自行绘制的菜单或列表仍保持 Windows 样式。";
 "config.mac_menu_bar_title" = "在 Mac 菜单栏中显示菜单";
 "config.mac_menu_bar_desc" = "窗口位于最前面时，其菜单栏显示在 Mac 的菜单栏中，而不是窗口内。";
+"config.native_troubleshooting_title" = "故障排除：Mac 组件";
+"config.native_troubleshooting_desc" = "Wine 自身的窗口、对话框和控件始终使用 Mac 的原生组件。仅当某个程序因此出现问题时才关闭。";
+"config.mac_font_title" = "Wine 窗口使用 Mac 系统字体";
+"config.mac_font_desc" = "Wine 自身的对话框和工具以 Mac 的字号使用 Mac 系统字体。程序自己的字体保持不变。";
+"config.mac_progress_title" = "Mac 进度面板";
+"config.mac_progress_desc" = "Wine 自身的进度窗口（更新前缀、复制文件、安装 Wine Mono 或 Gecko）以 Mac 面板显示。";
 "config.mac_pickers_title" = "Mac 颜色与字体面板";
 "config.mac_pickers_desc" = "程序请求选择颜色或字体时，显示 Mac 自带的面板。程序自定义过的对话框仍保持 Windows 样式。";
 "config.mac_shell_title" = "Dock 进度与通知";

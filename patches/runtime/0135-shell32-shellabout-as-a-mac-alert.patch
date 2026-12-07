@@ -1,0 +1,97 @@
+shell32: ShellAbout as a Mac alert
+
+ShellAbout (used by Wine's programs' About items and by some programs) becomes an NSAlert: the
+program name as title, its other text and the Wine build as text, the program's icon (or the
+app's), and OK / Wine license. FINEWINE_NATIVE_MESSAGE_BOXES=0 keeps the dialog.
+
+Generated-by: LLM
+
+diff --git a/dlls/shell32/shell32_main.c b/dlls/shell32/shell32_main.c
+index 3b342921..9dc83cb3 100644
+--- a/dlls/shell32/shell32_main.c
++++ b/dlls/shell32/shell32_main.c
+@@ -47,6 +47,8 @@
+ #include "shfldr.h"
+ 
+ #include "wine/debug.h"
++#include "winternl.h"
++#include "../winemac.drv/maclook_client.h"
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(shell);
+ 
+@@ -1007,6 +1009,66 @@ BOOL WINAPI ShellAboutA( HWND hWnd, LPCSTR szApp, LPCSTR szOtherStuff, HICON hIc
+ /*************************************************************************
+  * ShellAboutW                [SHELL32.289]
+  */
++/* FineWine (runtime patch 0135): a Mac alert with the program's name in bold, its own text
++ * and Wine's version below, and the dialog's OK and Wine license buttons; the program's icon,
++ * or the program's Dock icon instead of the wine glass. FINEWINE_NATIVE_MESSAGE_BOXES=0 shows
++ * the dialog. */
++static BOOL about_alert( HWND hWnd, LPCWSTR szApp, LPCWSTR szOtherStuff, HICON hIcon )
++{
++    static const int ids[] = { IDOK, IDC_ABOUT_LICENSE, IDC_ABOUT_STATIC_TEXT3 };
++    WCHAR texts[ARRAY_SIZE(ids)][64], version[64], *text;
++    const char *(CDECL *wine_get_build_id)(void);
++    struct maclook_alert alert = { 0 };
++    struct maclook_alert_result result;
++    UINT len;
++
++    if (maclook_env_off( L"FINEWINE_NATIVE_MESSAGE_BOXES" ) || !maclook_driver( TRUE )) return FALSE;
++    if (!maclook_dialog_texts( shell32_hInstance, L"SHELL_ABOUT_MSGBOX", ids, ARRAY_SIZE(ids), texts )) return FALSE;
++
++    version[0] = 0;
++    wine_get_build_id = (void *)GetProcAddress( GetModuleHandleA("ntdll.dll"), "wine_get_build_id" );
++    if (wine_get_build_id)
++        MultiByteToWideChar( CP_UTF8, 0, wine_get_build_id(), -1, version, ARRAY_SIZE(version) );
++    len = (szOtherStuff ? lstrlenW( szOtherStuff ) : 0) + ARRAY_SIZE(texts[2]) + ARRAY_SIZE(version) + 4;
++    if (!(text = malloc( len * sizeof(WCHAR) ))) return FALSE;
++    text[0] = 0;
++    if (szOtherStuff && *szOtherStuff)
++    {
++        lstrcpyW( text, szOtherStuff );
++        lstrcatW( text, L"\n\n" );
++    }
++    if (version[0]) swprintf( text + lstrlenW( text ), len - lstrlenW( text ), texts[2], version );
++
++    alert.owner = hWnd;
++    alert.title = szApp ? szApp : L"";
++    alert.text = text;
++    alert.custom_icon = hIcon;
++    alert.button_count = 2;
++    alert.buttons[0] = texts[0];
++    alert.buttons[1] = texts[1];
++    alert.cancel_button = 0;
++    alert.radio_default = ~0u;
++    if (!maclook_run_alert( &alert, &result ))
++    {
++        free( text );
++        return FALSE;
++    }
++    free( text );
++    if (result.button == 1)
++    {
++        MSGBOXPARAMSW params = { sizeof(params) };
++
++        params.hwndOwner = hWnd;
++        params.hInstance = shell32_hInstance;
++        params.lpszText = MAKEINTRESOURCEW(IDS_LICENSE);
++        params.lpszCaption = MAKEINTRESOURCEW(IDS_LICENSE_CAPTION);
++        params.dwStyle = MB_ICONINFORMATION | MB_OK;
++        params.dwLanguageId = LANG_NEUTRAL;
++        MessageBoxIndirectW( &params );
++    }
++    return TRUE;
++}
++
+ BOOL WINAPI ShellAboutW( HWND hWnd, LPCWSTR szApp, LPCWSTR szOtherStuff,
+                              HICON hIcon )
+ {
+@@ -1016,6 +1078,8 @@ BOOL WINAPI ShellAboutW( HWND hWnd, LPCWSTR szApp, LPCWSTR szOtherStuff,
+ 
+     TRACE("\n");
+ 
++    if (about_alert( hWnd, szApp, szOtherStuff, hIcon )) return TRUE;
++
+     if (!hIcon) hIcon = LoadImageW( 0, (LPWSTR)IDI_WINLOGO, IMAGE_ICON, 48, 48, LR_SHARED );
+     info.szApp        = szApp;
+     info.szOtherStuff = szOtherStuff;

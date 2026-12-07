@@ -8,14 +8,13 @@ loopback socket pair it makes before every name lookup, found port 0, and failed
 now asked for again when it is wanted. tests/runtime/socketpair.c checks it.
 
 diff --git a/server/sock.c b/server/sock.c
+index 087e1404..1fc52be3 100644
 --- a/server/sock.c
 +++ b/server/sock.c
-@@ -3146,6 +3146,34 @@
-         {
-             set_error( STATUS_INVALID_PARAMETER );
+@@ -3166,6 +3166,34 @@ static void sock_ioctl( struct fd *fd, ioctl_code_t code, struct async *async )
              return;
-+        }
-+
+         }
+ 
 +        /* FineWine: a socket that was never bound gets its local address when it connects,
 +         * and that is read back right after connect() is called. On macOS the port has not
 +         * been chosen yet at that moment when the connection is still in progress, so 0 was
@@ -42,6 +41,8 @@ diff --git a/server/sock.c b/server/sock.c
 +                else sock->addr.in6.sin6_port = win_addr.in6.sin6_port;
 +            }
 +            clear_error();  /* get_unix_fd may have set one; the stored address is still an answer */
-         }
- 
++        }
++
          if (get_reply_max_size() < sock->addr_len)
+         {
+             set_error( STATUS_BUFFER_TOO_SMALL );

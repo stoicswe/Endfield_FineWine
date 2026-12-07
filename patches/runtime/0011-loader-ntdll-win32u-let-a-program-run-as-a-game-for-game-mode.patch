@@ -22,12 +22,12 @@ Without those two variables nothing changes. Checked on macOS 27: a full-screen 
 program run this way is registered as org.finewine.game and Game Mode turns on.
 
 diff --git a/dlls/ntdll/unix/loader.c b/dlls/ntdll/unix/loader.c
-index 9dfaa6b..9e44f8a 100644
+index b0ee6cc4..e3b36fa7 100644
 --- a/dlls/ntdll/unix/loader.c
 +++ b/dlls/ntdll/unix/loader.c
-@@ -402,6 +402,20 @@ static void init_paths(void)
-         bin_dir = build_relative_path( dll_dir, LIBDIR "/wine", BINDIR );
-         data_dir = build_relative_path( dll_dir, LIBDIR "/wine", DATADIR "/wine" );
+@@ -409,6 +409,20 @@ static void init_paths(void)
+         wineloader = build_path( ntdll_dir, "wine.app/Contents/MacOS/wine" );
+ #else
          wineloader = build_path( ntdll_dir, "wine" );
 +        /* FineWine: macOS turns Game Mode on for an app that says it is a game, and reads
 +         * that from the app bundle the running executable is in. The runtime therefore has
@@ -43,11 +43,11 @@ index 9dfaa6b..9e44f8a 100644
 +                else free( alt );
 +            }
 +        }
+ #endif
      }
  
-     set_dll_path();
 diff --git a/dlls/win32u/vulkan.c b/dlls/win32u/vulkan.c
-index b94c922..dbb733c 100644
+index 1b009ed0..e6b67dc9 100644
 --- a/dlls/win32u/vulkan.c
 +++ b/dlls/win32u/vulkan.c
 @@ -33,6 +33,7 @@
@@ -85,20 +85,24 @@ index b94c922..dbb733c 100644
      VkInstance host_instance = VK_NULL_HANDLE, client_instance = *client_instance_ptr;
      struct vulkan_physical_device *physical_devices;
 diff --git a/loader/main.c b/loader/main.c
-index 71ba308..586da88 100644
+index 3739ba0a..d07a7a3d 100644
 --- a/loader/main.c
 +++ b/loader/main.c
-@@ -153,6 +153,14 @@ static void *try_dlopen( const char *argv0 )
+@@ -175,10 +175,15 @@ static void *try_dlopen( const char *argv0 )
  
      if ((p = remove_tail( dir, "/loader" )))
          path = build_path( p, "dlls/ntdll/ntdll.so" );
+-#if defined(__APPLE__) && defined(__aarch64__)
+-    else if ((p = remove_tail( dir, "/wine.app/Contents/MacOS" )))
 +    /* FineWine: the copy of the loader that macOS treats as a game is inside an app bundle
-+     * beside the usual loader; ntdll is three directories up from the bundle's executable. */
++     * beside the usual loader; ntdll is three directories up from the bundle's executable.
++     * (This also covers upstream's wine.app, which FineWine does not build.) */
 +    else if ((p = remove_tail( dir, ".app/Contents/MacOS" )))
 +    {
 +        char *slash = strrchr( p, '/' );
 +        if (slash) *slash = 0;
-+        path = build_path( p, "ntdll.so" );
+         path = build_path( p, "ntdll.so" );
+-#endif
 +    }
      else
          path = build_path( dir, "ntdll.so" );

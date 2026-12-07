@@ -18,9 +18,10 @@ These are the two fixes FineWine Patcher applies to CrossOver ARM's ntdll.dll as
 (ArmNtdllFix), which made Endfield get past its logo and into the world there.
 
 diff --git a/dlls/ntdll/signal_arm64ec.c b/dlls/ntdll/signal_arm64ec.c
+index e7db0d09..05d7244d 100644
 --- a/dlls/ntdll/signal_arm64ec.c
 +++ b/dlls/ntdll/signal_arm64ec.c
-@@ -1397,6 +1397,11 @@
+@@ -1450,6 +1450,11 @@ BOOLEAN WINAPI RtlIsEcCode( ULONG_PTR ptr )
  {
      const UINT64 *map = (const UINT64 *)NtCurrentTeb()->Peb->EcCodeBitMap;
      ULONG_PTR page = ptr / page_size;
@@ -32,7 +33,7 @@ diff --git a/dlls/ntdll/signal_arm64ec.c b/dlls/ntdll/signal_arm64ec.c
      return (map[page / 64] >> (page & 63)) & 1;
  }
  
-@@ -1854,6 +1859,12 @@
+@@ -1910,6 +1915,12 @@ ULONG WINAPI RtlWalkFrameChain( void **buffer, ULONG count, ULONG flags )
          pc = context.Rip;
          if ((context.ContextFlags & CONTEXT_UNWOUND_TO_CALL) && RtlIsEcCode( pc )) pc -= 4;
          func = RtlLookupFunctionEntry( pc, &base, &table );

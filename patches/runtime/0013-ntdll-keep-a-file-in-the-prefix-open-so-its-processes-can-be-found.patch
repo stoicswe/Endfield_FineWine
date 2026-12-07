@@ -12,10 +12,10 @@ finds a program that has frozen. The descriptor is closed on exec, so only Wine 
 hold it.
 
 diff --git a/dlls/ntdll/unix/loader.c b/dlls/ntdll/unix/loader.c
-index 9e44f8a..4821ca1 100644
+index e3b36fa7..2f81853d 100644
 --- a/dlls/ntdll/unix/loader.c
 +++ b/dlls/ntdll/unix/loader.c
-@@ -422,6 +422,18 @@ static void init_paths(void)
+@@ -430,6 +430,18 @@ static void init_paths(void)
      set_system_dll_path();
      set_home_dir();
      set_config_dir();

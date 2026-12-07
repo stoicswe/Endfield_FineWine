@@ -1,0 +1,224 @@
+appwiz.cpl: the Mono and Gecko installers as a Mac alert and progress panel
+
+The "Wine Mono / Gecko installer" prompt becomes an NSAlert with its own translated text (link
+markup stripped) and Install / Cancel; the download runs under a Mac progress panel (patch 0130)
+whose text follows the installer's status. FINEWINE_NATIVE_MESSAGE_BOXES=0 or
+FINEWINE_NATIVE_PROGRESS=0 keep the classic dialog.
+
+Generated-by: LLM
+
+diff --git a/dlls/appwiz.cpl/Makefile.in b/dlls/appwiz.cpl/Makefile.in
+index e2ec1efb..b1f3654f 100644
+--- a/dlls/appwiz.cpl/Makefile.in
++++ b/dlls/appwiz.cpl/Makefile.in
+@@ -1,5 +1,5 @@
+ MODULE    = appwiz.cpl
+-IMPORTS   = uuid urlmon advpack comctl32 advapi32 shell32 ole32 user32 comdlg32 bcrypt kernelbase
++IMPORTS   = uuid urlmon advpack comctl32 advapi32 shell32 ole32 user32 gdi32 comdlg32 bcrypt kernelbase
+ DELAYIMPORTS = msi
+ 
+ SOURCES = \
+diff --git a/dlls/appwiz.cpl/addons.c b/dlls/appwiz.cpl/addons.c
+index 1b5aa192..3609f5e3 100644
+--- a/dlls/appwiz.cpl/addons.c
++++ b/dlls/appwiz.cpl/addons.c
+@@ -41,6 +41,8 @@
+ #include "res.h"
+ 
+ #include "wine/debug.h"
++#include "winternl.h"
++#include "../winemac.drv/maclook_client.h"
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(appwizcpl);
+ 
+@@ -156,6 +158,26 @@ static BOOL sha_check(const WCHAR *file_name)
+     return ret;
+ }
+ 
++/* FineWine (runtime patch 0133): on a Mac the question is a Mac alert, and the download a
++ * progress panel with FineWine's icon; the dialog is still there, hidden, for the download's
++ * callbacks. FINEWINE_NATIVE_PROGRESS=0 shows the dialog. */
++static BOOL native_dialog;
++static ULONGLONG panel;
++static WCHAR panel_title[64];
++
++static void update_panel(const WCHAR *text, UINT value, UINT max, BOOL cancel)
++{
++    struct maclook_progress p = { 0 };
++
++    if (!panel) return;
++    p.flags = MACDRV_PROGRESS_FINEWINE_ICON | (cancel ? MACDRV_PROGRESS_CANCEL : 0);
++    if (!max) p.flags |= MACDRV_PROGRESS_INDETERMINATE;
++    p.text = text;
++    p.value = value;
++    p.max = max;
++    maclook_progress_update(panel, &p);
++}
++
+ static void set_status(DWORD id)
+ {
+     HWND status = GetDlgItem(install_dialog, ID_DWL_STATUS);
+@@ -163,6 +185,7 @@ static void set_status(DWORD id)
+ 
+     LoadStringW(hInst, id, buf, ARRAY_SIZE(buf));
+     SendMessageW(status, WM_SETTEXT, 0, (LPARAM)buf);
++    update_panel(buf, 0, 0, id != IDS_INSTALLING);
+ }
+ 
+ enum install_res {
+@@ -459,6 +482,15 @@ static HRESULT WINAPI InstallCallback_OnProgress(IBindStatusCallback *iface, ULO
+         SendMessageW(progress, PBM_SETRANGE32, 0, ulProgressMax);
+     if(ulProgress)
+         SendMessageW(progress, PBM_SETPOS, ulProgress, 0);
++    if(panel && ulProgressMax)
++    {
++        struct maclook_progress p = { 0 };
++
++        p.flags = MACDRV_PROGRESS_FINEWINE_ICON | MACDRV_PROGRESS_CANCEL;
++        p.value = ulProgress;
++        p.max = ulProgressMax;
++        maclook_progress_update(panel, &p);
++    }
+ 
+     return S_OK;
+ }
+@@ -726,8 +758,44 @@ static INT_PTR CALLBACK installer_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARA
+     case WM_INITDIALOG:
+         ShowWindow(GetDlgItem(hwnd, ID_DWL_PROGRESS), SW_HIDE);
+         install_dialog = hwnd;
++        if (native_dialog)
++        {
++            struct maclook_progress p = { 0 };
++            WCHAR text[64], cancel[64];
++
++            LoadStringW(hInst, IDS_DOWNLOADING, text, ARRAY_SIZE(text));
++            GetDlgItemTextW(hwnd, IDCANCEL, cancel, ARRAY_SIZE(cancel));
++            p.flags = MACDRV_PROGRESS_FINEWINE_ICON | MACDRV_PROGRESS_CANCEL | MACDRV_PROGRESS_INDETERMINATE;
++            p.title = panel_title;
++            p.text = text;
++            p.cancel = cancel;
++            if ((panel = maclook_progress_begin(&p)))
++            {
++                SetTimer(hwnd, 1, 100, NULL);
++                PostMessageW(hwnd, WM_COMMAND, ID_DWL_INSTALL, 0);
++            }
++            else native_dialog = FALSE;
++        }
+         return TRUE;
+ 
++    case WM_WINDOWPOSCHANGING:
++        if (panel) ((WINDOWPOS *)lParam)->flags &= ~SWP_SHOWWINDOW;
++        break;
++
++    case WM_TIMER:
++        if (panel && IsWindowEnabled(GetDlgItem(hwnd, IDCANCEL)) && maclook_progress_cancelled(panel))
++            SendMessageW(hwnd, WM_COMMAND, IDCANCEL, 0);
++        break;
++
++    case WM_DESTROY:
++        if (panel)
++        {
++            KillTimer(hwnd, 1);
++            maclook_progress_end(panel);
++            panel = 0;
++        }
++        break;
++
+     case WM_NOTIFY:
+         switch (((NMHDR *)lParam)->code)
+         {
+@@ -758,6 +826,39 @@ static INT_PTR CALLBACK installer_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARA
+     return FALSE;
+ }
+ 
++/* The question the dialog asks, as a Mac alert: TRUE when it was answered, *install says how. */
++static BOOL ask_with_alert(BOOL *install)
++{
++    static const int ids[] = { -1, ID_DWL_STATUS, ID_DWL_INSTALL, IDCANCEL };
++    WCHAR texts[ARRAY_SIZE(ids)][64], *text;
++    struct maclook_alert alert = { 0 };
++    struct maclook_alert_result result;
++
++    if (!maclook_progress_wanted() || !maclook_driver(TRUE)) return FALSE;
++    if (!maclook_dialog_texts(hInst, addon->dialog_template, ids, ARRAY_SIZE(ids), texts)) return FALSE;
++
++    /* the whole text, which is longer than 64 characters, without the link's tags */
++    if (!(text = maclook_dialog_text(hInst, addon->dialog_template, ID_DWL_STATUS))) return FALSE;
++    maclook_strip_links(text);
++
++    lstrcpynW(panel_title, texts[0], ARRAY_SIZE(panel_title));
++    alert.title = texts[0];
++    alert.text = text;
++    alert.button_count = 2;
++    alert.buttons[0] = texts[2];
++    alert.buttons[1] = texts[3];
++    alert.cancel_button = 1;
++    alert.radio_default = ~0u;
++    if (!maclook_run_alert(&alert, &result))
++    {
++        HeapFree(GetProcessHeap(), 0, text);
++        return FALSE;
++    }
++    HeapFree(GetProcessHeap(), 0, text);
++    *install = result.button == 0;
++    return TRUE;
++}
++
+ BOOL install_addon(addon_t addon_type)
+ {
+     addon = addons_info+addon_type;
+@@ -781,7 +882,11 @@ BOOL install_addon(addon_t addon_type)
+         && install_from_cache() == INSTALL_NEXT
+         && (url = get_url()))
+     {
+-        DialogBoxW(hInst, addon->dialog_template, 0, installer_proc);
++        BOOL install = TRUE;
++
++        native_dialog = ask_with_alert(&install);
++        if (install) DialogBoxW(hInst, addon->dialog_template, 0, installer_proc);
++        native_dialog = FALSE;
+ 
+         if (msi_file)
+         {
+diff --git a/dlls/winemac.drv/maclook_client.h b/dlls/winemac.drv/maclook_client.h
+index b181788c..803b06c9 100644
+--- a/dlls/winemac.drv/maclook_client.h
++++ b/dlls/winemac.drv/maclook_client.h
+@@ -644,4 +644,37 @@ static inline BOOL maclook_dialog_texts( HINSTANCE instance, const WCHAR *name,
+     return TRUE;
+ }
+ 
++/* A SysLink control's text without the tags of its links, in place. */
++static inline void maclook_strip_links( WCHAR *text )
++{
++    const WCHAR *in;
++    WCHAR *out;
++
++    for (in = out = text; *in; in++)
++    {
++        if (*in == '<' && (!wcsnicmp( in, L"<a", 2 ) || !wcsnicmp( in, L"</a>", 4 )))
++        {
++            while (*in && *in != '>') in++;
++            if (!*in) break;
++            continue;
++        }
++        *out++ = *in;
++    }
++    *out = 0;
++}
++
++/* The whole text of one control of a dialog of Wine's own, however long, in memory to free(). */
++static inline WCHAR *maclook_dialog_text( HINSTANCE instance, const WCHAR *name, int id )
++{
++    WCHAR *text = NULL;
++    HWND hwnd;
++    int len;
++
++    if (!(hwnd = CreateDialogParamW( instance, name, 0, maclook_hidden_dialog_proc, 0 ))) return NULL;
++    len = GetWindowTextLengthW( GetDlgItem( hwnd, id ) ) + 1;
++    if ((text = HeapAlloc( GetProcessHeap(), 0, len * sizeof(WCHAR) ))) GetDlgItemTextW( hwnd, id, text, len );
++    DestroyWindow( hwnd );
++    return text;
++}
++
+ #endif /* __WINE_MACDRV_MACLOOK_CLIENT_H */

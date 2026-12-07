@@ -1,5 +1,5 @@
 diff --git a/dlls/explorerframe/Makefile.in b/dlls/explorerframe/Makefile.in
-index 139fda5..112d4ab 100644
+index 139fda5c..112d4ab4 100644
 --- a/dlls/explorerframe/Makefile.in
 +++ b/dlls/explorerframe/Makefile.in
 @@ -1,5 +1,5 @@
@@ -10,7 +10,7 @@ index 139fda5..112d4ab 100644
  VER_PRODUCTVERSION  = 6,1,7601,16666
  VER_OLESELFREGISTER = 1
 diff --git a/dlls/explorerframe/taskbarlist.c b/dlls/explorerframe/taskbarlist.c
-index c5715e6..19d506a 100644
+index c5715e68..19d506a4 100644
 --- a/dlls/explorerframe/taskbarlist.c
 +++ b/dlls/explorerframe/taskbarlist.c
 @@ -24,6 +24,145 @@
@@ -221,10 +221,10 @@ index c5715e6..19d506a 100644
  }
  
 diff --git a/dlls/winemac.drv/Makefile.in b/dlls/winemac.drv/Makefile.in
-index 09d1055..e038612 100644
+index cb94ce46..18543384 100644
 --- a/dlls/winemac.drv/Makefile.in
 +++ b/dlls/winemac.drv/Makefile.in
-@@ -28,6 +28,7 @@ SOURCES = \
+@@ -32,6 +32,7 @@ SOURCES = \
  	cocoa_nativemenu.m \
  	cocoa_main.m \
  	cocoa_opengl.m \
@@ -234,7 +234,7 @@ index 09d1055..e038612 100644
  	cocoa_window.m \
 diff --git a/dlls/winemac.drv/cocoa_shell.m b/dlls/winemac.drv/cocoa_shell.m
 new file mode 100644
-index 0000000..a345988
+index 00000000..a3459885
 --- /dev/null
 +++ b/dlls/winemac.drv/cocoa_shell.m
 @@ -0,0 +1,346 @@
@@ -585,10 +585,10 @@ index 0000000..a345988
 +    return ret;
 +}
 diff --git a/dlls/winemac.drv/event.c b/dlls/winemac.drv/event.c
-index c769705..441a37a 100644
+index 51b7d20e..4cfbd26a 100644
 --- a/dlls/winemac.drv/event.c
 +++ b/dlls/winemac.drv/event.c
-@@ -54,6 +54,7 @@ static const char *dbgstr_event(int type)
+@@ -48,6 +48,7 @@ static const char *dbgstr_event(int type)
          "QUERY_EVENT_NO_PREEMPT_WAIT",
          "REASSERT_WINDOW_POSITION",
          "RELEASE_CAPTURE",
@@ -596,7 +596,7 @@ index c769705..441a37a 100644
          "STATUS_ITEM_MOUSE_BUTTON",
          "STATUS_ITEM_MOUSE_MOVE",
          "WINDOW_BROUGHT_FORWARD",
-@@ -117,6 +118,7 @@ static macdrv_event_mask get_event_mask(DWORD mask)
+@@ -92,6 +93,7 @@ static macdrv_event_mask get_event_mask(DWORD mask)
          event_mask |= event_mask_for_type(LOST_PASTEBOARD_OWNERSHIP);
          event_mask |= event_mask_for_type(MENU_CLOSED);
          event_mask |= event_mask_for_type(MENU_COMMAND);
@@ -604,7 +604,7 @@ index c769705..441a37a 100644
          event_mask |= event_mask_for_type(STATUS_ITEM_MOUSE_BUTTON);
          event_mask |= event_mask_for_type(STATUS_ITEM_MOUSE_MOVE);
          event_mask |= event_mask_for_type(WINDOW_DID_UNMINIMIZE);
-@@ -378,6 +380,9 @@ void macdrv_handle_event(const macdrv_event *event)
+@@ -333,6 +335,9 @@ void macdrv_handle_event(const macdrv_event *event)
      case MENU_COMMAND:
          macdrv_menu_command(hwnd, event);
          break;
@@ -615,10 +615,10 @@ index c769705..441a37a 100644
          macdrv_status_item_mouse_button(event);
          break;
 diff --git a/dlls/winemac.drv/macdrv.h b/dlls/winemac.drv/macdrv.h
-index 2d599a7..8df6b55 100644
+index b3ee116a..f5fa96fd 100644
 --- a/dlls/winemac.drv/macdrv.h
 +++ b/dlls/winemac.drv/macdrv.h
-@@ -323,6 +323,7 @@ extern CGImageRef create_cgimage_from_icon_bitmaps(HDC hdc, HANDLE icon, HBITMAP
+@@ -326,6 +326,7 @@ extern CGImageRef create_cgimage_from_icon_bitmaps(HDC hdc, HANDLE icon, HBITMAP
  extern CFArrayRef create_app_icon_images(const struct app_icon_params *source);
  
  extern void macdrv_status_item_mouse_button(const macdrv_event *event);
@@ -627,10 +627,10 @@ index 2d599a7..8df6b55 100644
  
  extern void check_retina_status(void);
 diff --git a/dlls/winemac.drv/macdrv_cocoa.h b/dlls/winemac.drv/macdrv_cocoa.h
-index 083c08f..68ce578 100644
+index 2ecdc0fc..582c2592 100644
 --- a/dlls/winemac.drv/macdrv_cocoa.h
 +++ b/dlls/winemac.drv/macdrv_cocoa.h
-@@ -281,6 +281,7 @@ static inline CGPoint cgpoint_win_from_mac(CGPoint point)
+@@ -275,6 +275,7 @@ static inline CGPoint cgpoint_win_from_mac(CGPoint point)
      QUERY_EVENT_NO_PREEMPT_WAIT,
      REASSERT_WINDOW_POSITION,
      RELEASE_CAPTURE,
@@ -638,7 +638,7 @@ index 083c08f..68ce578 100644
      STATUS_ITEM_MOUSE_BUTTON,
      STATUS_ITEM_MOUSE_MOVE,
      WINDOW_BROUGHT_FORWARD,
-@@ -323,6 +324,9 @@ static inline CGPoint cgpoint_win_from_mac(CGPoint point)
+@@ -312,6 +313,9 @@ static inline CGPoint cgpoint_win_from_mac(CGPoint point)
              unsigned long long  id;
              unsigned int        type;
          }                                           menu_command;
@@ -648,7 +648,7 @@ index 083c08f..68ce578 100644
          struct {
              bool activating;
          }                                           displays_changed;
-@@ -562,6 +566,12 @@ extern unsigned long long macdrv_native_menu_begin(const struct macdrv_menu *men
+@@ -531,6 +535,12 @@ extern unsigned long long macdrv_native_menu_begin(const struct macdrv_menu *men
  extern int macdrv_native_menu_poll(unsigned long long handle, const void **chosen, const void **highlighted);
  extern void macdrv_native_menu_end(unsigned long long handle);
  
@@ -662,10 +662,10 @@ index 083c08f..68ce578 100644
  struct macdrv_alert_request;
  extern unsigned long long macdrv_alert_begin(const struct macdrv_alert_request *request);
 diff --git a/dlls/winemac.drv/macdrv_main.c b/dlls/winemac.drv/macdrv_main.c
-index a238467..22f8b58 100644
+index 1088c3ee..ffe2a2f6 100644
 --- a/dlls/winemac.drv/macdrv_main.c
 +++ b/dlls/winemac.drv/macdrv_main.c
-@@ -913,6 +913,32 @@ static NTSTATUS macdrv_unix_draw_control(void *arg)
+@@ -914,6 +914,32 @@ static NTSTATUS macdrv_unix_draw_control(void *arg)
  }
  
  
@@ -698,7 +698,7 @@ index a238467..22f8b58 100644
  const unixlib_entry_t __wine_unix_call_funcs[] =
  {
      macdrv_init,
-@@ -924,6 +950,8 @@ const unixlib_entry_t __wine_unix_call_funcs[] =
+@@ -925,6 +951,8 @@ const unixlib_entry_t __wine_unix_call_funcs[] =
      macdrv_unix_alert_poll,
      macdrv_unix_alert_end,
      macdrv_unix_draw_control,
@@ -707,7 +707,7 @@ index a238467..22f8b58 100644
  };
  
  C_ASSERT( ARRAYSIZE(__wine_unix_call_funcs) == unix_funcs_count );
-@@ -957,6 +985,8 @@ const unixlib_entry_t __wine_unix_call_wow64_funcs[] =
+@@ -958,6 +986,8 @@ const unixlib_entry_t __wine_unix_call_wow64_funcs[] =
      macdrv_unix_alert_poll,
      macdrv_unix_alert_end,
      macdrv_unix_draw_control,
@@ -717,7 +717,7 @@ index a238467..22f8b58 100644
  
  C_ASSERT( ARRAYSIZE(__wine_unix_call_wow64_funcs) == unix_funcs_count );
 diff --git a/dlls/winemac.drv/maclook.h b/dlls/winemac.drv/maclook.h
-index d7096d4..23191e6 100644
+index d7096d4a..23191e62 100644
 --- a/dlls/winemac.drv/maclook.h
 +++ b/dlls/winemac.drv/maclook.h
 @@ -35,6 +35,8 @@
@@ -760,7 +760,7 @@ index d7096d4..23191e6 100644
 +
  #endif /* __WINE_MACDRV_MACLOOK_H */
 diff --git a/dlls/winemac.drv/systray.c b/dlls/winemac.drv/systray.c
-index 0d5355a..06ca869 100644
+index e61ec24c..d409dd56 100644
 --- a/dlls/winemac.drv/systray.c
 +++ b/dlls/winemac.drv/systray.c
 @@ -49,6 +49,48 @@ static struct list icon_list = LIST_INIT(icon_list);
@@ -794,7 +794,7 @@ index 0d5355a..06ca869 100644
 +static void show_balloon(struct tray_icon *icon, const NOTIFYICONDATAW *nid)
 +{
 +    CFStringRef title, subtitle, body;
-+    int kind = nid->dwInfoFlags & NIIF_ICONMASK;
++    int kind = nid->dwInfoFlags & NIIF_ICON_MASK;
 +    int sound = !(nid->dwInfoFlags & NIIF_NOSOUND);
 +
 +    if (!notifications_enabled() || !icon->status_item) return;
@@ -823,7 +823,7 @@ index 0d5355a..06ca869 100644
      if (update_tooltip)
      {
          CFStringRef s;
-@@ -291,6 +337,26 @@ static BOOL notify_owner(struct tray_icon *icon, UINT msg, int x, int y)
+@@ -290,6 +336,26 @@ static BOOL notify_owner(struct tray_icon *icon, UINT msg, int x, int y)
      return TRUE;
  }
  
@@ -851,7 +851,7 @@ index 0d5355a..06ca869 100644
   *              macdrv_status_item_mouse_button
   *
 diff --git a/dlls/winemac.drv/unixlib.h b/dlls/winemac.drv/unixlib.h
-index 0f8761e..a0e1358 100644
+index 0f8761ef..a0e13588 100644
 --- a/dlls/winemac.drv/unixlib.h
 +++ b/dlls/winemac.drv/unixlib.h
 @@ -30,6 +30,8 @@

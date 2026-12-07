@@ -14,13 +14,14 @@ that never does anything that large leaves no file. Without the variable nothing
 
 FineWine's "Play with Memory Log" starts a program this way. tests/runtime/memtrace.c checks it.
 
---- a/dlls/ntdll/unix/signal_arm64.c	2026-11-18 11:59:52
-+++ b/dlls/ntdll/unix/signal_arm64.c	2026-11-18 11:59:52
-@@ -203,6 +203,14 @@
- };
+diff --git a/dlls/ntdll/unix/signal_arm64.c b/dlls/ntdll/unix/signal_arm64.c
+index 9879d28b..ad7d729e 100644
+--- a/dlls/ntdll/unix/signal_arm64.c
++++ b/dlls/ntdll/unix/signal_arm64.c
+@@ -207,6 +207,14 @@ struct syscall_frame
  
  C_ASSERT( sizeof( struct syscall_frame ) == 0x330 );
-+
+ 
 +/* FineWine: the stack pointer of the code that made the system call this thread is in, for the
 + * memory trace in virtual.c, which looks there for the callers. */
 +void *finewine_syscall_user_sp(void)
@@ -28,18 +29,18 @@ FineWine's "Play with Memory Log" starts a program this way. tests/runtime/memtr
 +    struct syscall_frame *frame = get_syscall_frame( get_thread_data() );
 +    return frame ? (void *)frame->sp : NULL;
 +}
- 
++
  
  #define ESR_ELx_EC(esr)                 (((DWORD64)(esr) >> 26) & 0x3f)
---- a/dlls/ntdll/unix/virtual.c	2026-11-18 11:59:52
-+++ b/dlls/ntdll/unix/virtual.c	2026-11-18 11:59:52
-@@ -2145,9 +2145,214 @@
-     else size = min( view->size - offset, max_size );
+ #define ESR_ELx_EC_IABT_LOW             0x20
+diff --git a/dlls/ntdll/unix/virtual.c b/dlls/ntdll/unix/virtual.c
+index ab6966d9..d2e97f74 100644
+--- a/dlls/ntdll/unix/virtual.c
++++ b/dlls/ntdll/unix/virtual.c
+@@ -2364,6 +2364,211 @@ static SIZE_T get_committed_size( struct file_view *view, void *base, size_t max
+ }
  
-     return get_vprot_range_size( base, size, vprot_mask, vprot );
-+}
-+
-+
+ 
 +/***********************************************************************
 + * FineWine: memory trace.
 + *
@@ -157,8 +158,8 @@ FineWine's "Play with Memory Log" starts a program this way. tests/runtime/memtr
 +    for (i = 0; i < memtrace_module_count; i++)
 +        if (addr >= memtrace_modules[i].base && addr < memtrace_modules[i].base + memtrace_modules[i].size) return i;
 +    return -1;
- }
- 
++}
++
 +/* the modules that the words on the caller's stack point into, nearest first; memtrace_mutex held */
 +static void memtrace_callers( char *buffer, size_t size )
 +{
@@ -169,7 +170,7 @@ FineWine's "Play with Memory Log" starts a program this way. tests/runtime/memtr
 +    struct timespec now;
 +    int found = 0, last = -1;
 +    size_t pos = 0;
- 
++
 +    buffer[0] = 0;
 +    if (!sp || (char *)sp < stack_limit || (char *)sp >= stack_base || ((ULONG_PTR)sp & 7)) return;
 +    end = sp + 2048;
@@ -248,21 +249,21 @@ FineWine's "Play with Memory Log" starts a program this way. tests/runtime/memtr
  /***********************************************************************
   *           decommit_pages
   *
-@@ -2189,6 +2394,13 @@
-             if (!mprotect( tail_start, ROUND_SIZE( tail_start, end - tail_start, host_page_mask ), PROT_READ | PROT_WRITE ))
+@@ -2406,6 +2611,13 @@ static NTSTATUS decommit_pages( struct file_view *view, char *base, size_t size
                  memset( tail_start, 0, end - tail_start );
          }
-+    }
+     }
 +    if (memtrace_on())
 +    {
 +        SIZE_T freed = host_start < host_end ? host_end - host_start : 0;
 +        pthread_mutex_lock( &memtrace_mutex );
 +        if (size > freed) memtrace_kept_bytes += size - freed;
 +        pthread_mutex_unlock( &memtrace_mutex );
-     }
-     set_page_vprot_bits( base, size, 0, VPROT_COMMITTED );
++    }
+     reset_page_vprot( base, size );
      /* the pages touched above go back to what the remaining committed pages ask for */
-@@ -4970,6 +5182,9 @@
+     if (host_page_mask != page_mask) mprotect_range( base, size, 0, 0 );
+@@ -5259,6 +5471,9 @@ static NTSTATUS allocate_virtual_memory( void **ret, SIZE_T *size_ptr, ULONG typ
      {
          *ret = base;
          *size_ptr = size;
@@ -272,7 +273,7 @@ FineWine's "Play with Memory Log" starts a program this way. tests/runtime/memtr
      }
      else if (status == STATUS_NO_MEMORY)
          ERR( "out of memory for allocation, base %p size %08lx\n", base, size );
-@@ -5266,6 +5481,8 @@
+@@ -5555,6 +5770,8 @@ NTSTATUS WINAPI NtFreeVirtualMemory( HANDLE process, PVOID *addr_ptr, SIZE_T *si
          *size_ptr = size;
      }
      server_leave_uninterrupted_section( &virtual_mutex, &sigset );
@@ -281,7 +282,7 @@ FineWine's "Play with Memory Log" starts a program this way. tests/runtime/memtr
      return status;
  }
  
-@@ -6112,8 +6329,10 @@
+@@ -6441,8 +6658,10 @@ NTSTATUS WINAPI NtMapViewOfSection( HANDLE handle, HANDLE process, PVOID *addr_p
          return result.map_view.status;
      }
  
@@ -294,7 +295,7 @@ FineWine's "Play with Memory Log" starts a program this way. tests/runtime/memtr
  }
  
  /***********************************************************************
-@@ -6190,8 +6409,12 @@
+@@ -6519,8 +6738,12 @@ NTSTATUS WINAPI NtMapViewOfSectionEx( HANDLE handle, HANDLE process, PVOID *addr
          return result.map_view_ex.status;
      }
  
@@ -309,7 +310,7 @@ FineWine's "Play with Memory Log" starts a program this way. tests/runtime/memtr
  }
  
  
-@@ -6250,6 +6473,7 @@
+@@ -6579,6 +6802,7 @@ static NTSTATUS unmap_view_of_section( HANDLE process, PVOID addr, ULONG flags )
      SERVER_END_REQ;
      if (!status)
      {

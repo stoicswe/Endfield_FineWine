@@ -1,0 +1,65 @@
+user32, comctl32: live Mac controls in Wine's own programs
+
+Live AppKit controls (patch 0110) stay off for programs, which may draw over their controls or
+subclass them. Wine's own programs (the list of patch 0137) draw nothing over theirs, so there
+they are on by default: FINEWINE_LIVE_CONTROLS=1 still turns them on for every program, any
+other value off; FINEWINE_MAC_CONTROLS=0 turns them off with the Mac-drawn controls.
+
+Generated-by: LLM
+
+diff --git a/dlls/winemac.drv/maclook_client.h b/dlls/winemac.drv/maclook_client.h
+index 0cb3d2d2..e2d4b3cc 100644
+--- a/dlls/winemac.drv/maclook_client.h
++++ b/dlls/winemac.drv/maclook_client.h
+@@ -485,13 +485,50 @@ static inline BOOL maclook_dropdowns_wanted(void)
+  * driver says no (hidden, clipped, in a scrolling window).
+  */
+ 
++/* Whether this process is one of Wine's own programs with a window of its own (winecfg, the
++ * registry editor...): a builtin, not a native program of the same name (runtime patch 0138;
++ * the same list as win32u's for the Mac's system font, patch 0137). */
++static inline BOOL maclook_is_wine_ui_process(void)
++{
++    static const WCHAR *const programs[] =
++    {
++        L"winecfg.exe", L"regedit.exe", L"notepad.exe", L"control.exe", L"uninstaller.exe",
++        L"explorer.exe", L"winefile.exe", L"taskmgr.exe", L"wordpad.exe", L"winemine.exe",
++        L"progman.exe", L"oleview.exe", L"wineboot.exe", L"winedbg.exe", L"winver.exe",
++    };
++    static int result = -1;
++    const IMAGE_DOS_HEADER *dos;
++    const UNICODE_STRING *path;
++    const WCHAR *name;
++    unsigned int i;
++
++    if (result != -1) return result;
++    result = 0;
++    dos = (const IMAGE_DOS_HEADER *)NtCurrentTeb()->Peb->ImageBaseAddress;
++    if (!dos || dos->e_magic != IMAGE_DOS_SIGNATURE || memcmp( dos + 1, "Wine builtin DLL", 16 )) return FALSE;
++    path = &NtCurrentTeb()->Peb->ProcessParameters->ImagePathName;
++    if (!path->Buffer) return FALSE;
++    for (name = path->Buffer + path->Length / sizeof(WCHAR); name > path->Buffer; name--)
++        if (name[-1] == '\\' || name[-1] == '/') break;
++    for (i = 0; i < ARRAY_SIZE(programs); i++)
++        if (!wcsicmp( name, programs[i] )) result = 1;
++    return result;
++}
++
++/* Live controls: FINEWINE_LIVE_CONTROLS=1 for every program; with it unset, in Wine's own
++ * programs (runtime patch 0138), which draw nothing over their controls; =0 for none. They go
++ * with the Mac-drawn controls (FINEWINE_MAC_CONTROLS). */
+ static inline BOOL maclook_live_wanted(void)
+ {
+     static int wanted = -1;
+     if (wanted < 0)
+     {
+         WCHAR value[4];
+-        wanted = GetEnvironmentVariableW( L"FINEWINE_LIVE_CONTROLS", value, ARRAY_SIZE(value) ) == 1 && value[0] == '1';
++        DWORD len = GetEnvironmentVariableW( L"FINEWINE_LIVE_CONTROLS", value, ARRAY_SIZE(value) );
++
++        if (len == 1 && value[0] == '1') wanted = 1;
++        else if (len) wanted = 0;
++        else wanted = maclook_is_wine_ui_process() && !maclook_env_off( L"FINEWINE_MAC_CONTROLS" );
+     }
+     return wanted;
+ }

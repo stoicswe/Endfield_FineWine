@@ -11,10 +11,10 @@ dlls/wined3d/swapchain.c
 tests/runtime/d3d9-draw.c has an "msaa" argument for it.
 
 diff --git a/dlls/wined3d/swapchain.c b/dlls/wined3d/swapchain.c
-index 4f106d4..3e566f8 100644
+index ca1d8275..5851fc6c 100644
 --- a/dlls/wined3d/swapchain.c
 +++ b/dlls/wined3d/swapchain.c
-@@ -1100,6 +1100,7 @@ static VkResult wined3d_swapchain_vk_blit(struct wined3d_swapchain_vk *swapchain
+@@ -1104,6 +1104,7 @@ static VkResult wined3d_swapchain_vk_blit(struct wined3d_swapchain_vk *swapchain
      VkImageLayout vk_layout;
      uint32_t image_idx;
      RECT dst_rect_tmp;
@@ -22,7 +22,7 @@ index 4f106d4..3e566f8 100644
      VkImageBlit blit;
      VkFilter filter;
      VkResult vr;
-@@ -1157,6 +1158,56 @@ static VkResult wined3d_swapchain_vk_blit(struct wined3d_swapchain_vk *swapchain
+@@ -1161,6 +1162,56 @@ static VkResult wined3d_swapchain_vk_blit(struct wined3d_swapchain_vk *swapchain
              VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
              swapchain_vk->vk_images[image_idx], &vk_range);
  
@@ -79,7 +79,7 @@ index 4f106d4..3e566f8 100644
      blit.srcSubresource.aspectMask = vk_range.aspectMask;
      blit.srcSubresource.mipLevel = vk_range.baseMipLevel;
      blit.srcSubresource.baseArrayLayer = vk_range.baseArrayLayer;
-@@ -1175,7 +1226,7 @@ static VkResult wined3d_swapchain_vk_blit(struct wined3d_swapchain_vk *swapchain
+@@ -1179,7 +1230,7 @@ static VkResult wined3d_swapchain_vk_blit(struct wined3d_swapchain_vk *swapchain
      blit.dstOffsets[1].y = dst_rect->bottom;
      blit.dstOffsets[1].z = 1;
      VK_CALL(vkCmdBlitImage(vk_command_buffer,

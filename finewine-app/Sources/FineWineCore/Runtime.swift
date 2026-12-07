@@ -62,6 +62,10 @@ public enum RuntimeCapability: String, CaseIterable, Codable, Sendable {
     /// Live AppKit controls over Win32 push buttons, check boxes, radio buttons, progress bars
     /// and sliders (runtime patch 0110, experimental).
     case liveControls
+    /// Wine's own progress windows as Mac panels (runtime patches 0130-0133).
+    case macProgress
+    /// Wine's own dialogs and programs in the Mac's system font (runtime patch 0137).
+    case macSystemFont
     /// The two start-up workarounds for Honkai: Star Rail (runtime patch 0057).
     case starRailWorkarounds
     /// Proton's compatibility switches (heap behaviour, processor limit, hidden Wine exports…;

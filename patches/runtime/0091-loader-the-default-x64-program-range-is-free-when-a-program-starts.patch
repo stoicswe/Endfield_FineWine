@@ -28,11 +28,12 @@ Programs with relocations are not affected: Wine puts them elsewhere when their 
 taken. Programs whose fixed image reaches past 0x160000000 can still fail the same way.
 
 diff --git a/loader/main.c b/loader/main.c
+index d07a7a3d..896c3e2e 100644
 --- a/loader/main.c
 +++ b/loader/main.c
-@@ -37,9 +37,68 @@
- #ifdef __APPLE__
+@@ -40,9 +40,68 @@
  # include <mach-o/dyld.h>
+ # include <mach-o/getsect.h>
  #endif
 +#if defined(__APPLE__) && defined(__aarch64__)
 +# include <mach/mach.h>
@@ -96,10 +97,10 @@ diff --git a/loader/main.c b/loader/main.c
 +
 +#endif
 +
- #if defined(__APPLE__) && defined(__x86_64__) && !defined(HAVE_WINE_PRELOADER)
+ #if defined(__APPLE__) && !defined(HAVE_WINE_PRELOADER) && (defined(__x86_64__) || defined(WINE_MACOS_ARM64_ENTITLED))
  
- /* Not using the preloader on x86_64:
-@@ -179,6 +238,9 @@
+ /* Not using the preloader (ARM64, or x86_64 with Xcode 15.3+):
+@@ -202,6 +261,9 @@ int main( int argc, char *argv[] )
  {
      void *handle;
  

@@ -26,10 +26,229 @@ no input reaching it, this should change nothing for them.
 
 Adapted from MacGameFix's patches 0039 and 0040 for Wine 11.21.
 
+diff --git a/dlls/directmanipulation/directmanipulation.c b/dlls/directmanipulation/directmanipulation.c
+index e72ffec3..b9c6e9f8 100644
+--- a/dlls/directmanipulation/directmanipulation.c
++++ b/dlls/directmanipulation/directmanipulation.c
+@@ -111,8 +111,9 @@ static HRESULT WINAPI update_manager_UnregisterWaitHandleCallback(IDirectManipul
+ static HRESULT WINAPI update_manager_Update(IDirectManipulationUpdateManager *iface, IDirectManipulationFrameInfoProvider *provider)
+ {
+     struct directupdatemanager *This = impl_from_IDirectManipulationUpdateManager(iface);
+-    FIXME("%p, %p\n", This, provider);
+-    return E_NOTIMPL;
++    /* No viewport is ever running, so there is nothing to bring up to date. */
++    TRACE("%p, %p\n", This, provider);
++    return S_OK;
+ }
+ 
+ struct IDirectManipulationUpdateManagerVtbl updatemanagerVtbl =
+@@ -384,10 +385,23 @@ static const IDirectManipulationContentVtbl contentVtbl =
+     content_SyncContentTransform
+ };
+ 
++/* A viewport never gets a contact: nothing in Wine hands touch or precision touchpad
++ * input to Direct Manipulation, so no manipulation starts and no event is sent. Setting a
++ * viewport up still succeeds, because programs built on GPUI (Zed, the Swofty launcher)
++ * do not open their window when it fails. */
+ struct directviewport
+ {
+     IDirectManipulationViewport2 IDirectManipulationViewport2_iface;
+     LONG ref;
++    DIRECTMANIPULATION_STATUS status;
++    RECT rect;
++    struct
++    {
++        IDirectManipulationViewportEventHandler *handler;
++        DWORD cookie;
++    } *handlers;
++    unsigned int handler_count;
++    DWORD next_cookie;
+ };
+ 
+ static inline struct directviewport *impl_from_IDirectManipulationViewport2(IDirectManipulationViewport2 *iface)
+@@ -432,6 +446,11 @@ static ULONG WINAPI viewport_Release(IDirectManipulationViewport2 *iface)
+ 
+     if (!ref)
+     {
++        unsigned int i;
++
++        for (i = 0; i < This->handler_count; ++i)
++            IDirectManipulationViewportEventHandler_Release(This->handlers[i].handler);
++        free(This->handlers);
+         free(This);
+     }
+     return ref;
+@@ -440,22 +459,25 @@ static ULONG WINAPI viewport_Release(IDirectManipulationViewport2 *iface)
+ static HRESULT WINAPI viewport_Enable(IDirectManipulationViewport2 *iface)
+ {
+     struct directviewport *This = impl_from_IDirectManipulationViewport2(iface);
+-    FIXME("%p\n", This);
+-    return E_NOTIMPL;
++    TRACE("%p\n", This);
++    This->status = DIRECTMANIPULATION_ENABLED;
++    return S_OK;
+ }
+ 
+ static HRESULT WINAPI viewport_Disable(IDirectManipulationViewport2 *iface)
+ {
+     struct directviewport *This = impl_from_IDirectManipulationViewport2(iface);
+-    FIXME("%p\n", This);
+-    return E_NOTIMPL;
++    TRACE("%p\n", This);
++    This->status = DIRECTMANIPULATION_DISABLED;
++    return S_OK;
+ }
+ 
+ static HRESULT WINAPI viewport_SetContact(IDirectManipulationViewport2 *iface, UINT32 id)
+ {
+     struct directviewport *This = impl_from_IDirectManipulationViewport2(iface);
+-    FIXME("%p, %d\n", This, id);
+-    return E_NOTIMPL;
++    /* No pointer reaches Direct Manipulation here, so the viewport stays as it is. */
++    FIXME("%p, %d: no contact is tracked\n", This, id);
++    return S_OK;
+ }
+ 
+ static HRESULT WINAPI viewport_ReleaseContact(IDirectManipulationViewport2 *iface, UINT32 id)
+@@ -475,8 +497,10 @@ static HRESULT WINAPI viewport_ReleaseAllContacts(IDirectManipulationViewport2 *
+ static HRESULT WINAPI viewport_GetStatus(IDirectManipulationViewport2 *iface, DIRECTMANIPULATION_STATUS *status)
+ {
+     struct directviewport *This = impl_from_IDirectManipulationViewport2(iface);
+-    FIXME("%p, %p\n", This, status);
+-    return E_NOTIMPL;
++    TRACE("%p, %p\n", This, status);
++    if (!status) return E_POINTER;
++    *status = This->status;
++    return S_OK;
+ }
+ 
+ static HRESULT WINAPI viewport_GetTag(IDirectManipulationViewport2 *iface, REFIID riid, void **object, UINT32 *id)
+@@ -496,14 +520,18 @@ static HRESULT WINAPI viewport_SetTag(IDirectManipulationViewport2 *iface, IUnkn
+ static HRESULT WINAPI viewport_GetViewportRect(IDirectManipulationViewport2 *iface, RECT *viewport)
+ {
+     struct directviewport *This = impl_from_IDirectManipulationViewport2(iface);
+-    FIXME("%p, %p\n", This, viewport);
+-    return E_NOTIMPL;
++    TRACE("%p, %p\n", This, viewport);
++    if (!viewport) return E_POINTER;
++    *viewport = This->rect;
++    return S_OK;
+ }
+ 
+ static HRESULT WINAPI viewport_SetViewportRect(IDirectManipulationViewport2 *iface, const RECT *viewport)
+ {
+     struct directviewport *This = impl_from_IDirectManipulationViewport2(iface);
+-    FIXME("%p, %p\n", This, viewport);
++    TRACE("%p, %s\n", This, wine_dbgstr_rect(viewport));
++    if (!viewport) return E_POINTER;
++    This->rect = *viewport;
+     return S_OK;
+ }
+ 
+@@ -616,15 +644,37 @@ static HRESULT WINAPI viewport_AddEventHandler(IDirectManipulationViewport2 *ifa
+                     IDirectManipulationViewportEventHandler *eventHandler, DWORD *cookie)
+ {
+     struct directviewport *This = impl_from_IDirectManipulationViewport2(iface);
+-    FIXME("%p, %p, %p, %p\n", This, window, eventHandler, cookie);
+-    return E_NOTIMPL;
++    void *handlers;
++
++    TRACE("%p, %p, %p, %p\n", This, window, eventHandler, cookie);
++    if (!eventHandler || !cookie) return E_POINTER;
++    /* The handlers are kept and never called, as no manipulation starts. */
++    if (!(handlers = realloc(This->handlers, (This->handler_count + 1) * sizeof(*This->handlers))))
++        return E_OUTOFMEMORY;
++    This->handlers = handlers;
++    This->handlers[This->handler_count].handler = eventHandler;
++    This->handlers[This->handler_count].cookie = ++This->next_cookie;
++    IDirectManipulationViewportEventHandler_AddRef(eventHandler);
++    *cookie = This->handlers[This->handler_count++].cookie;
++    return S_OK;
+ }
+ 
+ static HRESULT WINAPI viewport_RemoveEventHandler(IDirectManipulationViewport2 *iface, DWORD cookie)
+ {
+     struct directviewport *This = impl_from_IDirectManipulationViewport2(iface);
+-    FIXME("%p, %ld\n", This, cookie);
+-    return E_NOTIMPL;
++    unsigned int i;
++
++    TRACE("%p, %ld\n", This, cookie);
++    for (i = 0; i < This->handler_count; ++i)
++    {
++        if (This->handlers[i].cookie != cookie) continue;
++        IDirectManipulationViewportEventHandler_Release(This->handlers[i].handler);
++        memmove(&This->handlers[i], &This->handlers[i + 1],
++                (This->handler_count - i - 1) * sizeof(*This->handlers));
++        This->handler_count--;
++        return S_OK;
++    }
++    return E_INVALIDARG;
+ }
+ 
+ static HRESULT WINAPI viewport_SetInputMode(IDirectManipulationViewport2 *iface, DIRECTMANIPULATION_INPUT_MODE mode)
+@@ -644,15 +694,16 @@ static HRESULT WINAPI viewport_SetUpdateMode(IDirectManipulationViewport2 *iface
+ static HRESULT WINAPI viewport_Stop(IDirectManipulationViewport2 *iface)
+ {
+     struct directviewport *This = impl_from_IDirectManipulationViewport2(iface);
+-    FIXME("%p\n", This);
+-    return E_NOTIMPL;
++    TRACE("%p\n", This);
++    return S_OK;
+ }
+ 
+ static HRESULT WINAPI viewport_Abandon(IDirectManipulationViewport2 *iface)
+ {
+     struct directviewport *This = impl_from_IDirectManipulationViewport2(iface);
+-    FIXME("%p\n", This);
+-    return E_NOTIMPL;
++    TRACE("%p\n", This);
++    This->status = DIRECTMANIPULATION_DISABLED;
++    return S_OK;
+ }
+ 
+ static HRESULT WINAPI viewport_AddBehavior(IDirectManipulationViewport2 *iface, IUnknown *behavior, DWORD *cookie)
+@@ -718,12 +769,13 @@ static HRESULT create_viewport(IDirectManipulationViewport2 **obj)
+ {
+     struct directviewport *object;
+ 
+-    object = malloc(sizeof(*object));
++    object = calloc(1, sizeof(*object));
+     if(!object)
+         return E_OUTOFMEMORY;
+ 
+     object->IDirectManipulationViewport2_iface.lpVtbl = &viewportVtbl;
+     object->ref = 1;
++    object->status = DIRECTMANIPULATION_BUILDING;
+ 
+     *obj = &object->IDirectManipulationViewport2_iface;
+ 
+@@ -773,15 +825,16 @@ static ULONG WINAPI direct_manip_Release(IDirectManipulationManager2 *iface)
+ static HRESULT WINAPI direct_manip_Activate(IDirectManipulationManager2 *iface, HWND window)
+ {
+     struct directmanipulation *This = impl_from_IDirectManipulationManager2(iface);
+-    FIXME("%p, %p\n", This, window);
+-    return E_NOTIMPL;
++    /* Nothing to route to the window: see struct directviewport. */
++    FIXME("%p, %p: no input is routed\n", This, window);
++    return S_OK;
+ }
+ 
+ static HRESULT WINAPI direct_manip_Deactivate(IDirectManipulationManager2 *iface, HWND window)
+ {
+     struct directmanipulation *This = impl_from_IDirectManipulationManager2(iface);
+-    FIXME("%p, %p\n", This, window);
+-    return E_NOTIMPL;
++    TRACE("%p, %p\n", This, window);
++    return S_OK;
+ }
+ 
+ static HRESULT WINAPI direct_manip_RegisterHitTestTarget(IDirectManipulationManager2 *iface, HWND window,
 diff --git a/dlls/dwrite/font.c b/dlls/dwrite/font.c
+index 0fff2655..8476d4d6 100644
 --- a/dlls/dwrite/font.c
 +++ b/dlls/dwrite/font.c
-@@ -7454,6 +7454,10 @@
+@@ -7490,6 +7490,10 @@ static IDWriteLocalizedStrings * fontset_entry_get_property(struct dwrite_fontse
          opentype_get_font_info_strings(&stream_desc, DWRITE_INFORMATIONAL_STRING_SUPPORTED_SCRIPT_LANGUAGE_TAG, &value);
      else if (property == DWRITE_FONT_PROPERTY_ID_WIN32_FAMILY_NAME)
          opentype_get_font_info_strings(&stream_desc, DWRITE_INFORMATIONAL_STRING_WIN32_FAMILY_NAMES, &value);
@@ -40,7 +259,7 @@ diff --git a/dlls/dwrite/font.c b/dlls/dwrite/font.c
      else
          WARN("Unsupported property %u.\n", property);
  
-@@ -7596,6 +7600,8 @@
+@@ -7632,6 +7636,8 @@ static BOOL fontset_entry_is_matching(struct dwrite_fontset_entry *entry, DWRITE
              case DWRITE_FONT_PROPERTY_ID_DESIGN_SCRIPT_LANGUAGE_TAG:
              case DWRITE_FONT_PROPERTY_ID_SUPPORTED_SCRIPT_LANGUAGE_TAG:
              case DWRITE_FONT_PROPERTY_ID_WIN32_FAMILY_NAME:
@@ -49,7 +268,7 @@ diff --git a/dlls/dwrite/font.c b/dlls/dwrite/font.c
                  if (!(value = fontset_entry_get_property(entry, props[i].propertyId)))
                      return FALSE;
  
-@@ -7603,8 +7609,6 @@
+@@ -7639,8 +7645,6 @@ static BOOL fontset_entry_is_matching(struct dwrite_fontset_entry *entry, DWRITE
                  IDWriteLocalizedStrings_Release(value);
                  if (!ret) return FALSE;
                  break;
@@ -58,7 +277,7 @@ diff --git a/dlls/dwrite/font.c b/dlls/dwrite/font.c
              case DWRITE_FONT_PROPERTY_ID_WEIGHT_STRETCH_STYLE_FACE_NAME:
              case DWRITE_FONT_PROPERTY_ID_SEMANTIC_TAG:
              case DWRITE_FONT_PROPERTY_ID_WEIGHT:
-@@ -7621,12 +7625,100 @@
+@@ -7657,12 +7661,100 @@ static BOOL fontset_entry_is_matching(struct dwrite_fontset_entry *entry, DWRITE
      return TRUE;
  }
  
@@ -69,7 +288,7 @@ diff --git a/dlls/dwrite/font.c b/dlls/dwrite/font.c
 + * name or the Win32 family name, so a "Medium" or "SemiBold" face that has a Win32 family
 + * of its own is still found under the base family. An entry's weight, stretch and style
 + * come from its font file, with its simulations on top. */
- static HRESULT WINAPI dwritefontset_GetMatchingFonts_(IDWriteFontSet3 *iface, WCHAR const *family, DWRITE_FONT_WEIGHT weight,
+ static HRESULT WINAPI dwritefontset_GetMatchingFonts_1(IDWriteFontSet3 *iface, WCHAR const *family, DWRITE_FONT_WEIGHT weight,
          DWRITE_FONT_STRETCH stretch,  DWRITE_FONT_STYLE style, IDWriteFontSet **fontset)
  {
 -    FIXME("%p, %s, %d, %d, %d, %p.\n", iface, debugstr_w(family), weight, stretch, style, fontset);
@@ -161,220 +380,3 @@ diff --git a/dlls/dwrite/font.c b/dlls/dwrite/font.c
  }
  
  static HRESULT WINAPI dwritefontset_GetMatchingFonts(IDWriteFontSet3 *iface, DWRITE_FONT_PROPERTY const *props, UINT32 count,
-diff --git a/dlls/directmanipulation/directmanipulation.c b/dlls/directmanipulation/directmanipulation.c
---- a/dlls/directmanipulation/directmanipulation.c
-+++ b/dlls/directmanipulation/directmanipulation.c
-@@ -111,8 +111,9 @@
- static HRESULT WINAPI update_manager_Update(IDirectManipulationUpdateManager *iface, IDirectManipulationFrameInfoProvider *provider)
- {
-     struct directupdatemanager *This = impl_from_IDirectManipulationUpdateManager(iface);
--    FIXME("%p, %p\n", This, provider);
--    return E_NOTIMPL;
-+    /* No viewport is ever running, so there is nothing to bring up to date. */
-+    TRACE("%p, %p\n", This, provider);
-+    return S_OK;
- }
- 
- struct IDirectManipulationUpdateManagerVtbl updatemanagerVtbl =
-@@ -384,10 +385,23 @@
-     content_SyncContentTransform
- };
- 
-+/* A viewport never gets a contact: nothing in Wine hands touch or precision touchpad
-+ * input to Direct Manipulation, so no manipulation starts and no event is sent. Setting a
-+ * viewport up still succeeds, because programs built on GPUI (Zed, the Swofty launcher)
-+ * do not open their window when it fails. */
- struct directviewport
- {
-     IDirectManipulationViewport2 IDirectManipulationViewport2_iface;
-     LONG ref;
-+    DIRECTMANIPULATION_STATUS status;
-+    RECT rect;
-+    struct
-+    {
-+        IDirectManipulationViewportEventHandler *handler;
-+        DWORD cookie;
-+    } *handlers;
-+    unsigned int handler_count;
-+    DWORD next_cookie;
- };
- 
- static inline struct directviewport *impl_from_IDirectManipulationViewport2(IDirectManipulationViewport2 *iface)
-@@ -432,6 +446,11 @@
- 
-     if (!ref)
-     {
-+        unsigned int i;
-+
-+        for (i = 0; i < This->handler_count; ++i)
-+            IDirectManipulationViewportEventHandler_Release(This->handlers[i].handler);
-+        free(This->handlers);
-         free(This);
-     }
-     return ref;
-@@ -440,22 +459,25 @@
- static HRESULT WINAPI viewport_Enable(IDirectManipulationViewport2 *iface)
- {
-     struct directviewport *This = impl_from_IDirectManipulationViewport2(iface);
--    FIXME("%p\n", This);
--    return E_NOTIMPL;
-+    TRACE("%p\n", This);
-+    This->status = DIRECTMANIPULATION_ENABLED;
-+    return S_OK;
- }
- 
- static HRESULT WINAPI viewport_Disable(IDirectManipulationViewport2 *iface)
- {
-     struct directviewport *This = impl_from_IDirectManipulationViewport2(iface);
--    FIXME("%p\n", This);
--    return E_NOTIMPL;
-+    TRACE("%p\n", This);
-+    This->status = DIRECTMANIPULATION_DISABLED;
-+    return S_OK;
- }
- 
- static HRESULT WINAPI viewport_SetContact(IDirectManipulationViewport2 *iface, UINT32 id)
- {
-     struct directviewport *This = impl_from_IDirectManipulationViewport2(iface);
--    FIXME("%p, %d\n", This, id);
--    return E_NOTIMPL;
-+    /* No pointer reaches Direct Manipulation here, so the viewport stays as it is. */
-+    FIXME("%p, %d: no contact is tracked\n", This, id);
-+    return S_OK;
- }
- 
- static HRESULT WINAPI viewport_ReleaseContact(IDirectManipulationViewport2 *iface, UINT32 id)
-@@ -475,8 +497,10 @@
- static HRESULT WINAPI viewport_GetStatus(IDirectManipulationViewport2 *iface, DIRECTMANIPULATION_STATUS *status)
- {
-     struct directviewport *This = impl_from_IDirectManipulationViewport2(iface);
--    FIXME("%p, %p\n", This, status);
--    return E_NOTIMPL;
-+    TRACE("%p, %p\n", This, status);
-+    if (!status) return E_POINTER;
-+    *status = This->status;
-+    return S_OK;
- }
- 
- static HRESULT WINAPI viewport_GetTag(IDirectManipulationViewport2 *iface, REFIID riid, void **object, UINT32 *id)
-@@ -496,14 +520,18 @@
- static HRESULT WINAPI viewport_GetViewportRect(IDirectManipulationViewport2 *iface, RECT *viewport)
- {
-     struct directviewport *This = impl_from_IDirectManipulationViewport2(iface);
--    FIXME("%p, %p\n", This, viewport);
--    return E_NOTIMPL;
-+    TRACE("%p, %p\n", This, viewport);
-+    if (!viewport) return E_POINTER;
-+    *viewport = This->rect;
-+    return S_OK;
- }
- 
- static HRESULT WINAPI viewport_SetViewportRect(IDirectManipulationViewport2 *iface, const RECT *viewport)
- {
-     struct directviewport *This = impl_from_IDirectManipulationViewport2(iface);
--    FIXME("%p, %p\n", This, viewport);
-+    TRACE("%p, %s\n", This, wine_dbgstr_rect(viewport));
-+    if (!viewport) return E_POINTER;
-+    This->rect = *viewport;
-     return S_OK;
- }
- 
-@@ -616,15 +644,37 @@
-                     IDirectManipulationViewportEventHandler *eventHandler, DWORD *cookie)
- {
-     struct directviewport *This = impl_from_IDirectManipulationViewport2(iface);
--    FIXME("%p, %p, %p, %p\n", This, window, eventHandler, cookie);
--    return E_NOTIMPL;
-+    void *handlers;
-+
-+    TRACE("%p, %p, %p, %p\n", This, window, eventHandler, cookie);
-+    if (!eventHandler || !cookie) return E_POINTER;
-+    /* The handlers are kept and never called, as no manipulation starts. */
-+    if (!(handlers = realloc(This->handlers, (This->handler_count + 1) * sizeof(*This->handlers))))
-+        return E_OUTOFMEMORY;
-+    This->handlers = handlers;
-+    This->handlers[This->handler_count].handler = eventHandler;
-+    This->handlers[This->handler_count].cookie = ++This->next_cookie;
-+    IDirectManipulationViewportEventHandler_AddRef(eventHandler);
-+    *cookie = This->handlers[This->handler_count++].cookie;
-+    return S_OK;
- }
- 
- static HRESULT WINAPI viewport_RemoveEventHandler(IDirectManipulationViewport2 *iface, DWORD cookie)
- {
-     struct directviewport *This = impl_from_IDirectManipulationViewport2(iface);
--    FIXME("%p, %ld\n", This, cookie);
--    return E_NOTIMPL;
-+    unsigned int i;
-+
-+    TRACE("%p, %ld\n", This, cookie);
-+    for (i = 0; i < This->handler_count; ++i)
-+    {
-+        if (This->handlers[i].cookie != cookie) continue;
-+        IDirectManipulationViewportEventHandler_Release(This->handlers[i].handler);
-+        memmove(&This->handlers[i], &This->handlers[i + 1],
-+                (This->handler_count - i - 1) * sizeof(*This->handlers));
-+        This->handler_count--;
-+        return S_OK;
-+    }
-+    return E_INVALIDARG;
- }
- 
- static HRESULT WINAPI viewport_SetInputMode(IDirectManipulationViewport2 *iface, DIRECTMANIPULATION_INPUT_MODE mode)
-@@ -644,15 +694,16 @@
- static HRESULT WINAPI viewport_Stop(IDirectManipulationViewport2 *iface)
- {
-     struct directviewport *This = impl_from_IDirectManipulationViewport2(iface);
--    FIXME("%p\n", This);
--    return E_NOTIMPL;
-+    TRACE("%p\n", This);
-+    return S_OK;
- }
- 
- static HRESULT WINAPI viewport_Abandon(IDirectManipulationViewport2 *iface)
- {
-     struct directviewport *This = impl_from_IDirectManipulationViewport2(iface);
--    FIXME("%p\n", This);
--    return E_NOTIMPL;
-+    TRACE("%p\n", This);
-+    This->status = DIRECTMANIPULATION_DISABLED;
-+    return S_OK;
- }
- 
- static HRESULT WINAPI viewport_AddBehavior(IDirectManipulationViewport2 *iface, IUnknown *behavior, DWORD *cookie)
-@@ -718,12 +769,13 @@
- {
-     struct directviewport *object;
- 
--    object = malloc(sizeof(*object));
-+    object = calloc(1, sizeof(*object));
-     if(!object)
-         return E_OUTOFMEMORY;
- 
-     object->IDirectManipulationViewport2_iface.lpVtbl = &viewportVtbl;
-     object->ref = 1;
-+    object->status = DIRECTMANIPULATION_BUILDING;
- 
-     *obj = &object->IDirectManipulationViewport2_iface;
- 
-@@ -773,15 +825,16 @@
- static HRESULT WINAPI direct_manip_Activate(IDirectManipulationManager2 *iface, HWND window)
- {
-     struct directmanipulation *This = impl_from_IDirectManipulationManager2(iface);
--    FIXME("%p, %p\n", This, window);
--    return E_NOTIMPL;
-+    /* Nothing to route to the window: see struct directviewport. */
-+    FIXME("%p, %p: no input is routed\n", This, window);
-+    return S_OK;
- }
- 
- static HRESULT WINAPI direct_manip_Deactivate(IDirectManipulationManager2 *iface, HWND window)
- {
-     struct directmanipulation *This = impl_from_IDirectManipulationManager2(iface);
--    FIXME("%p, %p\n", This, window);
--    return E_NOTIMPL;
-+    TRACE("%p, %p\n", This, window);
-+    return S_OK;
- }
- 
- static HRESULT WINAPI direct_manip_RegisterHitTestTarget(IDirectManipulationManager2 *iface, HWND window,

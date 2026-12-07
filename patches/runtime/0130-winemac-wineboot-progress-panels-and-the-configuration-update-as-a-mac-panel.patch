@@ -1,0 +1,683 @@
+winemac, wineboot: progress panels, and the configuration update as a Mac panel
+
+Wine's own progress windows are Win32 dialogs with the wine glass. This adds a progress panel to
+the Mac driver (Unix calls MACDRV_UNIX_PROGRESS_BEGIN/UPDATE, cocoa_maclook.m WineProgress): an
+NSPanel with a transparent title bar, FineWine's icon, title, text and detail lines, an
+NSProgressIndicator (determinate or indeterminate) and an optional Cancel button. Programs use it
+through maclook_client.h (maclook_progress_begin/update/cancelled/end). It is not shown while a
+game has captured the displays.
+
+wineboot's "The Wine configuration in %s is being updated, please wait..." window is the first
+user: its text is read from wineboot's own (translated) dialog, kept hidden, and shown in the
+panel with an indeterminate bar.
+
+FINEWINE_NATIVE_PROGRESS=0 keeps the classic dialogs (capability macProgress). The driver traces
+"progress panel" under WINEDEBUG=+maclook for tests.
+
+Generated-by: LLM
+
+diff --git a/dlls/winemac.drv/cocoa_maclook.m b/dlls/winemac.drv/cocoa_maclook.m
+index 4b8777e9..005368bc 100644
+--- a/dlls/winemac.drv/cocoa_maclook.m
++++ b/dlls/winemac.drv/cocoa_maclook.m
+@@ -1029,6 +1029,283 @@ - (void) poll:(struct macdrv_alert_poll_params*)params
+ @end
+ 
+ 
++/* A progress panel (runtime patch 0130): Wine's own progress windows as the Mac shows work
++ * going on, an alert-like panel with an icon, a bold line, a bar and a Cancel button. Unlike
++ * an alert it is not modal; the Windows side updates it as its work goes on. */
++@interface WineProgress : NSObject <WineModalDialog, NSWindowDelegate>
++{
++    NSPanel* panel;
++    NSImageView* iconView;
++    NSTextField* titleField;
++    NSTextField* textField;
++    NSTextField* detailField;
++    NSProgressIndicator* bar;
++    NSButton* cancelButton;
++    NSImage* customIcon;
++    unsigned int flags;
++    BOOL hidden;
++
++    /* read from other threads under @synchronized(self) */
++    int status;
++    BOOL ended;
++}
++
++    - (id) initWithRequest:(const struct macdrv_progress_request*)request;
++    - (void) update:(const struct macdrv_progress_request*)request;
++
++@end
++
++/* The FineWine icon: the notification helper's, which the runtime ships beside the loader. */
++static NSImage* finewine_icon(void)
++{
++    static NSImage* icon;
++
++    if (!icon)
++    {
++        NSString* loader = [[[NSBundle mainBundle] executablePath] stringByResolvingSymlinksInPath];
++        NSString* path = [[loader stringByDeletingLastPathComponent] stringByAppendingPathComponent:@"FineWine Notifications.app"];
++
++        if ([[NSFileManager defaultManager] fileExistsAtPath:path])
++            icon = [[[NSWorkspace sharedWorkspace] iconForFile:path] retain];
++    }
++    return icon;
++}
++
++static NSString* progress_string(const struct macdrv_progress_request* request, unsigned int offset)
++{
++    return alert_string((const struct macdrv_alert_request*)request, offset);
++}
++
++static NSTextField* progress_label(NSFont* font, NSColor* color)
++{
++    NSTextField* field = [NSTextField wrappingLabelWithString:@""];
++    field.font = font;
++    field.textColor = color;
++    field.selectable = NO;
++    field.translatesAutoresizingMaskIntoConstraints = NO;
++    [field setContentCompressionResistancePriority:NSLayoutPriorityDefaultHigh
++                                    forOrientation:NSLayoutConstraintOrientationVertical];
++    return field;
++}
++
++@implementation WineProgress
++
++    - (id) initWithRequest:(const struct macdrv_progress_request*)request
++    {
++        self = [super init];
++        if (self)
++        {
++            flags = request->flags;
++            if (request->icon_bits && request->icon_width && request->icon_height &&
++                request->icon_width <= 256 && request->icon_height <= 256 &&
++                request->icon_bits + request->icon_width * request->icon_height * 4 <= request->size)
++            {
++                customIcon = [image_from_bits((const char*)request + request->icon_bits,
++                                              request->icon_width, request->icon_height) retain];
++            }
++        }
++        return self;
++    }
++
++    - (void) dealloc
++    {
++        [panel release];
++        [customIcon release];
++        [super dealloc];
++    }
++
++    - (void) cancel:(id)sender
++    {
++        @synchronized(self) { if (status == MACDRV_ALERT_PENDING) status = MACDRV_ALERT_ANSWERED; }
++        cancelButton.enabled = NO;
++    }
++
++    - (BOOL) windowShouldClose:(NSWindow*)window
++    {
++        if (cancelButton) [self cancel:nil];
++        return NO;
++    }
++
++    - (void) createPanel
++    {
++        NSView* content;
++        NSStackView* texts;
++        NSImage* image;
++
++        panel = [[NSPanel alloc] initWithContentRect:NSMakeRect(0, 0, 420, 140)
++                                           styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskFullSizeContentView
++                                             backing:NSBackingStoreBuffered
++                                               defer:YES];
++        panel.titlebarAppearsTransparent = YES;
++        panel.titleVisibility = NSWindowTitleHidden;
++        panel.movableByWindowBackground = YES;
++        panel.releasedWhenClosed = NO;
++        panel.hidesOnDeactivate = NO;
++        panel.floatingPanel = YES;
++        panel.becomesKeyOnlyIfNeeded = YES;
++        panel.delegate = self;
++        panel.collectionBehavior = NSWindowCollectionBehaviorFullScreenAuxiliary | NSWindowCollectionBehaviorMoveToActiveSpace;
++
++        content = panel.contentView;
++        image = customIcon;
++        if (!image && (flags & MACDRV_PROGRESS_FINEWINE_ICON)) image = finewine_icon();
++        if (!image) image = [NSApp applicationIconImage];
++        iconView = [NSImageView imageViewWithImage:image];
++        iconView.imageScaling = NSImageScaleProportionallyUpOrDown;
++        iconView.translatesAutoresizingMaskIntoConstraints = NO;
++
++        titleField = progress_label([NSFont boldSystemFontOfSize:[NSFont systemFontSize]], [NSColor labelColor]);
++        textField = progress_label([NSFont systemFontOfSize:[NSFont smallSystemFontSize]], [NSColor labelColor]);
++        detailField = progress_label([NSFont systemFontOfSize:[NSFont smallSystemFontSize]], [NSColor secondaryLabelColor]);
++        detailField.lineBreakMode = NSLineBreakByTruncatingMiddle;
++        detailField.maximumNumberOfLines = 1;
++
++        bar = [[[NSProgressIndicator alloc] init] autorelease];
++        bar.style = NSProgressIndicatorStyleBar;
++        bar.translatesAutoresizingMaskIntoConstraints = NO;
++
++        texts = [NSStackView stackViewWithViews:@[titleField, textField, bar, detailField]];
++        texts.orientation = NSUserInterfaceLayoutOrientationVertical;
++        texts.alignment = NSLayoutAttributeLeading;
++        texts.spacing = 6;
++        [texts setCustomSpacing:10 afterView:textField];
++        texts.translatesAutoresizingMaskIntoConstraints = NO;
++
++        [content addSubview:iconView];
++        [content addSubview:texts];
++        [NSLayoutConstraint activateConstraints:@[
++            [iconView.leadingAnchor constraintEqualToAnchor:content.leadingAnchor constant:20],
++            [iconView.topAnchor constraintEqualToAnchor:content.topAnchor constant:22],
++            [iconView.widthAnchor constraintEqualToConstant:52],
++            [iconView.heightAnchor constraintEqualToConstant:52],
++            [texts.leadingAnchor constraintEqualToAnchor:iconView.trailingAnchor constant:14],
++            [texts.trailingAnchor constraintEqualToAnchor:content.trailingAnchor constant:-20],
++            [texts.topAnchor constraintEqualToAnchor:content.topAnchor constant:22],
++            [bar.widthAnchor constraintEqualToAnchor:texts.widthAnchor],
++            [titleField.widthAnchor constraintEqualToAnchor:texts.widthAnchor],
++            [textField.widthAnchor constraintEqualToAnchor:texts.widthAnchor],
++            [detailField.widthAnchor constraintEqualToAnchor:texts.widthAnchor],
++            [content.widthAnchor constraintEqualToConstant:440],
++        ]];
++
++        if (flags & MACDRV_PROGRESS_CANCEL)
++        {
++            cancelButton = [NSButton buttonWithTitle:@"Cancel" target:self action:@selector(cancel:)];
++            cancelButton.keyEquivalent = @"\033";
++            cancelButton.translatesAutoresizingMaskIntoConstraints = NO;
++            [content addSubview:cancelButton];
++            [NSLayoutConstraint activateConstraints:@[
++                [cancelButton.topAnchor constraintEqualToAnchor:texts.bottomAnchor constant:14],
++                [cancelButton.trailingAnchor constraintEqualToAnchor:content.trailingAnchor constant:-20],
++                [cancelButton.widthAnchor constraintGreaterThanOrEqualToConstant:80],
++                [content.bottomAnchor constraintEqualToAnchor:cancelButton.bottomAnchor constant:20],
++            ]];
++        }
++        else
++        {
++            [NSLayoutConstraint activateConstraints:@[
++                [content.bottomAnchor constraintGreaterThanOrEqualToAnchor:texts.bottomAnchor constant:22],
++                [content.bottomAnchor constraintGreaterThanOrEqualToAnchor:iconView.bottomAnchor constant:22],
++            ]];
++        }
++    }
++
++    /* On the main thread. */
++    - (void) apply:(const struct macdrv_progress_request*)request
++    {
++        NSString* title = progress_string(request, request->title);
++        NSString* text = progress_string(request, request->text);
++        NSString* detail = progress_string(request, request->detail);
++        NSString* cancel = progress_string(request, request->cancel);
++        BOOL indeterminate = (request->flags & MACDRV_PROGRESS_INDETERMINATE) || !request->max;
++
++        if (title) titleField.stringValue = title;
++        if (text) textField.stringValue = text;
++        if (detail) detailField.stringValue = detail;
++        if (cancel && cancelButton) cancelButton.title = mac_label(cancel);
++        titleField.hidden = ![titleField.stringValue length];
++        textField.hidden = ![textField.stringValue length];
++        detailField.hidden = ![detailField.stringValue length];
++
++        if (indeterminate != bar.indeterminate) bar.indeterminate = indeterminate;
++        if (indeterminate) [bar startAnimation:nil];
++        else
++        {
++            [bar stopAnimation:nil];
++            bar.minValue = 0;
++            bar.maxValue = request->max;
++            bar.doubleValue = MIN(request->value, request->max);
++        }
++
++        [panel.contentView layoutSubtreeIfNeeded];
++        [panel setContentSize:[panel.contentView fittingSize]];
++
++        if (request->flags & MACDRV_PROGRESS_HIDDEN)
++        {
++            if (!hidden) [panel orderOut:nil];
++            hidden = YES;
++        }
++        else if (hidden || ![panel isVisible])
++        {
++            hidden = NO;
++            [panel center];
++            raise_above_wine_windows(panel);
++            [panel orderFrontRegardless];
++            /* AppKit only runs the indeterminate animation in a window on screen */
++            if (bar.indeterminate) [bar startAnimation:nil];
++        }
++    }
++
++    /* On the main thread. */
++    - (BOOL) startWithRequest:(const struct macdrv_progress_request*)request
++    {
++        WineApplicationController* controller = [WineApplicationController sharedController];
++
++        if ([controller areDisplaysCaptured]) return NO;
++        /* Wine's background processes (wineboot) have no Dock icon; one that shows a panel
++         * gets none either, as an accessory. */
++        if ([NSApp activationPolicy] == NSApplicationActivationPolicyProhibited)
++            [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
++        [self createPanel];
++        [self apply:request];
++        return YES;
++    }
++
++    - (BOOL) start
++    {
++        return NO;  /* started with startWithRequest: */
++    }
++
++    - (void) update:(const struct macdrv_progress_request*)request
++    {
++        BOOL closed;
++
++        @synchronized(self) { closed = ended; }
++        if (!closed && panel) [self apply:request];
++    }
++
++    - (void) end
++    {
++        @synchronized(self) { ended = YES; }
++        OnMainThreadAsync(^{
++            [bar stopAnimation:nil];
++            [panel orderOut:nil];
++            [panel close];
++        });
++    }
++
++    - (void) poll:(struct macdrv_alert_poll_params*)params
++    {
++        @synchronized(self)
++        {
++            params->status = status;
++            params->button = status == MACDRV_ALERT_ANSWERED ? 0 : -1;
++        }
++    }
++
++@end
++
++
+ static unsigned long long register_dialog(id<WineModalDialog> dialog)
+ {
+     unsigned long long handle;
+@@ -1088,6 +1365,49 @@ unsigned long long macdrv_picker_begin(const struct macdrv_picker_request* reque
+ }
+ }
+ 
++/***********************************************************************
++ *              macdrv_progress_begin
++ *
++ * Shows a progress panel. Returns the number to update, poll and close it with, or 0 when none
++ * can be shown.
++ */
++unsigned long long macdrv_progress_begin(const struct macdrv_progress_request* request)
++{
++@autoreleasepool
++{
++    __block unsigned long long handle = 0;
++
++    OnMainThread(^{
++        WineProgress* progress = [[WineProgress alloc] initWithRequest:request];
++
++        if ([progress startWithRequest:request]) handle = register_dialog(progress);
++        [progress release];
++    });
++    return handle;
++}
++}
++
++/***********************************************************************
++ *              macdrv_progress_update
++ */
++int macdrv_progress_update(unsigned long long handle, const struct macdrv_progress_request* request)
++{
++@autoreleasepool
++{
++    id<WineModalDialog> dialog;
++
++    @synchronized([WineAlert class])
++    {
++        dialog = [[alerts[@(handle)] retain] autorelease];
++    }
++    if (![dialog isKindOfClass:[WineProgress class]]) return 0;
++    OnMainThread(^{
++        [(WineProgress*)dialog update:request];
++    });
++    return 1;
++}
++}
++
+ void macdrv_alert_poll(struct macdrv_alert_poll_params* params)
+ {
+ @autoreleasepool
+diff --git a/dlls/winemac.drv/macdrv_cocoa.h b/dlls/winemac.drv/macdrv_cocoa.h
+index aa53f681..b771ee8e 100644
+--- a/dlls/winemac.drv/macdrv_cocoa.h
++++ b/dlls/winemac.drv/macdrv_cocoa.h
+@@ -565,6 +565,9 @@ extern int macdrv_show_notification(WineStatusItem *item, CFStringRef title, CFS
+ extern void macdrv_alert_poll(struct macdrv_alert_poll_params *params);
+ extern unsigned long long macdrv_picker_begin(const struct macdrv_picker_request *request);
+ extern void macdrv_alert_end(unsigned long long handle);
++struct macdrv_progress_request;
++extern unsigned long long macdrv_progress_begin(const struct macdrv_progress_request *request);
++extern int macdrv_progress_update(unsigned long long handle, const struct macdrv_progress_request *request);
+ extern int macdrv_draw_control(unsigned int kind, unsigned int state, unsigned int width, unsigned int height,
+                                unsigned int scale, void *bits);
+ extern void macdrv_set_window_shape(WineWindow *window, const CGRect *rects, int count);
+diff --git a/dlls/winemac.drv/macdrv_main.c b/dlls/winemac.drv/macdrv_main.c
+index da307903..aea65ed3 100644
+--- a/dlls/winemac.drv/macdrv_main.c
++++ b/dlls/winemac.drv/macdrv_main.c
+@@ -941,6 +941,33 @@ static NTSTATUS macdrv_unix_draw_control(void *arg)
+ }
+ 
+ 
++/* FineWine: progress panels (cocoa_maclook.m, runtime patch 0130) */
++
++C_ASSERT( unix_progress_begin == MACDRV_UNIX_PROGRESS_BEGIN );
++C_ASSERT( unix_progress_update == MACDRV_UNIX_PROGRESS_UPDATE );
++
++static NTSTATUS macdrv_unix_progress_begin(void *arg)
++{
++    struct macdrv_progress_begin_params *params = arg;
++    const struct macdrv_progress_request *request = param_ptr(params->request);
++
++    params->handle = 0;
++    if (!request || request->size < sizeof(*request)) return STATUS_INVALID_PARAMETER;
++    params->handle = macdrv_progress_begin(request);
++    TRACE("progress panel %llu for %08x, flags %x\n", params->handle, request->owner, request->flags);
++    return params->handle ? STATUS_SUCCESS : STATUS_NOT_SUPPORTED;
++}
++
++static NTSTATUS macdrv_unix_progress_update(void *arg)
++{
++    struct macdrv_progress_update_params *params = arg;
++    const struct macdrv_progress_request *request = param_ptr(params->request);
++
++    if (!request || request->size < sizeof(*request)) return STATUS_INVALID_PARAMETER;
++    return macdrv_progress_update(params->handle, request) ? STATUS_SUCCESS : STATUS_INVALID_HANDLE;
++}
++
++
+ /* FineWine: a program's taskbar progress and overlay icon on its Dock icon (cocoa_shell.m) */
+ 
+ C_ASSERT( unix_dock_progress == MACDRV_UNIX_DOCK_PROGRESS );
+@@ -982,6 +1009,8 @@ const unixlib_entry_t __wine_unix_call_funcs[] =
+     macdrv_unix_dock_overlay,
+     macdrv_unix_picker_begin,
+     macdrv_unix_live_control,
++    macdrv_unix_progress_begin,
++    macdrv_unix_progress_update,
+ };
+ 
+ C_ASSERT( ARRAYSIZE(__wine_unix_call_funcs) == unix_funcs_count );
+@@ -1019,6 +1048,8 @@ const unixlib_entry_t __wine_unix_call_wow64_funcs[] =
+     macdrv_unix_dock_overlay,
+     macdrv_unix_picker_begin,
+     macdrv_unix_live_control,
++    macdrv_unix_progress_begin,
++    macdrv_unix_progress_update,
+ };
+ 
+ C_ASSERT( ARRAYSIZE(__wine_unix_call_wow64_funcs) == unix_funcs_count );
+diff --git a/dlls/winemac.drv/maclook.h b/dlls/winemac.drv/maclook.h
+index 755ba048..0230b7af 100644
+--- a/dlls/winemac.drv/maclook.h
++++ b/dlls/winemac.drv/maclook.h
+@@ -39,6 +39,8 @@
+ #define MACDRV_UNIX_DOCK_OVERLAY  10
+ #define MACDRV_UNIX_PICKER_BEGIN  11   /* runtime patch 0109; answered with ALERT_POLL and ALERT_END */
+ #define MACDRV_UNIX_LIVE_CONTROL  12   /* runtime patch 0110 */
++#define MACDRV_UNIX_PROGRESS_BEGIN  13 /* runtime patch 0130; answered with ALERT_POLL, closed */
++#define MACDRV_UNIX_PROGRESS_UPDATE 14 /* with ALERT_END */
+ 
+ /* ---------- alerts ---------- */
+ 
+@@ -248,4 +250,49 @@
+     unsigned short title[128];  /* buttons: the label, UTF-16, with its '&' */
+ };
+ 
++/* ---------- progress panels (runtime patch 0130) ----------
++ *
++ * A Mac panel with a progress bar, for the progress windows of Wine's own: wineboot's "the
++ * configuration is being updated", file copies (shell32), IProgressDialog, add-on downloads.
++ * It is not modal: the Windows side goes on with its work and updates it. ALERT_POLL says
++ * MACDRV_ALERT_ANSWERED (button 0) once Cancel is pressed; ALERT_END closes it. */
++
++/* macdrv_progress_request.flags */
++#define MACDRV_PROGRESS_INDETERMINATE  0x0001  /* a bar that moves, with no value */
++#define MACDRV_PROGRESS_CANCEL         0x0002  /* a Cancel button */
++#define MACDRV_PROGRESS_FINEWINE_ICON  0x0004  /* FineWine's icon, for Wine's own work */
++#define MACDRV_PROGRESS_HIDDEN         0x0008  /* update: hide it for now; show again with an update
++                                                * without this flag */
++
++/* One block of memory, laid out as macdrv_alert_request: each string member is the offset of a
++ * UTF-16 string ending in a zero, or 0. In an update, a string of 0 keeps what is shown. */
++struct macdrv_progress_request
++{
++    unsigned int size;              /* of the whole block */
++    unsigned int owner;             /* the HWND it belongs to, or 0 */
++    unsigned int flags;             /* MACDRV_PROGRESS_* */
++    unsigned int title;             /* the bold line */
++    unsigned int text;              /* below it */
++    unsigned int detail;            /* small, below the bar (the file being copied, time left) */
++    unsigned int cancel;            /* the Cancel button's label, or 0 for the Mac's own */
++    unsigned int value;             /* done, out of max */
++    unsigned int max;
++    unsigned int icon_width;        /* an icon of the program's own, or 0 */
++    unsigned int icon_height;
++    unsigned int icon_bits;         /* as in macdrv_alert_request */
++};
++
++struct macdrv_progress_begin_params
++{
++    unsigned long long request;     /* in: struct macdrv_progress_request * */
++    unsigned long long handle;      /* out: for PROGRESS_UPDATE, ALERT_POLL and ALERT_END; 0 if
++                                     * none is shown */
++};
++
++struct macdrv_progress_update_params
++{
++    unsigned long long handle;
++    unsigned long long request;     /* in: struct macdrv_progress_request * */
++};
++
+ #endif /* __WINE_MACDRV_MACLOOK_H */
+diff --git a/dlls/winemac.drv/maclook_client.h b/dlls/winemac.drv/maclook_client.h
+index 22cbf3a8..846a97f3 100644
+--- a/dlls/winemac.drv/maclook_client.h
++++ b/dlls/winemac.drv/maclook_client.h
+@@ -508,4 +508,112 @@ static inline BOOL maclook_live_control( HWND hwnd, HDC hdc, UINT kind, UINT sta
+     return TRUE;
+ }
+ 
++/* ---------- progress panels (runtime patch 0130) ----------
++ *
++ * Wine's own progress windows as a Mac panel. FINEWINE_NATIVE_PROGRESS=0 keeps Wine's windows.
++ * maclook_progress_begin returns 0 when no panel is shown, and the caller shows its own. */
++
++struct maclook_progress
++{
++    HWND owner;
++    UINT flags;                     /* MACDRV_PROGRESS_* */
++    const WCHAR *title;             /* NULL keeps what is shown (in an update) */
++    const WCHAR *text;
++    const WCHAR *detail;
++    const WCHAR *cancel;
++    UINT value;
++    UINT max;                       /* 0: no value, the bar moves */
++    HICON icon;                     /* or NULL */
++};
++
++static inline struct macdrv_progress_request *maclook_progress_request( const struct maclook_progress *p )
++{
++    struct macdrv_progress_request *request;
++    UINT size, pos, icon_w = 0, icon_h = 0, *icon = NULL;
++
++    if (p->icon) icon = maclook_icon_bits( p->icon, &icon_w, &icon_h );
++    size = sizeof(*request) + icon_w * icon_h * 4 + 4 + maclook_wcs_size( p->title ) +
++           maclook_wcs_size( p->text ) + maclook_wcs_size( p->detail ) + maclook_wcs_size( p->cancel );
++    if (!(request = HeapAlloc( GetProcessHeap(), HEAP_ZERO_MEMORY, size )))
++    {
++        HeapFree( GetProcessHeap(), 0, icon );
++        return NULL;
++    }
++    request->size = size;
++    request->owner = HandleToUlong( p->owner );
++    request->flags = p->flags;
++    request->value = p->value;
++    request->max = p->max;
++    pos = sizeof(*request);
++    if (icon)
++    {
++        pos = (pos + 3) & ~3;
++        request->icon_bits = pos;
++        request->icon_width = icon_w;
++        request->icon_height = icon_h;
++        memcpy( (char *)request + pos, icon, icon_w * icon_h * 4 );
++        pos += icon_w * icon_h * 4;
++    }
++    request->title = maclook_put( (char *)request, &pos, p->title );
++    request->text = maclook_put( (char *)request, &pos, p->text );
++    request->detail = maclook_put( (char *)request, &pos, p->detail );
++    request->cancel = maclook_put( (char *)request, &pos, p->cancel );
++    HeapFree( GetProcessHeap(), 0, icon );
++    return request;
++}
++
++static inline BOOL maclook_progress_wanted(void)
++{
++    return !maclook_env_off( L"FINEWINE_NATIVE_PROGRESS" );
++}
++
++/* The panel's number, or 0 when none is shown. */
++static inline ULONGLONG maclook_progress_begin( const struct maclook_progress *p )
++{
++    struct macdrv_progress_begin_params begin = { 0 };
++    struct macdrv_progress_request *request;
++    unixlib_handle_t handle;
++
++    if (!maclook_progress_wanted()) return 0;
++    if (!(handle = maclook_driver( TRUE ))) return 0;
++    if (!(request = maclook_progress_request( p ))) return 0;
++    begin.request = (ULONG_PTR)request;
++    if (__wine_unix_call( handle, MACDRV_UNIX_PROGRESS_BEGIN, &begin )) begin.handle = 0;
++    HeapFree( GetProcessHeap(), 0, request );
++    return begin.handle;
++}
++
++static inline void maclook_progress_update( ULONGLONG panel, const struct maclook_progress *p )
++{
++    struct macdrv_progress_update_params update = { panel };
++    struct macdrv_progress_request *request;
++    unixlib_handle_t handle;
++
++    if (!panel || !(handle = maclook_driver( FALSE ))) return;
++    if (!(request = maclook_progress_request( p ))) return;
++    update.request = (ULONG_PTR)request;
++    __wine_unix_call( handle, MACDRV_UNIX_PROGRESS_UPDATE, &update );
++    HeapFree( GetProcessHeap(), 0, request );
++}
++
++/* Whether Cancel was pressed. */
++static inline BOOL maclook_progress_cancelled( ULONGLONG panel )
++{
++    struct macdrv_alert_poll_params poll = { panel };
++    unixlib_handle_t handle;
++
++    if (!panel || !(handle = maclook_driver( FALSE ))) return FALSE;
++    if (__wine_unix_call( handle, MACDRV_UNIX_ALERT_POLL, &poll )) return FALSE;
++    return poll.status == MACDRV_ALERT_ANSWERED;
++}
++
++static inline void maclook_progress_end( ULONGLONG panel )
++{
++    struct macdrv_alert_end_params end = { panel };
++    unixlib_handle_t handle;
++
++    if (!panel || !(handle = maclook_driver( FALSE ))) return;
++    __wine_unix_call( handle, MACDRV_UNIX_ALERT_END, &end );
++}
++
+ #endif /* __WINE_MACDRV_MACLOOK_CLIENT_H */
+diff --git a/dlls/winemac.drv/unixlib.h b/dlls/winemac.drv/unixlib.h
+index fa27e060..65479fc3 100644
+--- a/dlls/winemac.drv/unixlib.h
++++ b/dlls/winemac.drv/unixlib.h
+@@ -34,6 +34,8 @@
+     unix_dock_overlay,
+     unix_picker_begin,      /* FineWine 0109 */
+     unix_live_control,      /* FineWine 0110 */
++    unix_progress_begin,    /* FineWine 0130 */
++    unix_progress_update,
+     unix_funcs_count
+ };
+ 
+diff --git a/programs/wineboot/wineboot.c b/programs/wineboot/wineboot.c
+index 65b402eb..b5bd1819 100644
+--- a/programs/wineboot/wineboot.c
++++ b/programs/wineboot/wineboot.c
+@@ -80,6 +80,7 @@
+ #include <wininet.h>
+ #include <newdev.h>
+ #include "resource.h"
++#include "../../dlls/winemac.drv/maclook_client.h"
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(wineboot);
+ 
+@@ -1567,6 +1568,31 @@ static INT_PTR CALLBACK wait_dlgproc( HWND hwnd, UINT msg, WPARAM wp, LPARAM lp
+     return 0;
+ }
+ 
++/* FineWine (runtime patch 0130): on a Mac, a progress panel with FineWine's icon instead of
++ * the dialog. The text is the dialog's, so it stays translated. FINEWINE_NATIVE_PROGRESS=0
++ * shows the dialog. */
++static ULONGLONG show_wait_panel(void)
++{
++    struct maclook_progress progress = { 0 };
++    WCHAR text[1024];
++    ULONGLONG panel;
++    HWND hwnd;
++
++    if (!maclook_progress_wanted()) return 0;
++    if (!(hwnd = CreateDialogParamW( GetModuleHandleW(0), MAKEINTRESOURCEW(IDD_WAITDLG), 0,
++                                     wait_dlgproc, (LPARAM)prettyprint_configdir() )))
++        return 0;
++    text[0] = 0;
++    GetDlgItemTextW( hwnd, IDC_WAITTEXT, text, ARRAY_SIZE(text) );
++    DestroyWindow( hwnd );
++
++    progress.flags = MACDRV_PROGRESS_INDETERMINATE | MACDRV_PROGRESS_FINEWINE_ICON;
++    progress.title = text;
++    panel = maclook_progress_begin( &progress );
++    TRACE( "progress panel %s\n", wine_dbgstr_longlong(panel) );
++    return panel;
++}
++
+ static HWND show_wait_window(void)
+ {
+     HWND hwnd = CreateDialogParamW( GetModuleHandleW(0), MAKEINTRESOURCEW(IDD_WAITDLG), 0,
+@@ -1723,7 +1749,8 @@ static void update_wineprefix( BOOL force )
+ 
+         if ((process = start_rundll32( inf_path, L"PreInstall", IMAGE_FILE_MACHINE_TARGET_HOST )))
+         {
+-            HWND hwnd = show_wait_window();
++            ULONGLONG panel = show_wait_panel();
++            HWND hwnd = panel ? 0 : show_wait_window();
+             for (;;)
+             {
+                 if (process)
+@@ -1744,7 +1771,8 @@ static void update_wineprefix( BOOL force )
+                     process = start_rundll32( inf_path, L"Wow64Install", machines[count].Machine );
+                 count++;
+             }
+-            DestroyWindow( hwnd );
++            if (hwnd) DestroyWindow( hwnd );
++            maclook_progress_end( panel );
+         }
+         install_root_pnp_devices();
+         update_user_profile();

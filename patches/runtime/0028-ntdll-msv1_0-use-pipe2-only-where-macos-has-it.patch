@@ -12,61 +12,8 @@ functions newer than the oldest supported macOS, and how each is gated, is
 scripts/lib/macos-gated-apis.txt; scripts/lib/check-macos-compat.sh enforces it on the built
 binaries.
 
-diff --git a/dlls/ntdll/unix/unix_private.h b/dlls/ntdll/unix/unix_private.h
---- a/dlls/ntdll/unix/unix_private.h
-+++ b/dlls/ntdll/unix/unix_private.h
-@@ -750,5 +750,17 @@
- }
- 
- #endif  /* defined(__i386__) || defined(__x86_64__) */
-+
-+/* macOS has had pipe2() since macOS 27 only. The SDK declares it without saying so, so a build
-+ * made with the macOS 27 SDK called it unconditionally and, on macOS 26 and older, jumped to
-+ * address 0 the first time Wine made a pipe (connecting to wineserver, starting a process).
-+ * It is referenced weakly and used only where the system has it. The list of such functions
-+ * and how each is gated is scripts/lib/macos-gated-apis.txt in Endfield_FineWine. */
-+#if defined(__APPLE__) && defined(HAVE_PIPE2)
-+extern int pipe2( int fd[2], int flags ) __attribute__((weak_import));
-+#define pipe2_available() (pipe2 != NULL)
-+#else
-+#define pipe2_available() 1
-+#endif
- 
- #endif /* __NTDLL_UNIX_PRIVATE_H */
-diff --git a/dlls/ntdll/unix/server.c b/dlls/ntdll/unix/server.c
---- a/dlls/ntdll/unix/server.c
-+++ b/dlls/ntdll/unix/server.c
-@@ -1283,7 +1283,7 @@
- #ifdef HAVE_PIPE2
-     static BOOL have_pipe2 = TRUE;
- 
--    if (have_pipe2)
-+    if (have_pipe2 && pipe2_available())
-     {
-         if (!(ret = pipe2( fd, O_CLOEXEC ))) return ret;
-         if (errno == ENOSYS || errno == EINVAL) have_pipe2 = FALSE;  /* don't try again */
-diff --git a/dlls/ntdll/unix/process.c b/dlls/ntdll/unix/process.c
---- a/dlls/ntdll/unix/process.c
-+++ b/dlls/ntdll/unix/process.c
-@@ -475,7 +475,7 @@
-     int fd[2], status, err;
- 
- #ifdef HAVE_PIPE2
--    if (pipe2( fd, O_CLOEXEC ) == -1)
-+    if (!pipe2_available() || pipe2( fd, O_CLOEXEC ) == -1)
- #endif
-     {
-         if (pipe(fd) == -1) return STATUS_TOO_MANY_OPENED_FILES;
-@@ -571,7 +571,7 @@
-     NTSTATUS status = STATUS_SUCCESS;
- 
- #ifdef HAVE_PIPE2
--    if (pipe2( fd, O_CLOEXEC ) == -1)
-+    if (!pipe2_available() || pipe2( fd, O_CLOEXEC ) == -1)
- #endif
-     {
-         if (pipe(fd) == -1) return STATUS_TOO_MANY_OPENED_FILES;
 diff --git a/dlls/msv1_0/unixlib.c b/dlls/msv1_0/unixlib.c
+index 805a3850..1d929a19 100644
 --- a/dlls/msv1_0/unixlib.c
 +++ b/dlls/msv1_0/unixlib.c
 @@ -37,6 +37,18 @@
@@ -88,7 +35,7 @@ diff --git a/dlls/msv1_0/unixlib.c b/dlls/msv1_0/unixlib.c
  #include "unixlib.h"
  
  #ifdef __APPLE__
-@@ -166,7 +178,7 @@
+@@ -166,7 +178,7 @@ static NTSTATUS ntlm_fork( void *args )
      NTSTATUS status = STATUS_SUCCESS;
  
  #ifdef HAVE_PIPE2
@@ -97,7 +44,7 @@ diff --git a/dlls/msv1_0/unixlib.c b/dlls/msv1_0/unixlib.c
  #endif
      {
          if (pipe( pipe_in ) < 0 ) return SEC_E_INTERNAL_ERROR;
-@@ -174,7 +186,7 @@
+@@ -174,7 +186,7 @@ static NTSTATUS ntlm_fork( void *args )
          fcntl( pipe_in[1], F_SETFD, FD_CLOEXEC );
      }
  #ifdef HAVE_PIPE2
@@ -106,3 +53,59 @@ diff --git a/dlls/msv1_0/unixlib.c b/dlls/msv1_0/unixlib.c
  #endif
      {
          if (pipe( pipe_out ) < 0)
+diff --git a/dlls/ntdll/unix/process.c b/dlls/ntdll/unix/process.c
+index 089638c5..8cd23217 100644
+--- a/dlls/ntdll/unix/process.c
++++ b/dlls/ntdll/unix/process.c
+@@ -475,7 +475,7 @@ NTSTATUS WINAPI __wine_unix_spawnvp( char * const argv[], int wait )
+     int fd[2], status, err;
+ 
+ #ifdef HAVE_PIPE2
+-    if (pipe2( fd, O_CLOEXEC ) == -1)
++    if (!pipe2_available() || pipe2( fd, O_CLOEXEC ) == -1)
+ #endif
+     {
+         if (pipe(fd) == -1) return STATUS_TOO_MANY_OPENED_FILES;
+@@ -571,7 +571,7 @@ static NTSTATUS fork_and_exec( OBJECT_ATTRIBUTES *attr, const char *unix_name, i
+     NTSTATUS status = STATUS_SUCCESS;
+ 
+ #ifdef HAVE_PIPE2
+-    if (pipe2( fd, O_CLOEXEC ) == -1)
++    if (!pipe2_available() || pipe2( fd, O_CLOEXEC ) == -1)
+ #endif
+     {
+         if (pipe(fd) == -1) return STATUS_TOO_MANY_OPENED_FILES;
+diff --git a/dlls/ntdll/unix/server.c b/dlls/ntdll/unix/server.c
+index 9e09e2e0..d07b2081 100644
+--- a/dlls/ntdll/unix/server.c
++++ b/dlls/ntdll/unix/server.c
+@@ -1283,7 +1283,7 @@ int server_pipe( int fd[2] )
+ #ifdef HAVE_PIPE2
+     static BOOL have_pipe2 = TRUE;
+ 
+-    if (have_pipe2)
++    if (have_pipe2 && pipe2_available())
+     {
+         if (!(ret = pipe2( fd, O_CLOEXEC ))) return ret;
+         if (errno == ENOSYS || errno == EINVAL) have_pipe2 = FALSE;  /* don't try again */
+diff --git a/dlls/ntdll/unix/unix_private.h b/dlls/ntdll/unix/unix_private.h
+index 71f8d84a..e3a1e39d 100644
+--- a/dlls/ntdll/unix/unix_private.h
++++ b/dlls/ntdll/unix/unix_private.h
+@@ -756,4 +756,16 @@ static inline int is_gdt_sel( WORD sel )
+ 
+ #endif  /* defined(__i386__) || defined(__x86_64__) */
+ 
++/* macOS has had pipe2() since macOS 27 only. The SDK declares it without saying so, so a build
++ * made with the macOS 27 SDK called it unconditionally and, on macOS 26 and older, jumped to
++ * address 0 the first time Wine made a pipe (connecting to wineserver, starting a process).
++ * It is referenced weakly and used only where the system has it. The list of such functions
++ * and how each is gated is scripts/lib/macos-gated-apis.txt in Endfield_FineWine. */
++#if defined(__APPLE__) && defined(HAVE_PIPE2)
++extern int pipe2( int fd[2], int flags ) __attribute__((weak_import));
++#define pipe2_available() (pipe2 != NULL)
++#else
++#define pipe2_available() 1
++#endif
++
+ #endif /* __NTDLL_UNIX_PRIVATE_H */

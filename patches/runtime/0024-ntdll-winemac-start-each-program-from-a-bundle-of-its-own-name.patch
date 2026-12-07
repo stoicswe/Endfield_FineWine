@@ -19,17 +19,13 @@ the process after that, so the Dock and the menu bar agree. Windows' own program
 plain loader. FINEWINE_DOCK_NAMES=0 turns this off.
 
 diff --git a/dlls/ntdll/unix/loader.c b/dlls/ntdll/unix/loader.c
+index 2f81853d..0703fea6 100644
 --- a/dlls/ntdll/unix/loader.c
 +++ b/dlls/ntdll/unix/loader.c
-@@ -461,8 +461,290 @@
-         asprintf( &ret, "%s%s/wine", dll_dir, get_so_dir( machine ));
-     else if (alt_build_dir)
-         asprintf( &ret, "%s/loader/wine", alt_build_dir );
-+
-+    return ret;
-+}
-+
-+
+@@ -474,6 +474,288 @@ char *get_alternate_wineloader( WORD machine )
+ }
+ 
+ 
 +/* FineWine: the Dock labels a running program with the name of the app bundle its executable
 + * is in, and nothing a process says about itself afterwards changes that. Every Wine program
 + * is the same loader, so each would be labelled "wine", or with the name of the loader's
@@ -178,7 +174,7 @@ diff --git a/dlls/ntdll/unix/loader.c b/dlls/ntdll/unix/loader.c
 +    finewine_process_name = strdup( name );
 +    setenv( "FINEWINE_PROCESS_NAME", name, 1 );
 +}
- 
++
 +/* The app description for a named bundle: the loader's own with the name replaced, or a
 + * plain one for a loader that is not in a bundle. */
 +static char *finewine_named_plist( const char *loader, const char *exe, const char *name )
@@ -237,7 +233,7 @@ diff --git a/dlls/ntdll/unix/loader.c b/dlls/ntdll/unix/loader.c
 +              "    <key>NSHighResolutionCapable</key>\n    <true/>\n"
 +              "    <key>LSUIElement</key>\n    <string>1</string>\n"
 +              "</dict>\n</plist>\n", exe, escaped );
-     return ret;
++    return ret;
 +}
 +
 +/* The loader to start the named program with: the link in its bundle, made if it is not
@@ -309,10 +305,13 @@ diff --git a/dlls/ntdll/unix/loader.c b/dlls/ntdll/unix/loader.c
 +    free( app );
 +    free( plist );
 +    return link;
- }
- 
- 
-@@ -494,7 +776,8 @@
++}
++
++
+ static void preloader_exec( char **argv )
+ {
+ #ifdef HAVE_WINE_PRELOADER
+@@ -509,7 +791,8 @@ static NTSTATUS loader_exec( char **argv, WORD machine )
  
      if (((argv[1] = get_alternate_wineloader( machine )))) preloader_exec( argv );
  
@@ -322,7 +321,7 @@ diff --git a/dlls/ntdll/unix/loader.c b/dlls/ntdll/unix/loader.c
      preloader_exec( argv );
      return STATUS_INVALID_IMAGE_FORMAT;
  }
-@@ -2037,6 +2320,7 @@
+@@ -2052,6 +2335,7 @@ static void reexec_loader( int argc, char *argv[], char *extra_arg )
      /* default to 32-bit loader to support 32-bit prefixes */
      if (machine == IMAGE_FILE_MACHINE_AMD64) machine = IMAGE_FILE_MACHINE_I386;
  
@@ -331,9 +330,10 @@ diff --git a/dlls/ntdll/unix/loader.c b/dlls/ntdll/unix/loader.c
      fatal_error( "could not exec the wine loader\n" );
  }
 diff --git a/dlls/ntdll/unix/process.c b/dlls/ntdll/unix/process.c
+index 95480e25..089638c5 100644
 --- a/dlls/ntdll/unix/process.c
 +++ b/dlls/ntdll/unix/process.c
-@@ -400,7 +400,8 @@
+@@ -400,7 +400,8 @@ static BOOL is_unix_console_handle( HANDLE handle )
   *           spawn_process
   */
  static NTSTATUS spawn_process( const RTL_USER_PROCESS_PARAMETERS *params, int socketfd,
@@ -343,7 +343,7 @@ diff --git a/dlls/ntdll/unix/process.c b/dlls/ntdll/unix/process.c
  {
      NTSTATUS status = STATUS_SUCCESS;
      int stdin_fd = -1, stdout_fd = -1;
-@@ -441,6 +442,7 @@
+@@ -441,6 +442,7 @@ static NTSTATUS spawn_process( const RTL_USER_PROCESS_PARAMETERS *params, int so
              }
              argv = build_argv( &params->CommandLine, 2 );
  
@@ -351,7 +351,7 @@ diff --git a/dlls/ntdll/unix/process.c b/dlls/ntdll/unix/process.c
              exec_wineloader( argv, socketfd, pe_info );
              _exit(1);
          }
-@@ -930,7 +932,7 @@
+@@ -930,7 +932,7 @@ NTSTATUS WINAPI NtCreateUserProcess( HANDLE *process_handle_ptr, HANDLE *thread_
  
      /* create the child process */
  
@@ -361,9 +361,10 @@ diff --git a/dlls/ntdll/unix/process.c b/dlls/ntdll/unix/process.c
      close( socketfd[0] );
      socketfd[0] = -1;
 diff --git a/dlls/ntdll/unix/unix_private.h b/dlls/ntdll/unix/unix_private.h
+index e4b91e2c..71f8d84a 100644
 --- a/dlls/ntdll/unix/unix_private.h
 +++ b/dlls/ntdll/unix/unix_private.h
-@@ -252,6 +252,7 @@
+@@ -253,6 +253,7 @@ extern void *create_startup_info( const UNICODE_STRING *nt_image, ULONG process_
                                    const struct pe_image_info *pe_info, DWORD *info_size );
  extern char *get_alternate_wineloader( WORD machine );
  extern NTSTATUS exec_wineloader( char **argv, int socketfd, const struct pe_image_info *pe_info );
@@ -372,13 +373,13 @@ diff --git a/dlls/ntdll/unix/unix_private.h b/dlls/ntdll/unix/unix_private.h
                                SECTION_IMAGE_INFORMATION *info, void **module, SIZE_T *size,
                                ULONG_PTR limit_low, ULONG_PTR limit_high, off_t offset );
 diff --git a/dlls/winemac.drv/macdrv_main.c b/dlls/winemac.drv/macdrv_main.c
+index 89fe2d8d..6d9c4c65 100644
 --- a/dlls/winemac.drv/macdrv_main.c
 +++ b/dlls/winemac.drv/macdrv_main.c
-@@ -516,6 +516,16 @@
-     WCHAR name[128];
+@@ -517,6 +517,16 @@ static void finewine_name_application(void)
      CFStringRef string = NULL;
      UINT len, i;
-+
+ 
 +    /* ntdll already worked the name out when it started this process (its loader.c) */
 +    if ((given = getenv( "FINEWINE_PROCESS_NAME" )) && *given &&
 +        (string = CFStringCreateWithCString( NULL, given, kCFStringEncodingUTF8 )))
@@ -388,6 +389,7 @@ diff --git a/dlls/winemac.drv/macdrv_main.c b/dlls/winemac.drv/macdrv_main.c
 +        return;
 +    }
 +    given = getenv( "FINEWINE_APP_NAME" );
- 
++
      if (!path || path == end) return;
      for (p = path; p < end; p++) if (*p == '\\' || *p == '/') base = p + 1;
+     len = end - base;

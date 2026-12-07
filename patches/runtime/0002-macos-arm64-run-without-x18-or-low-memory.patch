@@ -27,43 +27,178 @@ This patch makes Wine's own code work without either:
 Limits: code not built from this tree still expects x18 and 0x7ffe0000. Third-party ARM64
 programs, and x64 code under an emulator, need those accesses trapped or translated. That is
 not part of this patch.
+
+Wine 12.0-rc1 has macOS ARM64 support of its own: on macOS 26.4 and later it turns on a
+custom x18 ABI (os_set_custom_x18_abi_enabled), runs programs with 4K pages, links the
+loader with an 8 GB __PAGEZERO and starts them from a wine.app bundle signed with the same
+entitlement and a provisioning profile. FineWine needs neither the entitlement nor macOS
+26.4, so this patch keeps its own way and puts upstream's behind WINE_MACOS_ARM64_ENTITLED,
+which nothing defines: the configure.ac aarch64 case, the x18 ABI blocks in signal_arm64.c
+(the kernel-stack entry loads the TEB from slot 6 instead of x18; upstream's new TEB
+offsets are kept), the wine.app paths and 4K-page posix_spawn in ntdll/unix/loader.c, and
+the loader/main.c re-exec.
 ---
 diff --git a/configure b/configure
-index 8c3c32a..d1f2653 100755
+index a65e3865..5ef15ea1 100755
 --- a/configure
 +++ b/configure
-@@ -12446,6 +12446,12 @@ else case e in #(
+@@ -757,7 +757,6 @@ GRADLE
+ WINELOADER_DEPENDS
+ OPENCL_LIBS
+ COREAUDIO_LIBS
+-CODESIGN
+ SYSTEMCONFIGURATION_LIBS
+ SECURITY_LIBS
+ APPKIT_LIBS
+@@ -12424,95 +12423,8 @@ case $host_os in
+ 
+     case $HOST_ARCH in
+       aarch64)
+-        wine_use_preloader=no
+-        WINELOADER_PROGRAMS="wine.app"
+-        as_fn_append WINELOADER_LDFLAGS " -Wl,-segalign,0x4000,-pagezero_size,0x200000000"
+-        as_fn_append WINELOADER_LDFLAGS " -Wl,-no_fixup_chains"
+-        { printf '%s\n' "$as_me:${as_lineno-$LINENO}: checking whether the compiler supports -Wl,-x86_64_layout_emulation" >&5
+-printf %s "checking whether the compiler supports -Wl,-x86_64_layout_emulation... " >&6; }
+-if test ${ac_cv_cflags__Wl__x86_64_layout_emulation+y}
+-then :
+-  printf %s "(cached) " >&6
+-else case e in #(
+-  e) ac_wine_try_cflags_saved=$CFLAGS
+-CFLAGS="$CFLAGS -Wl,-x86_64_layout_emulation"
+-cat confdefs.h - <<_ACEOF >conftest.$ac_ext
+-/* end confdefs.h.  */
+-int main(int argc, char **argv) { return 0; }
+-_ACEOF
+-if ac_fn_c_try_link "$LINENO"
+-then :
+-  ac_cv_cflags__Wl__x86_64_layout_emulation=yes
+-else case e in #(
+-  e) ac_cv_cflags__Wl__x86_64_layout_emulation=no ;;
+-esac
+-fi
+-rm -f core conftest.err conftest.$ac_objext conftest.beam \
+-    conftest$ac_exeext conftest.$ac_ext
+-CFLAGS=$ac_wine_try_cflags_saved ;;
+-esac
+-fi
+-{ printf '%s\n' "$as_me:${as_lineno-$LINENO}: result: $ac_cv_cflags__Wl__x86_64_layout_emulation" >&5
+-printf '%s\n' "$ac_cv_cflags__Wl__x86_64_layout_emulation" >&6; }
+-if test "x$ac_cv_cflags__Wl__x86_64_layout_emulation" = xyes
+-then :
+-  as_fn_append WINELOADER_LDFLAGS " -Wl,-x86_64_layout_emulation"
+-fi
+-        if ${PROVISIONING_PROFILE:+false} :
+-then :
+-  as_fn_append wine_warnings "|No provisioning profile supplied; Wine will crash on launch on an unmodified macOS system."
+-fi
+-        # Extract the first word of "codesign", so it can be a program name with args.
+-set dummy codesign; ac_word=$2
+-{ printf '%s\n' "$as_me:${as_lineno-$LINENO}: checking for $ac_word" >&5
+-printf %s "checking for $ac_word... " >&6; }
+-if test ${ac_cv_path_CODESIGN+y}
+-then :
+-  printf %s "(cached) " >&6
+-else case e in #(
+-  e) case $CODESIGN in
+-  [\\/]* | ?:[\\/]*)
+-  ac_cv_path_CODESIGN="$CODESIGN" # Let the user override the test with a path.
+-  ;;
+-  *)
+-  as_save_IFS=$IFS; IFS=$PATH_SEPARATOR
+-for as_dir in $PATH
+-do
+-  IFS=$as_save_IFS
+-  case $as_dir in #(((
+-    '') as_dir=./ ;;
+-    */) ;;
+-    *) as_dir=$as_dir/ ;;
+-  esac
+-    for ac_exec_ext in '' $ac_executable_extensions; do
+-  if as_fn_executable_p "$as_dir$ac_word$ac_exec_ext"; then
+-    ac_cv_path_CODESIGN="$as_dir$ac_word$ac_exec_ext"
+-    printf '%s\n' "$as_me:${as_lineno-$LINENO}: found $as_dir$ac_word$ac_exec_ext" >&5
+-    break 2
+-  fi
+-done
+-  done
+-IFS=$as_save_IFS
+-
+-  ;;
+-esac ;;
+-esac
+-fi
+-CODESIGN=$ac_cv_path_CODESIGN
+-if test -n "$CODESIGN"; then
+-  { printf '%s\n' "$as_me:${as_lineno-$LINENO}: result: $CODESIGN" >&5
+-printf '%s\n' "$CODESIGN" >&6; }
+-else
+-  { printf '%s\n' "$as_me:${as_lineno-$LINENO}: result: no" >&5
+-printf '%s\n' "no" >&6; }
+-fi
+-
+-
+-        CODESIGN_IDENTITY=${CODESIGN_IDENTITY:-"-"}
+-        if test "x$CODESIGN_IDENTITY" = x-
+-then :
+-  as_fn_append wine_warnings "|Using ad-hoc code-signing; Wine will crash on launch on an unmodified macOS system."
+-fi
++                                        wine_use_preloader=no
++        WINELOADER_LDFLAGS="-Wl,-sectcreate,__TEXT,__info_plist,loader/wine_info.plist"
+         ;;
+       x86_64)
+         WINELOADER_LDFLAGS="$WINELOADER_LDFLAGS -Wl,-segalign,0x1000,-pagezero_size,0x1000"
+@@ -12552,6 +12464,7 @@ else case e in #(
  esac
  fi
          ;;
-+      aarch64)
-+        # FineWine: macOS refuses to start an arm64 binary whose __PAGEZERO is smaller than 4 GB
-+        # or whose segments are not 16K-aligned, so the loader is linked with the defaults.
-+        wine_use_preloader=no
-+        WINELOADER_LDFLAGS="-Wl,-sectcreate,__TEXT,__info_plist,loader/wine_info.plist"
-+        ;;
-       *)    wine_use_preloader=no ;;
++      *)    wine_use_preloader=no ;;
      esac
  
+     if test "$wine_use_preloader" = "yes"
+@@ -24226,7 +24139,6 @@ CORESERVICES_LIBS = $CORESERVICES_LIBS
+ APPKIT_LIBS = $APPKIT_LIBS
+ SECURITY_LIBS = $SECURITY_LIBS
+ SYSTEMCONFIGURATION_LIBS = $SYSTEMCONFIGURATION_LIBS
+-CODESIGN = $CODESIGN
+ COREAUDIO_LIBS = $COREAUDIO_LIBS
+ OPENCL_LIBS = $OPENCL_LIBS
+ WINELOADER_DEPENDS = $WINELOADER_DEPENDS
 diff --git a/configure.ac b/configure.ac
-index 509522e..64f3919 100644
+index 01fa9563..a268d7ba 100644
 --- a/configure.ac
 +++ b/configure.ac
-@@ -998,6 +998,12 @@ case $host_os in
+@@ -994,15 +994,12 @@ case $host_os in
+ 
+     case $HOST_ARCH in
+       aarch64)
++        dnl FineWine: upstream's ARM64 loader (a wine.app with an 8 GB __PAGEZERO, signed with the
++        dnl com.apple.developer.cross-architecture-support entitlement from a provisioning profile)
++        dnl only starts on a Mac that grants that entitlement. FineWine runs without it: the loader
++        dnl is linked with the default __PAGEZERO and 16K segment alignment, as a plain program.
+         wine_use_preloader=no
+-        WINELOADER_PROGRAMS="wine.app"
+-        AS_VAR_APPEND([WINELOADER_LDFLAGS],[" -Wl,-segalign,0x4000,-pagezero_size,0x200000000"])
+-        AS_VAR_APPEND([WINELOADER_LDFLAGS],[" -Wl,-no_fixup_chains"])
+-        WINE_TRY_CFLAGS([-Wl,-x86_64_layout_emulation],[AS_VAR_APPEND([WINELOADER_LDFLAGS],[" -Wl,-x86_64_layout_emulation"])])
+-        AS_VAR_IF([PROVISIONING_PROFILE],[],[WINE_WARNING([No provisioning profile supplied; Wine will crash on launch on an unmodified macOS system.])])
+-        AC_PATH_PROG([CODESIGN],[codesign])
+-        CODESIGN_IDENTITY=${CODESIGN_IDENTITY:-"-"}
+-        AS_VAR_IF([CODESIGN_IDENTITY],[-],[WINE_WARNING([Using ad-hoc code-signing; Wine will crash on launch on an unmodified macOS system.])])
++        WINELOADER_LDFLAGS="-Wl,-sectcreate,__TEXT,__info_plist,loader/wine_info.plist"
+         ;;
+       x86_64)
+         WINELOADER_LDFLAGS="$WINELOADER_LDFLAGS -Wl,-segalign,0x1000,-pagezero_size,0x1000"
+@@ -1013,6 +1010,7 @@ case $host_os in
              WINELOADER_LDFLAGS="$WINELOADER_LDFLAGS -Wl,-no_pie,-image_base,0x200000000,-no_huge,-no_fixup_chains,-segalign,0x1000,-segaddr,WINE_RESERVE,0x1000"],
             [wine_use_preloader=yes])
          ;;
-+      aarch64)
-+        dnl FineWine: macOS refuses to start an arm64 binary whose __PAGEZERO is smaller than 4 GB
-+        dnl or whose segments are not 16K-aligned, so the loader is linked with the defaults.
-+        wine_use_preloader=no
-+        WINELOADER_LDFLAGS="-Wl,-sectcreate,__TEXT,__info_plist,loader/wine_info.plist"
-+        ;;
-       *)    wine_use_preloader=no ;;
++      *)    wine_use_preloader=no ;;
      esac
  
+     if test "$wine_use_preloader" = "yes"
 diff --git a/dlls/kernel32/process.c b/dlls/kernel32/process.c
-index 9bbb18d..70d2583 100644
+index 9bbb18d8..70d25833 100644
 --- a/dlls/kernel32/process.c
 +++ b/dlls/kernel32/process.c
 @@ -39,7 +39,9 @@
@@ -78,7 +213,7 @@ index 9bbb18d..70d2583 100644
  typedef struct
  {
 diff --git a/dlls/kernel32/sync.c b/dlls/kernel32/sync.c
-index f3ca404..d2884ed 100644
+index f3ca4043..d2884ede 100644
 --- a/dlls/kernel32/sync.c
 +++ b/dlls/kernel32/sync.c
 @@ -42,7 +42,9 @@
@@ -93,7 +228,7 @@ index f3ca404..d2884ed 100644
  
  static void get_create_object_attributes( OBJECT_ATTRIBUTES *attr, UNICODE_STRING *nameW,
 diff --git a/dlls/kernelbase/memory.c b/dlls/kernelbase/memory.c
-index 2ce2dca..b5aaf3e 100644
+index 2ce2dcad..b5aaf3e5 100644
 --- a/dlls/kernelbase/memory.c
 +++ b/dlls/kernelbase/memory.c
 @@ -40,7 +40,9 @@ WINE_DEFAULT_DEBUG_CHANNEL(heap);
@@ -108,7 +243,7 @@ index 2ce2dca..b5aaf3e 100644
  static CRITICAL_SECTION memstatus_section;
  static CRITICAL_SECTION_DEBUG critsect_debug =
 diff --git a/dlls/kernelbase/sync.c b/dlls/kernelbase/sync.c
-index 94f846e..35fc446 100644
+index 94f846ee..35fc4460 100644
 --- a/dlls/kernelbase/sync.c
 +++ b/dlls/kernelbase/sync.c
 @@ -39,7 +39,9 @@
@@ -123,7 +258,7 @@ index 94f846e..35fc446 100644
  /* check if current version is NT or Win95 */
  static inline BOOL is_version_nt(void)
 diff --git a/dlls/ntdll/signal_arm64.c b/dlls/ntdll/signal_arm64.c
-index e560718..fbd67c0 100644
+index e560718c..fbd67c05 100644
 --- a/dlls/ntdll/signal_arm64.c
 +++ b/dlls/ntdll/signal_arm64.c
 @@ -363,7 +363,10 @@ __ASM_GLOBAL_FUNC( KiUserCallbackDispatcher,
@@ -163,10 +298,10 @@ index e560718..fbd67c0 100644
                     "cbz w0, 1f\n\t"
                     "bl DbgBreakPoint\n"
 diff --git a/dlls/ntdll/signal_arm64ec.c b/dlls/ntdll/signal_arm64ec.c
-index 1a8174e..4a7e985 100644
+index bde0a448..e7db0d09 100644
 --- a/dlls/ntdll/signal_arm64ec.c
 +++ b/dlls/ntdll/signal_arm64ec.c
-@@ -1373,7 +1373,10 @@ __ASM_GLOBAL_FUNC( "#KiUserCallbackDispatcher",
+@@ -1426,7 +1426,10 @@ __ASM_GLOBAL_FUNC( "#KiUserCallbackDispatcher",
                     ".seh_handler user_callback_handler, @except\n\t"
                     "ldr x0, [sp]\n\t"             /* args */
                     "ldp w1, w2, [sp, #0x08]\n\t"  /* len, id */
@@ -178,7 +313,7 @@ index 1a8174e..4a7e985 100644
                     "ldr x3, [x3, 0x58]\n\t"       /* peb->KernelCallbackTable */
                     "ldr x15, [x3, x2, lsl #3]\n\t"
                     "blr x15\n\t"
-@@ -1899,7 +1902,10 @@ static void __attribute__((naked)) arm64x_check_call(void)
+@@ -1955,7 +1958,10 @@ static void __attribute__((naked)) arm64x_check_call(void)
      asm( ".seh_proc \"#arm64x_check_call\"\n\t"
           ".seh_endprologue\n\t"
           /* check for EC code */
@@ -190,7 +325,7 @@ index 1a8174e..4a7e985 100644
           "lsr x17, x11, #18\n\t"            /* dest / page_size / 64 */
           "ldr x16, [x16, #0x368]\n\t"       /* peb->EcCodeBitMap */
           "lsr x9, x11, #12\n\t"             /* dest / page_size */
-@@ -2059,7 +2065,10 @@ void __attribute((naked)) RtlRaiseException( EXCEPTION_RECORD *rec )
+@@ -2115,7 +2121,10 @@ void __attribute((naked)) RtlRaiseException( EXCEPTION_RECORD *rec )
           "add x1, sp, #0x20\n\t"       /* context pointer */
           "ldr x2, [x1, #0xf8]\n\t"     /* ctx->Rip */
           "str x2, [x0, #0x10]\n\t"     /* rec->ExceptionAddress */
@@ -202,7 +337,7 @@ index 1a8174e..4a7e985 100644
           "ldrb w2, [x3, #2]\n\t"       /* peb->BeingDebugged */
           "cbnz w2, 1f\n\t"
           "bl \"#dispatch_exception\"\n"
-@@ -2163,7 +2172,10 @@ void __attribute__((naked)) DbgUiRemoteBreakin( void *arg )
+@@ -2219,7 +2228,10 @@ void __attribute__((naked)) DbgUiRemoteBreakin( void *arg )
           ".seh_save_fplr_x 16\n\t"
           ".seh_endprologue\n\t"
           ".seh_handler DbgUiRemoteBreakin_handler, @except\n\t"
@@ -215,7 +350,7 @@ index 1a8174e..4a7e985 100644
           "cbz w0, 1f\n\t"
           "bl \"#DbgBreakPoint\"\n"
 diff --git a/dlls/ntdll/thread.c b/dlls/ntdll/thread.c
-index 1c25c8f..af93b26 100644
+index 1c25c8ff..af93b26c 100644
 --- a/dlls/ntdll/thread.c
 +++ b/dlls/ntdll/thread.c
 @@ -35,7 +35,9 @@ WINE_DECLARE_DEBUG_CHANNEL(relay);
@@ -229,11 +364,42 @@ index 1c25c8f..af93b26 100644
  
  struct debug_info
  {
+diff --git a/dlls/ntdll/unix/loader.c b/dlls/ntdll/unix/loader.c
+index e60d30df..1e818b67 100644
+--- a/dlls/ntdll/unix/loader.c
++++ b/dlls/ntdll/unix/loader.c
+@@ -390,7 +390,7 @@ static void init_paths(void)
+ 
+     if ((build_dir = remove_tail( ntdll_dir, "/dlls/ntdll" )))
+     {
+-#if defined(__APPLE__) && defined(__aarch64__)
++#if defined(__APPLE__) && defined(__aarch64__) && defined(WINE_MACOS_ARM64_ENTITLED)
+         wineloader = build_path( build_dir, "loader/wine.app/Contents/MacOS/wine" );
+ #else
+         wineloader = build_path( build_dir, "loader/wine" );
+@@ -402,7 +402,7 @@ static void init_paths(void)
+         if (!(dll_dir = remove_tail( ntdll_dir, get_so_dir(current_machine) ))) dll_dir = ntdll_dir;
+         bin_dir = build_relative_path( dll_dir, LIBDIR "/wine", BINDIR );
+         data_dir = build_relative_path( dll_dir, LIBDIR "/wine", DATADIR "/wine" );
+-#if defined(__APPLE__) && defined(__aarch64__)
++#if defined(__APPLE__) && defined(__aarch64__) && defined(WINE_MACOS_ARM64_ENTITLED)
+         wineloader = build_path( ntdll_dir, "wine.app/Contents/MacOS/wine" );
+ #else
+         wineloader = build_path( ntdll_dir, "wine" );
+@@ -460,7 +460,7 @@ static void preloader_exec( char **argv )
+ #endif
+     execv( argv[0], argv );
+     free( argv[0] );
+-#elif defined(__APPLE__) && defined(__aarch64__)
++#elif defined(__APPLE__) && defined(__aarch64__) && defined(WINE_MACOS_ARM64_ENTITLED)
+     posix_spawnattr_t attr;
+     posix_spawnattr_init( &attr );
+     posix_spawnattr_setflags( &attr, POSIX_SPAWN_SETEXEC );
 diff --git a/dlls/ntdll/unix/server.c b/dlls/ntdll/unix/server.c
-index fa9138d..46b9870 100644
+index 17848a11..9e09e2e0 100644
 --- a/dlls/ntdll/unix/server.c
 +++ b/dlls/ntdll/unix/server.c
-@@ -1754,6 +1754,7 @@ void server_init_process_done(void)
+@@ -1839,6 +1839,7 @@ void server_init_process_done(void)
      /* Install signal handlers; this cannot be done earlier, since we cannot
       * send exceptions to the debugger before the create process event that
       * is sent by init_process_done */
@@ -241,19 +407,55 @@ index fa9138d..46b9870 100644
      signal_init_process( data->teb );
      init_teb_data( data );
  
-@@ -1784,6 +1785,7 @@ void server_init_thread( struct thread_data *data )
+@@ -1869,6 +1870,7 @@ void server_init_thread( struct thread_data *data )
  
      data->pthread_id = pthread_self();
      pthread_setspecific( thread_data_key, data );
 +    set_current_teb( data->teb );
  
      reply_pipe = init_thread_pipe( data );
-     SERVER_START_REQ( init_thread )
+     close( reply_pipe );
 diff --git a/dlls/ntdll/unix/signal_arm64.c b/dlls/ntdll/unix/signal_arm64.c
-index aa77d8a..b303e99 100644
+index ae8b13f4..70121211 100644
 --- a/dlls/ntdll/unix/signal_arm64.c
 +++ b/dlls/ntdll/unix/signal_arm64.c
-@@ -913,15 +913,18 @@ __ASM_GLOBAL_FUNC( call_user_mode_callback,
+@@ -50,7 +50,7 @@
+ #ifdef HAVE_SYS_UCONTEXT_H
+ # include <sys/ucontext.h>
+ #endif
+-#ifdef __APPLE__
++#ifdef WINE_MACOS_ARM64_ENTITLED
+ # include <os/arch/arm64.h>
+ #endif
+ 
+@@ -313,7 +313,7 @@ static void restore_fpu( const CONTEXT *context, ucontext_t *sigcontext )
+  */
+ static inline struct thread_data *init_handler( ucontext_t *sigcontext )
+ {
+-#ifdef __APPLE__
++#ifdef WINE_MACOS_ARM64_ENTITLED
+     /* If enabled, disable the custom x18 ABI and set the low bit of uc_link for later reference. */
+     if (os_custom_x18_abi_enabled())
+     {
+@@ -330,7 +330,7 @@ static inline struct thread_data *init_handler( ucontext_t *sigcontext )
+  */
+ static inline void leave_handler( struct thread_data *data, ucontext_t *sigcontext )
+ {
+-#ifdef __APPLE__
++#ifdef WINE_MACOS_ARM64_ENTITLED
+     if (!is_inside_signal_stack( data, (void *)SP_sig(sigcontext )) &&
+         !is_inside_syscall( data, SP_sig(sigcontext )))
+     {
+@@ -998,7 +998,7 @@ __ASM_GLOBAL_FUNC( call_user_mode_callback,
+                    "stp d12, d13, [x29, #0x80]\n\t"
+                    "stp d14, d15, [x29, #0x90]\n\t"
+                    "stp x1, x2, [x29, #0xa0]\n\t" /* ret_ptr, ret_len */
+-#ifdef __APPLE__
++#ifdef WINE_MACOS_ARM64_ENTITLED
+                    "mov x20, x0\n\t"
+                    "mov x21, x3\n\t"
+                    "mov x22, x4\n\t"
+@@ -1012,15 +1012,18 @@ __ASM_GLOBAL_FUNC( call_user_mode_callback,
                     "mrs x1, fpcr\n\t"
                     "mrs x2, fpsr\n\t"
                     "bfi x1, x2, #0, #32\n\t"
@@ -276,7 +478,16 @@ index aa77d8a..b303e99 100644
                     "cbnz x11, 2f\n\t"
                     /* switch to user stack */
                     "1:mov sp, x0\n\t"             /* user_sp */
-@@ -1726,7 +1729,10 @@ __ASM_GLOBAL_FUNC( signal_start_thread,
+@@ -1728,7 +1731,7 @@ void signal_init_process( TEB *teb )
+  */
+ void syscall_dispatcher_return_slowpath(void)
+ {
+-#ifdef __APPLE__
++#ifdef WINE_MACOS_ARM64_ENTITLED
+     os_set_custom_x18_abi_enabled( false );
+ #endif
+     raise( SIGUSR2 );
+@@ -1845,7 +1848,10 @@ __ASM_GLOBAL_FUNC( signal_start_thread,
   */
  __ASM_GLOBAL_FUNC( __wine_syscall_dispatcher,
                     "hint 34\n\t" /* bti c */
@@ -288,43 +499,30 @@ index aa77d8a..b303e99 100644
                     "stp x18, x19, [x10, #0x90]\n\t"
                     "stp x20, x21, [x10, #0xa0]\n\t"
                     "stp x22, x23, [x10, #0xb0]\n\t"
-@@ -1779,7 +1785,10 @@ __ASM_GLOBAL_FUNC( __wine_syscall_dispatcher,
+@@ -1895,9 +1901,11 @@ __ASM_GLOBAL_FUNC( __wine_syscall_dispatcher,
+                    __ASM_CFI(".cfi_offset 28, -0x68\n\t")
+                    __ASM_LOCAL_LABEL("__wine_syscall_dispatcher_kernel_stack") ":\n\t"
+                    "mov x22, sp\n\t"
+-                   "mov x24, x18\n\t"
++                   "mrs x24, tpidrro_el0\n\t" /* FineWine: TEB from TSD slot 6, not x18 */
++                   "and x24, x24, #0xfffffffffffffff8\n\t"
++                   "ldr x24, [x24, #0x30]\n\t"
                     __ASM_CFI_CFA_IS_AT2(x22, 0x98, 0x02) /* frame->syscall_cfa */
-                    "and x20, x8, #0xfff\n\t"    /* syscall number */
-                    "ubfx x21, x8, #12, #2\n\t"  /* syscall table number */
--                   "ldr x16, [x18, #0x370]\n\t" /* thread_data->syscall_table */
-+                   "mrs x16, tpidrro_el0\n\t" /* FineWine: TEB from TSD slot 6, not x18 */
-+                   "and x16, x16, #0xfffffffffffffff8\n\t"
-+                   "ldr x16, [x16, #0x30]\n\t"
-+                   "ldr x16, [x16, #0x370]\n\t" /* thread_data->syscall_table */
-                    "add x21, x16, x21, lsl #5\n\t"
-                    "ldr x16, [x21, #16]\n\t"    /* table->ServiceLimit */
-                    "cmp x20, x16\n\t"
-@@ -1797,7 +1806,10 @@ __ASM_GLOBAL_FUNC( __wine_syscall_dispatcher,
-                    "cbnz x9, 1b\n"
-                    "2:\tldr x16, [x21]\n\t"     /* table->ServiceTable */
-                    "ldr x23, [x16, x20, lsl 3]\n\t"
--                   "ldr w11, [x18, #0x380]\n\t" /* thread_data->syscall_trace */
-+                   "mrs x11, tpidrro_el0\n\t" /* FineWine: TEB from TSD slot 6, not x18 */
-+                   "and x11, x11, #0xfffffffffffffff8\n\t"
-+                   "ldr x11, [x11, #0x30]\n\t"
-+                   "ldr w11, [x11, #0x380]\n\t" /* thread_data->syscall_trace */
-                    "cbnz x11, " __ASM_LOCAL_LABEL("trace_syscall") "\n\t"
-                    "blr x23\n\t"
+-#ifdef __APPLE__
++#ifdef WINE_MACOS_ARM64_ENTITLED
+                    "stp x0, x1, [sp, #-0x50]!\n\t"
+                    "stp x2, x3, [sp, #0x10]\n\t"
+                    "stp x4, x5, [sp, #0x20]\n\t"
+@@ -1937,7 +1945,7 @@ __ASM_GLOBAL_FUNC( __wine_syscall_dispatcher,
                     "mov sp, x22\n"
-@@ -1887,7 +1899,10 @@ __ASM_GLOBAL_FUNC( __wine_syscall_dispatcher,
-                    "b " __ASM_LOCAL_LABEL("__wine_syscall_dispatcher_return") )
- 
- __ASM_GLOBAL_FUNC( __wine_syscall_dispatcher_return,
--                   "ldr w11, [x18, #0x380]\n\t" /* thread_data->syscall_trace */
-+                   "mrs x11, tpidrro_el0\n\t" /* FineWine: TEB from TSD slot 6, not x18 */
-+                   "and x11, x11, #0xfffffffffffffff8\n\t"
-+                   "ldr x11, [x11, #0x30]\n\t"
-+                   "ldr w11, [x11, #0x380]\n\t" /* thread_data->syscall_trace */
-                    "cbnz x11, " __ASM_LOCAL_LABEL("trace_syscall_ret") "\n\t"
-                    "b " __ASM_LOCAL_LABEL("__wine_syscall_dispatcher_return") )
- 
-@@ -1897,7 +1912,10 @@ __ASM_GLOBAL_FUNC( __wine_syscall_dispatcher_return,
+                    __ASM_CFI_CFA_IS_AT2(sp, 0x98, 0x02) /* frame->syscall_cfa */
+                    __ASM_LOCAL_LABEL("__wine_syscall_dispatcher_return") ":\n\t"
+-#ifdef __APPLE__
++#ifdef WINE_MACOS_ARM64_ENTITLED
+                    "mov x21, x0\n\t"
+                    "mov x0, #1\n\t"
+                    "bl " __ASM_NAME("os_set_custom_x18_abi_enabled") "\n\t"
+@@ -2037,7 +2045,10 @@ __ASM_GLOBAL_FUNC( __wine_syscall_dispatcher_return,
   */
  __ASM_GLOBAL_FUNC( __wine_unix_call_dispatcher,
                     "hint 34\n\t" /* bti c */
@@ -336,8 +534,26 @@ index aa77d8a..b303e99 100644
                     "stp x18, x19, [x10, #0x90]\n\t"
                     "stp x20, x21, [x10, #0xa0]\n\t"
                     "stp x22, x23, [x10, #0xb0]\n\t"
+@@ -2073,7 +2084,7 @@ __ASM_GLOBAL_FUNC( __wine_unix_call_dispatcher,
+                    __ASM_CFI_CFA_IS_AT2(x19, 0x98, 0x02) /* frame->syscall_cfa */
+                    "ldr x16, [x0, x1, lsl 3]\n\t"
+                    "mov x0, x2\n\t"             /* args */
+-#ifdef __APPLE__
++#ifdef WINE_MACOS_ARM64_ENTITLED
+                    "mov x20, x0\n\t"
+                    "mov x21, x16\n\t"
+                    "mov x0, xzr\n\t"
+@@ -2085,7 +2096,7 @@ __ASM_GLOBAL_FUNC( __wine_unix_call_dispatcher,
+                    "ldr w16, [sp, #0x10c]\n\t"  /* frame->restore_flags */
+                    "cbnz w16, " __ASM_LOCAL_LABEL("__wine_syscall_dispatcher_return") "\n\t"
+                    __ASM_CFI_CFA_IS_AT2(sp, 0x98, 0x02) /* frame->syscall_cfa */
+-#ifdef __APPLE__
++#ifdef WINE_MACOS_ARM64_ENTITLED
+                    "mov x20, x0\n\t"
+                    "mov x0, #1\n\t"
+                    "bl " __ASM_NAME("os_set_custom_x18_abi_enabled") "\n\t"
 diff --git a/dlls/ntdll/unix/unix_private.h b/dlls/ntdll/unix/unix_private.h
-index 7346ed1..0447250 100644
+index 81b54718..96a544c9 100644
 --- a/dlls/ntdll/unix/unix_private.h
 +++ b/dlls/ntdll/unix/unix_private.h
 @@ -133,6 +133,17 @@ struct thread_data
@@ -359,10 +575,10 @@ index 7346ed1..0447250 100644
  {
      return pthread_getspecific( thread_data_key );
 diff --git a/dlls/ntdll/unix/virtual.c b/dlls/ntdll/unix/virtual.c
-index b61da59..302ef1c 100644
+index b2df50ab..12c80d3f 100644
 --- a/dlls/ntdll/unix/virtual.c
 +++ b/dlls/ntdll/unix/virtual.c
-@@ -190,7 +190,9 @@ static void *host_addr_space_limit;  /* top of the host virtual address space */
+@@ -191,7 +191,9 @@ static ULONG_PTR top_down_wow_offset;  /* offset for top-down randomization in w
  static struct file_view *arm64ec_view;
  
  ULONG_PTR user_space_wow_limit = 0;
@@ -374,7 +590,7 @@ index b61da59..302ef1c 100644
  /* TEB allocation blocks */
  static void *teb_block;
 diff --git a/dlls/win32u/message.c b/dlls/win32u/message.c
-index de1a484..ce3f12c 100644
+index b6abebb4..563c0e21 100644
 --- a/dlls/win32u/message.c
 +++ b/dlls/win32u/message.c
 @@ -45,7 +45,9 @@ WINE_DECLARE_DEBUG_CHANNEL(relay);
@@ -386,13 +602,13 @@ index de1a484..ce3f12c 100644
 + * below 4 GB, so Wine keeps it at the same offset in the next 4 GB instead. */
 +static const struct _KUSER_SHARED_DATA *user_shared_data = (struct _KUSER_SHARED_DATA *)0x17ffe0000;
  
- static const struct ratio no_dpi;
- 
+ static LONG atomic_load_long( const volatile LONG *ptr )
+ {
 diff --git a/include/winnt.h b/include/winnt.h
-index fa598bd..dd943e0 100644
+index 624a87be..6c278f4a 100644
 --- a/include/winnt.h
 +++ b/include/winnt.h
-@@ -2719,11 +2719,19 @@ static FORCEINLINE struct _TEB * WINAPI NtCurrentTeb(void)
+@@ -3213,11 +3213,19 @@ static FORCEINLINE struct _TEB * WINAPI NtCurrentTeb(void)
  {
      return (struct _TEB *)__readfsdword( 0x18 );
  }
@@ -415,3 +631,16 @@ index fa598bd..dd943e0 100644
  }
  #elif (defined(__aarch64__) || defined(__arm64ec__)) && defined(_MSC_VER)
  static FORCEINLINE struct _TEB * WINAPI NtCurrentTeb(void)
+diff --git a/loader/main.c b/loader/main.c
+index ca55eb11..3739ba0a 100644
+--- a/loader/main.c
++++ b/loader/main.c
+@@ -43,7 +43,7 @@
+ 
+ #include "main.h"
+ 
+-#if defined(__APPLE__) && !defined(HAVE_WINE_PRELOADER)
++#if defined(__APPLE__) && !defined(HAVE_WINE_PRELOADER) && (defined(__x86_64__) || defined(WINE_MACOS_ARM64_ENTITLED))
+ 
+ /* Not using the preloader (ARM64, or x86_64 with Xcode 15.3+):
+  * On x86_64, PAGEZERO is one 4K page and then a zero-fill WINE_RESERVE

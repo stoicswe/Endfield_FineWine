@@ -84,9 +84,10 @@ rate gain has been seen in FineWine. Bits per pixel are not compared (all curren
 are 32-bit); how often a scaled mode has no 1x mode of the same refresh rate is not known.
 
 diff --git a/dlls/winemac.drv/cocoa_app.h b/dlls/winemac.drv/cocoa_app.h
+index c828be34..27021b2f 100644
 --- a/dlls/winemac.drv/cocoa_app.h
 +++ b/dlls/winemac.drv/cocoa_app.h
-@@ -149,6 +149,8 @@
+@@ -149,6 +149,8 @@ - (void) toggleUpscaling:(id)sender;
      - (void) updateFullscreenWindows;
      /* FineWine: see applicationDidBecomeActive: in cocoa_app.m. */
      - (void) finewineWindowMinimizedWhileInactive;
@@ -96,16 +97,13 @@ diff --git a/dlls/winemac.drv/cocoa_app.h b/dlls/winemac.drv/cocoa_app.h
      - (BOOL) handleEvent:(NSEvent*)anEvent;
      - (void) didSendEvent:(NSEvent*)anEvent;
 diff --git a/dlls/winemac.drv/cocoa_app.m b/dlls/winemac.drv/cocoa_app.m
+index f6a7e639..c4968688 100644
 --- a/dlls/winemac.drv/cocoa_app.m
 +++ b/dlls/winemac.drv/cocoa_app.m
-@@ -478,11 +478,207 @@
-     dispatch_once(&once, ^{
-         const char* value = getenv("FINEWINE_ACTIVATION_FIXES");
-         enabled = !(value && !strcmp(value, "0"));
-+    });
-+    return enabled;
-+}
-+
+@@ -483,6 +483,202 @@ BOOL macdrv_finewine_activation_fixes(void)
+     return enabled;
+ }
+ 
 +/* FineWine: FINEWINE_NATIVE_DISPLAY_MODE=1 (off by default). While a program's window is
 + * full screen on a display whose mode is a scaled HiDPI one ("looks like 1800x1169", drawn
 + * at 3600x2338 and shrunk to the panel), the display is switched to the 1x mode of the same
@@ -127,8 +125,8 @@ diff --git a/dlls/winemac.drv/cocoa_app.m b/dlls/winemac.drv/cocoa_app.m
 +    dispatch_once(&once, ^{
 +        const char* value = getenv("FINEWINE_NATIVE_DISPLAY_MODE");
 +        enabled = value && !strcmp(value, "1");
-     });
-     return enabled;
++    });
++    return enabled;
 +}
 +
 +/* The displays looked at: the mode each had (the one Wine goes on reporting) and the 1x mode
@@ -177,8 +175,8 @@ diff --git a/dlls/winemac.drv/cocoa_app.m b/dlls/winemac.drv/cocoa_app.m
 +    if (!refresh_b) refresh_b = 60;
 +    return refresh_a == refresh_b &&
 +           (CGDisplayModeGetIOFlags(a) & reported) == (CGDisplayModeGetIOFlags(b) & reported);
- }
- 
++}
++
 +/* The 1x mode of the current mode's size in points, if the current mode is a scaled HiDPI
 + * one: a mode with more pixels than points whose pixels are not the panel's own. Only a
 + * mode Wine reports the same way as the current one (refresh rate, flags) is taken: the
@@ -192,7 +190,7 @@ diff --git a/dlls/winemac.drv/cocoa_app.m b/dlls/winemac.drv/cocoa_app.m
 +    NSArray* modes;
 +    CGDisplayModeRef best = NULL;
 +    BOOL best_usable = FALSE;
- 
++
 +    if (CGDisplayModeGetPixelWidth(current) == width && CGDisplayModeGetPixelHeight(current) == height)
 +        return NULL;   /* 1x already */
 +
@@ -302,18 +300,17 @@ diff --git a/dlls/winemac.drv/cocoa_app.m b/dlls/winemac.drv/cocoa_app.m
 +    return current;
 +}
 +
-+
+ 
  @implementation WineApplicationController
  
-     @synthesize keyboardType, lastFlagsChanged;
-@@ -1394,8 +1590,56 @@
+@@ -1372,6 +1568,54 @@ - (void) updateFullscreenWindows
                      displaysCapturedForFullscreen = FALSE;
              }
          }
 +
 +        [self finewineUpdateNativeDisplayModes];
-     }
- 
++    }
++
 +    /* FineWine: FINEWINE_NATIVE_DISPLAY_MODE (finewine_native_display_mode). Holds the displays
 +     * that have a full-screen window of this program on them, while this app is active, in
 +     * their 1x mode, and puts the others back. */
@@ -358,12 +355,10 @@ diff --git a/dlls/winemac.drv/cocoa_app.m b/dlls/winemac.drv/cocoa_app.m
 +            if (finewine_find_native_hold(wanted[j]) < 0)
 +                finewine_hold_native_mode(wanted[j]);
 +        }
-+    }
-+
+     }
+ 
      - (void) activeSpaceDidChange
-     {
-         [self updateFullscreenWindows];
-@@ -1526,6 +1770,17 @@
+@@ -1505,6 +1749,17 @@ - (BOOL) setMode:(CGDisplayModeRef)mode forDisplay:(CGDirectDisplayID)displayID
          BOOL ret = FALSE;
          NSNumber* displayIDKey = [NSNumber numberWithUnsignedInt:displayID];
          CGDisplayModeRef originalMode;
@@ -381,7 +376,7 @@ diff --git a/dlls/winemac.drv/cocoa_app.m b/dlls/winemac.drv/cocoa_app.m
  
          originalMode = (CGDisplayModeRef)originalDisplayModes[displayIDKey];
  
-@@ -1627,7 +1882,10 @@
+@@ -1606,7 +1861,10 @@ - (BOOL) setMode:(CGDisplayModeRef)mode forDisplay:(CGDirectDisplayID)displayID
          }
  
          if (ret)
@@ -392,7 +387,7 @@ diff --git a/dlls/winemac.drv/cocoa_app.m b/dlls/winemac.drv/cocoa_app.m
  
          return ret;
      }
-@@ -3162,6 +3420,9 @@
+@@ -3159,6 +3417,9 @@ - (void)applicationDidResignActive:(NSNotification *)notification
          [self endMouseLook:FALSE];
          if (use_transparent_cursor()) [self updateCursor:FALSE];
          [self releaseMouseCapture];
@@ -403,9 +398,10 @@ diff --git a/dlls/winemac.drv/cocoa_app.m b/dlls/winemac.drv/cocoa_app.m
  
      - (void) applicationDidUnhide:(NSNotification*)aNotification
 diff --git a/dlls/winemac.drv/cocoa_window.h b/dlls/winemac.drv/cocoa_window.h
+index bfe6ca85..0c9e2821 100644
 --- a/dlls/winemac.drv/cocoa_window.h
 +++ b/dlls/winemac.drv/cocoa_window.h
-@@ -116,6 +116,8 @@
+@@ -114,6 +114,8 @@ @interface WineWindow : NSPanel <NSWindowDelegate>
  
      - (NSInteger) minimumLevelForActive:(BOOL)active;
      - (void) updateFullscreen;
@@ -415,9 +411,10 @@ diff --git a/dlls/winemac.drv/cocoa_window.h b/dlls/winemac.drv/cocoa_window.h
      - (void) postKeyEvent:(NSEvent *)theEvent;
      - (void) postBroughtForwardEvent;
 diff --git a/dlls/winemac.drv/cocoa_window.m b/dlls/winemac.drv/cocoa_window.m
+index 0da5601d..7a2382ea 100644
 --- a/dlls/winemac.drv/cocoa_window.m
 +++ b/dlls/winemac.drv/cocoa_window.m
-@@ -1928,6 +1928,17 @@
+@@ -1933,6 +1933,17 @@ - (void) updateFullscreen
          }
      }
  
@@ -435,7 +432,7 @@ diff --git a/dlls/winemac.drv/cocoa_window.m b/dlls/winemac.drv/cocoa_window.m
      /* FineWine: whether this window should be moved into a full-screen Space now. Only a
       * top-level window that is on screen, and only one per program: a second window covering
       * the screen (a backdrop behind the game, say) stays where it is. */
-@@ -3032,6 +3043,8 @@
+@@ -3042,6 +3053,8 @@ - (void) windowDidEnterFullScreen:(NSNotification*)notification
              autoFullScreen = autoFullScreenExitPending = FALSE;
              [super toggleFullScreen:nil];
          }
@@ -444,7 +441,7 @@ diff --git a/dlls/winemac.drv/cocoa_window.m b/dlls/winemac.drv/cocoa_window.m
      }
  
      - (void) windowDidExitFullScreen:(NSNotification*)notification
-@@ -3041,6 +3054,8 @@
+@@ -3053,6 +3066,8 @@ - (void) windowDidExitFullScreen:(NSNotification*)notification
          [self windowDidResize:nil];
          if (pendingOrderOut)
              [self doOrderOut];
@@ -454,9 +451,10 @@ diff --git a/dlls/winemac.drv/cocoa_window.m b/dlls/winemac.drv/cocoa_window.m
  
      - (void) windowDidFailToEnterFullScreen:(NSWindow*)window
 diff --git a/dlls/winemac.drv/display.c b/dlls/winemac.drv/display.c
+index 8b6e80ac..3d6300c1 100644
 --- a/dlls/winemac.drv/display.c
 +++ b/dlls/winemac.drv/display.c
-@@ -896,7 +896,9 @@
+@@ -896,7 +896,9 @@ static void display_get_current_mode(struct macdrv_monitor *monitor, DEVMODEW *d
      CGDirectDisplayID display_id;
  
      display_id = monitor->id;
@@ -468,9 +466,10 @@ diff --git a/dlls/winemac.drv/display.c b/dlls/winemac.drv/display.c
      devmode->dmPosition.x = CGRectGetMinX(monitor->rc_monitor);
      devmode->dmPosition.y = CGRectGetMinY(monitor->rc_monitor);
 diff --git a/dlls/winemac.drv/macdrv_cocoa.h b/dlls/winemac.drv/macdrv_cocoa.h
+index 80c076ff..c5a2e181 100644
 --- a/dlls/winemac.drv/macdrv_cocoa.h
 +++ b/dlls/winemac.drv/macdrv_cocoa.h
-@@ -251,6 +251,7 @@
+@@ -251,6 +251,7 @@ static inline CGPoint cgpoint_win_from_mac(CGPoint point)
  };
  
  extern int macdrv_set_display_mode(CGDirectDisplayID id, CGDisplayModeRef display_mode);

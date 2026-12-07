@@ -21,17 +21,13 @@ dlls/win32u/sysparams.c
   DPI, it was told a screen half the size of the modes it was offered, and its window came
   out twice the screen.
 
-dlls/winemac.drv/opengl.c
-- A "raw" client surface, which is what win32u asks for when it scales the picture itself,
-  has the size it has on the monitor. The Mac driver gave every surface the program's size,
-  so the scaled blit went past the surface and a corner of the picture was seen, magnified.
-
-dlls/winemac.drv/gdi.c
-- GetDeviceCaps(HORZRES/VERTRES) is no longer doubled in high-resolution (Retina) mode. The
-  doubling dates from when the size below it was in Mac points; it is in the calling
-  thread's own units now, so a DPI aware program was told a screen of 6048x3796. Portal 2
-  centres its window by that number and put it half a screen down and to the right, where
-  it also never became a full-screen window.
+dlls/winemac.drv/opengl.c, dlls/winemac.drv/gdi.c
+- Two more fixes were part of this patch on Wine 11.21 and are in Wine itself since 12.0-rc1,
+  so the patch no longer carries them: a "raw" client surface (win32u scaling the picture
+  itself) has the size it has on the monitor, so the scaled blit no longer reaches past the
+  surface and shows a magnified corner; and GetDeviceCaps(HORZRES/VERTRES) is no longer
+  doubled in high-resolution (Retina) mode (upstream d9590c21), which had told a DPI aware
+  program of a 6048x3796 screen and put Portal 2's window half a screen down and right.
 
 dlls/wined3d/swapchain.c
 - The window of an exclusive full-screen swap chain is sized to the mode in real pixels. A
@@ -48,15 +44,14 @@ tests/runtime/d3d9-fullscreen.c as x64 and 32-bit, in Direct3D's exclusive mode 
 screen is at the middle of the Space, and the Mac's display mode does not change.
 
 diff --git a/dlls/win32u/sysparams.c b/dlls/win32u/sysparams.c
+index 87cb5597..6a72c2ad 100644
 --- a/dlls/win32u/sysparams.c
 +++ b/dlls/win32u/sysparams.c
-@@ -320,9 +320,22 @@
+@@ -320,7 +320,22 @@ static UINT gcd( UINT a, UINT b )
  static struct ratio make_ratio( UINT num, UINT den )
  {
      UINT d = gcd( num, den );
 -    struct ratio r = { num / d, den / d };
--    assert( num / d < 65536 );
--    assert( den / d < 65536 );
 +    struct ratio r;
 +
 +    /* FineWine: a ratio is kept as two 16-bit numbers, and upstream stops with an assertion
@@ -76,7 +71,7 @@ diff --git a/dlls/win32u/sysparams.c b/dlls/win32u/sysparams.c
      return r;
  }
  
-@@ -6153,9 +6166,33 @@
+@@ -6185,9 +6200,33 @@ void sysparams_init(void)
          emulate_modeset = IS_OPTION_TRUE( buffer[0] );
      /* FineWine: a render size for the prefix is an emulated display mode (see add_modes) */
      if (finewine_render_scale()) emulate_modeset = TRUE;
@@ -111,13 +106,13 @@ diff --git a/dlls/win32u/sysparams.c b/dlls/win32u/sysparams.c
      {
          if (strstr( app_compat_flags, "HIGHDPIAWARE" )) NtUserSetProcessDpiAwarenessContext( NTUSER_DPI_SYSTEM_AWARE, 0 );
 diff --git a/dlls/win32u/window.c b/dlls/win32u/window.c
+index 557b8b97..e472406e 100644
 --- a/dlls/win32u/window.c
 +++ b/dlls/win32u/window.c
-@@ -347,7 +347,36 @@
+@@ -346,6 +346,35 @@ static RECT get_client_surface_rects( HWND toplevel, HWND hwnd, RECT *monitor_re
  
-     get_win_monitor_dpi( hwnd, &raw_dpi );
-     *monitor_rect = map_dpi_rect( rect, dpi, raw_dpi );
-+
+     *monitor_rect = map_dpi_rect( rect, dpi * scale.den, scale.num );
+ 
 +    /* FineWine: with an emulated display mode, a window larger than the screen it thinks it
 +     * has would be given a picture larger than the real screen, most of it out of sight.
 +     * Direct3D 9's exclusive full screen does this for a program that is not DPI aware in a
@@ -126,10 +121,10 @@ diff --git a/dlls/win32u/window.c b/dlls/win32u/window.c
 +     * its shape. */
 +    if (emulate_modeset)
 +    {
-+        RECT screen = get_virtual_screen_rect( no_dpi, MDT_RAW_DPI );
++        RECT screen = get_virtual_screen_rect( 0, MDT_RAW_DPI );
 +        int screen_w = screen.right - screen.left, screen_h = screen.bottom - screen.top;
 +        int w = monitor_rect->right - monitor_rect->left, h = monitor_rect->bottom - monitor_rect->top;
- 
++
 +        if (screen_w > 0 && screen_h > 0 && w > 0 && h > 0 && (w > screen_w || h > screen_h))
 +        {
 +            if ((INT64)screen_w * h <= (INT64)screen_h * w)
@@ -150,45 +145,11 @@ diff --git a/dlls/win32u/window.c b/dlls/win32u/window.c
      /* use toplevel visible rect relative position, so drivers can then assume it */
      OffsetRect( monitor_rect, monitor_rects.client.left - monitor_rects.visible.left,
                  monitor_rects.client.top - monitor_rects.visible.top );
-diff --git a/dlls/winemac.drv/gdi.c b/dlls/winemac.drv/gdi.c
---- a/dlls/winemac.drv/gdi.c
-+++ b/dlls/winemac.drv/gdi.c
-@@ -225,8 +225,12 @@
-         pthread_mutex_unlock(&device_data_mutex);
-         dev = GET_NEXT_PHYSDEV( dev, pGetDeviceCaps );
-         ret = dev->funcs->pGetDeviceCaps( dev, cap );
--        if ((cap == HORZRES || cap == VERTRES) && retina_on)
--            ret *= 2;
-+        /* FineWine: upstream doubles HORZRES and VERTRES here in high-resolution (Retina)
-+         * mode. That dates from when the size below this was in Mac points. It is the
-+         * display's size in the calling thread's own units now, pixels for a DPI aware
-+         * program: doubled, such a program was told a screen twice the real one
-+         * (6048x3796), and Portal 2, which centres its window by it, put the window half a
-+         * screen down and to the right. */
-         return ret;
-     }
- 
-diff --git a/dlls/winemac.drv/opengl.c b/dlls/winemac.drv/opengl.c
---- a/dlls/winemac.drv/opengl.c
-+++ b/dlls/winemac.drv/opengl.c
-@@ -1147,7 +1147,12 @@
-     if (drawable && drawable->client)
-     {
-         struct macdrv_client_surface *surface = impl_from_client_surface(drawable->client);
--        RECT rect = surface->client.virtual_rect;
-+        /* FineWine: a raw surface is one win32u scales into itself (an emulated display mode:
-+         * it draws the program's picture at its own size off screen and blits it to this
-+         * surface at the size it has on the monitor), so the surface has the monitor's size.
-+         * Upstream takes the virtual size here always; the blit then reached past the surface
-+         * and only a corner of the picture was seen, magnified. */
-+        RECT rect = surface->client.raw ? surface->client.monitor_rect : surface->client.virtual_rect;
-         macdrv_make_context_current(context->context, surface->cocoa_view, cgrect_from_rect(rect));
-         return;
-     }
 diff --git a/dlls/wined3d/swapchain.c b/dlls/wined3d/swapchain.c
+index 4867cb05..ca1d8275 100644
 --- a/dlls/wined3d/swapchain.c
 +++ b/dlls/wined3d/swapchain.c
-@@ -2303,6 +2303,11 @@
+@@ -2310,6 +2310,11 @@ struct wined3d_window_state
      bool set_style;
      bool register_topmost_timer;
      bool set_topmost_timer;
@@ -200,7 +161,7 @@ diff --git a/dlls/wined3d/swapchain.c b/dlls/wined3d/swapchain.c
  };
  
  #define WINED3D_WINDOW_TOPMOST_TIMER_ID 0x4242
-@@ -2327,7 +2332,14 @@
+@@ -2334,7 +2339,14 @@ static DWORD WINAPI set_window_state_thread(void *ctx)
          SetWindowLongW(s->window, GWL_STYLE, s->style);
          SetWindowLongW(s->window, GWL_EXSTYLE, s->exstyle);
      }
@@ -216,7 +177,7 @@ diff --git a/dlls/wined3d/swapchain.c b/dlls/wined3d/swapchain.c
  
      wined3d_filter_messages(s->window, filter);
  
-@@ -2396,6 +2408,7 @@
+@@ -2403,6 +2415,7 @@ HRESULT wined3d_swapchain_state_setup_fullscreen(struct wined3d_swapchain_state
      s->y = y;
      s->width = width;
      s->height = height;
@@ -224,7 +185,7 @@ diff --git a/dlls/wined3d/swapchain.c b/dlls/wined3d/swapchain.c
  
      if (state->style || state->exstyle)
      {
-@@ -2438,6 +2451,7 @@
+@@ -2445,6 +2458,7 @@ void wined3d_swapchain_state_restore_from_fullscreen(struct wined3d_swapchain_st
  
      if (!(s = malloc(sizeof(*s))))
          return;
@@ -232,7 +193,7 @@ diff --git a/dlls/wined3d/swapchain.c b/dlls/wined3d/swapchain.c
  
      s->window = window;
      s->window_pos_after = NULL;
-@@ -2581,8 +2595,13 @@
+@@ -2588,8 +2602,13 @@ HRESULT CDECL wined3d_swapchain_state_set_fullscreen(struct wined3d_swapchain_st
  
              /* Fullscreen -> fullscreen mode change */
              filter = wined3d_filter_messages(window, TRUE);

@@ -23,9 +23,10 @@ Checked with tests/runtime/suite32.c (address space left after 40 threads, Virtu
 an alignment only) and Portal.
 
 diff --git a/dlls/ntdll/unix/virtual.c b/dlls/ntdll/unix/virtual.c
+index 43d5103c..90953bd5 100644
 --- a/dlls/ntdll/unix/virtual.c
 +++ b/dlls/ntdll/unix/virtual.c
-@@ -1920,6 +1920,18 @@
+@@ -2055,6 +2055,18 @@ static void *map_reserved_area( void *limit_low, void *limit_high, size_t size,
  {
      void *start, *end, *ptr = NULL;
      unsigned int area;
@@ -44,7 +45,7 @@ diff --git a/dlls/ntdll/unix/virtual.c b/dlls/ntdll/unix/virtual.c
  
      limit_low = (void *)ROUND_SIZE( 0, limit_low, align_mask );
      limit_high = ROUND_ADDR( limit_high, host_page_mask );
-@@ -1930,6 +1942,7 @@
+@@ -2065,6 +2077,7 @@ static void *map_reserved_area( void *limit_low, void *limit_high, size_t size,
          for (area = find_mem_area( end ); end > limit_low; end = mem_area_end( --area ))
          {
              if (mem_area_state( area ) != AREA_RESERVED) continue;
@@ -52,7 +53,7 @@ diff --git a/dlls/ntdll/unix/virtual.c b/dlls/ntdll/unix/virtual.c
              start = ROUND_ADDR( (char *)mem_area_base( area ) + align_mask, align_mask );
              if (start >= end || (char *)end - (char *)start < size) continue;
              ptr = ROUND_ADDR( (char *)end - size, align_mask );
-@@ -1942,6 +1955,7 @@
+@@ -2077,6 +2090,7 @@ static void *map_reserved_area( void *limit_low, void *limit_high, size_t size,
          for (area = find_mem_area( start ); start < limit_high; start = mem_area_base( ++area ))
          {
              if (mem_area_state( area ) != AREA_RESERVED) continue;
@@ -60,7 +61,7 @@ diff --git a/dlls/ntdll/unix/virtual.c b/dlls/ntdll/unix/virtual.c
              start = ROUND_ADDR( (char *)start + align_mask, align_mask );
              end = min( limit_high, mem_area_end( area ));
              if (start >= end || (char *)end - (char *)start < size) continue;
-@@ -1951,6 +1965,7 @@
+@@ -2086,6 +2100,7 @@ static void *map_reserved_area( void *limit_low, void *limit_high, size_t size,
      }
      if (ptr && anon_mmap_fixed( ptr, size, unix_prot, 0 ) != ptr) ptr = NULL;
      return ptr;
@@ -68,7 +69,7 @@ diff --git a/dlls/ntdll/unix/virtual.c b/dlls/ntdll/unix/virtual.c
  }
  
  /***********************************************************************
-@@ -3758,6 +3773,9 @@
+@@ -4010,6 +4025,9 @@ void virtual_get_system_info( SYSTEM_BASIC_INFORMATION *info, BOOL wow64 )
  #elif defined(_SC_PHYS_PAGES)
      LONG64 phys_pages = sysconf( _SC_PHYS_PAGES );
  
@@ -79,9 +80,10 @@ diff --git a/dlls/ntdll/unix/virtual.c b/dlls/ntdll/unix/virtual.c
  #else
      info->MmHighestPhysicalPage = 0x7fffffff / page_size;
 diff --git a/dlls/wow64/virtual.c b/dlls/wow64/virtual.c
+index ec3c1c46..03fa9e11 100644
 --- a/dlls/wow64/virtual.c
 +++ b/dlls/wow64/virtual.c
-@@ -117,14 +117,20 @@
+@@ -117,14 +117,20 @@ static NTSTATUS mem_extended_parameters_32to64( MEM_EXTENDED_PARAMETER **ret_par
      {
          if (req32->LowestStartingAddress > highest_user_address) return STATUS_INVALID_PARAMETER;
          if (req32->HighestEndingAddress > highest_user_address) return STATUS_INVALID_PARAMETER;

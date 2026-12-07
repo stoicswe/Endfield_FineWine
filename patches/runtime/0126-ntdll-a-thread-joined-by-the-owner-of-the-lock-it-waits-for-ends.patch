@@ -21,15 +21,14 @@ thread) leaves the waiter alone and it gets the lock; x64 and ARM64.
 
 Generated-by: LLM
 
-diff -ru a/dlls/ntdll/sync.c b/dlls/ntdll/sync.c
+diff --git a/dlls/ntdll/sync.c b/dlls/ntdll/sync.c
+index c77960a8..27aab800 100644
 --- a/dlls/ntdll/sync.c
 +++ b/dlls/ntdll/sync.c
-@@ -290,7 +290,57 @@
-     crit->LockSemaphore = 0;
-     return STATUS_SUCCESS;
+@@ -292,6 +292,56 @@ NTSTATUS WINAPI RtlDeleteCriticalSection( RTL_CRITICAL_SECTION *crit )
  }
-+
-+
+ 
+ 
 +#ifdef _WIN64
 +/* FineWine: the thread that owns a critical section can wait, without a timeout, for the thread
 + * that is waiting for that critical section to end (a worker is woken, then joined while its
@@ -65,7 +64,7 @@ diff -ru a/dlls/ntdll/sync.c b/dlls/ntdll/sync.c
 +        && HandleToULong( info.ClientId.UniqueProcess ) == GetCurrentProcessId())
 +    {
 +        volatile HANDLE *slot = (volatile HANDLE *)((char *)info.TebBaseAddress + 0x388);
- 
++
 +        waited = *slot;
 +        /* a pseudo-handle would name this thread here, not the one the owner meant */
 +        if (waited && (LONG_PTR)waited > 0
@@ -79,10 +78,11 @@ diff -ru a/dlls/ntdll/sync.c b/dlls/ntdll/sync.c
 +    return ret;
 +}
 +#endif
- 
++
  /******************************************************************************
   *      RtlpWaitForCriticalSection   (NTDLL.@)
-@@ -316,6 +366,20 @@
+  */
+@@ -316,6 +366,20 @@ NTSTATUS WINAPI RtlpWaitForCriticalSection( RTL_CRITICAL_SECTION *crit )
  
          timeout = (TRACE_ON(relay) ? 300 : 60);
  
@@ -103,17 +103,17 @@ diff -ru a/dlls/ntdll/sync.c b/dlls/ntdll/sync.c
          ERR( "section %p %s wait timed out in thread %04lx, blocked by %04lx, retrying (%u sec)\n",
               crit, debugstr_a(crit_section_get_name(crit)), GetCurrentThreadId(), HandleToULong(crit->OwningThread), timeout );
      }
-diff -ru a/dlls/ntdll/unix/sync.c b/dlls/ntdll/unix/sync.c
+diff --git a/dlls/ntdll/unix/sync.c b/dlls/ntdll/unix/sync.c
+index 69d3df23..efd09b6e 100644
 --- a/dlls/ntdll/unix/sync.c
 +++ b/dlls/ntdll/unix/sync.c
-@@ -2427,11 +2427,19 @@
-     union select_op select_op;
+@@ -2429,10 +2429,18 @@ NTSTATUS WINAPI NtWaitForSingleObject( HANDLE handle, BOOLEAN alertable, const L
      UINT flags = SELECT_INTERRUPTIBLE;
      unsigned int ret;
-+
+ 
 +    struct teb_data *teb_data = get_teb_data( get_thread_data() );  /* not NtCurrentTeb: no x18 */
 +    BOOL record = teb_data && !alertable && !timeout;
- 
++
      TRACE( "handle %p, alertable %u, timeout %s\n", handle, alertable, debugstr_timeout(timeout) );
  
 +    /* FineWine: let a thread that waits for a critical section this thread owns see that this
@@ -126,7 +126,7 @@ diff -ru a/dlls/ntdll/unix/sync.c b/dlls/ntdll/unix/sync.c
          TRACE( "-> %#x\n", ret );
          return ret;
      }
-@@ -2440,6 +2448,7 @@
+@@ -2441,6 +2449,7 @@ NTSTATUS WINAPI NtWaitForSingleObject( HANDLE handle, BOOLEAN alertable, const L
      select_op.wait.op = SELECT_WAIT;
      select_op.wait.handles[0] = wine_server_obj_handle( handle );
      ret = server_wait( &select_op, offsetof( union select_op, wait.handles[1] ), flags, timeout );
@@ -134,10 +134,11 @@ diff -ru a/dlls/ntdll/unix/sync.c b/dlls/ntdll/unix/sync.c
      TRACE( "-> %#x\n", ret );
      return ret;
  }
-diff -ru a/dlls/ntdll/unix/unix_private.h b/dlls/ntdll/unix/unix_private.h
+diff --git a/dlls/ntdll/unix/unix_private.h b/dlls/ntdll/unix/unix_private.h
+index d5fb6dc4..b89ca924 100644
 --- a/dlls/ntdll/unix/unix_private.h
 +++ b/dlls/ntdll/unix/unix_private.h
-@@ -156,6 +156,9 @@
+@@ -156,6 +156,9 @@ struct teb_data
      SYSTEM_SERVICE_TABLE     *syscall_table; /* 214/0370 syscall table */
      struct syscall_frame     *syscall_frame; /* 218/0378 current syscall frame */
      int                       syscall_trace; /* 21c/0380 syscall trace flag */
@@ -147,7 +148,7 @@ diff -ru a/dlls/ntdll/unix/unix_private.h b/dlls/ntdll/unix/unix_private.h
  };
  
  C_ASSERT( sizeof(struct teb_data) <= sizeof(((TEB *)0)->GdiTebBatch) );
-@@ -163,10 +166,12 @@
+@@ -163,10 +166,12 @@ C_ASSERT( sizeof(struct teb_data) <= sizeof(((TEB *)0)->GdiTebBatch) );
  C_ASSERT( offsetof( TEB, GdiTebBatch ) + offsetof( struct teb_data, syscall_table ) == 0x370 );
  C_ASSERT( offsetof( TEB, GdiTebBatch ) + offsetof( struct teb_data, syscall_frame ) == 0x378 );
  C_ASSERT( offsetof( TEB, GdiTebBatch ) + offsetof( struct teb_data, syscall_trace ) == 0x380 );

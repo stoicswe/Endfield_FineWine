@@ -1,0 +1,225 @@
+wineboot: a program that does not answer at shut down as a Mac alert
+
+wineboot's end-task window (a program does not respond while the prefix shuts down) becomes a
+warning NSAlert with Cancel as the default and Terminate Process. The alert is shown without
+blocking (maclook_begin_alert / maclook_alert_answered / maclook_end_alert) so a program that
+quits in the meantime closes it, as it closes the dialog. The caption sentinel for
+maclook_dialog_texts becomes MACLOOK_CAPTION (0x10000), as IDC_STATIC is -1.
+FINEWINE_NATIVE_MESSAGE_BOXES=0 keeps the dialog.
+
+Generated-by: LLM
+
+diff --git a/dlls/appwiz.cpl/addons.c b/dlls/appwiz.cpl/addons.c
+index 3609f5e3..219830a3 100644
+--- a/dlls/appwiz.cpl/addons.c
++++ b/dlls/appwiz.cpl/addons.c
+@@ -829,7 +829,7 @@ static INT_PTR CALLBACK installer_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARA
+ /* The question the dialog asks, as a Mac alert: TRUE when it was answered, *install says how. */
+ static BOOL ask_with_alert(BOOL *install)
+ {
+-    static const int ids[] = { -1, ID_DWL_STATUS, ID_DWL_INSTALL, IDCANCEL };
++    static const int ids[] = { MACLOOK_CAPTION, ID_DWL_STATUS, ID_DWL_INSTALL, IDCANCEL };
+     WCHAR texts[ARRAY_SIZE(ids)][64], *text;
+     struct maclook_alert alert = { 0 };
+     struct maclook_alert_result result;
+diff --git a/dlls/winemac.drv/maclook_client.h b/dlls/winemac.drv/maclook_client.h
+index 803b06c9..0cb3d2d2 100644
+--- a/dlls/winemac.drv/maclook_client.h
++++ b/dlls/winemac.drv/maclook_client.h
+@@ -354,21 +354,18 @@ static inline UINT maclook_put( char *block, UINT *pos, const WCHAR *str )
+     return offset;
+ }
+ 
+-/* FALSE when no alert was shown (not on a Mac, switched off, or no room), and the caller shows
+- * its own dialog. */
+-static inline BOOL maclook_run_alert( const struct maclook_alert *a, struct maclook_alert_result *result )
++/* Shows an alert and returns at once (runtime patch 0136): the number to poll it with
++ * (MACDRV_UNIX_ALERT_POLL) and close it with (MACDRV_UNIX_ALERT_END), or 0 when none is shown. */
++static inline ULONGLONG maclook_begin_alert( const struct maclook_alert *a )
+ {
+     struct macdrv_alert_begin_params begin = { 0 };
+-    struct macdrv_alert_poll_params poll;
+     struct macdrv_alert_request *request;
+     unixlib_handle_t handle;
+     UINT size, pos, i, icon_w = 0, icon_h = 0, *icon = NULL;
+ 
+-    result->button = result->radio = -1;
+-    result->suppression = a->suppression_checked;
+-    if (maclook_env_off( L"FINEWINE_NATIVE_MESSAGE_BOXES" )) return FALSE;
+-    if (a->button_count > MACDRV_ALERT_MAX_BUTTONS || a->radio_count > MACDRV_ALERT_MAX_RADIOS) return FALSE;
+-    if (!(handle = maclook_driver( TRUE ))) return FALSE;
++    if (maclook_env_off( L"FINEWINE_NATIVE_MESSAGE_BOXES" )) return 0;
++    if (a->button_count > MACDRV_ALERT_MAX_BUTTONS || a->radio_count > MACDRV_ALERT_MAX_RADIOS) return 0;
++    if (!(handle = maclook_driver( TRUE ))) return 0;
+ 
+     if (a->custom_icon) icon = maclook_icon_bits( a->custom_icon, &icon_w, &icon_h );
+     size = sizeof(*request) + maclook_wcs_size( a->title ) + maclook_wcs_size( a->text ) +
+@@ -378,7 +375,7 @@ static inline BOOL maclook_run_alert( const struct maclook_alert *a, struct macl
+     if (!(request = HeapAlloc( GetProcessHeap(), HEAP_ZERO_MEMORY, size )))
+     {
+         HeapFree( GetProcessHeap(), 0, icon );
+-        return FALSE;
++        return 0;
+     }
+ 
+     request->size = size;
+@@ -407,14 +404,47 @@ static inline BOOL maclook_run_alert( const struct maclook_alert *a, struct macl
+     HeapFree( GetProcessHeap(), 0, icon );
+ 
+     begin.request = (ULONG_PTR)request;
+-    if (__wine_unix_call( handle, MACDRV_UNIX_ALERT_BEGIN, &begin ) || !begin.handle)
+-    {
+-        HeapFree( GetProcessHeap(), 0, request );
+-        return FALSE;
+-    }
++    if (__wine_unix_call( handle, MACDRV_UNIX_ALERT_BEGIN, &begin )) begin.handle = 0;
+     HeapFree( GetProcessHeap(), 0, request );
++    return begin.handle;
++}
+ 
+-    maclook_wait( handle, begin.handle, a->owner, &poll, a->on_help, a->context );
++/* The answer of an alert maclook_begin_alert showed: FALSE while it is still open. */
++static inline BOOL maclook_alert_answered( ULONGLONG alert, struct maclook_alert_result *result )
++{
++    struct macdrv_alert_poll_params poll = { alert };
++    unixlib_handle_t handle = maclook_driver( FALSE );
++
++    result->button = result->radio = -1;
++    result->suppression = FALSE;
++    if (!handle || __wine_unix_call( handle, MACDRV_UNIX_ALERT_POLL, &poll )) return TRUE;
++    if (poll.status == MACDRV_ALERT_PENDING) return FALSE;
++    if (poll.status == MACDRV_ALERT_ANSWERED) result->button = poll.button;
++    result->radio = poll.radio;
++    result->suppression = poll.suppression;
++    return TRUE;
++}
++
++static inline void maclook_end_alert( ULONGLONG alert )
++{
++    struct macdrv_alert_end_params end = { alert };
++    unixlib_handle_t handle = maclook_driver( FALSE );
++
++    if (alert && handle) __wine_unix_call( handle, MACDRV_UNIX_ALERT_END, &end );
++}
++
++/* FALSE when no alert was shown (not on a Mac, switched off, or no room), and the caller shows
++ * its own dialog. */
++static inline BOOL maclook_run_alert( const struct maclook_alert *a, struct maclook_alert_result *result )
++{
++    struct macdrv_alert_poll_params poll;
++    ULONGLONG alert;
++
++    result->button = result->radio = -1;
++    result->suppression = a->suppression_checked;
++    if (!(alert = maclook_begin_alert( a ))) return FALSE;
++
++    maclook_wait( maclook_driver( FALSE ), alert, a->owner, &poll, a->on_help, a->context );
+     if (poll.status == MACDRV_ALERT_ANSWERED) result->button = poll.button;
+     result->radio = poll.radio;
+     result->suppression = poll.suppression;
+@@ -627,6 +657,8 @@ static inline INT_PTR CALLBACK maclook_hidden_dialog_proc( HWND hwnd, UINT msg,
+     return msg == WM_INITDIALOG;
+ }
+ 
++#define MACLOOK_CAPTION 0x10000     /* in maclook_dialog_texts: the dialog's caption */
++
+ static inline BOOL maclook_dialog_texts( HINSTANCE instance, const WCHAR *name, const int *ids, UINT count,
+                                          WCHAR (*texts)[64] )
+ {
+@@ -637,7 +669,7 @@ static inline BOOL maclook_dialog_texts( HINSTANCE instance, const WCHAR *name,
+     for (i = 0; i < count; i++)
+     {
+         texts[i][0] = 0;
+-        if (ids[i] == -1) GetWindowTextW( hwnd, texts[i], 64 );
++        if (ids[i] == MACLOOK_CAPTION) GetWindowTextW( hwnd, texts[i], 64 );
+         else GetDlgItemTextW( hwnd, ids[i], texts[i], 64 );
+     }
+     DestroyWindow( hwnd );
+diff --git a/programs/wineboot/shutdown.c b/programs/wineboot/shutdown.c
+index 335eaa88..618dfa78 100644
+--- a/programs/wineboot/shutdown.c
++++ b/programs/wineboot/shutdown.c
+@@ -27,6 +27,9 @@
+ #include "wine/debug.h"
+ 
+ #include "resource.h"
++#include "wingdi.h"
++#include "winternl.h"
++#include "../../dlls/winemac.drv/maclook_client.h"
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(wineboot);
+ 
+@@ -121,8 +124,34 @@ struct endtask_dlg_data
+     struct window_info *win;
+     BOOL cancelled;
+     BOOL terminated;
++    ULONGLONG alert;    /* FineWine: the Mac alert shown instead of the dialog, or 0 */
+ };
+ 
++/* FineWine (runtime patch 0136): on a Mac the question is an alert with the dialog's words and
++ * buttons, while the dialog stays hidden and the wait goes on; a timer asks for the answer.
++ * FINEWINE_NATIVE_MESSAGE_BOXES=0 shows the dialog. */
++static void endtask_alert( HWND hwnd, struct endtask_dlg_data *data )
++{
++    static const int ids[] = { MACLOOK_CAPTION, IDC_STATIC, IDOK, IDCANCEL };
++    WCHAR texts[ARRAY_SIZE(ids)][64], *text;
++    struct maclook_alert alert = { 0 };
++
++    if (!maclook_driver( TRUE )) return;
++    if (!maclook_dialog_texts( GetModuleHandleW(NULL), MAKEINTRESOURCEW(IDD_ENDTASK), ids, ARRAY_SIZE(ids), texts ))
++        return;
++    if (!(text = maclook_dialog_text( GetModuleHandleW(NULL), MAKEINTRESOURCEW(IDD_ENDTASK), IDC_STATIC ))) return;
++    alert.title = texts[0];
++    alert.text = text;
++    alert.icon = MACDRV_ALERT_ICON_WARNING;
++    alert.button_count = 2;
++    alert.buttons[0] = texts[3];    /* Cancel is the dialog's default button */
++    alert.buttons[1] = texts[2];
++    alert.cancel_button = 0;
++    alert.radio_default = ~0u;
++    if ((data->alert = maclook_begin_alert( &alert ))) SetTimer( hwnd, 1, 100, NULL );
++    HeapFree( GetProcessHeap(), 0, text );
++}
++
+ static INT_PTR CALLBACK endtask_dlg_proc( HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam )
+ {
+     struct endtask_dlg_data *data;
+@@ -132,8 +161,29 @@ static INT_PTR CALLBACK endtask_dlg_proc( HWND hwnd, UINT msg, WPARAM wparam, LP
+     {
+     case WM_INITDIALOG:
+         SetWindowLongPtrW( hwnd, DWLP_USER, lparam );
+-        ShowWindow( hwnd, SW_SHOWNORMAL );
++        endtask_alert( hwnd, (struct endtask_dlg_data *)lparam );
++        if (!((struct endtask_dlg_data *)lparam)->alert) ShowWindow( hwnd, SW_SHOWNORMAL );
++        return TRUE;
++    case WM_TIMER:
++    {
++        struct maclook_alert_result result;
++
++        data = (struct endtask_dlg_data *)GetWindowLongPtrW( hwnd, DWLP_USER );
++        if (!data->alert || !maclook_alert_answered( data->alert, &result )) return TRUE;
++        KillTimer( hwnd, 1 );
++        maclook_end_alert( data->alert );
++        data->alert = 0;
++        SendMessageW( hwnd, WM_COMMAND, MAKEWPARAM(result.button == 1 ? IDOK : IDCANCEL, BN_CLICKED), 0 );
+         return TRUE;
++    }
++    case WM_DESTROY:
++        data = (struct endtask_dlg_data *)GetWindowLongPtrW( hwnd, DWLP_USER );
++        if (data && data->alert)
++        {
++            maclook_end_alert( data->alert );
++            data->alert = 0;
++        }
++        break;
+     case WM_COMMAND:
+         data = (struct endtask_dlg_data *)GetWindowLongPtrW( hwnd, DWLP_USER );
+         switch (wparam)
+@@ -185,6 +235,7 @@ static LRESULT send_messages_with_timeout_dialog(
+     dlg_data.win = win;
+     dlg_data.terminated = FALSE;
+     dlg_data.cancelled = FALSE;
++    dlg_data.alert = 0;
+ 
+     for (i = 0; i < count; i++)
+     {

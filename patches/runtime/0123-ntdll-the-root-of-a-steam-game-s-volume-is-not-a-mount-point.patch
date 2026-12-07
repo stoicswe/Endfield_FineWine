@@ -12,10 +12,11 @@ STEAM_COMPAT_INSTALL_PATH and is not with STEAM_COMPAT_INSTALL_PATH=/.
 
 Generated-by: LLM
 
-diff -ru a/dlls/ntdll/unix/file.c b/dlls/ntdll/unix/file.c
+diff --git a/dlls/ntdll/unix/file.c b/dlls/ntdll/unix/file.c
+index 0a8fa92b..2db39ed5 100644
 --- a/dlls/ntdll/unix/file.c
 +++ b/dlls/ntdll/unix/file.c
-@@ -1494,8 +1494,19 @@
+@@ -1495,8 +1495,19 @@ static int get_file_info( const char *path, struct stat *st, ULONG *attr, ULONG
          if (!stat( parent_path, &parent_st )
                  && (st->st_dev != parent_st.st_dev || st->st_ino == parent_st.st_ino))
          {

@@ -40,9 +40,10 @@ Verified: both modules build for aarch64 (ARM64EC) and i386. Not run: no game wa
 tests/runtime/audio-endpoints.c has not been run against the runtime.
 
 diff --git a/dlls/mmdevapi/devenum.c b/dlls/mmdevapi/devenum.c
+index 81432089..9ef4ae1e 100644
 --- a/dlls/mmdevapi/devenum.c
 +++ b/dlls/mmdevapi/devenum.c
-@@ -366,10 +366,9 @@
+@@ -366,10 +366,9 @@ static HRESULT MMDevice_SetPropValue(const GUID *devguid, DWORD flow, REFPROPERT
      return hr;
  }
  
@@ -54,7 +55,7 @@ diff --git a/dlls/mmdevapi/devenum.c b/dlls/mmdevapi/devenum.c
      char *dev_name;
      unsigned int size = 0;
  
-@@ -381,7 +380,7 @@
+@@ -381,7 +380,7 @@ static HRESULT set_driver_prop_value(GUID *id, const EDataFlow flow, const PROPE
      params.device      = dev_name;
      params.guid        = id;
      params.prop        = prop;
@@ -63,7 +64,7 @@ diff --git a/dlls/mmdevapi/devenum.c b/dlls/mmdevapi/devenum.c
      params.buffer      = NULL;
      params.buffer_size = &size;
  
-@@ -404,12 +403,21 @@
+@@ -404,12 +403,21 @@ static HRESULT set_driver_prop_value(GUID *id, const EDataFlow flow, const PROPE
  
      free(dev_name);
  
@@ -87,7 +88,7 @@ diff --git a/dlls/mmdevapi/devenum.c b/dlls/mmdevapi/devenum.c
  }
  
  struct product_name_overrides
-@@ -437,6 +445,76 @@
+@@ -437,6 +445,76 @@ static const WCHAR *find_product_name_override(const WCHAR *device_id)
      return NULL;
  }
  
@@ -164,7 +165,7 @@ diff --git a/dlls/mmdevapi/devenum.c b/dlls/mmdevapi/devenum.c
  /* Creates or updates the state of a device
   * If GUID is null, a random guid will be assigned
   * and the device will be created
-@@ -565,6 +643,12 @@
+@@ -565,6 +643,12 @@ static MMDevice *MMDevice_Create(const WCHAR *name, GUID *id, EDataFlow flow, DW
          RegCloseKey(key);
      }
  
@@ -177,7 +178,7 @@ diff --git a/dlls/mmdevapi/devenum.c b/dlls/mmdevapi/devenum.c
      if (setdefault)
      {
          if (flow == eRender)
-@@ -668,6 +752,7 @@
+@@ -668,6 +752,7 @@ static HRESULT set_format(MMDevice *dev)
  HRESULT load_driver_devices(EDataFlow flow)
  {
      struct get_endpoint_ids_params params;
@@ -185,7 +186,7 @@ diff --git a/dlls/mmdevapi/devenum.c b/dlls/mmdevapi/devenum.c
      UINT i;
  
      params.flow = flow;
-@@ -697,6 +782,10 @@
+@@ -697,6 +782,10 @@ HRESULT load_driver_devices(EDataFlow flow)
  end:
      free(params.endpoints);
  
@@ -197,9 +198,10 @@ diff --git a/dlls/mmdevapi/devenum.c b/dlls/mmdevapi/devenum.c
  }
  
 diff --git a/dlls/setupapi/devinst.c b/dlls/setupapi/devinst.c
+index 58699d1e..833aecba 100644
 --- a/dlls/setupapi/devinst.c
 +++ b/dlls/setupapi/devinst.c
-@@ -3039,6 +3039,13 @@
+@@ -3045,6 +3045,13 @@ BOOL WINAPI SetupDiGetDeviceRegistryPropertyA(HDEVINFO devinfo,
          return TRUE;
      }
  

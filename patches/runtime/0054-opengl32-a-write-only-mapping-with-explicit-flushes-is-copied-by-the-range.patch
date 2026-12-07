@@ -17,7 +17,7 @@ draw before, 20 us after (the same program as 64-bit: 14.5 us).
 tests/runtime/gl-buffer-offsets.c maps a buffer this way and checks what arrives.
 
 diff --git a/dlls/opengl32/unix_wgl.c b/dlls/opengl32/unix_wgl.c
-index 26136a0..cbc18b8 100644
+index 142eefb8..0e29acae 100644
 --- a/dlls/opengl32/unix_wgl.c
 +++ b/dlls/opengl32/unix_wgl.c
 @@ -62,6 +62,7 @@ struct buffer
@@ -28,7 +28,7 @@ index 26136a0..cbc18b8 100644
      void *vm_ptr;
      SIZE_T vm_size;
      BOOL pinned;
-@@ -1378,6 +1379,14 @@ static void flush_buffer( TEB *teb, struct buffer *buffer, size_t offset, size_t
+@@ -1367,6 +1368,14 @@ static void flush_buffer( TEB *teb, struct buffer *buffer, size_t offset, size_t
      };
      VkResult vr;
  
@@ -43,7 +43,7 @@ index 26136a0..cbc18b8 100644
      if (!buffer->vk_memory) return;
  
      vr = buffer->vk_device->p_vkFlushMappedMemoryRanges( buffer->vk_device->vk_device, 1, &memory_range );
-@@ -1687,6 +1696,21 @@ static void *wow64_map_buffer( TEB *teb, struct buffer *buffer, GLenum target, G
+@@ -1676,6 +1685,21 @@ static void *wow64_map_buffer( TEB *teb, struct buffer *buffer, GLenum target, G
      if (!buffer_vm_alloc( teb, buffer, length + (offset & 0xf) )) goto unmap;
      buffer->map_ptr = (char *)buffer->vm_ptr + (offset & 0xf);
      buffer->copy_length = (access & GL_MAP_WRITE_BIT) ? length : 0;
@@ -65,7 +65,7 @@ index 26136a0..cbc18b8 100644
      if (!(access & (GL_MAP_INVALIDATE_RANGE_BIT | GL_MAP_INVALIDATE_BUFFER_BIT)))
      {
          static int once;
-@@ -1873,6 +1897,7 @@ static BOOL wow64_unmap_buffer( TEB *teb, struct buffer *buffer )
+@@ -1862,6 +1886,7 @@ static BOOL wow64_unmap_buffer( TEB *teb, struct buffer *buffer )
          buffer->copy_length = 0;
      }
  

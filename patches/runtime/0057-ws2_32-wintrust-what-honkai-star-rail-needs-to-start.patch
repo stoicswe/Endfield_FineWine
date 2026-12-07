@@ -21,7 +21,7 @@ These get the game past a check of its own; that is a decision of the project's 
 (2026-11-23). Not tried with the game itself when written.
 
 diff --git a/dlls/wintrust/crypt.c b/dlls/wintrust/crypt.c
-index ad6f264..1a311c2 100644
+index ad6f264c..1a311c24 100644
 --- a/dlls/wintrust/crypt.c
 +++ b/dlls/wintrust/crypt.c
 @@ -463,6 +463,38 @@ BOOL WINAPI CryptCATAdminCalcHashFromFileHandle2(HCATADMIN catAdmin, HANDLE hFil
@@ -120,10 +120,10 @@ index ad6f264..1a311c2 100644
          flags || !info || info->cbStruct != sizeof(*info))
      {
 diff --git a/dlls/ws2_32/socket.c b/dlls/ws2_32/socket.c
-index b398d80..de40370 100644
+index 8ed97425..5d16d408 100644
 --- a/dlls/ws2_32/socket.c
 +++ b/dlls/ws2_32/socket.c
-@@ -1367,6 +1367,36 @@ int WINAPI closesocket( SOCKET s )
+@@ -1376,6 +1376,36 @@ int WINAPI closesocket( SOCKET s )
  /***********************************************************************
   *      connect   (ws2_32.4)
   */
@@ -160,7 +160,7 @@ index b398d80..de40370 100644
  int WINAPI connect( SOCKET s, const struct sockaddr *addr, int len )
  {
      struct afd_connect_params *params;
-@@ -1376,6 +1406,13 @@ int WINAPI connect( SOCKET s, const struct sockaddr *addr, int len )
+@@ -1385,6 +1415,13 @@ int WINAPI connect( SOCKET s, const struct sockaddr *addr, int len )
  
      TRACE( "socket %#Ix, addr %s, len %d\n", s, debugstr_sockaddr(addr), len );
  

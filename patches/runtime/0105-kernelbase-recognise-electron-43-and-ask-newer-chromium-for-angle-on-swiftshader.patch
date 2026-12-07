@@ -13,9 +13,11 @@ properly") until also given --use-angle=swiftshader --use-gl=angle; those are no
 default. Tried on the Paradox Launcher 2026.15: window shown and drawn (user confirmed). Not
 yet retried with HoYoPlay; FINEWINE_CHROMIUM_FLAGS still overrides the whole set.
 
+diff --git a/dlls/kernelbase/process.c b/dlls/kernelbase/process.c
+index 1ac6d50e..f224aa3f 100644
 --- a/dlls/kernelbase/process.c
 +++ b/dlls/kernelbase/process.c
-@@ -1339,11 +1339,14 @@
+@@ -1349,11 +1349,14 @@ void init_startup_info( RTL_USER_PROCESS_PARAMETERS *params )
   * The window stays blank. So Chromium is asked for both things that avoid it: to do that work
   * inside the main process (--in-process-gpu) and to draw in software (--disable-gpu,
   * --disable-gpu-compositing). A launcher's pages do not need more. The main process passes
@@ -33,7 +35,7 @@ yet retried with HoYoPlay; FINEWINE_CHROMIUM_FLAGS still overrides the whole set
   * which is later. Chromium's own child processes (started with --type=) are left alone.
   * It must be done here and not by whoever starts the program: other programs live in the same
   * folder (the launcher's 7z.exe, updaters, crash reporters) and choke on the switches.
-@@ -1363,7 +1366,8 @@
+@@ -1373,7 +1376,8 @@ void finewine_check_chromium(void)
       * disappear, so chrome_elf.dll, which would catch them, is deliberately not looked for. */
      if (!GetModuleHandleW( L"libcef.dll" ))
      {
@@ -43,7 +45,7 @@ yet retried with HoYoPlay; FINEWINE_CHROMIUM_FLAGS still overrides the whole set
          len = GetModuleFileNameW( NULL, path, ARRAY_SIZE(path) );
          if (!len || len + 32 >= ARRAY_SIZE(path) || !(end = wcsrchr( path, '\\' ))) return;
          wcscpy( end + 1, L"chrome_100_percent.pak" );
-@@ -1373,7 +1377,7 @@
+@@ -1383,7 +1387,7 @@ void finewine_check_chromium(void)
  
      if (wcsstr( command_lineW, L"--type=" ) || wcsstr( command_lineW, L"--disable-gpu-compositing" )) return;
      len = GetEnvironmentVariableW( L"FINEWINE_CHROMIUM_FLAGS", flags, ARRAY_SIZE(flags) );

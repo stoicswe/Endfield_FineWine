@@ -25,13 +25,14 @@ write to a fresh 64 KB piece takes 1.9 us instead of 0.9, a decommit 2.6 us inst
 Off by default until it has been run with games: it changes what backs nearly all of a
 program's memory.
 
---- a/dlls/ntdll/unix/virtual.c	2026-11-18 16:22:34
-+++ b/dlls/ntdll/unix/virtual.c	2026-11-18 16:28:38
-@@ -287,7 +287,65 @@
- 
+diff --git a/dlls/ntdll/unix/virtual.c b/dlls/ntdll/unix/virtual.c
+index 253aa1e5..ffa7e16a 100644
+--- a/dlls/ntdll/unix/virtual.c
++++ b/dlls/ntdll/unix/virtual.c
+@@ -312,6 +312,64 @@ void *anon_mmap_alloc( size_t size, int prot )
      return mmap( NULL, size, prot, MAP_PRIVATE | MAP_ANON, -1, 0 );
  }
-+
+ 
 +#ifdef __APPLE__
 +/* FineWine: zero pages (FINEWINE_ZERO_PAGES=1, off by default).
 + *
@@ -50,7 +51,7 @@ program's memory.
 + * Such memory can be made executable like anonymous memory can. */
 +static int zero_pages_fd = -1;
 +static const size_t zero_pages_size = 32 * 1024 * 1024;
- 
++
 +static void zero_pages_init(void)
 +{
 +    const char *env = getenv( "FINEWINE_ZERO_PAGES" ), *tmp = getenv( "TMPDIR" );
@@ -93,7 +94,7 @@ program's memory.
  static inline UINT_PTR make_mem_area( void *base, enum area_state state )
  {
      return (UINT_PTR)base | state;
-@@ -2370,6 +2428,10 @@
+@@ -2586,6 +2644,10 @@ static NTSTATUS decommit_pages( struct file_view *view, char *base, size_t size
      }
      else host_end = ROUND_ADDR( base + size, host_page_mask );
  
@@ -104,7 +105,7 @@ program's memory.
      if (host_start < host_end) anon_mmap_fixed( host_start, host_end - host_start, PROT_NONE, 0 );
      /* FineWine: memory that is committed again after being decommitted must read as zeroes.
       * Whole host pages get that from the fresh mapping above. Where the host's pages are larger
-@@ -3581,6 +3643,9 @@
+@@ -3818,6 +3880,9 @@ void virtual_init(void)
  
      mem_areas = anon_mmap_alloc( mem_areas_size * sizeof(*mem_areas), PROT_READ | PROT_WRITE );
      memcpy( mem_areas, initial_mem_areas, mem_areas_count * sizeof(*mem_areas) );
@@ -114,11 +115,10 @@ program's memory.
  
      if (preload_info) for (int i = 0; preload_info[i].size; i++)
      {
-@@ -4407,6 +4472,15 @@
-     status = map_view( &view, NULL, size, 0, VPROT_READ | VPROT_WRITE | VPROT_COMMITTED,
+@@ -4683,6 +4748,15 @@ NTSTATUS virtual_alloc_thread_stack( INITIAL_TEB *stack, ULONG_PTR limit_low, UL
                         limit_low, limit_high, 0 );
      if (status != STATUS_SUCCESS) goto done;
-+
+ 
 +#ifdef __APPLE__
 +    /* FineWine: a stack is committed whole and mostly never touched; see zero_pages_init */
 +    if (zero_pages_fd != -1)
@@ -127,10 +127,11 @@ program's memory.
 +        mprotect_range( view->base, view->size, 0, 0 );
 +    }
 +#endif
- 
++
  #ifdef VALGRIND_STACK_REGISTER
      VALGRIND_STACK_REGISTER( view->base, (char *)view->base + view->size );
-@@ -5175,6 +5249,15 @@
+ #endif
+@@ -5463,6 +5537,15 @@ static NTSTATUS allocate_virtual_memory( void **ret, SIZE_T *size_ptr, ULONG typ
              if (status == STATUS_SUCCESS)
              {
                  base = view->base;
@@ -143,6 +144,6 @@ program's memory.
 +                }
 +                else
 +#endif
-                 if (vprot & VPROT_EXEC || force_exec_prot) mprotect_range( base, size, 0, 0 );
+                 if (vprot & VPROT_EXEC || needs_force_exec( base )) mprotect_range( base, size, 0, 0 );
              }
          }

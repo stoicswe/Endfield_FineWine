@@ -17,9 +17,11 @@ The WSABUF entries themselves already went through ULongToPtr.
 Tested with a small wininet program, 32- and 64-bit: http and https fetches answered 200
 (before: 32-bit failed with 10014 / 12157).
 
+diff --git a/dlls/ntdll/unix/socket.c b/dlls/ntdll/unix/socket.c
+index 3041cdad..ebeed34d 100644
 --- a/dlls/ntdll/unix/socket.c
 +++ b/dlls/ntdll/unix/socket.c
-@@ -96,7 +96,10 @@
+@@ -99,7 +99,10 @@
  
  WINE_DEFAULT_DEBUG_CHANNEL(winsock);
  

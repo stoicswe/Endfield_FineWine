@@ -87,6 +87,7 @@ The shared header include/wine/dualsense_pad.h is listed in include/Makefile.in,
 there must be: without it makedep stops configure ("wine/dualsense_pad.h: No such file").
 
 diff --git a/dlls/winebus.sys/bus_iohid.c b/dlls/winebus.sys/bus_iohid.c
+index ebfccd49..7cce8cc0 100644
 --- a/dlls/winebus.sys/bus_iohid.c
 +++ b/dlls/winebus.sys/bus_iohid.c
 @@ -24,6 +24,11 @@
@@ -114,7 +115,7 @@ diff --git a/dlls/winebus.sys/bus_iohid.c b/dlls/winebus.sys/bus_iohid.c
  #undef ULONG
  #undef E_INVALIDARG
  #undef E_OUTOFMEMORY
-@@ -136,8 +147,553 @@
+@@ -136,8 +147,553 @@ struct iohid_device
      struct unix_device unix_device;
      IOHIDDeviceRef device;
      uint8_t *buffer;
@@ -125,7 +126,7 @@ diff --git a/dlls/winebus.sys/bus_iohid.c b/dlls/winebus.sys/bus_iohid.c
 +    const char *model;
 +    BOOL told_motors, told_triggers, told_power;
  };
-+
+ 
 +/* From MacGameFix: a DualSense or DualSense Edge on Bluetooth, shown to games as
 + * the same pad on a USB cable.
 + *
@@ -656,7 +657,7 @@ diff --git a/dlls/winebus.sys/bus_iohid.c b/dlls/winebus.sys/bus_iohid.c
 +    }
 +    pad->running = FALSE;
 +}
- 
++
 +static void bt_pad_destroy(struct bt_pad *pad)
 +{
 +    bt_pad_stop(pad);
@@ -668,7 +669,7 @@ diff --git a/dlls/winebus.sys/bus_iohid.c b/dlls/winebus.sys/bus_iohid.c
  static inline struct iohid_device *impl_from_unix_device(struct unix_device *iface)
  {
      return CONTAINING_RECORD(iface, struct iohid_device, unix_device);
-@@ -173,11 +729,33 @@
+@@ -173,11 +729,33 @@ static void handle_IOHIDDeviceIOHIDReportCallback(void *context,
          uint32_t reportID, uint8_t *report, CFIndex report_length)
  {
      struct unix_device *iface = (struct unix_device *)context;
@@ -702,7 +703,7 @@ diff --git a/dlls/winebus.sys/bus_iohid.c b/dlls/winebus.sys/bus_iohid.c
  }
  
  static NTSTATUS iohid_device_start(struct unix_device *iface)
-@@ -191,6 +769,7 @@
+@@ -191,6 +769,7 @@ static NTSTATUS iohid_device_start(struct unix_device *iface)
      impl->buffer = malloc(length);
  
      IOHIDDeviceRegisterInputReportCallback(impl->device, impl->buffer, length, handle_IOHIDDeviceIOHIDReportCallback, iface);
@@ -710,7 +711,7 @@ diff --git a/dlls/winebus.sys/bus_iohid.c b/dlls/winebus.sys/bus_iohid.c
      return STATUS_SUCCESS;
  }
  
-@@ -199,6 +778,7 @@
+@@ -199,6 +778,7 @@ static void iohid_device_stop(struct unix_device *iface)
      struct iohid_device *impl = impl_from_unix_device(iface);
  
      IOHIDDeviceRegisterInputReportCallback(impl->device, NULL, 0, NULL, NULL);
@@ -718,7 +719,7 @@ diff --git a/dlls/winebus.sys/bus_iohid.c b/dlls/winebus.sys/bus_iohid.c
  
      pthread_mutex_lock(&iohid_cs);
      list_remove(&impl->unix_device.entry);
-@@ -213,6 +793,18 @@
+@@ -213,6 +793,18 @@ static NTSTATUS iohid_device_get_report_descriptor(struct unix_device *iface, BY
      int data_length = CFDataGetLength(data);
      const UInt8 *ptr;
  
@@ -737,7 +738,7 @@ diff --git a/dlls/winebus.sys/bus_iohid.c b/dlls/winebus.sys/bus_iohid.c
      *out_length = data_length;
      if (length < data_length)
          return STATUS_BUFFER_TOO_SMALL;
-@@ -226,8 +818,66 @@
+@@ -226,8 +818,66 @@ static void iohid_device_set_output_report(struct unix_device *iface, HID_XFER_P
  {
      IOReturn result;
      struct iohid_device *impl = impl_from_unix_device(iface);
@@ -806,7 +807,7 @@ diff --git a/dlls/winebus.sys/bus_iohid.c b/dlls/winebus.sys/bus_iohid.c
      if (result == kIOReturnSuccess)
      {
          io->Information = packet->reportBufferLen;
-@@ -265,6 +915,20 @@
+@@ -265,6 +915,20 @@ static void iohid_device_set_feature_report(struct unix_device *iface, HID_XFER_
      IOReturn result;
      struct iohid_device *impl = impl_from_unix_device(iface);
  
@@ -827,7 +828,7 @@ diff --git a/dlls/winebus.sys/bus_iohid.c b/dlls/winebus.sys/bus_iohid.c
      result = IOHIDDeviceSetReport(impl->device, kIOHIDReportTypeFeature, packet->reportId,
                                    packet->reportBuffer, packet->reportBufferLen);
      if (result == kIOReturnSuccess)
-@@ -391,6 +1055,7 @@
+@@ -391,6 +1055,7 @@ static void handle_DeviceMatchingCallback(void *context, IOReturn result, void *
      struct iohid_device *impl;
      USAGE_AND_PAGE usages;
      CFStringRef str;
@@ -835,7 +836,7 @@ diff --git a/dlls/winebus.sys/bus_iohid.c b/dlls/winebus.sys/bus_iohid.c
  
      usages.UsagePage = CFNumberToDWORD(IOHIDDeviceGetProperty(IOHIDDevice, CFSTR(kIOHIDPrimaryUsagePageKey)));
      usages.Usage = CFNumberToDWORD(IOHIDDeviceGetProperty(IOHIDDevice, CFSTR(kIOHIDPrimaryUsageKey)));
-@@ -408,6 +1073,8 @@
+@@ -408,6 +1073,8 @@ static void handle_DeviceMatchingCallback(void *context, IOReturn result, void *
          else if (!CFStringCompare(str, CFSTR(kIOHIDTransportUSBValue), 0))
              desc.bus_type = BUS_TYPE_USB;
      }
@@ -844,7 +845,7 @@ diff --git a/dlls/winebus.sys/bus_iohid.c b/dlls/winebus.sys/bus_iohid.c
  
      if (usages.UsagePage != HID_USAGE_PAGE_GENERIC ||
          !(usages.Usage == HID_USAGE_GENERIC_JOYSTICK || usages.Usage == HID_USAGE_GENERIC_GAMEPAD))
-@@ -420,7 +1087,11 @@
+@@ -420,7 +1087,11 @@ static void handle_DeviceMatchingCallback(void *context, IOReturn result, void *
          return;
      }
  
@@ -857,7 +858,7 @@ diff --git a/dlls/winebus.sys/bus_iohid.c b/dlls/winebus.sys/bus_iohid.c
  
      if (IOHIDDeviceOpen(IOHIDDevice, 0) != kIOReturnSuccess)
      {
-@@ -436,6 +1107,20 @@
+@@ -436,6 +1107,20 @@ static void handle_DeviceMatchingCallback(void *context, IOReturn result, void *
      str = IOHIDDeviceGetProperty(IOHIDDevice, CFSTR(kIOHIDSerialNumberKey));
      if (str) CFStringToWSTR(str, desc.serialnumber, ARRAY_SIZE(desc.serialnumber));
  
@@ -878,7 +879,7 @@ diff --git a/dlls/winebus.sys/bus_iohid.c b/dlls/winebus.sys/bus_iohid.c
      if (IOHIDDeviceConformsTo(IOHIDDevice, kHIDPage_GenericDesktop, kHIDUsage_GD_GamePad) ||
         IOHIDDeviceConformsTo(IOHIDDevice, kHIDPage_GenericDesktop, kHIDUsage_GD_Joystick))
      {
-@@ -449,6 +1134,13 @@
+@@ -449,6 +1134,13 @@ static void handle_DeviceMatchingCallback(void *context, IOReturn result, void *
      list_add_tail(&device_list, &impl->unix_device.entry);
      impl->device = IOHIDDevice;
      impl->buffer = NULL;
@@ -893,9 +894,10 @@ diff --git a/dlls/winebus.sys/bus_iohid.c b/dlls/winebus.sys/bus_iohid.c
      bus_event_queue_device_created(&event_queue, &impl->unix_device, &desc);
  }
 diff --git a/dlls/winebus.sys/main.c b/dlls/winebus.sys/main.c
+index 1970ce29..a91dfe53 100644
 --- a/dlls/winebus.sys/main.c
 +++ b/dlls/winebus.sys/main.c
-@@ -832,6 +832,7 @@
+@@ -832,6 +832,7 @@ static NTSTATUS handle_IRP_MN_QUERY_ID(DEVICE_OBJECT *device, IRP *irp)
          case BusQueryContainerID:
          {
              struct device_extension *ext = (struct device_extension *)device->DeviceExtension;
@@ -903,7 +905,7 @@ diff --git a/dlls/winebus.sys/main.c b/dlls/winebus.sys/main.c
  
              TRACE("BusQueryContainerID\n");
  
-@@ -840,8 +841,18 @@
+@@ -840,8 +841,18 @@ static NTSTATUS handle_IRP_MN_QUERY_ID(DEVICE_OBJECT *device, IRP *irp)
               * the same container ID. On native this comes from their parent
               * device, but since we currently don't replicate the full device
               * hierachy we will create a matching container ID here ourselves.
@@ -924,6 +926,7 @@ diff --git a/dlls/winebus.sys/main.c b/dlls/winebus.sys/main.c
                  irp->IoStatus.Information = (ULONG_PTR)get_container_id(ext);
                  break;
 diff --git a/dlls/winecoreaudio.drv/coreaudio.c b/dlls/winecoreaudio.drv/coreaudio.c
+index b696ad97..9e0ecd40 100644
 --- a/dlls/winecoreaudio.drv/coreaudio.c
 +++ b/dlls/winecoreaudio.drv/coreaudio.c
 @@ -42,6 +42,15 @@
@@ -954,6 +957,7 @@ diff --git a/dlls/winecoreaudio.drv/coreaudio.c b/dlls/winecoreaudio.drv/coreaud
      os_unfair_lock lock;
 diff --git a/dlls/winecoreaudio.drv/dualsense_bt.h b/dlls/winecoreaudio.drv/dualsense_bt.h
 new file mode 100644
+index 00000000..639fd996
 --- /dev/null
 +++ b/dlls/winecoreaudio.drv/dualsense_bt.h
 @@ -0,0 +1,732 @@
@@ -1689,8 +1693,21 @@ new file mode 100644
 +#define AudioOutputUnitStart mgf_AudioOutputUnitStart
 +#define AudioOutputUnitStop mgf_AudioOutputUnitStop
 +#define AudioComponentInstanceDispose mgf_AudioComponentInstanceDispose
+diff --git a/include/Makefile.in b/include/Makefile.in
+index 0f4d2670..e2d414c8 100644
+--- a/include/Makefile.in
++++ b/include/Makefile.in
+@@ -1122,6 +1122,7 @@ SOURCES = \
+ 	wine/dcetypes.idl \
+ 	wine/debug.h \
+ 	wine/dplaysp.h \
++	wine/dualsense_pad.h \
+ 	wine/epm.idl \
+ 	wine/exception.h \
+ 	wine/fil_data.idl \
 diff --git a/include/wine/dualsense_pad.h b/include/wine/dualsense_pad.h
 new file mode 100644
+index 00000000..29b566a0
 --- /dev/null
 +++ b/include/wine/dualsense_pad.h
 @@ -0,0 +1,198 @@
@@ -1892,14 +1909,3 @@ new file mode 100644
 +}
 +
 +#endif /* __WINE_DUALSENSE_PAD_H */
-diff --git a/include/Makefile.in b/include/Makefile.in
---- a/include/Makefile.in
-+++ b/include/Makefile.in
-@@ -1120,6 +1120,7 @@
- 	wine/dcetypes.idl \
- 	wine/debug.h \
- 	wine/dplaysp.h \
-+	wine/dualsense_pad.h \
- 	wine/epm.idl \
- 	wine/exception.h \
- 	wine/fil_data.idl \

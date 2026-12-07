@@ -29,10 +29,10 @@ FINEWINE_APP_ICON_DUMP=<file> writes the Dock icon's largest picture there as a 
 changes, for tests/runtime/app-icon.c.
 
 diff --git a/dlls/winemac.drv/cocoa_app.m b/dlls/winemac.drv/cocoa_app.m
-index c753bfa..af4de51 100644
+index 46848ccc..d771e87e 100644
 --- a/dlls/winemac.drv/cocoa_app.m
 +++ b/dlls/winemac.drv/cocoa_app.m
-@@ -148,6 +148,141 @@ static void finewine_apply_application_name(void)
+@@ -149,6 +149,141 @@ static void finewine_apply_application_name(void)
      }
  }
  
@@ -174,7 +174,7 @@ index c753bfa..af4de51 100644
  @implementation WineApplicationController
  
      @synthesize keyboardType, lastFlagsChanged;
-@@ -1354,12 +1489,36 @@ - (void) setApplicationIconFromCGImageArray:(NSArray*)images
+@@ -1333,12 +1468,36 @@ - (void) setApplicationIconFromCGImageArray:(NSArray*)images
              }
  
              if ([[nsimage representations] count] && bestSize.width && bestSize.height)
@@ -212,7 +212,7 @@ index c753bfa..af4de51 100644
  
      - (void) handleCommandTab
 diff --git a/dlls/winemac.drv/dllmain.c b/dlls/winemac.drv/dllmain.c
-index bbd528d..3da6c11 100644
+index bbd528d5..3da6c118 100644
 --- a/dlls/winemac.drv/dllmain.c
 +++ b/dlls/winemac.drv/dllmain.c
 @@ -254,7 +254,9 @@ static BOOL CALLBACK get_first_resource(HMODULE module, LPCWSTR type, LPWSTR nam
@@ -297,10 +297,10 @@ index bbd528d..3da6c11 100644
      return NtCallbackReturn(entries, count * sizeof(entries[0]), 0);
  }
 diff --git a/dlls/winemac.drv/gdi.c b/dlls/winemac.drv/gdi.c
-index 3a04a30..febf4b5 100644
+index f23a6d89..afec7d40 100644
 --- a/dlls/winemac.drv/gdi.c
 +++ b/dlls/winemac.drv/gdi.c
-@@ -274,6 +274,7 @@ static const struct user_driver_funcs macdrv_funcs =
+@@ -255,6 +255,7 @@ static const struct user_driver_funcs macdrv_funcs =
      .pSetWindowRgn = macdrv_SetWindowRgn,
      .pSetWindowStyle = macdrv_SetWindowStyle,
      .pSetWindowText = macdrv_SetWindowText,
@@ -309,7 +309,7 @@ index 3a04a30..febf4b5 100644
      .pSysCommand =macdrv_SysCommand,
      .pSystemParametersInfo = macdrv_SystemParametersInfo,
 diff --git a/dlls/winemac.drv/image.c b/dlls/winemac.drv/image.c
-index 7fb45f3..c80aade 100644
+index 7fb45f35..c80aade3 100644
 --- a/dlls/winemac.drv/image.c
 +++ b/dlls/winemac.drv/image.c
 @@ -245,25 +245,38 @@ cleanup:
@@ -367,10 +367,10 @@ index 7fb45f3..c80aade 100644
  
          if (cgimage)
 diff --git a/dlls/winemac.drv/macdrv.h b/dlls/winemac.drv/macdrv.h
-index 140d7c6..4e24e8b 100644
+index 094bf544..1c415433 100644
 --- a/dlls/winemac.drv/macdrv.h
 +++ b/dlls/winemac.drv/macdrv.h
-@@ -189,6 +189,7 @@ extern void macdrv_SetLayeredWindowAttributes(HWND hwnd, COLORREF key, BYTE alph
+@@ -190,6 +190,7 @@ extern void macdrv_SetLayeredWindowAttributes(HWND hwnd, COLORREF key, BYTE alph
  extern void macdrv_SetWindowRgn(HWND hwnd, HRGN hrgn, BOOL redraw);
  extern void macdrv_SetWindowStyle(HWND hwnd, INT offset, STYLESTRUCT *style);
  extern void macdrv_SetWindowText(HWND hwnd, LPCWSTR text);
@@ -378,7 +378,7 @@ index 140d7c6..4e24e8b 100644
  extern UINT macdrv_ShowWindow(HWND hwnd, INT cmd, RECT *rect, UINT swp);
  extern LRESULT macdrv_SysCommand(HWND hwnd, WPARAM wparam, LPARAM lparam, const POINT *pos);
  extern void macdrv_UpdateLayeredWindow(HWND hwnd, BYTE alpha, UINT flags);
-@@ -311,7 +312,7 @@ extern CGImageRef create_cgimage_from_icon_bitmaps(HDC hdc, HANDLE icon, HBITMAP
+@@ -314,7 +315,7 @@ extern CGImageRef create_cgimage_from_icon_bitmaps(HDC hdc, HANDLE icon, HBITMAP
                                                     unsigned char *mask_bits, int mask_size, int width,
                                                     int height, int istep);
  extern CGImageRef create_cgimage_from_icon(HANDLE icon, int width, int height);
@@ -388,7 +388,7 @@ index 140d7c6..4e24e8b 100644
  extern void macdrv_status_item_mouse_button(const macdrv_event *event);
  extern void macdrv_status_item_mouse_move(const macdrv_event *event);
 diff --git a/dlls/winemac.drv/unixlib.h b/dlls/winemac.drv/unixlib.h
-index dc22da0..efc64b5 100644
+index dc22da02..efc64b5d 100644
 --- a/dlls/winemac.drv/unixlib.h
 +++ b/dlls/winemac.drv/unixlib.h
 @@ -49,6 +49,17 @@
@@ -410,10 +410,10 @@ index dc22da0..efc64b5 100644
  struct app_icon_entry
  {
 diff --git a/dlls/winemac.drv/window.c b/dlls/winemac.drv/window.c
-index c8cc892..0104635 100644
+index 3a48d068..3efb1c20 100644
 --- a/dlls/winemac.drv/window.c
 +++ b/dlls/winemac.drv/window.c
-@@ -817,17 +817,123 @@ void activate_on_following_focus(void)
+@@ -812,17 +812,123 @@ void activate_on_following_focus(void)
  }
  
  
@@ -541,7 +541,7 @@ index c8cc892..0104635 100644
  }
  
  
-@@ -1229,7 +1335,6 @@ bool macdrv_client_surface_acquire_metal_swapchain(struct macdrv_client_surface
+@@ -1241,7 +1347,6 @@ bool macdrv_client_surface_acquire_metal_swapchain(struct macdrv_client_surface
   */
  void macdrv_SetDesktopWindow(HWND hwnd)
  {

@@ -15,16 +15,305 @@ The application menu gains what Windows offers on a taskbar button: Restore, Min
 Maximize and Close Window, for the front window. The Window menu is the Windows menu again
 (it had become the View menu). The window side of the commands is in the next patch.
 
-diff --git a/dlls/winemac.drv/macdrv_main.c b/dlls/winemac.drv/macdrv_main.c
---- a/dlls/winemac.drv/macdrv_main.c
-+++ b/dlls/winemac.drv/macdrv_main.c
-@@ -406,9 +406,165 @@
-     }
+diff --git a/dlls/winemac.drv/cocoa_app.m b/dlls/winemac.drv/cocoa_app.m
+index f6ee2ee8..faaad8be 100644
+--- a/dlls/winemac.drv/cocoa_app.m
++++ b/dlls/winemac.drv/cocoa_app.m
+@@ -20,6 +20,7 @@
  
-     localized_strings = dict;
+ #import "config.h"
+ #import "macdrv.h"
++#include <dlfcn.h>
+ 
+ #import "cocoa_app.h"
+ #import "cocoa_cursorclipping.h"
+@@ -114,6 +115,39 @@ - (void) applicationDidBecomeActive:(NSNotification *)notification;
+ @end
+ 
+ 
++// FineWine: the program's own name, and making macOS use it.
++static NSString* finewineApplicationName;
++
++static void finewine_apply_application_name(void)
++{
++    // LaunchServices keeps the name the Dock, the app switcher, Force Quit and Activity
++    // Monitor show. There is no public call to change it for a running process; these are
++    // the ones browsers use to name their helper processes. Looked up at run time, so a
++    // macOS without them only loses the renaming.
++    typedef CFTypeRef (*GetASN)(void);
++    typedef OSStatus (*SetItem)(int, CFTypeRef, CFStringRef, CFTypeRef, CFDictionaryRef*);
++    static GetASN getASN;
++    static SetItem setItem;
++    static CFStringRef* displayNameKey;
++    static dispatch_once_t once;
++
++    if (![finewineApplicationName length]) return;
++
++    // The application menu's title in the menu bar comes from the process name.
++    [[NSProcessInfo processInfo] setProcessName:finewineApplicationName];
++
++    dispatch_once(&once, ^{
++        getASN = (GetASN)dlsym(RTLD_DEFAULT, "_LSGetCurrentApplicationASN");
++        setItem = (SetItem)dlsym(RTLD_DEFAULT, "_LSSetApplicationInformationItem");
++        displayNameKey = (CFStringRef*)dlsym(RTLD_DEFAULT, "_kLSDisplayNameKey");
++    });
++    if (getASN && setItem && displayNameKey && *displayNameKey)
++    {
++        CFTypeRef asn = getASN();
++        if (asn) setItem(-2 /* kLSDefaultSessionID */, asn, *displayNameKey, (CFStringRef)finewineApplicationName, NULL);
++    }
 +}
 +
+ @implementation WineApplicationController
+ 
+     @synthesize keyboardType, lastFlagsChanged;
+@@ -245,9 +279,13 @@ - (void) transformProcessToForeground:(BOOL)activateIfTransformed
+ 
+             mainMenu = [[[NSMenu alloc] init] autorelease];
+ 
++            // FineWine: the program goes by its own name (see macdrv_set_application_name).
++            finewine_apply_application_name();
 +
+             // Application menu
+             submenu = [[[NSMenu alloc] initWithTitle:WineLocalizedString(STRING_MENU_WINE)] autorelease];
+             bundleName = [[NSBundle mainBundle] objectForInfoDictionaryKey:(NSString*)kCFBundleNameKey];
++            if ([finewineApplicationName length]) bundleName = finewineApplicationName;
+ 
+             if ([bundleName length])
+                 title = [NSString stringWithFormat:WineLocalizedString(STRING_MENU_ITEM_HIDE_APPNAME), bundleName];
+@@ -266,6 +304,20 @@ - (void) transformProcessToForeground:(BOOL)activateIfTransformed
+ 
+             [submenu addItem:[NSMenuItem separatorItem]];
+ 
++            // FineWine: what Windows offers when a program's taskbar button is right-clicked,
++            // for the program's front window: restore, minimize, maximize, close. No keyboard
++            // shortcuts: Command-W and Command-M are too easy to hit in a game.
++            item = [submenu addItemWithTitle:@"Restore" action:@selector(finewineRestoreWindow:) keyEquivalent:@""];
++            [item setTarget:self];
++            item = [submenu addItemWithTitle:@"Minimize" action:@selector(finewineMinimizeWindow:) keyEquivalent:@""];
++            [item setTarget:self];
++            item = [submenu addItemWithTitle:@"Maximize" action:@selector(finewineMaximizeWindow:) keyEquivalent:@""];
++            [item setTarget:self];
++            item = [submenu addItemWithTitle:@"Close Window" action:@selector(finewineCloseWindow:) keyEquivalent:@""];
++            [item setTarget:self];
++
++            [submenu addItem:[NSMenuItem separatorItem]];
++
+             if ([bundleName length])
+                 title = [NSString stringWithFormat:WineLocalizedString(STRING_MENU_ITEM_QUIT_APPNAME), bundleName];
+             else
+@@ -314,9 +366,16 @@ - (void) transformProcessToForeground:(BOOL)activateIfTransformed
+             [mainMenu addItem:item];
+ 
+             [NSApp setMainMenu:mainMenu];
+-            [NSApp setWindowsMenu:submenu];
++            // FineWine: the Window menu, which is not the last one made any more.
++            [NSApp setWindowsMenu:[[mainMenu itemAtIndex:1] submenu]];
+ 
+             [NSApp setApplicationIconImage:self.applicationIcon];
++
++            // The Dock and the app switcher take the name once the process is a regular app;
++            // LaunchServices can be a moment behind, so it is said again shortly after.
++            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
++                finewine_apply_application_name();
++            });
+         }
+     }
+ 
+@@ -743,6 +802,43 @@ - (void) applyMetalHUD
+             apply_metal_hud([[window contentView] layer], show);
+     }
+ 
++    // FineWine: the window the application menu's window commands act on: the key window,
++    // else the front one, else a minimized one (so that Restore has something to restore).
++    - (WineWindow*) finewineMenuWindow
++    {
++        // Wine's windows are panels, which -[NSApplication orderedWindows] leaves out; the
++        // controller's own notion of the front window is used.
++        NSWindow* window = [NSApp keyWindow];
++        if (![window isKindOfClass:[WineWindow class]]) window = [self frontWineWindow];
++        if (!window)
++            for (NSWindow* w in [NSApp windows])
++                if ([w isKindOfClass:[WineWindow class]] && ([w isVisible] || [w isMiniaturized])) { window = w; break; }
++        return (WineWindow*)window;
++    }
++
++    - (void) finewineRestoreWindow:(id)sender
++    {
++        WineWindow* window = [self finewineMenuWindow];
++        if ([window isMiniaturized]) [window deminiaturize:sender];
++        else [window finewineRequestMaximize:NO];
++    }
++
++    - (void) finewineMinimizeWindow:(id)sender
++    {
++        [[self finewineMenuWindow] finewineRequestMinimize];
++    }
++
++    - (void) finewineMaximizeWindow:(id)sender
++    {
++        [[self finewineMenuWindow] finewineRequestMaximize:YES];
++    }
++
++    - (void) finewineCloseWindow:(id)sender
++    {
++        // As clicking the window's close button: the program is asked, and may ask to save.
++        [[self finewineMenuWindow] finewineRequestClose];
++    }
++
+     - (void) toggleMetalHUD:(id)sender
+     {
+         if (![self isMetalHUDAvailable]) return;
+@@ -756,6 +852,17 @@ - (void) toggleMetalHUD:(id)sender
+ 
+     - (BOOL) validateMenuItem:(NSMenuItem *)menuItem
+     {
++        SEL action = [menuItem action];
++        if (action == @selector(finewineRestoreWindow:) || action == @selector(finewineMinimizeWindow:) ||
++            action == @selector(finewineMaximizeWindow:) || action == @selector(finewineCloseWindow:))
++        {
++            WineWindow* window = [self finewineMenuWindow];
++            if (!window) return NO;
++            if (action == @selector(finewineRestoreWindow:)) return [window isMiniaturized] || [window finewineIsMaximized];
++            if (action == @selector(finewineMinimizeWindow:)) return ![window isMiniaturized];
++            if (action == @selector(finewineMaximizeWindow:)) return ![window finewineIsMaximized];
++            return YES;
++        }
+         if ([menuItem action] == @selector(toggleMetalHUD:))
+         {
+             [menuItem setTitle:[self isMetalHUDShown] ? @"Hide Metal HUD" : @"Show Metal HUD"];
+@@ -2680,6 +2787,22 @@ int macdrv_clip_cursor(CGRect r)
+     return ret;
+ }
+ 
++/***********************************************************************
++ *              macdrv_set_application_name
++ *
++ * FineWine: the name macOS shows for this process, in place of the loader's.
++ */
++void macdrv_set_application_name(CFStringRef name)
++{
++    // Called once, before the Cocoa side of the process is started, so nothing reads the name
++    // yet. It must stay that simple: handing this to the main thread (OnMainThreadAsync) from
++    // here creates the application controller on this thread, ahead of Cocoa's own start-up
++    // on the main one, and then no menu in the menu bar opens: the program hangs in the menu's
++    // event loop.
++    if (!finewineApplicationName)
++        finewineApplicationName = [(NSString*)name copy];
++}
++
+ /***********************************************************************
+  *              macdrv_set_application_icon
+  *
+diff --git a/dlls/winemac.drv/cocoa_status_item.m b/dlls/winemac.drv/cocoa_status_item.m
+index 7fb02df4..27f20e85 100644
+--- a/dlls/winemac.drv/cocoa_status_item.m
++++ b/dlls/winemac.drv/cocoa_status_item.m
+@@ -56,8 +56,18 @@ - (id) initWithEventQueue:(WineEventQueue*)inQueue
+         if (self)
+         {
+             item = [[statusBar statusItemWithLength:NSSquareStatusItemLength] retain];
+-            // This is a retain cycle which is broken in -removeFromStatusBar.
+-            [item setView:self];
++            // FineWine: the item shows its image in its own button. It used to be given this
++            // view to draw in (-setView:), which macOS deprecated long ago and no longer shows:
++            // the tray icon was there, with nothing to see or click.
++            // The button's target is a retain cycle which is broken in -removeFromStatusBar.
++            {
++                NSStatusBarButton* button = [item button];
++                [button setTarget:self];
++                [button setAction:@selector(statusButtonEvent:)];
++                [button sendActionOn:NSEventMaskLeftMouseDown | NSEventMaskLeftMouseUp |
++                                     NSEventMaskRightMouseDown | NSEventMaskRightMouseUp |
++                                     NSEventMaskOtherMouseDown | NSEventMaskOtherMouseUp];
++            }
+ 
+             queue = inQueue;
+ 
+@@ -89,7 +99,18 @@ - (void) setImage:(NSImage*)inImage
+         {
+             [image release];
+             image = [inImage retain];
+-            [self setNeedsDisplay:YES];
++            [[item button] setImage:image];
++            // FINEWINE_TRAY_LOG=1 says what macOS made of the item: on current macOS a menu bar
++            // item is drawn by the system, not in a window of this process, so nothing outside
++            // the process can tell whether it is there.
++            if (getenv("FINEWINE_TRAY_LOG"))
++            {
++                NSStatusItem* shown = item;
++                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
++                    fprintf(stderr, "finewine: tray item visible=%d image=%s button=%s\n", (int)[shown isVisible],
++                            [[shown button] image] ? "yes" : "no", [shown button] ? "yes" : "no");
++                });
++            }
+         }
+     }
+ 
+@@ -99,7 +120,7 @@ - (void) removeFromStatusBar
+         {
+             NSStatusBar* statusBar = [NSStatusBar systemStatusBar];
+             [statusBar removeStatusItem:item];
+-            [item setView:nil];
++            [[item button] setTarget:nil];
+ 
+             [queue discardEventsPassingTest:^BOOL (macdrv_event* event){
+                 return ((event->type == STATUS_ITEM_MOUSE_BUTTON && event->status_item_mouse_button.item == self) ||
+@@ -110,6 +131,16 @@ - (void) removeFromStatusBar
+         }
+     }
+ 
++    - (void) statusButtonEvent:(id)sender
++    {
++        NSEvent* event = [NSApp currentEvent];
++        NSEventMask mask = NSEventMaskLeftMouseDown | NSEventMaskLeftMouseUp |
++                           NSEventMaskRightMouseDown | NSEventMaskRightMouseUp |
++                           NSEventMaskOtherMouseDown | NSEventMaskOtherMouseUp;
++        if (event && (NSEventMaskFromType([event type]) & mask))
++            [self postMouseButtonEvent:event];
++    }
++
+     - (void) postMouseButtonEvent:(NSEvent*)nsevent;
+     {
+         macdrv_event* event;
+@@ -270,7 +301,8 @@ void macdrv_set_status_item_image(WineStatusItem *statusItem, CGImageRef cgimage
+         if (cgimage)
+         {
+             NSSize size;
+-            CGFloat maxSize = [[NSStatusBar systemStatusBar] thickness];
++            // FineWine: the size menu bar icons are drawn at, not the full height of the bar.
++            CGFloat maxSize = 18;
+             BOOL changed = FALSE;
+ 
+             image = [[NSImage alloc] initWithCGImage:cgimage size:NSZeroSize];
+@@ -302,6 +334,6 @@ void macdrv_set_status_item_tooltip(WineStatusItem *statusItem, CFStringRef cfti
+ 
+     if (![tip length]) tip = nil;
+     OnMainThreadAsync(^{
+-        [statusItem setToolTip:tip];
++        [[statusItem.item button] setToolTip:tip];
+     });
+ }
+diff --git a/dlls/winemac.drv/macdrv_cocoa.h b/dlls/winemac.drv/macdrv_cocoa.h
+index e054a6a2..528a7030 100644
+--- a/dlls/winemac.drv/macdrv_cocoa.h
++++ b/dlls/winemac.drv/macdrv_cocoa.h
+@@ -193,6 +193,7 @@ static inline CGPoint cgpoint_win_from_mac(CGPoint point)
+ extern bool macdrv_start_cocoa_app(unsigned long long tickcount);
+ extern void macdrv_beep(void);
+ extern void macdrv_set_application_icon(CFArrayRef images);
++extern void macdrv_set_application_name(CFStringRef name);
+ extern void macdrv_quit_reply(int reply);
+ extern bool macdrv_using_input_method(void);
+ extern void macdrv_set_mouse_capture_window(WineWindow *window);
+diff --git a/dlls/winemac.drv/macdrv_main.c b/dlls/winemac.drv/macdrv_main.c
+index 9c0e86f1..89fe2d8d 100644
+--- a/dlls/winemac.drv/macdrv_main.c
++++ b/dlls/winemac.drv/macdrv_main.c
+@@ -409,6 +409,162 @@ static void load_strings(struct localized_string *str)
+ }
+ 
+ 
 +/* FineWine: what macOS calls this process. Every Wine program is the same Mac executable, so
 + * the menu bar, the Dock, the app switcher and Activity Monitor would all say "wine" (or the
 + * name of the loader's bundle). The program is given its own name instead:
@@ -63,8 +352,8 @@ diff --git a/dlls/winemac.drv/macdrv_main.c b/dlls/winemac.drv/macdrv_main.c
 +        if (n) return TRUE;
 +    }
 +    return FALSE;
- }
- 
++}
++
 +/* The program's own version resource, found through its resource table. */
 +static BOOL finewine_product_name( HANDLE file, WCHAR *out, UINT out_len )
 +{
@@ -73,7 +362,7 @@ diff --git a/dlls/winemac.drv/macdrv_main.c b/dlls/winemac.drv/macdrv_main.c
 +    BYTE dos[64], head[24], optional[240 + 96 * 40], dir[16], entry[8], leaf[8], *version;
 +    UINT pe, sections, optional_size, dirs, rva, root = 0, level, offset = 0, count, i, size, pos = 0;
 +    BOOL ret;
- 
++
 +    if (!finewine_read_file( file, 0, dos, sizeof(dos) ) || dos[0] != 'M' || dos[1] != 'Z') return FALSE;
 +    pe = finewine_u32( dos + 0x3c );
 +    if (!finewine_read_file( file, pe, head, sizeof(head) ) || finewine_u32( head ) != 0x4550) return FALSE;
@@ -184,299 +473,11 @@ diff --git a/dlls/winemac.drv/macdrv_main.c b/dlls/winemac.drv/macdrv_main.c
  /***********************************************************************
   *              macdrv_init
   */
-@@ -430,6 +586,7 @@
+@@ -430,6 +586,7 @@ static NTSTATUS macdrv_init(void *arg)
      init_win_context();
      setup_options();
      load_strings(params->strings);
 +    finewine_name_application();
  
-     if (macdrv_start_cocoa_app(NtGetTickCount()))
+     if (!macdrv_start_cocoa_app(NtGetTickCount()))
      {
-diff --git a/dlls/winemac.drv/macdrv_cocoa.h b/dlls/winemac.drv/macdrv_cocoa.h
---- a/dlls/winemac.drv/macdrv_cocoa.h
-+++ b/dlls/winemac.drv/macdrv_cocoa.h
-@@ -191,6 +191,7 @@
- extern void macdrv_window_rejected_focus(const struct macdrv_event *event);
- extern void macdrv_beep(void);
- extern void macdrv_set_application_icon(CFArrayRef images);
-+extern void macdrv_set_application_name(CFStringRef name);
- extern void macdrv_quit_reply(int reply);
- extern bool macdrv_using_input_method(void);
- extern void macdrv_set_mouse_capture_window(WineWindow *window);
-diff --git a/dlls/winemac.drv/cocoa_app.m b/dlls/winemac.drv/cocoa_app.m
---- a/dlls/winemac.drv/cocoa_app.m
-+++ b/dlls/winemac.drv/cocoa_app.m
-@@ -18,6 +18,7 @@
-  * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
-  */
- 
- #import "config.h"
- #import "macdrv.h"
-+#include <dlfcn.h>
- 
-@@ -112,6 +113,39 @@
- 
- @end
- 
-+
-+// FineWine: the program's own name, and making macOS use it.
-+static NSString* finewineApplicationName;
-+
-+static void finewine_apply_application_name(void)
-+{
-+    // LaunchServices keeps the name the Dock, the app switcher, Force Quit and Activity
-+    // Monitor show. There is no public call to change it for a running process; these are
-+    // the ones browsers use to name their helper processes. Looked up at run time, so a
-+    // macOS without them only loses the renaming.
-+    typedef CFTypeRef (*GetASN)(void);
-+    typedef OSStatus (*SetItem)(int, CFTypeRef, CFStringRef, CFTypeRef, CFDictionaryRef*);
-+    static GetASN getASN;
-+    static SetItem setItem;
-+    static CFStringRef* displayNameKey;
-+    static dispatch_once_t once;
-+
-+    if (![finewineApplicationName length]) return;
-+
-+    // The application menu's title in the menu bar comes from the process name.
-+    [[NSProcessInfo processInfo] setProcessName:finewineApplicationName];
-+
-+    dispatch_once(&once, ^{
-+        getASN = (GetASN)dlsym(RTLD_DEFAULT, "_LSGetCurrentApplicationASN");
-+        setItem = (SetItem)dlsym(RTLD_DEFAULT, "_LSSetApplicationInformationItem");
-+        displayNameKey = (CFStringRef*)dlsym(RTLD_DEFAULT, "_kLSDisplayNameKey");
-+    });
-+    if (getASN && setItem && displayNameKey && *displayNameKey)
-+    {
-+        CFTypeRef asn = getASN();
-+        if (asn) setItem(-2 /* kLSDefaultSessionID */, asn, *displayNameKey, (CFStringRef)finewineApplicationName, NULL);
-+    }
-+}
- 
- @implementation WineApplicationController
- 
-@@ -244,9 +278,13 @@
- 
-             mainMenu = [[[NSMenu alloc] init] autorelease];
- 
-+            // FineWine: the program goes by its own name (see macdrv_set_application_name).
-+            finewine_apply_application_name();
-+
-             // Application menu
-             submenu = [[[NSMenu alloc] initWithTitle:WineLocalizedString(STRING_MENU_WINE)] autorelease];
-             bundleName = [[NSBundle mainBundle] objectForInfoDictionaryKey:(NSString*)kCFBundleNameKey];
-+            if ([finewineApplicationName length]) bundleName = finewineApplicationName;
- 
-             if ([bundleName length])
-                 title = [NSString stringWithFormat:WineLocalizedString(STRING_MENU_ITEM_HIDE_APPNAME), bundleName];
-@@ -262,6 +300,20 @@
-             item = [submenu addItemWithTitle:WineLocalizedString(STRING_MENU_ITEM_SHOW_ALL)
-                                       action:@selector(unhideAllApplications:)
-                                keyEquivalent:@""];
-+
-+            [submenu addItem:[NSMenuItem separatorItem]];
-+
-+            // FineWine: what Windows offers when a program's taskbar button is right-clicked,
-+            // for the program's front window: restore, minimize, maximize, close. No keyboard
-+            // shortcuts: Command-W and Command-M are too easy to hit in a game.
-+            item = [submenu addItemWithTitle:@"Restore" action:@selector(finewineRestoreWindow:) keyEquivalent:@""];
-+            [item setTarget:self];
-+            item = [submenu addItemWithTitle:@"Minimize" action:@selector(finewineMinimizeWindow:) keyEquivalent:@""];
-+            [item setTarget:self];
-+            item = [submenu addItemWithTitle:@"Maximize" action:@selector(finewineMaximizeWindow:) keyEquivalent:@""];
-+            [item setTarget:self];
-+            item = [submenu addItemWithTitle:@"Close Window" action:@selector(finewineCloseWindow:) keyEquivalent:@""];
-+            [item setTarget:self];
- 
-             [submenu addItem:[NSMenuItem separatorItem]];
- 
-@@ -313,9 +365,16 @@
-             [mainMenu addItem:item];
- 
-             [NSApp setMainMenu:mainMenu];
--            [NSApp setWindowsMenu:submenu];
-+            // FineWine: the Window menu, which is not the last one made any more.
-+            [NSApp setWindowsMenu:[[mainMenu itemAtIndex:1] submenu]];
- 
-             [NSApp setApplicationIconImage:self.applicationIcon];
-+
-+            // The Dock and the app switcher take the name once the process is a regular app;
-+            // LaunchServices can be a moment behind, so it is said again shortly after.
-+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-+                finewine_apply_application_name();
-+            });
-         }
-     }
- 
-@@ -765,6 +824,43 @@
-             apply_metal_hud([[window contentView] layer], show);
-     }
- 
-+    // FineWine: the window the application menu's window commands act on: the key window,
-+    // else the front one, else a minimized one (so that Restore has something to restore).
-+    - (WineWindow*) finewineMenuWindow
-+    {
-+        // Wine's windows are panels, which -[NSApplication orderedWindows] leaves out; the
-+        // controller's own notion of the front window is used.
-+        NSWindow* window = [NSApp keyWindow];
-+        if (![window isKindOfClass:[WineWindow class]]) window = [self frontWineWindow];
-+        if (!window)
-+            for (NSWindow* w in [NSApp windows])
-+                if ([w isKindOfClass:[WineWindow class]] && ([w isVisible] || [w isMiniaturized])) { window = w; break; }
-+        return (WineWindow*)window;
-+    }
-+
-+    - (void) finewineRestoreWindow:(id)sender
-+    {
-+        WineWindow* window = [self finewineMenuWindow];
-+        if ([window isMiniaturized]) [window deminiaturize:sender];
-+        else [window finewineRequestMaximize:NO];
-+    }
-+
-+    - (void) finewineMinimizeWindow:(id)sender
-+    {
-+        [[self finewineMenuWindow] finewineRequestMinimize];
-+    }
-+
-+    - (void) finewineMaximizeWindow:(id)sender
-+    {
-+        [[self finewineMenuWindow] finewineRequestMaximize:YES];
-+    }
-+
-+    - (void) finewineCloseWindow:(id)sender
-+    {
-+        // As clicking the window's close button: the program is asked, and may ask to save.
-+        [[self finewineMenuWindow] finewineRequestClose];
-+    }
-+
-     - (void) toggleMetalHUD:(id)sender
-     {
-         if (![self isMetalHUDAvailable]) return;
-@@ -778,6 +874,17 @@
- 
-     - (BOOL) validateMenuItem:(NSMenuItem *)menuItem
-     {
-+        SEL action = [menuItem action];
-+        if (action == @selector(finewineRestoreWindow:) || action == @selector(finewineMinimizeWindow:) ||
-+            action == @selector(finewineMaximizeWindow:) || action == @selector(finewineCloseWindow:))
-+        {
-+            WineWindow* window = [self finewineMenuWindow];
-+            if (!window) return NO;
-+            if (action == @selector(finewineRestoreWindow:)) return [window isMiniaturized] || [window finewineIsMaximized];
-+            if (action == @selector(finewineMinimizeWindow:)) return ![window isMiniaturized];
-+            if (action == @selector(finewineMaximizeWindow:)) return ![window finewineIsMaximized];
-+            return YES;
-+        }
-         if ([menuItem action] == @selector(toggleMetalHUD:))
-         {
-             [menuItem setTitle:[self isMetalHUDShown] ? @"Hide Metal HUD" : @"Show Metal HUD"];
-@@ -2700,6 +2807,22 @@
-     });
- 
-     return ret;
-+}
-+
-+/***********************************************************************
-+ *              macdrv_set_application_name
-+ *
-+ * FineWine: the name macOS shows for this process, in place of the loader's.
-+ */
-+void macdrv_set_application_name(CFStringRef name)
-+{
-+    // Called once, before the Cocoa side of the process is started, so nothing reads the name
-+    // yet. It must stay that simple: handing this to the main thread (OnMainThreadAsync) from
-+    // here creates the application controller on this thread, ahead of Cocoa's own start-up
-+    // on the main one, and then no menu in the menu bar opens: the program hangs in the menu's
-+    // event loop.
-+    if (!finewineApplicationName)
-+        finewineApplicationName = [(NSString*)name copy];
- }
- 
- /***********************************************************************
-diff --git a/dlls/winemac.drv/cocoa_status_item.m b/dlls/winemac.drv/cocoa_status_item.m
---- a/dlls/winemac.drv/cocoa_status_item.m
-+++ b/dlls/winemac.drv/cocoa_status_item.m
-@@ -56,8 +56,18 @@
-         if (self)
-         {
-             item = [[statusBar statusItemWithLength:NSSquareStatusItemLength] retain];
--            // This is a retain cycle which is broken in -removeFromStatusBar.
--            [item setView:self];
-+            // FineWine: the item shows its image in its own button. It used to be given this
-+            // view to draw in (-setView:), which macOS deprecated long ago and no longer shows:
-+            // the tray icon was there, with nothing to see or click.
-+            // The button's target is a retain cycle which is broken in -removeFromStatusBar.
-+            {
-+                NSStatusBarButton* button = [item button];
-+                [button setTarget:self];
-+                [button setAction:@selector(statusButtonEvent:)];
-+                [button sendActionOn:NSEventMaskLeftMouseDown | NSEventMaskLeftMouseUp |
-+                                     NSEventMaskRightMouseDown | NSEventMaskRightMouseUp |
-+                                     NSEventMaskOtherMouseDown | NSEventMaskOtherMouseUp];
-+            }
- 
-             queue = inQueue;
- 
-@@ -89,7 +99,18 @@
-         {
-             [image release];
-             image = [inImage retain];
--            [self setNeedsDisplay:YES];
-+            [[item button] setImage:image];
-+            // FINEWINE_TRAY_LOG=1 says what macOS made of the item: on current macOS a menu bar
-+            // item is drawn by the system, not in a window of this process, so nothing outside
-+            // the process can tell whether it is there.
-+            if (getenv("FINEWINE_TRAY_LOG"))
-+            {
-+                NSStatusItem* shown = item;
-+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-+                    fprintf(stderr, "finewine: tray item visible=%d image=%s button=%s\n", (int)[shown isVisible],
-+                            [[shown button] image] ? "yes" : "no", [shown button] ? "yes" : "no");
-+                });
-+            }
-         }
-     }
- 
-@@ -99,7 +120,7 @@
-         {
-             NSStatusBar* statusBar = [NSStatusBar systemStatusBar];
-             [statusBar removeStatusItem:item];
--            [item setView:nil];
-+            [[item button] setTarget:nil];
- 
-             [queue discardEventsPassingTest:^BOOL (macdrv_event* event){
-                 return ((event->type == STATUS_ITEM_MOUSE_BUTTON && event->status_item_mouse_button.item == self) ||
-@@ -110,6 +131,16 @@
-         }
-     }
- 
-+    - (void) statusButtonEvent:(id)sender
-+    {
-+        NSEvent* event = [NSApp currentEvent];
-+        NSEventMask mask = NSEventMaskLeftMouseDown | NSEventMaskLeftMouseUp |
-+                           NSEventMaskRightMouseDown | NSEventMaskRightMouseUp |
-+                           NSEventMaskOtherMouseDown | NSEventMaskOtherMouseUp;
-+        if (event && (NSEventMaskFromType([event type]) & mask))
-+            [self postMouseButtonEvent:event];
-+    }
-+
-     - (void) postMouseButtonEvent:(NSEvent*)nsevent;
-     {
-         macdrv_event* event;
-@@ -270,7 +301,8 @@
-         if (cgimage)
-         {
-             NSSize size;
--            CGFloat maxSize = [[NSStatusBar systemStatusBar] thickness];
-+            // FineWine: the size menu bar icons are drawn at, not the full height of the bar.
-+            CGFloat maxSize = 18;
-             BOOL changed = FALSE;
- 
-             image = [[NSImage alloc] initWithCGImage:cgimage size:NSZeroSize];
-@@ -302,6 +334,6 @@
- 
-     if (![tip length]) tip = nil;
-     OnMainThreadAsync(^{
--        [statusItem setToolTip:tip];
-+        [[statusItem.item button] setToolTip:tip];
-     });
- }

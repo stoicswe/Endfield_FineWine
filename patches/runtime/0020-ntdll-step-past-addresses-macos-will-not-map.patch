@@ -7,9 +7,10 @@ library wanting a low address) begin exactly there, so once the area set aside a
 used up they failed. It is now reported as taken, and the search steps on.
 
 diff --git a/dlls/ntdll/unix/virtual.c b/dlls/ntdll/unix/virtual.c
+index 3e69f1df..a8aca673 100644
 --- a/dlls/ntdll/unix/virtual.c
 +++ b/dlls/ntdll/unix/virtual.c
-@@ -581,7 +581,14 @@
+@@ -605,7 +605,14 @@ static void *anon_mmap_tryfixed( void *start, size_t size, int prot, int flags )
      }
      else
      {

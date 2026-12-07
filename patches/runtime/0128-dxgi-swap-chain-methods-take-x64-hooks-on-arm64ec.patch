@@ -17,6 +17,8 @@ changes for other architectures.
 Covered: Wine's Direct3D 11 and 12 swap chains (swapchain.c), the vkd3d-proton swap chain
 (vkd3d_proton_swapchain.c) and IDXGIFactory's CreateSwapChain* (factory.c).
 
+diff --git a/dlls/dxgi/dxgi_private.h b/dlls/dxgi/dxgi_private.h
+index 1f34a804..47c283fd 100644
 --- a/dlls/dxgi/dxgi_private.h
 +++ b/dlls/dxgi/dxgi_private.h
 @@ -40,6 +40,17 @@
@@ -37,9 +39,51 @@ Covered: Wine's Direct3D 11 and 12 swap chains (swapchain.c), the vkd3d-proton s
  enum dxgi_frame_latency
  {
      DXGI_FRAME_LATENCY_MAX     = 16,
+diff --git a/dlls/dxgi/factory.c b/dlls/dxgi/factory.c
+index 21d80565..29c0a902 100644
+--- a/dlls/dxgi/factory.c
++++ b/dlls/dxgi/factory.c
+@@ -203,7 +203,7 @@ static HRESULT STDMETHODCALLTYPE dxgi_factory_GetWindowAssociation(IWineDXGIFact
+     return S_OK;
+ }
+ 
+-static HRESULT STDMETHODCALLTYPE dxgi_factory_CreateSwapChain(IWineDXGIFactory *iface,
++DXGI_HOOKABLE HRESULT STDMETHODCALLTYPE dxgi_factory_CreateSwapChain(IWineDXGIFactory *iface,
+         IUnknown *device, DXGI_SWAP_CHAIN_DESC *desc, IDXGISwapChain **swapchain)
+ {
+     struct dxgi_factory *factory = impl_from_IWineDXGIFactory(iface);
+@@ -267,7 +267,7 @@ static BOOL STDMETHODCALLTYPE dxgi_factory_IsWindowedStereoEnabled(IWineDXGIFact
+     return FALSE;
+ }
+ 
+-static HRESULT STDMETHODCALLTYPE dxgi_factory_CreateSwapChainForHwnd(IWineDXGIFactory *iface,
++DXGI_HOOKABLE HRESULT STDMETHODCALLTYPE dxgi_factory_CreateSwapChainForHwnd(IWineDXGIFactory *iface,
+         IUnknown *device, HWND window, const DXGI_SWAP_CHAIN_DESC1 *desc,
+         const DXGI_SWAP_CHAIN_FULLSCREEN_DESC *fullscreen_desc,
+         IDXGIOutput *output, IDXGISwapChain1 **swapchain)
+@@ -337,7 +337,7 @@ static HRESULT STDMETHODCALLTYPE dxgi_factory_CreateSwapChainForHwnd(IWineDXGIFa
+     return DXGI_ERROR_UNSUPPORTED;
+ }
+ 
+-static HRESULT STDMETHODCALLTYPE dxgi_factory_CreateSwapChainForCoreWindow(IWineDXGIFactory *iface,
++DXGI_HOOKABLE HRESULT STDMETHODCALLTYPE dxgi_factory_CreateSwapChainForCoreWindow(IWineDXGIFactory *iface,
+         IUnknown *device, IUnknown *window, const DXGI_SWAP_CHAIN_DESC1 *desc,
+         IDXGIOutput *output, IDXGISwapChain1 **swapchain)
+ {
+@@ -399,7 +399,7 @@ static void STDMETHODCALLTYPE dxgi_factory_UnregisterOcclusionStatus(IWineDXGIFa
+     FIXME("iface %p, cookie %#lx stub!\n", iface, cookie);
+ }
+ 
+-static HRESULT STDMETHODCALLTYPE dxgi_factory_CreateSwapChainForComposition(IWineDXGIFactory *iface,
++DXGI_HOOKABLE HRESULT STDMETHODCALLTYPE dxgi_factory_CreateSwapChainForComposition(IWineDXGIFactory *iface,
+         IUnknown *device, const DXGI_SWAP_CHAIN_DESC1 *desc, IDXGIOutput *output, IDXGISwapChain1 **swapchain)
+ {
+     FIXME("iface %p, device %p, desc %p, output %p, swapchain %p stub!\n",
+diff --git a/dlls/dxgi/swapchain.c b/dlls/dxgi/swapchain.c
+index 2740e561..54866b04 100644
 --- a/dlls/dxgi/swapchain.c
 +++ b/dlls/dxgi/swapchain.c
-@@ -209,7 +209,7 @@
+@@ -209,7 +209,7 @@ static inline struct d3d11_swapchain *d3d11_swapchain_from_IDXGISwapChain4(IDXGI
  
  /* IUnknown methods */
  
@@ -48,7 +92,7 @@ Covered: Wine's Direct3D 11 and 12 swap chains (swapchain.c), the vkd3d-proton s
  {
      TRACE("iface %p, riid %s, object %p\n", iface, debugstr_guid(riid), object);
  
-@@ -233,7 +233,7 @@
+@@ -233,7 +233,7 @@ static HRESULT STDMETHODCALLTYPE d3d11_swapchain_QueryInterface(IDXGISwapChain4
      return E_NOINTERFACE;
  }
  
@@ -57,7 +101,7 @@ Covered: Wine's Direct3D 11 and 12 swap chains (swapchain.c), the vkd3d-proton s
  {
      struct d3d11_swapchain *swapchain = d3d11_swapchain_from_IDXGISwapChain4(iface);
      ULONG refcount = InterlockedIncrement(&swapchain->refcount);
-@@ -246,7 +246,7 @@
+@@ -246,7 +246,7 @@ static ULONG STDMETHODCALLTYPE d3d11_swapchain_AddRef(IDXGISwapChain4 *iface)
      return refcount;
  }
  
@@ -66,7 +110,7 @@ Covered: Wine's Direct3D 11 and 12 swap chains (swapchain.c), the vkd3d-proton s
  {
      struct d3d11_swapchain *swapchain = d3d11_swapchain_from_IDXGISwapChain4(iface);
      ULONG refcount = InterlockedDecrement(&swapchain->refcount);
-@@ -271,7 +271,7 @@
+@@ -271,7 +271,7 @@ static ULONG STDMETHODCALLTYPE d3d11_swapchain_Release(IDXGISwapChain4 *iface)
  
  /* IDXGIObject methods */
  
@@ -75,7 +119,7 @@ Covered: Wine's Direct3D 11 and 12 swap chains (swapchain.c), the vkd3d-proton s
          REFGUID guid, UINT data_size, const void *data)
  {
      struct d3d11_swapchain *swapchain = d3d11_swapchain_from_IDXGISwapChain4(iface);
-@@ -281,7 +281,7 @@
+@@ -281,7 +281,7 @@ static HRESULT STDMETHODCALLTYPE d3d11_swapchain_SetPrivateData(IDXGISwapChain4
      return dxgi_set_private_data(&swapchain->private_store, guid, data_size, data);
  }
  
@@ -84,7 +128,7 @@ Covered: Wine's Direct3D 11 and 12 swap chains (swapchain.c), the vkd3d-proton s
          REFGUID guid, const IUnknown *object)
  {
      struct d3d11_swapchain *swapchain = d3d11_swapchain_from_IDXGISwapChain4(iface);
-@@ -291,7 +291,7 @@
+@@ -291,7 +291,7 @@ static HRESULT STDMETHODCALLTYPE d3d11_swapchain_SetPrivateDataInterface(IDXGISw
      return dxgi_set_private_data_interface(&swapchain->private_store, guid, object);
  }
  
@@ -93,7 +137,7 @@ Covered: Wine's Direct3D 11 and 12 swap chains (swapchain.c), the vkd3d-proton s
          REFGUID guid, UINT *data_size, void *data)
  {
      struct d3d11_swapchain *swapchain = d3d11_swapchain_from_IDXGISwapChain4(iface);
-@@ -301,7 +301,7 @@
+@@ -301,7 +301,7 @@ static HRESULT STDMETHODCALLTYPE d3d11_swapchain_GetPrivateData(IDXGISwapChain4
      return dxgi_get_private_data(&swapchain->private_store, guid, data_size, data);
  }
  
@@ -102,7 +146,7 @@ Covered: Wine's Direct3D 11 and 12 swap chains (swapchain.c), the vkd3d-proton s
  {
      struct d3d11_swapchain *swapchain = d3d11_swapchain_from_IDXGISwapChain4(iface);
  
-@@ -312,7 +312,7 @@
+@@ -312,7 +312,7 @@ static HRESULT STDMETHODCALLTYPE d3d11_swapchain_GetParent(IDXGISwapChain4 *ifac
  
  /* IDXGIDeviceSubObject methods */
  
@@ -111,7 +155,7 @@ Covered: Wine's Direct3D 11 and 12 swap chains (swapchain.c), the vkd3d-proton s
  {
      struct d3d11_swapchain *swapchain = d3d11_swapchain_from_IDXGISwapChain4(iface);
  
-@@ -350,7 +350,7 @@
+@@ -352,7 +352,7 @@ static HRESULT d3d11_swapchain_present(struct d3d11_swapchain *swapchain,
      return hr;
  }
  
@@ -120,7 +164,7 @@ Covered: Wine's Direct3D 11 and 12 swap chains (swapchain.c), the vkd3d-proton s
  {
      struct d3d11_swapchain *swapchain = d3d11_swapchain_from_IDXGISwapChain4(iface);
  
-@@ -359,7 +359,7 @@
+@@ -361,7 +361,7 @@ static HRESULT STDMETHODCALLTYPE DECLSPEC_HOTPATCH d3d11_swapchain_Present(IDXGI
      return d3d11_swapchain_present(swapchain, sync_interval, flags);
  }
  
@@ -129,7 +173,7 @@ Covered: Wine's Direct3D 11 and 12 swap chains (swapchain.c), the vkd3d-proton s
          UINT buffer_idx, REFIID riid, void **surface)
  {
      struct d3d11_swapchain *swapchain = d3d11_swapchain_from_IDXGISwapChain4(iface);
-@@ -385,7 +385,7 @@
+@@ -387,7 +387,7 @@ static HRESULT STDMETHODCALLTYPE d3d11_swapchain_GetBuffer(IDXGISwapChain4 *ifac
      return hr;
  }
  
@@ -138,7 +182,7 @@ Covered: Wine's Direct3D 11 and 12 swap chains (swapchain.c), the vkd3d-proton s
          BOOL fullscreen, IDXGIOutput *target)
  {
      struct d3d11_swapchain *swapchain = d3d11_swapchain_from_IDXGISwapChain4(iface);
-@@ -465,7 +465,7 @@
+@@ -467,7 +467,7 @@ done:
      return hr;
  }
  
@@ -147,7 +191,7 @@ Covered: Wine's Direct3D 11 and 12 swap chains (swapchain.c), the vkd3d-proton s
          BOOL *fullscreen, IDXGIOutput **target)
  {
      struct d3d11_swapchain *swapchain = d3d11_swapchain_from_IDXGISwapChain4(iface);
-@@ -505,7 +505,7 @@
+@@ -507,7 +507,7 @@ static HRESULT STDMETHODCALLTYPE d3d11_swapchain_GetFullscreenState(IDXGISwapCha
      return S_OK;
  }
  
@@ -156,7 +200,7 @@ Covered: Wine's Direct3D 11 and 12 swap chains (swapchain.c), the vkd3d-proton s
  {
      struct d3d11_swapchain *swapchain = d3d11_swapchain_from_IDXGISwapChain4(iface);
      struct wined3d_swapchain_desc wined3d_desc;
-@@ -546,7 +546,7 @@
+@@ -548,7 +548,7 @@ static HRESULT STDMETHODCALLTYPE d3d11_swapchain_GetDesc(IDXGISwapChain4 *iface,
  static HRESULT d3d11_swapchain_create_d3d11_textures(struct d3d11_swapchain *swapchain,
          IWineDXGIDevice *device, struct wined3d_swapchain_desc *desc);
  
@@ -165,7 +209,7 @@ Covered: Wine's Direct3D 11 and 12 swap chains (swapchain.c), the vkd3d-proton s
          UINT buffer_count, UINT width, UINT height, DXGI_FORMAT format, UINT flags)
  {
      static const UINT supported_flags = DXGI_SWAP_CHAIN_FLAG_ALLOW_MODE_SWITCH
-@@ -601,7 +601,7 @@
+@@ -603,7 +603,7 @@ static HRESULT STDMETHODCALLTYPE d3d11_swapchain_ResizeBuffers(IDXGISwapChain4 *
      return hr;
  }
  
@@ -174,7 +218,7 @@ Covered: Wine's Direct3D 11 and 12 swap chains (swapchain.c), the vkd3d-proton s
          const DXGI_MODE_DESC *target_mode_desc)
  {
      struct d3d11_swapchain *swapchain = d3d11_swapchain_from_IDXGISwapChain4(iface);
-@@ -614,7 +614,7 @@
+@@ -616,7 +616,7 @@ static HRESULT STDMETHODCALLTYPE d3d11_swapchain_ResizeTarget(IDXGISwapChain4 *i
      return dxgi_swapchain_resize_target(state, target_mode_desc);
  }
  
@@ -183,7 +227,7 @@ Covered: Wine's Direct3D 11 and 12 swap chains (swapchain.c), the vkd3d-proton s
  {
      struct d3d11_swapchain *swapchain = d3d11_swapchain_from_IDXGISwapChain4(iface);
      HWND window;
-@@ -631,7 +631,7 @@
+@@ -633,7 +633,7 @@ static HRESULT STDMETHODCALLTYPE d3d11_swapchain_GetContainingOutput(IDXGISwapCh
      return dxgi_get_output_from_window(swapchain->factory, window, output);
  }
  
@@ -192,7 +236,7 @@ Covered: Wine's Direct3D 11 and 12 swap chains (swapchain.c), the vkd3d-proton s
          DXGI_FRAME_STATISTICS *stats)
  {
      FIXME("iface %p, stats %p stub!\n", iface, stats);
-@@ -639,7 +639,7 @@
+@@ -641,7 +641,7 @@ static HRESULT STDMETHODCALLTYPE d3d11_swapchain_GetFrameStatistics(IDXGISwapCha
      return E_NOTIMPL;
  }
  
@@ -201,7 +245,7 @@ Covered: Wine's Direct3D 11 and 12 swap chains (swapchain.c), the vkd3d-proton s
          UINT *last_present_count)
  {
      struct d3d11_swapchain *swapchain = d3d11_swapchain_from_IDXGISwapChain4(iface);
-@@ -653,7 +653,7 @@
+@@ -655,7 +655,7 @@ static HRESULT STDMETHODCALLTYPE d3d11_swapchain_GetLastPresentCount(IDXGISwapCh
  
  /* IDXGISwapChain1 methods */
  
@@ -210,7 +254,7 @@ Covered: Wine's Direct3D 11 and 12 swap chains (swapchain.c), the vkd3d-proton s
  {
      struct d3d11_swapchain *swapchain = d3d11_swapchain_from_IDXGISwapChain4(iface);
      struct wined3d_swapchain_desc wined3d_desc;
-@@ -688,7 +688,7 @@
+@@ -690,7 +690,7 @@ static HRESULT STDMETHODCALLTYPE d3d11_swapchain_GetDesc1(IDXGISwapChain4 *iface
      return S_OK;
  }
  
@@ -219,7 +263,7 @@ Covered: Wine's Direct3D 11 and 12 swap chains (swapchain.c), the vkd3d-proton s
          DXGI_SWAP_CHAIN_FULLSCREEN_DESC *desc)
  {
      struct d3d11_swapchain *swapchain = d3d11_swapchain_from_IDXGISwapChain4(iface);
-@@ -714,7 +714,7 @@
+@@ -716,7 +716,7 @@ static HRESULT STDMETHODCALLTYPE d3d11_swapchain_GetFullscreenDesc(IDXGISwapChai
      return S_OK;
  }
  
@@ -228,7 +272,7 @@ Covered: Wine's Direct3D 11 and 12 swap chains (swapchain.c), the vkd3d-proton s
  {
      struct d3d11_swapchain *swapchain = d3d11_swapchain_from_IDXGISwapChain4(iface);
  
-@@ -730,7 +730,7 @@
+@@ -732,7 +732,7 @@ static HRESULT STDMETHODCALLTYPE d3d11_swapchain_GetHwnd(IDXGISwapChain4 *iface,
      return S_OK;
  }
  
@@ -237,7 +281,7 @@ Covered: Wine's Direct3D 11 and 12 swap chains (swapchain.c), the vkd3d-proton s
          REFIID iid, void **core_window)
  {
      FIXME("iface %p, iid %s, core_window %p stub!\n", iface, debugstr_guid(iid), core_window);
-@@ -741,7 +741,7 @@
+@@ -743,7 +743,7 @@ static HRESULT STDMETHODCALLTYPE d3d11_swapchain_GetCoreWindow(IDXGISwapChain4 *
      return DXGI_ERROR_INVALID_CALL;
  }
  
@@ -246,7 +290,7 @@ Covered: Wine's Direct3D 11 and 12 swap chains (swapchain.c), the vkd3d-proton s
          UINT sync_interval, UINT flags, const DXGI_PRESENT_PARAMETERS *present_parameters)
  {
      struct d3d11_swapchain *swapchain = d3d11_swapchain_from_IDXGISwapChain4(iface);
-@@ -755,14 +755,14 @@
+@@ -757,14 +757,14 @@ static HRESULT STDMETHODCALLTYPE d3d11_swapchain_Present1(IDXGISwapChain4 *iface
      return d3d11_swapchain_present(swapchain, sync_interval, flags);
  }
  
@@ -263,7 +307,7 @@ Covered: Wine's Direct3D 11 and 12 swap chains (swapchain.c), the vkd3d-proton s
  {
      FIXME("iface %p, output %p stub!\n", iface, output);
  
-@@ -776,28 +776,28 @@
+@@ -778,28 +778,28 @@ static HRESULT STDMETHODCALLTYPE d3d11_swapchain_GetRestrictToOutput(IDXGISwapCh
      return E_NOTIMPL;
  }
  
@@ -296,7 +340,7 @@ Covered: Wine's Direct3D 11 and 12 swap chains (swapchain.c), the vkd3d-proton s
  {
      FIXME("iface %p, rotation %p stub!\n", iface, rotation);
  
-@@ -806,21 +806,21 @@
+@@ -808,21 +808,21 @@ static HRESULT STDMETHODCALLTYPE d3d11_swapchain_GetRotation(IDXGISwapChain4 *if
  
  /* IDXGISwapChain2 methods */
  
@@ -321,7 +365,7 @@ Covered: Wine's Direct3D 11 and 12 swap chains (swapchain.c), the vkd3d-proton s
  {
      struct d3d11_swapchain *swapchain = d3d11_swapchain_from_IDXGISwapChain4(iface);
      HRESULT hr;
-@@ -833,7 +833,7 @@
+@@ -835,7 +835,7 @@ static HRESULT STDMETHODCALLTYPE d3d11_swapchain_SetMaximumFrameLatency(IDXGISwa
      return hr;
  }
  
@@ -330,7 +374,7 @@ Covered: Wine's Direct3D 11 and 12 swap chains (swapchain.c), the vkd3d-proton s
  {
      struct d3d11_swapchain *swapchain = d3d11_swapchain_from_IDXGISwapChain4(iface);
      HRESULT hr;
-@@ -846,7 +846,7 @@
+@@ -848,7 +848,7 @@ static HRESULT STDMETHODCALLTYPE d3d11_swapchain_GetMaximumFrameLatency(IDXGISwa
      return hr;
  }
  
@@ -339,7 +383,7 @@ Covered: Wine's Direct3D 11 and 12 swap chains (swapchain.c), the vkd3d-proton s
  {
      struct d3d11_swapchain *swapchain = d3d11_swapchain_from_IDXGISwapChain4(iface);
  
-@@ -855,7 +855,7 @@
+@@ -857,7 +857,7 @@ static HANDLE STDMETHODCALLTYPE d3d11_swapchain_GetFrameLatencyWaitableObject(ID
      return wined3d_swapchain_get_frame_latency_waitable_object(swapchain->wined3d_swapchain);
  }
  
@@ -348,7 +392,7 @@ Covered: Wine's Direct3D 11 and 12 swap chains (swapchain.c), the vkd3d-proton s
          const DXGI_MATRIX_3X2_F *matrix)
  {
      FIXME("iface %p, matrix %p stub!\n", iface, matrix);
-@@ -863,7 +863,7 @@
+@@ -865,7 +865,7 @@ static HRESULT STDMETHODCALLTYPE d3d11_swapchain_SetMatrixTransform(IDXGISwapCha
      return E_NOTIMPL;
  }
  
@@ -357,7 +401,7 @@ Covered: Wine's Direct3D 11 and 12 swap chains (swapchain.c), the vkd3d-proton s
          DXGI_MATRIX_3X2_F *matrix)
  {
      FIXME("iface %p, matrix %p stub!\n", iface, matrix);
-@@ -873,14 +873,14 @@
+@@ -875,14 +875,14 @@ static HRESULT STDMETHODCALLTYPE d3d11_swapchain_GetMatrixTransform(IDXGISwapCha
  
  /* IDXGISwapChain3 methods */
  
@@ -374,7 +418,7 @@ Covered: Wine's Direct3D 11 and 12 swap chains (swapchain.c), the vkd3d-proton s
          DXGI_COLOR_SPACE_TYPE colour_space, UINT *colour_space_support)
  {
      TRACE("iface %p, colour_space %#x, colour_space_support %p.\n",
-@@ -895,7 +895,7 @@
+@@ -897,7 +897,7 @@ static HRESULT STDMETHODCALLTYPE d3d11_swapchain_CheckColorSpaceSupport(IDXGISwa
      return S_OK;
  }
  
@@ -383,7 +427,7 @@ Covered: Wine's Direct3D 11 and 12 swap chains (swapchain.c), the vkd3d-proton s
          DXGI_COLOR_SPACE_TYPE colour_space)
  {
      TRACE("iface %p, colour_space %#x.\n", iface, colour_space);
-@@ -903,7 +903,7 @@
+@@ -905,7 +905,7 @@ static HRESULT STDMETHODCALLTYPE d3d11_swapchain_SetColorSpace1(IDXGISwapChain4
      return colour_space == DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709 ? S_OK : E_INVALIDARG;
  }
  
@@ -392,7 +436,7 @@ Covered: Wine's Direct3D 11 and 12 swap chains (swapchain.c), the vkd3d-proton s
          UINT buffer_count, UINT width, UINT height, DXGI_FORMAT format, UINT flags,
          const UINT *node_mask, IUnknown * const *present_queue)
  {
-@@ -916,7 +916,7 @@
+@@ -918,7 +918,7 @@ static HRESULT STDMETHODCALLTYPE d3d11_swapchain_ResizeBuffers1(IDXGISwapChain4
  
  /* IDXGISwapChain4 methods */
  
@@ -401,7 +445,7 @@ Covered: Wine's Direct3D 11 and 12 swap chains (swapchain.c), the vkd3d-proton s
          DXGI_HDR_METADATA_TYPE type, UINT size, void *metadata)
  {
      FIXME("iface %p, type %#x, size %#x, metadata %p stub!\n", iface, type, size, metadata);
-@@ -977,7 +977,7 @@
+@@ -979,7 +979,7 @@ static const struct IDXGISwapChain4Vtbl d3d11_swapchain_vtbl =
      d3d11_swapchain_SetHDRMetaData,
  };
  
@@ -410,7 +454,7 @@ Covered: Wine's Direct3D 11 and 12 swap chains (swapchain.c), the vkd3d-proton s
  {
      struct d3d11_swapchain *swapchain = parent;
  
-@@ -2089,7 +2089,7 @@
+@@ -2091,7 +2091,7 @@ static inline struct d3d12_swapchain *d3d12_swapchain_from_IDXGISwapChain4(IDXGI
  
  /* IUnknown methods */
  
@@ -419,7 +463,7 @@ Covered: Wine's Direct3D 11 and 12 swap chains (swapchain.c), the vkd3d-proton s
  {
      TRACE("iface %p, iid %s, object %p.\n", iface, debugstr_guid(iid), object);
  
-@@ -2113,7 +2113,7 @@
+@@ -2115,7 +2115,7 @@ static HRESULT STDMETHODCALLTYPE d3d12_swapchain_QueryInterface(IDXGISwapChain4
      return E_NOINTERFACE;
  }
  
@@ -428,7 +472,7 @@ Covered: Wine's Direct3D 11 and 12 swap chains (swapchain.c), the vkd3d-proton s
  {
      struct d3d12_swapchain *swapchain = d3d12_swapchain_from_IDXGISwapChain4(iface);
      ULONG refcount = InterlockedIncrement(&swapchain->refcount);
-@@ -2191,7 +2191,7 @@
+@@ -2193,7 +2193,7 @@ static void d3d12_swapchain_destroy(struct d3d12_swapchain *swapchain)
      wined3d_swapchain_state_destroy(swapchain->state);
  }
  
@@ -437,7 +481,7 @@ Covered: Wine's Direct3D 11 and 12 swap chains (swapchain.c), the vkd3d-proton s
  {
      struct d3d12_swapchain *swapchain = d3d12_swapchain_from_IDXGISwapChain4(iface);
      ULONG refcount = InterlockedDecrement(&swapchain->refcount);
-@@ -2209,7 +2209,7 @@
+@@ -2211,7 +2211,7 @@ static ULONG STDMETHODCALLTYPE d3d12_swapchain_Release(IDXGISwapChain4 *iface)
  
  /* IDXGIObject methods */
  
@@ -446,7 +490,7 @@ Covered: Wine's Direct3D 11 and 12 swap chains (swapchain.c), the vkd3d-proton s
          REFGUID guid, UINT data_size, const void *data)
  {
      struct d3d12_swapchain *swapchain = d3d12_swapchain_from_IDXGISwapChain4(iface);
-@@ -2219,7 +2219,7 @@
+@@ -2221,7 +2221,7 @@ static HRESULT STDMETHODCALLTYPE d3d12_swapchain_SetPrivateData(IDXGISwapChain4
      return dxgi_set_private_data(&swapchain->private_store, guid, data_size, data);
  }
  
@@ -455,7 +499,7 @@ Covered: Wine's Direct3D 11 and 12 swap chains (swapchain.c), the vkd3d-proton s
          REFGUID guid, const IUnknown *object)
  {
      struct d3d12_swapchain *swapchain = d3d12_swapchain_from_IDXGISwapChain4(iface);
-@@ -2229,7 +2229,7 @@
+@@ -2231,7 +2231,7 @@ static HRESULT STDMETHODCALLTYPE d3d12_swapchain_SetPrivateDataInterface(IDXGISw
      return dxgi_set_private_data_interface(&swapchain->private_store, guid, object);
  }
  
@@ -464,7 +508,7 @@ Covered: Wine's Direct3D 11 and 12 swap chains (swapchain.c), the vkd3d-proton s
          REFGUID guid, UINT *data_size, void *data)
  {
      struct d3d12_swapchain *swapchain = d3d12_swapchain_from_IDXGISwapChain4(iface);
-@@ -2239,7 +2239,7 @@
+@@ -2241,7 +2241,7 @@ static HRESULT STDMETHODCALLTYPE d3d12_swapchain_GetPrivateData(IDXGISwapChain4
      return dxgi_get_private_data(&swapchain->private_store, guid, data_size, data);
  }
  
@@ -473,7 +517,7 @@ Covered: Wine's Direct3D 11 and 12 swap chains (swapchain.c), the vkd3d-proton s
  {
      struct d3d12_swapchain *swapchain = d3d12_swapchain_from_IDXGISwapChain4(iface);
  
-@@ -2250,7 +2250,7 @@
+@@ -2252,7 +2252,7 @@ static HRESULT STDMETHODCALLTYPE d3d12_swapchain_GetParent(IDXGISwapChain4 *ifac
  
  /* IDXGIDeviceSubObject methods */
  
@@ -482,7 +526,7 @@ Covered: Wine's Direct3D 11 and 12 swap chains (swapchain.c), the vkd3d-proton s
  {
      struct d3d12_swapchain *swapchain = d3d12_swapchain_from_IDXGISwapChain4(iface);
  
-@@ -2490,7 +2490,7 @@
+@@ -2492,7 +2492,7 @@ static HRESULT d3d12_swapchain_present(struct d3d12_swapchain *swapchain,
      return S_OK;
  }
  
@@ -491,7 +535,7 @@ Covered: Wine's Direct3D 11 and 12 swap chains (swapchain.c), the vkd3d-proton s
  {
      struct d3d12_swapchain *swapchain = d3d12_swapchain_from_IDXGISwapChain4(iface);
  
-@@ -2499,7 +2499,7 @@
+@@ -2501,7 +2501,7 @@ static HRESULT STDMETHODCALLTYPE d3d12_swapchain_Present(IDXGISwapChain4 *iface,
      return d3d12_swapchain_present(swapchain, sync_interval, flags);
  }
  
@@ -500,7 +544,7 @@ Covered: Wine's Direct3D 11 and 12 swap chains (swapchain.c), the vkd3d-proton s
          UINT buffer_idx, REFIID iid, void **surface)
  {
      struct d3d12_swapchain *swapchain = d3d12_swapchain_from_IDXGISwapChain4(iface);
-@@ -2517,7 +2517,7 @@
+@@ -2519,7 +2519,7 @@ static HRESULT STDMETHODCALLTYPE d3d12_swapchain_GetBuffer(IDXGISwapChain4 *ifac
      return ID3D12Resource_QueryInterface(swapchain->buffers[buffer_idx], iid, surface);
  }
  
@@ -509,7 +553,7 @@ Covered: Wine's Direct3D 11 and 12 swap chains (swapchain.c), the vkd3d-proton s
          BOOL fullscreen, IDXGIOutput *target)
  {
      struct d3d12_swapchain *swapchain = d3d12_swapchain_from_IDXGISwapChain4(iface);
-@@ -2599,7 +2599,7 @@
+@@ -2601,7 +2601,7 @@ done:
      return hr;
  }
  
@@ -518,7 +562,7 @@ Covered: Wine's Direct3D 11 and 12 swap chains (swapchain.c), the vkd3d-proton s
          BOOL *fullscreen, IDXGIOutput **target)
  {
      struct d3d12_swapchain *swapchain = d3d12_swapchain_from_IDXGISwapChain4(iface);
-@@ -2638,7 +2638,7 @@
+@@ -2640,7 +2640,7 @@ static HRESULT STDMETHODCALLTYPE d3d12_swapchain_GetFullscreenState(IDXGISwapCha
      return S_OK;
  }
  
@@ -527,7 +571,7 @@ Covered: Wine's Direct3D 11 and 12 swap chains (swapchain.c), the vkd3d-proton s
  {
      struct d3d12_swapchain *swapchain = d3d12_swapchain_from_IDXGISwapChain4(iface);
      const DXGI_SWAP_CHAIN_FULLSCREEN_DESC *fullscreen_desc = &swapchain->fullscreen_desc;
-@@ -2776,7 +2776,7 @@
+@@ -2778,7 +2778,7 @@ static HRESULT d3d12_swapchain_resize_buffers(struct d3d12_swapchain *swapchain,
      return d3d12_swapchain_create_d3d12_resources(swapchain);
  }
  
@@ -536,7 +580,7 @@ Covered: Wine's Direct3D 11 and 12 swap chains (swapchain.c), the vkd3d-proton s
          UINT buffer_count, UINT width, UINT height, DXGI_FORMAT format, UINT flags)
  {
      struct d3d12_swapchain *swapchain = d3d12_swapchain_from_IDXGISwapChain4(iface);
-@@ -2787,7 +2787,7 @@
+@@ -2789,7 +2789,7 @@ static HRESULT STDMETHODCALLTYPE d3d12_swapchain_ResizeBuffers(IDXGISwapChain4 *
      return d3d12_swapchain_resize_buffers(swapchain, buffer_count, width, height, format, flags);
  }
  
@@ -545,7 +589,7 @@ Covered: Wine's Direct3D 11 and 12 swap chains (swapchain.c), the vkd3d-proton s
          const DXGI_MODE_DESC *target_mode_desc)
  {
      struct d3d12_swapchain *swapchain = d3d12_swapchain_from_IDXGISwapChain4(iface);
-@@ -2797,7 +2797,7 @@
+@@ -2799,7 +2799,7 @@ static HRESULT STDMETHODCALLTYPE d3d12_swapchain_ResizeTarget(IDXGISwapChain4 *i
      return dxgi_swapchain_resize_target(swapchain->state, target_mode_desc);
  }
  
@@ -554,7 +598,7 @@ Covered: Wine's Direct3D 11 and 12 swap chains (swapchain.c), the vkd3d-proton s
          IDXGIOutput **output)
  {
      struct d3d12_swapchain *swapchain = d3d12_swapchain_from_IDXGISwapChain4(iface);
-@@ -2835,7 +2835,7 @@
+@@ -2837,7 +2837,7 @@ static HRESULT STDMETHODCALLTYPE d3d12_swapchain_GetContainingOutput(IDXGISwapCh
      return hr;
  }
  
@@ -563,7 +607,7 @@ Covered: Wine's Direct3D 11 and 12 swap chains (swapchain.c), the vkd3d-proton s
          DXGI_FRAME_STATISTICS *stats)
  {
      FIXME("iface %p, stats %p stub!\n", iface, stats);
-@@ -2843,7 +2843,7 @@
+@@ -2845,7 +2845,7 @@ static HRESULT STDMETHODCALLTYPE d3d12_swapchain_GetFrameStatistics(IDXGISwapCha
      return E_NOTIMPL;
  }
  
@@ -572,7 +616,7 @@ Covered: Wine's Direct3D 11 and 12 swap chains (swapchain.c), the vkd3d-proton s
          UINT *last_present_count)
  {
      struct d3d12_swapchain *swapchain = d3d12_swapchain_from_IDXGISwapChain4(iface);
-@@ -2857,7 +2857,7 @@
+@@ -2859,7 +2859,7 @@ static HRESULT STDMETHODCALLTYPE d3d12_swapchain_GetLastPresentCount(IDXGISwapCh
  
  /* IDXGISwapChain1 methods */
  
@@ -581,7 +625,7 @@ Covered: Wine's Direct3D 11 and 12 swap chains (swapchain.c), the vkd3d-proton s
  {
      struct d3d12_swapchain *swapchain = d3d12_swapchain_from_IDXGISwapChain4(iface);
  
-@@ -2873,7 +2873,7 @@
+@@ -2875,7 +2875,7 @@ static HRESULT STDMETHODCALLTYPE d3d12_swapchain_GetDesc1(IDXGISwapChain4 *iface
      return S_OK;
  }
  
@@ -590,7 +634,7 @@ Covered: Wine's Direct3D 11 and 12 swap chains (swapchain.c), the vkd3d-proton s
          DXGI_SWAP_CHAIN_FULLSCREEN_DESC *desc)
  {
      struct d3d12_swapchain *swapchain = d3d12_swapchain_from_IDXGISwapChain4(iface);
-@@ -2896,7 +2896,7 @@
+@@ -2898,7 +2898,7 @@ static HRESULT STDMETHODCALLTYPE d3d12_swapchain_GetFullscreenDesc(IDXGISwapChai
      return S_OK;
  }
  
@@ -599,7 +643,7 @@ Covered: Wine's Direct3D 11 and 12 swap chains (swapchain.c), the vkd3d-proton s
  {
      struct d3d12_swapchain *swapchain = d3d12_swapchain_from_IDXGISwapChain4(iface);
  
-@@ -2912,7 +2912,7 @@
+@@ -2914,7 +2914,7 @@ static HRESULT STDMETHODCALLTYPE d3d12_swapchain_GetHwnd(IDXGISwapChain4 *iface,
      return S_OK;
  }
  
@@ -608,7 +652,7 @@ Covered: Wine's Direct3D 11 and 12 swap chains (swapchain.c), the vkd3d-proton s
          REFIID iid, void **core_window)
  {
      FIXME("iface %p, iid %s, core_window %p stub!\n", iface, debugstr_guid(iid), core_window);
-@@ -2923,7 +2923,7 @@
+@@ -2925,7 +2925,7 @@ static HRESULT STDMETHODCALLTYPE d3d12_swapchain_GetCoreWindow(IDXGISwapChain4 *
      return DXGI_ERROR_INVALID_CALL;
  }
  
@@ -617,7 +661,7 @@ Covered: Wine's Direct3D 11 and 12 swap chains (swapchain.c), the vkd3d-proton s
          UINT sync_interval, UINT flags, const DXGI_PRESENT_PARAMETERS *present_parameters)
  {
      struct d3d12_swapchain *swapchain = d3d12_swapchain_from_IDXGISwapChain4(iface);
-@@ -2937,14 +2937,14 @@
+@@ -2939,14 +2939,14 @@ static HRESULT STDMETHODCALLTYPE d3d12_swapchain_Present1(IDXGISwapChain4 *iface
      return d3d12_swapchain_present(swapchain, sync_interval, flags);
  }
  
@@ -634,7 +678,7 @@ Covered: Wine's Direct3D 11 and 12 swap chains (swapchain.c), the vkd3d-proton s
  {
      FIXME("iface %p, output %p stub!\n", iface, output);
  
-@@ -2958,28 +2958,28 @@
+@@ -2960,28 +2960,28 @@ static HRESULT STDMETHODCALLTYPE d3d12_swapchain_GetRestrictToOutput(IDXGISwapCh
      return E_NOTIMPL;
  }
  
@@ -667,7 +711,7 @@ Covered: Wine's Direct3D 11 and 12 swap chains (swapchain.c), the vkd3d-proton s
  {
      FIXME("iface %p, rotation %p stub!\n", iface, rotation);
  
-@@ -2988,21 +2988,21 @@
+@@ -2990,21 +2990,21 @@ static HRESULT STDMETHODCALLTYPE d3d12_swapchain_GetRotation(IDXGISwapChain4 *if
  
  /* IDXGISwapChain2 methods */
  
@@ -692,7 +736,7 @@ Covered: Wine's Direct3D 11 and 12 swap chains (swapchain.c), the vkd3d-proton s
  {
      struct d3d12_swapchain *swapchain = d3d12_swapchain_from_IDXGISwapChain4(iface);
  
-@@ -3033,7 +3033,7 @@
+@@ -3035,7 +3035,7 @@ static HRESULT STDMETHODCALLTYPE d3d12_swapchain_SetMaximumFrameLatency(IDXGISwa
      return S_OK;
  }
  
@@ -701,7 +745,7 @@ Covered: Wine's Direct3D 11 and 12 swap chains (swapchain.c), the vkd3d-proton s
  {
      struct d3d12_swapchain *swapchain = d3d12_swapchain_from_IDXGISwapChain4(iface);
  
-@@ -3049,7 +3049,7 @@
+@@ -3051,7 +3051,7 @@ static HRESULT STDMETHODCALLTYPE d3d12_swapchain_GetMaximumFrameLatency(IDXGISwa
      return S_OK;
  }
  
@@ -710,7 +754,7 @@ Covered: Wine's Direct3D 11 and 12 swap chains (swapchain.c), the vkd3d-proton s
  {
      struct d3d12_swapchain *swapchain = d3d12_swapchain_from_IDXGISwapChain4(iface);
      HANDLE dup;
-@@ -3075,7 +3075,7 @@
+@@ -3077,7 +3077,7 @@ static HANDLE STDMETHODCALLTYPE d3d12_swapchain_GetFrameLatencyWaitableObject(ID
      return dup;
  }
  
@@ -719,7 +763,7 @@ Covered: Wine's Direct3D 11 and 12 swap chains (swapchain.c), the vkd3d-proton s
          const DXGI_MATRIX_3X2_F *matrix)
  {
      FIXME("iface %p, matrix %p stub!\n", iface, matrix);
-@@ -3083,7 +3083,7 @@
+@@ -3085,7 +3085,7 @@ static HRESULT STDMETHODCALLTYPE d3d12_swapchain_SetMatrixTransform(IDXGISwapCha
      return E_NOTIMPL;
  }
  
@@ -728,7 +772,7 @@ Covered: Wine's Direct3D 11 and 12 swap chains (swapchain.c), the vkd3d-proton s
          DXGI_MATRIX_3X2_F *matrix)
  {
      FIXME("iface %p, matrix %p stub!\n", iface, matrix);
-@@ -3093,7 +3093,7 @@
+@@ -3095,7 +3095,7 @@ static HRESULT STDMETHODCALLTYPE d3d12_swapchain_GetMatrixTransform(IDXGISwapCha
  
  /* IDXGISwapChain3 methods */
  
@@ -737,7 +781,7 @@ Covered: Wine's Direct3D 11 and 12 swap chains (swapchain.c), the vkd3d-proton s
  {
      struct d3d12_swapchain *swapchain = d3d12_swapchain_from_IDXGISwapChain4(iface);
  
-@@ -3118,7 +3118,7 @@
+@@ -3120,7 +3120,7 @@ static BOOL d3d12_swapchain_colour_space_supported(struct d3d12_swapchain *swapc
              swapchain->vk_surface, &swapchain->desc, vk_colour_space, &format));
  }
  
@@ -746,7 +790,7 @@ Covered: Wine's Direct3D 11 and 12 swap chains (swapchain.c), the vkd3d-proton s
          DXGI_COLOR_SPACE_TYPE colour_space, UINT *colour_space_support)
  {
      struct d3d12_swapchain *swapchain = d3d12_swapchain_from_IDXGISwapChain4(iface);
-@@ -3142,7 +3142,7 @@
+@@ -3144,7 +3144,7 @@ static HRESULT STDMETHODCALLTYPE d3d12_swapchain_CheckColorSpaceSupport(IDXGISwa
      return S_OK;
  }
  
@@ -755,7 +799,7 @@ Covered: Wine's Direct3D 11 and 12 swap chains (swapchain.c), the vkd3d-proton s
          DXGI_COLOR_SPACE_TYPE colour_space)
  {
      struct d3d12_swapchain *swapchain = d3d12_swapchain_from_IDXGISwapChain4(iface);
-@@ -3166,7 +3166,7 @@
+@@ -3168,7 +3168,7 @@ static HRESULT STDMETHODCALLTYPE d3d12_swapchain_SetColorSpace1(IDXGISwapChain4
      return S_OK;
  }
  
@@ -764,7 +808,7 @@ Covered: Wine's Direct3D 11 and 12 swap chains (swapchain.c), the vkd3d-proton s
          UINT buffer_count, UINT width, UINT height, DXGI_FORMAT format, UINT flags,
          const UINT *node_mask, IUnknown * const *present_queue)
  {
-@@ -3194,7 +3194,7 @@
+@@ -3196,7 +3196,7 @@ static HRESULT STDMETHODCALLTYPE d3d12_swapchain_ResizeBuffers1(IDXGISwapChain4
  
  /* IDXGISwapChain4 methods */
  
@@ -773,47 +817,11 @@ Covered: Wine's Direct3D 11 and 12 swap chains (swapchain.c), the vkd3d-proton s
          DXGI_HDR_METADATA_TYPE type, UINT size, void *metadata)
  {
      struct d3d12_swapchain *swapchain = d3d12_swapchain_from_IDXGISwapChain4(iface);
---- a/dlls/dxgi/factory.c
-+++ b/dlls/dxgi/factory.c
-@@ -203,7 +203,7 @@
-     return S_OK;
- }
- 
--static HRESULT STDMETHODCALLTYPE dxgi_factory_CreateSwapChain(IWineDXGIFactory *iface,
-+DXGI_HOOKABLE HRESULT STDMETHODCALLTYPE dxgi_factory_CreateSwapChain(IWineDXGIFactory *iface,
-         IUnknown *device, DXGI_SWAP_CHAIN_DESC *desc, IDXGISwapChain **swapchain)
- {
-     struct dxgi_factory *factory = impl_from_IWineDXGIFactory(iface);
-@@ -267,7 +267,7 @@
-     return FALSE;
- }
- 
--static HRESULT STDMETHODCALLTYPE dxgi_factory_CreateSwapChainForHwnd(IWineDXGIFactory *iface,
-+DXGI_HOOKABLE HRESULT STDMETHODCALLTYPE dxgi_factory_CreateSwapChainForHwnd(IWineDXGIFactory *iface,
-         IUnknown *device, HWND window, const DXGI_SWAP_CHAIN_DESC1 *desc,
-         const DXGI_SWAP_CHAIN_FULLSCREEN_DESC *fullscreen_desc,
-         IDXGIOutput *output, IDXGISwapChain1 **swapchain)
-@@ -337,7 +337,7 @@
-     return DXGI_ERROR_UNSUPPORTED;
- }
- 
--static HRESULT STDMETHODCALLTYPE dxgi_factory_CreateSwapChainForCoreWindow(IWineDXGIFactory *iface,
-+DXGI_HOOKABLE HRESULT STDMETHODCALLTYPE dxgi_factory_CreateSwapChainForCoreWindow(IWineDXGIFactory *iface,
-         IUnknown *device, IUnknown *window, const DXGI_SWAP_CHAIN_DESC1 *desc,
-         IDXGIOutput *output, IDXGISwapChain1 **swapchain)
- {
-@@ -399,7 +399,7 @@
-     FIXME("iface %p, cookie %#lx stub!\n", iface, cookie);
- }
- 
--static HRESULT STDMETHODCALLTYPE dxgi_factory_CreateSwapChainForComposition(IWineDXGIFactory *iface,
-+DXGI_HOOKABLE HRESULT STDMETHODCALLTYPE dxgi_factory_CreateSwapChainForComposition(IWineDXGIFactory *iface,
-         IUnknown *device, const DXGI_SWAP_CHAIN_DESC1 *desc, IDXGIOutput *output, IDXGISwapChain1 **swapchain)
- {
-     FIXME("iface %p, device %p, desc %p, output %p, swapchain %p stub!\n",
+diff --git a/dlls/dxgi/vkd3d_proton_swapchain.c b/dlls/dxgi/vkd3d_proton_swapchain.c
+index 0e4e83d8..787010bf 100644
 --- a/dlls/dxgi/vkd3d_proton_swapchain.c
 +++ b/dlls/dxgi/vkd3d_proton_swapchain.c
-@@ -348,7 +348,7 @@
+@@ -348,7 +348,7 @@ static HRESULT vk_swapchain_get_own_output(struct vk_swapchain *swapchain, IDXGI
  
  /* IUnknown methods */
  
@@ -822,7 +830,7 @@ Covered: Wine's Direct3D 11 and 12 swap chains (swapchain.c), the vkd3d-proton s
  {
      TRACE("iface %p, iid %s, object %p.\n", iface, debugstr_guid(iid), object);
  
-@@ -372,7 +372,7 @@
+@@ -372,7 +372,7 @@ static HRESULT STDMETHODCALLTYPE vk_swapchain_QueryInterface(IDXGISwapChain4 *if
      return E_NOINTERFACE;
  }
  
@@ -831,7 +839,7 @@ Covered: Wine's Direct3D 11 and 12 swap chains (swapchain.c), the vkd3d-proton s
  {
      struct vk_swapchain *swapchain = vk_swapchain_from_IDXGISwapChain4(iface);
      ULONG refcount = InterlockedIncrement(&swapchain->refcount);
-@@ -427,7 +427,7 @@
+@@ -427,7 +427,7 @@ static void vk_swapchain_destroy(struct vk_swapchain *swapchain)
      DeleteCriticalSection(&swapchain->cs);
  }
  
@@ -840,7 +848,7 @@ Covered: Wine's Direct3D 11 and 12 swap chains (swapchain.c), the vkd3d-proton s
  {
      struct vk_swapchain *swapchain = vk_swapchain_from_IDXGISwapChain4(iface);
      ULONG refcount = InterlockedDecrement(&swapchain->refcount);
-@@ -445,7 +445,7 @@
+@@ -445,7 +445,7 @@ static ULONG STDMETHODCALLTYPE vk_swapchain_Release(IDXGISwapChain4 *iface)
  
  /* IDXGIObject methods */
  
@@ -849,7 +857,7 @@ Covered: Wine's Direct3D 11 and 12 swap chains (swapchain.c), the vkd3d-proton s
          REFGUID guid, UINT data_size, const void *data)
  {
      struct vk_swapchain *swapchain = vk_swapchain_from_IDXGISwapChain4(iface);
-@@ -455,7 +455,7 @@
+@@ -455,7 +455,7 @@ static HRESULT STDMETHODCALLTYPE vk_swapchain_SetPrivateData(IDXGISwapChain4 *if
      return dxgi_set_private_data(&swapchain->private_store, guid, data_size, data);
  }
  
@@ -858,7 +866,7 @@ Covered: Wine's Direct3D 11 and 12 swap chains (swapchain.c), the vkd3d-proton s
          REFGUID guid, const IUnknown *object)
  {
      struct vk_swapchain *swapchain = vk_swapchain_from_IDXGISwapChain4(iface);
-@@ -465,7 +465,7 @@
+@@ -465,7 +465,7 @@ static HRESULT STDMETHODCALLTYPE vk_swapchain_SetPrivateDataInterface(IDXGISwapC
      return dxgi_set_private_data_interface(&swapchain->private_store, guid, object);
  }
  
@@ -867,7 +875,7 @@ Covered: Wine's Direct3D 11 and 12 swap chains (swapchain.c), the vkd3d-proton s
          REFGUID guid, UINT *data_size, void *data)
  {
      struct vk_swapchain *swapchain = vk_swapchain_from_IDXGISwapChain4(iface);
-@@ -475,7 +475,7 @@
+@@ -475,7 +475,7 @@ static HRESULT STDMETHODCALLTYPE vk_swapchain_GetPrivateData(IDXGISwapChain4 *if
      return dxgi_get_private_data(&swapchain->private_store, guid, data_size, data);
  }
  
@@ -876,7 +884,7 @@ Covered: Wine's Direct3D 11 and 12 swap chains (swapchain.c), the vkd3d-proton s
  {
      struct vk_swapchain *swapchain = vk_swapchain_from_IDXGISwapChain4(iface);
  
-@@ -486,7 +486,7 @@
+@@ -486,7 +486,7 @@ static HRESULT STDMETHODCALLTYPE vk_swapchain_GetParent(IDXGISwapChain4 *iface,
  
  /* IDXGIDeviceSubObject methods */
  
@@ -885,7 +893,7 @@ Covered: Wine's Direct3D 11 and 12 swap chains (swapchain.c), the vkd3d-proton s
  {
      struct vk_swapchain *swapchain = vk_swapchain_from_IDXGISwapChain4(iface);
      HRESULT hr;
-@@ -541,7 +541,7 @@
+@@ -541,7 +541,7 @@ static HRESULT vk_swapchain_present(struct vk_swapchain *swapchain, UINT sync_in
      return hr;
  }
  
@@ -894,7 +902,7 @@ Covered: Wine's Direct3D 11 and 12 swap chains (swapchain.c), the vkd3d-proton s
          UINT sync_interval, UINT flags)
  {
      struct vk_swapchain *swapchain = vk_swapchain_from_IDXGISwapChain4(iface);
-@@ -551,7 +551,7 @@
+@@ -551,7 +551,7 @@ static HRESULT STDMETHODCALLTYPE DECLSPEC_HOTPATCH vk_swapchain_Present(IDXGISwa
      return vk_swapchain_present(swapchain, sync_interval, flags, NULL);
  }
  
@@ -903,7 +911,7 @@ Covered: Wine's Direct3D 11 and 12 swap chains (swapchain.c), the vkd3d-proton s
          UINT buffer_idx, REFIID iid, void **surface)
  {
      struct vk_swapchain *swapchain = vk_swapchain_from_IDXGISwapChain4(iface);
-@@ -573,7 +573,7 @@
+@@ -573,7 +573,7 @@ static HRESULT STDMETHODCALLTYPE vk_swapchain_GetBuffer(IDXGISwapChain4 *iface,
      return hr;
  }
  
@@ -912,7 +920,7 @@ Covered: Wine's Direct3D 11 and 12 swap chains (swapchain.c), the vkd3d-proton s
          BOOL fullscreen, IDXGIOutput *target)
  {
      struct vk_swapchain *swapchain = vk_swapchain_from_IDXGISwapChain4(iface);
-@@ -663,7 +663,7 @@
+@@ -663,7 +663,7 @@ done:
      return hr;
  }
  
@@ -921,7 +929,7 @@ Covered: Wine's Direct3D 11 and 12 swap chains (swapchain.c), the vkd3d-proton s
          BOOL *fullscreen, IDXGIOutput **target)
  {
      struct vk_swapchain *swapchain = vk_swapchain_from_IDXGISwapChain4(iface);
-@@ -698,7 +698,7 @@
+@@ -698,7 +698,7 @@ static HRESULT STDMETHODCALLTYPE vk_swapchain_GetFullscreenState(IDXGISwapChain4
      return S_OK;
  }
  
@@ -930,7 +938,7 @@ Covered: Wine's Direct3D 11 and 12 swap chains (swapchain.c), the vkd3d-proton s
  {
      struct vk_swapchain *swapchain = vk_swapchain_from_IDXGISwapChain4(iface);
      const DXGI_SWAP_CHAIN_FULLSCREEN_DESC *fullscreen_desc = &swapchain->fullscreen_desc;
-@@ -807,7 +807,7 @@
+@@ -807,7 +807,7 @@ done:
      return hr;
  }
  
@@ -939,7 +947,7 @@ Covered: Wine's Direct3D 11 and 12 swap chains (swapchain.c), the vkd3d-proton s
          UINT buffer_count, UINT width, UINT height, DXGI_FORMAT format, UINT flags)
  {
      struct vk_swapchain *swapchain = vk_swapchain_from_IDXGISwapChain4(iface);
-@@ -818,7 +818,7 @@
+@@ -818,7 +818,7 @@ static HRESULT STDMETHODCALLTYPE DECLSPEC_HOTPATCH vk_swapchain_ResizeBuffers(ID
      return vk_swapchain_resize_buffers(swapchain, buffer_count, width, height, format, flags, NULL, NULL);
  }
  
@@ -948,7 +956,7 @@ Covered: Wine's Direct3D 11 and 12 swap chains (swapchain.c), the vkd3d-proton s
          const DXGI_MODE_DESC *target_mode_desc)
  {
      struct vk_swapchain *swapchain = vk_swapchain_from_IDXGISwapChain4(iface);
-@@ -846,7 +846,7 @@
+@@ -846,7 +846,7 @@ static HRESULT STDMETHODCALLTYPE DECLSPEC_HOTPATCH vk_swapchain_ResizeTarget(IDX
      return hr;
  }
  
@@ -957,7 +965,7 @@ Covered: Wine's Direct3D 11 and 12 swap chains (swapchain.c), the vkd3d-proton s
  {
      struct vk_swapchain *swapchain = vk_swapchain_from_IDXGISwapChain4(iface);
  
-@@ -865,7 +865,7 @@
+@@ -865,7 +865,7 @@ static HRESULT STDMETHODCALLTYPE vk_swapchain_GetContainingOutput(IDXGISwapChain
      return dxgi_get_output_from_window(swapchain->factory, swapchain->window, output);
  }
  
@@ -966,7 +974,7 @@ Covered: Wine's Direct3D 11 and 12 swap chains (swapchain.c), the vkd3d-proton s
          DXGI_FRAME_STATISTICS *stats)
  {
      struct vk_swapchain *swapchain = vk_swapchain_from_IDXGISwapChain4(iface);
-@@ -906,7 +906,7 @@
+@@ -906,7 +906,7 @@ static HRESULT STDMETHODCALLTYPE vk_swapchain_GetFrameStatistics(IDXGISwapChain4
      return S_OK;
  }
  
@@ -975,7 +983,7 @@ Covered: Wine's Direct3D 11 and 12 swap chains (swapchain.c), the vkd3d-proton s
          UINT *last_present_count)
  {
      struct vk_swapchain *swapchain = vk_swapchain_from_IDXGISwapChain4(iface);
-@@ -929,7 +929,7 @@
+@@ -929,7 +929,7 @@ static HRESULT STDMETHODCALLTYPE vk_swapchain_GetLastPresentCount(IDXGISwapChain
  
  /* IDXGISwapChain1 methods */
  
@@ -984,7 +992,7 @@ Covered: Wine's Direct3D 11 and 12 swap chains (swapchain.c), the vkd3d-proton s
  {
      struct vk_swapchain *swapchain = vk_swapchain_from_IDXGISwapChain4(iface);
  
-@@ -947,7 +947,7 @@
+@@ -947,7 +947,7 @@ static HRESULT STDMETHODCALLTYPE vk_swapchain_GetDesc1(IDXGISwapChain4 *iface, D
      return S_OK;
  }
  
@@ -993,7 +1001,7 @@ Covered: Wine's Direct3D 11 and 12 swap chains (swapchain.c), the vkd3d-proton s
          DXGI_SWAP_CHAIN_FULLSCREEN_DESC *desc)
  {
      struct vk_swapchain *swapchain = vk_swapchain_from_IDXGISwapChain4(iface);
-@@ -968,7 +968,7 @@
+@@ -968,7 +968,7 @@ static HRESULT STDMETHODCALLTYPE vk_swapchain_GetFullscreenDesc(IDXGISwapChain4
      return S_OK;
  }
  
@@ -1002,7 +1010,7 @@ Covered: Wine's Direct3D 11 and 12 swap chains (swapchain.c), the vkd3d-proton s
  {
      struct vk_swapchain *swapchain = vk_swapchain_from_IDXGISwapChain4(iface);
  
-@@ -984,7 +984,7 @@
+@@ -984,7 +984,7 @@ static HRESULT STDMETHODCALLTYPE vk_swapchain_GetHwnd(IDXGISwapChain4 *iface, HW
      return S_OK;
  }
  
@@ -1011,7 +1019,7 @@ Covered: Wine's Direct3D 11 and 12 swap chains (swapchain.c), the vkd3d-proton s
          REFIID iid, void **core_window)
  {
      TRACE("iface %p, iid %s, core_window %p.\n", iface, debugstr_guid(iid), core_window);
-@@ -996,7 +996,7 @@
+@@ -996,7 +996,7 @@ static HRESULT STDMETHODCALLTYPE vk_swapchain_GetCoreWindow(IDXGISwapChain4 *ifa
      return DXGI_ERROR_INVALID_CALL;
  }
  
@@ -1020,7 +1028,7 @@ Covered: Wine's Direct3D 11 and 12 swap chains (swapchain.c), the vkd3d-proton s
          UINT sync_interval, UINT flags, const DXGI_PRESENT_PARAMETERS *present_parameters)
  {
      struct vk_swapchain *swapchain = vk_swapchain_from_IDXGISwapChain4(iface);
-@@ -1008,14 +1008,14 @@
+@@ -1008,14 +1008,14 @@ static HRESULT STDMETHODCALLTYPE DECLSPEC_HOTPATCH vk_swapchain_Present1(IDXGISw
      return vk_swapchain_present(swapchain, sync_interval, flags, present_parameters);
  }
  
@@ -1037,7 +1045,7 @@ Covered: Wine's Direct3D 11 and 12 swap chains (swapchain.c), the vkd3d-proton s
  {
      TRACE("iface %p, output %p.\n", iface, output);
  
-@@ -1030,7 +1030,7 @@
+@@ -1030,7 +1030,7 @@ static HRESULT STDMETHODCALLTYPE vk_swapchain_GetRestrictToOutput(IDXGISwapChain
      return S_OK;
  }
  
@@ -1046,7 +1054,7 @@ Covered: Wine's Direct3D 11 and 12 swap chains (swapchain.c), the vkd3d-proton s
  {
      struct vk_swapchain *swapchain = vk_swapchain_from_IDXGISwapChain4(iface);
  
-@@ -1047,7 +1047,7 @@
+@@ -1047,7 +1047,7 @@ static HRESULT STDMETHODCALLTYPE vk_swapchain_SetBackgroundColor(IDXGISwapChain4
      return S_OK;
  }
  
@@ -1055,7 +1063,7 @@ Covered: Wine's Direct3D 11 and 12 swap chains (swapchain.c), the vkd3d-proton s
  {
      struct vk_swapchain *swapchain = vk_swapchain_from_IDXGISwapChain4(iface);
  
-@@ -1062,7 +1062,7 @@
+@@ -1062,7 +1062,7 @@ static HRESULT STDMETHODCALLTYPE vk_swapchain_GetBackgroundColor(IDXGISwapChain4
      return S_OK;
  }
  
@@ -1064,7 +1072,7 @@ Covered: Wine's Direct3D 11 and 12 swap chains (swapchain.c), the vkd3d-proton s
  {
      TRACE("iface %p, rotation %#x.\n", iface, rotation);
  
-@@ -1074,7 +1074,7 @@
+@@ -1074,7 +1074,7 @@ static HRESULT STDMETHODCALLTYPE vk_swapchain_SetRotation(IDXGISwapChain4 *iface
      return DXGI_ERROR_INVALID_CALL;
  }
  
@@ -1073,7 +1081,7 @@ Covered: Wine's Direct3D 11 and 12 swap chains (swapchain.c), the vkd3d-proton s
  {
      TRACE("iface %p, rotation %p.\n", iface, rotation);
  
-@@ -1087,7 +1087,7 @@
+@@ -1087,7 +1087,7 @@ static HRESULT STDMETHODCALLTYPE vk_swapchain_GetRotation(IDXGISwapChain4 *iface
  
  /* IDXGISwapChain2 methods */
  
@@ -1082,7 +1090,7 @@ Covered: Wine's Direct3D 11 and 12 swap chains (swapchain.c), the vkd3d-proton s
  {
      struct vk_swapchain *swapchain = vk_swapchain_from_IDXGISwapChain4(iface);
      BOOL whole;
-@@ -1106,7 +1106,7 @@
+@@ -1106,7 +1106,7 @@ static HRESULT STDMETHODCALLTYPE vk_swapchain_SetSourceSize(IDXGISwapChain4 *ifa
      return E_NOTIMPL;
  }
  
@@ -1091,7 +1099,7 @@ Covered: Wine's Direct3D 11 and 12 swap chains (swapchain.c), the vkd3d-proton s
  {
      struct vk_swapchain *swapchain = vk_swapchain_from_IDXGISwapChain4(iface);
  
-@@ -1121,7 +1121,7 @@
+@@ -1121,7 +1121,7 @@ static HRESULT STDMETHODCALLTYPE vk_swapchain_GetSourceSize(IDXGISwapChain4 *ifa
      return S_OK;
  }
  
@@ -1100,7 +1108,7 @@ Covered: Wine's Direct3D 11 and 12 swap chains (swapchain.c), the vkd3d-proton s
  {
      struct vk_swapchain *swapchain = vk_swapchain_from_IDXGISwapChain4(iface);
      HRESULT hr;
-@@ -1144,7 +1144,7 @@
+@@ -1144,7 +1144,7 @@ static HRESULT STDMETHODCALLTYPE vk_swapchain_SetMaximumFrameLatency(IDXGISwapCh
      return hr;
  }
  
@@ -1109,7 +1117,7 @@ Covered: Wine's Direct3D 11 and 12 swap chains (swapchain.c), the vkd3d-proton s
  {
      struct vk_swapchain *swapchain = vk_swapchain_from_IDXGISwapChain4(iface);
      HRESULT hr = S_OK;
-@@ -1169,7 +1169,7 @@
+@@ -1169,7 +1169,7 @@ static HRESULT STDMETHODCALLTYPE vk_swapchain_GetMaximumFrameLatency(IDXGISwapCh
      return hr;
  }
  
@@ -1118,7 +1126,7 @@ Covered: Wine's Direct3D 11 and 12 swap chains (swapchain.c), the vkd3d-proton s
  {
      struct vk_swapchain *swapchain = vk_swapchain_from_IDXGISwapChain4(iface);
      HANDLE handle = NULL;
-@@ -1188,7 +1188,7 @@
+@@ -1188,7 +1188,7 @@ static HANDLE STDMETHODCALLTYPE vk_swapchain_GetFrameLatencyWaitableObject(IDXGI
      return handle;
  }
  
@@ -1127,7 +1135,7 @@ Covered: Wine's Direct3D 11 and 12 swap chains (swapchain.c), the vkd3d-proton s
          const DXGI_MATRIX_3X2_F *matrix)
  {
      TRACE("iface %p, matrix %p.\n", iface, matrix);
-@@ -1197,7 +1197,7 @@
+@@ -1197,7 +1197,7 @@ static HRESULT STDMETHODCALLTYPE vk_swapchain_SetMatrixTransform(IDXGISwapChain4
      return DXGI_ERROR_INVALID_CALL;
  }
  
@@ -1136,7 +1144,7 @@ Covered: Wine's Direct3D 11 and 12 swap chains (swapchain.c), the vkd3d-proton s
          DXGI_MATRIX_3X2_F *matrix)
  {
      TRACE("iface %p, matrix %p.\n", iface, matrix);
-@@ -1207,7 +1207,7 @@
+@@ -1207,7 +1207,7 @@ static HRESULT STDMETHODCALLTYPE vk_swapchain_GetMatrixTransform(IDXGISwapChain4
  
  /* IDXGISwapChain3 methods */
  
@@ -1145,7 +1153,7 @@ Covered: Wine's Direct3D 11 and 12 swap chains (swapchain.c), the vkd3d-proton s
  {
      struct vk_swapchain *swapchain = vk_swapchain_from_IDXGISwapChain4(iface);
  
-@@ -1216,7 +1216,7 @@
+@@ -1216,7 +1216,7 @@ static UINT STDMETHODCALLTYPE vk_swapchain_GetCurrentBackBufferIndex(IDXGISwapCh
      return swapchain->presenter->lpVtbl->GetImageIndex(swapchain->presenter);
  }
  
@@ -1154,7 +1162,7 @@ Covered: Wine's Direct3D 11 and 12 swap chains (swapchain.c), the vkd3d-proton s
          DXGI_COLOR_SPACE_TYPE colour_space, UINT *colour_space_support)
  {
      struct vk_swapchain *swapchain = vk_swapchain_from_IDXGISwapChain4(iface);
-@@ -1235,7 +1235,7 @@
+@@ -1235,7 +1235,7 @@ static HRESULT STDMETHODCALLTYPE vk_swapchain_CheckColorSpaceSupport(IDXGISwapCh
      return S_OK;
  }
  
@@ -1163,7 +1171,7 @@ Covered: Wine's Direct3D 11 and 12 swap chains (swapchain.c), the vkd3d-proton s
          DXGI_COLOR_SPACE_TYPE colour_space)
  {
      struct vk_swapchain *swapchain = vk_swapchain_from_IDXGISwapChain4(iface);
-@@ -1260,7 +1260,7 @@
+@@ -1260,7 +1260,7 @@ static HRESULT STDMETHODCALLTYPE vk_swapchain_SetColorSpace1(IDXGISwapChain4 *if
      return hr;
  }
  
@@ -1172,7 +1180,7 @@ Covered: Wine's Direct3D 11 and 12 swap chains (swapchain.c), the vkd3d-proton s
          UINT buffer_count, UINT width, UINT height, DXGI_FORMAT format, UINT flags,
          const UINT *node_mask, IUnknown * const *present_queue)
  {
-@@ -1293,7 +1293,7 @@
+@@ -1293,7 +1293,7 @@ static HRESULT STDMETHODCALLTYPE DECLSPEC_HOTPATCH vk_swapchain_ResizeBuffers1(I
  
  /* IDXGISwapChain4 methods */
  

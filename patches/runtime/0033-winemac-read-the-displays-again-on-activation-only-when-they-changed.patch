@@ -16,9 +16,11 @@ differs. FINEWINE_DISPLAY_RESYNC=always brings the old behaviour back.
 tests/runtime/idle-window.c with activate.swift: three activations read the displays once
 (the first), where they read them three times before.
 
+diff --git a/dlls/winemac.drv/cocoa_app.h b/dlls/winemac.drv/cocoa_app.h
+index 6c56a33e..03af3548 100644
 --- a/dlls/winemac.drv/cocoa_app.h
 +++ b/dlls/winemac.drv/cocoa_app.h
-@@ -93,6 +93,7 @@
+@@ -92,6 +92,7 @@ @interface WineApplicationController : NSObject <NSApplicationDelegate>
      NSImage* applicationIcon;
  
      BOOL beenActive;
@@ -26,9 +28,11 @@ tests/runtime/idle-window.c with activate.swift: three activations read the disp
  
      NSMutableSet* windowsBeingDragged;
  }
+diff --git a/dlls/winemac.drv/cocoa_app.m b/dlls/winemac.drv/cocoa_app.m
+index 83aebcd0..93315e99 100644
 --- a/dlls/winemac.drv/cocoa_app.m
 +++ b/dlls/winemac.drv/cocoa_app.m
-@@ -1221,10 +1221,55 @@
+@@ -1200,11 +1200,56 @@ - (void) activeSpaceDidChange
          [self adjustWindowLevels];
      }
  
@@ -60,7 +64,7 @@ tests/runtime/idle-window.c with activate.swift: three activations read the disp
      {
          macdrv_event* event;
          WineEventQueue* queue;
-+
+ 
 +        /* FineWine: becoming active sends this so that Wine catches up with a display change it
 +         * may have missed (see applicationDidBecomeActive:). Wine answers by reading every
 +         * display again, all modes, EDID and GPU, and rewriting its registry keys, on the
@@ -81,6 +85,7 @@ tests/runtime/idle-window.c with activate.swift: three activations read the disp
 +            [finewineDisplayState release];
 +            finewineDisplayState = [state copy];
 +        }
- 
++
          event = macdrv_create_event(DISPLAYS_CHANGED, nil);
          event->displays_changed.activating = activating;
+ 

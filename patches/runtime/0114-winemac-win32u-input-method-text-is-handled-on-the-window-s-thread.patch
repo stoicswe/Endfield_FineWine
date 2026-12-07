@@ -34,9 +34,10 @@ real input method here; the null-driver test (tests/runtime/ime-keys.c) does not
 code.
 
 diff --git a/dlls/win32u/imm.c b/dlls/win32u/imm.c
+index e9c600c8..e58c1d4a 100644
 --- a/dlls/win32u/imm.c
 +++ b/dlls/win32u/imm.c
-@@ -60,6 +60,7 @@
+@@ -60,6 +60,7 @@ struct imm_thread_data
      HWND  default_hwnd;
      BOOL  disable_ime;
      UINT  window_cnt;
@@ -44,7 +45,7 @@ diff --git a/dlls/win32u/imm.c b/dlls/win32u/imm.c
  };
  
  static struct list thread_data_list = LIST_INIT( thread_data_list );
-@@ -686,12 +687,15 @@
+@@ -686,12 +687,15 @@ LRESULT ime_driver_call( HWND hwnd, enum wine_ime_call call, WPARAM wparam, LPAR
           * program get VK_PROCESSKEY, and what the input method did is kept for the
           * TranslateMessage that follows (WINE_IME_TO_ASCII_EX below). */
          struct ime_update *update, *stale;
@@ -60,7 +61,7 @@ diff --git a/dlls/win32u/imm.c b/dlls/win32u/imm.c
          if (res == 0 && update->posted)
          {
              /* The input method changed its text and still passed the key on, as Korean input
-@@ -730,6 +734,7 @@
+@@ -730,6 +734,7 @@ LRESULT ime_driver_call( HWND hwnd, enum wine_ime_call call, WPARAM wparam, LPAR
          if (params->state)
          {
              struct ime_update *update, *prepared;
@@ -68,7 +69,7 @@ diff --git a/dlls/win32u/imm.c b/dlls/win32u/imm.c
  
              /* FineWine: the input method has already had this key (WINE_IME_PROCESS_KEY) */
              pthread_mutex_lock( &imm_mutex );
-@@ -743,7 +748,9 @@
+@@ -743,7 +748,9 @@ LRESULT ime_driver_call( HWND hwnd, enum wine_ime_call call, WPARAM wparam, LPAR
              update->scan = LOWORD(lparam);
              update->vkey = LOWORD(wparam);
  
@@ -78,7 +79,7 @@ diff --git a/dlls/win32u/imm.c b/dlls/win32u/imm.c
              if (!update->key_consumed) free( update );
              else
              {
-@@ -759,8 +766,15 @@
+@@ -759,8 +766,15 @@ LRESULT ime_driver_call( HWND hwnd, enum wine_ime_call call, WPARAM wparam, LPAR
          }
          return ime_to_tascii_ex( wparam, lparam, params->state, params->compstr, params->key_consumed, params->himc );
      case WINE_IME_POST_UPDATE:
@@ -96,9 +97,10 @@ diff --git a/dlls/win32u/imm.c b/dlls/win32u/imm.c
          ERR( "Unknown IME driver call %#x\n", call );
          return 0;
 diff --git a/dlls/winemac.drv/cocoa_event.m b/dlls/winemac.drv/cocoa_event.m
+index 78550052..dd78e24e 100644
 --- a/dlls/winemac.drv/cocoa_event.m
 +++ b/dlls/winemac.drv/cocoa_event.m
-@@ -665,6 +665,10 @@
+@@ -613,6 +613,10 @@ void macdrv_release_event(macdrv_event *event)
      {
          switch (event->type)
          {
@@ -110,9 +112,10 @@ diff --git a/dlls/winemac.drv/cocoa_event.m b/dlls/winemac.drv/cocoa_event.m
                  CFRelease(event->keyboard_changed.uchr);
                  CFRelease(event->keyboard_changed.input_source);
 diff --git a/dlls/winemac.drv/cocoa_window.m b/dlls/winemac.drv/cocoa_window.m
+index 66870cdc..6d3ecac0 100644
 --- a/dlls/winemac.drv/cocoa_window.m
 +++ b/dlls/winemac.drv/cocoa_window.m
-@@ -318,7 +318,6 @@
+@@ -338,7 +338,6 @@ - (void) wine_updateRoundedCorners;
  @property (nonatomic) BOOL usePerPixelAlpha;
  @property (nonatomic) BOOL compositesAlpha;
  
@@ -120,7 +123,7 @@ diff --git a/dlls/winemac.drv/cocoa_window.m b/dlls/winemac.drv/cocoa_window.m
  @property (nonatomic) BOOL commandDone;
  
  @property (readonly, copy, nonatomic) NSArray* childWineWindows;
-@@ -743,11 +742,28 @@
+@@ -753,11 +752,28 @@ - (void) clearMarkedText
          [[self inputContext] discardMarkedText];
      }
  
@@ -133,8 +136,7 @@ diff --git a/dlls/winemac.drv/cocoa_window.m b/dlls/winemac.drv/cocoa_window.m
      {
          WineWindow* window = (WineWindow*)[self window];
 +        macdrv_event* event;
- 
--        macdrv_ime_set_text(window.hwnd, (CFStringRef)text, true, 0, 0, [window ime_update]);
++
 +        if (![window isKindOfClass:[WineWindow class]] || !window.queue) return;
 +        event = macdrv_create_event(IM_SET_TEXT, window);
 +        event->im_set_text.text = (CFStringRef)[text copy];
@@ -144,14 +146,15 @@ diff --git a/dlls/winemac.drv/cocoa_window.m b/dlls/winemac.drv/cocoa_window.m
 +        [window.queue postEvent:event];
 +        macdrv_release_event(event);
 +    }
-+
+ 
+-        macdrv_ime_set_text(window.hwnd, (CFStringRef)text, true, 0, 0, [window ime_update]);
 +    - (void) completeText:(NSString*)text
 +    {
 +        [self postIMEText:text complete:YES cursorBegin:0 cursorEnd:0];
          [self clearMarkedText];
      }
  
-@@ -820,15 +836,12 @@
+@@ -834,15 +850,12 @@ - (void) setMarkedText:(id)string selectedRange:(NSRange)selectedRange
  
          if ([string isKindOfClass:[NSString class]])
          {
@@ -170,7 +173,7 @@ diff --git a/dlls/winemac.drv/cocoa_window.m b/dlls/winemac.drv/cocoa_window.m
  
              [[self inputContext] invalidateCharacterCoordinates];
          }
-@@ -985,7 +998,7 @@
+@@ -999,7 +1012,7 @@ @implementation WineWindow
      @synthesize drawnSinceShown;
      @synthesize shapeChangedSinceLastDraw;
      @synthesize usePerPixelAlpha, compositesAlpha;
@@ -179,7 +182,7 @@ diff --git a/dlls/winemac.drv/cocoa_window.m b/dlls/winemac.drv/cocoa_window.m
      @synthesize contentViewMaskLayer;
  
      + (WineWindow*) createWindowWithFeatures:(const struct macdrv_window_features*)wf
-@@ -4357,9 +4370,10 @@
+@@ -4407,9 +4420,10 @@ uint32_t macdrv_window_background_color(void)
   *   2  it only typed the key's own character, with no composition before or after, as an
   *      input method does in its English mode: the key goes to the program as it is, and the
   *      character reaches it through TranslateMessage like any other key's
@@ -192,7 +195,7 @@ diff --git a/dlls/winemac.drv/cocoa_window.m b/dlls/winemac.drv/cocoa_window.m
  {
      __block int ret = 0;
  
-@@ -4380,7 +4394,6 @@
+@@ -4430,7 +4444,6 @@ int macdrv_ime_process_key(int keyc, unsigned int flags, int repeat, void *updat
              NSEvent* event;
              BOOL handled, had_marked = [view hasMarkedText];
  
@@ -200,7 +203,7 @@ diff --git a/dlls/winemac.drv/cocoa_window.m b/dlls/winemac.drv/cocoa_window.m
              fix_device_modifiers_by_generic(&localFlags);
  
              c = CGEventCreateKeyboardEvent(NULL, keyc, true);
-@@ -4395,7 +4408,6 @@
+@@ -4445,7 +4458,6 @@ int macdrv_ime_process_key(int keyc, unsigned int flags, int repeat, void *updat
              finewine_recording_insert = TRUE;
              handled = [[view inputContext] handleEvent:event] && !window.commandDone;
              finewine_recording_insert = FALSE;
@@ -208,7 +211,7 @@ diff --git a/dlls/winemac.drv/cocoa_window.m b/dlls/winemac.drv/cocoa_window.m
  
              if (!handled) ret = 0;
              else if (!had_marked && ![view hasMarkedText] && finewine_inserted_text &&
-@@ -4417,7 +4429,7 @@
+@@ -4467,7 +4479,7 @@ int macdrv_ime_process_key(int keyc, unsigned int flags, int repeat, void *updat
   * processed by input sources (AKA IMEs). This is only called when there is an
   * active non-keyboard input source.
   */
@@ -217,7 +220,7 @@ diff --git a/dlls/winemac.drv/cocoa_window.m b/dlls/winemac.drv/cocoa_window.m
  {
      __block bool ret;
  
-@@ -4436,7 +4448,6 @@
+@@ -4486,7 +4498,6 @@ bool macdrv_send_keydown_to_input_source(int keyc, unsigned int flags, int repea
              CGEventRef c;
              NSEvent* event;
  
@@ -225,7 +228,7 @@ diff --git a/dlls/winemac.drv/cocoa_window.m b/dlls/winemac.drv/cocoa_window.m
              fix_device_modifiers_by_generic(&localFlags);
  
              // An NSEvent created with +keyEventWithType:... is internally marked
-@@ -4450,7 +4461,6 @@
+@@ -4500,7 +4511,6 @@ bool macdrv_send_keydown_to_input_source(int keyc, unsigned int flags, int repea
  
              window.commandDone = FALSE;
              ret = [[[window contentView] inputContext] handleEvent:event] && !window.commandDone;
@@ -234,9 +237,10 @@ diff --git a/dlls/winemac.drv/cocoa_window.m b/dlls/winemac.drv/cocoa_window.m
          else
              ret = false;
 diff --git a/dlls/winemac.drv/event.c b/dlls/winemac.drv/event.c
+index 4cfbd26a..fcb51579 100644
 --- a/dlls/winemac.drv/event.c
 +++ b/dlls/winemac.drv/event.c
-@@ -40,6 +40,7 @@
+@@ -38,6 +38,7 @@ static const char *dbgstr_event(int type)
          "APP_QUIT_REQUESTED",
          "DISPLAYS_CHANGED",
          "HOTKEY_PRESS",
@@ -244,29 +248,30 @@ diff --git a/dlls/winemac.drv/event.c b/dlls/winemac.drv/event.c
          "KEY_PRESS",
          "KEY_RELEASE",
          "KEYBOARD_CHANGED",
-@@ -115,6 +116,7 @@
-         event_mask |= event_mask_for_type(APP_DEACTIVATED);
+@@ -90,6 +91,7 @@ static macdrv_event_mask get_event_mask(DWORD mask)
+     {
          event_mask |= event_mask_for_type(APP_QUIT_REQUESTED);
          event_mask |= event_mask_for_type(DISPLAYS_CHANGED);
 +        event_mask |= event_mask_for_type(IM_SET_TEXT);
          event_mask |= event_mask_for_type(LOST_PASTEBOARD_OWNERSHIP);
          event_mask |= event_mask_for_type(MENU_CLOSED);
          event_mask |= event_mask_for_type(MENU_COMMAND);
-@@ -343,6 +345,10 @@
-         break;
+@@ -309,6 +311,10 @@ void macdrv_handle_event(const macdrv_event *event)
      case HOTKEY_PRESS:
          macdrv_hotkey_press(event);
-+        break;
+         break;
 +    case IM_SET_TEXT:
 +        macdrv_ime_set_text(hwnd, event->im_set_text.text, event->im_set_text.complete,
 +                            event->im_set_text.cursor_begin, event->im_set_text.cursor_end);
-         break;
++        break;
      case KEY_PRESS:
      case KEY_RELEASE:
+         macdrv_key_event(hwnd, event);
 diff --git a/dlls/winemac.drv/ime.c b/dlls/winemac.drv/ime.c
+index c3355733..eb1e3edf 100644
 --- a/dlls/winemac.drv/ime.c
 +++ b/dlls/winemac.drv/ime.c
-@@ -31,6 +31,23 @@
+@@ -31,6 +31,23 @@ pthread_mutex_t ime_composition_rect_mutex = PTHREAD_MUTEX_INITIALIZER;
  CGRect ime_composition_rect;
  
  
@@ -290,7 +295,7 @@ diff --git a/dlls/winemac.drv/ime.c b/dlls/winemac.drv/ime.c
  /***********************************************************************
   *              ImeToAsciiEx (MACDRV.@)
   */
-@@ -39,7 +56,7 @@
+@@ -39,7 +56,7 @@ UINT macdrv_ImeToAsciiEx( UINT vkey, UINT vsc, const BYTE *state, void *update )
      struct macdrv_thread_data *thread_data = macdrv_thread_data();
      unsigned int flags;
      int keyc;
@@ -299,7 +304,7 @@ diff --git a/dlls/winemac.drv/ime.c b/dlls/winemac.drv/ime.c
  
      TRACE( "vkey %#x vsc %#x state %p update %p\n", vkey, vsc, state, update );
  
-@@ -73,7 +90,9 @@
+@@ -73,7 +90,9 @@ UINT macdrv_ImeToAsciiEx( UINT vkey, UINT vsc, const BYTE *state, void *update )
  
      TRACE( "flags %#x keyc %#x\n", flags, keyc );
  
@@ -310,7 +315,7 @@ diff --git a/dlls/winemac.drv/ime.c b/dlls/winemac.drv/ime.c
  }
  
  
-@@ -126,7 +145,8 @@
+@@ -126,7 +145,8 @@ UINT macdrv_ImeProcessKey( UINT vkey, UINT lparam, const BYTE *state, void *upda
          if (thread_data->keyc2vkey[keyc] == LOWORD(vkey)) break;
      if (keyc >= ARRAY_SIZE(thread_data->keyc2vkey)) return 0;
  
@@ -320,7 +325,7 @@ diff --git a/dlls/winemac.drv/ime.c b/dlls/winemac.drv/ime.c
      TRACE( "keyc %#x flags %#x -> %u\n", keyc, flags, ret );
      return ret;
  }
-@@ -157,15 +177,17 @@
+@@ -157,15 +177,17 @@ void macdrv_NotifyIMEStatus( HWND hwnd, UINT status )
  }
  
  
@@ -341,7 +346,7 @@ diff --git a/dlls/winemac.drv/ime.c b/dlls/winemac.drv/ime.c
  {
      WCHAR *str = NULL;
  
-@@ -180,7 +202,7 @@
+@@ -180,7 +202,7 @@ void macdrv_ime_set_text( HWND hwnd, CFStringRef text, bool complete, unsigned i
          str[length] = 0;
      }
  
@@ -352,21 +357,23 @@ diff --git a/dlls/winemac.drv/ime.c b/dlls/winemac.drv/ime.c
      free( str );
  }
 diff --git a/dlls/winemac.drv/macdrv.h b/dlls/winemac.drv/macdrv.h
+index 240a7e91..5a1ef496 100644
 --- a/dlls/winemac.drv/macdrv.h
 +++ b/dlls/winemac.drv/macdrv.h
-@@ -237,7 +237,7 @@
+@@ -239,7 +239,7 @@ extern BOOL macdrv_SystemParametersInfo(UINT action, UINT int_param, void *ptr_p
  extern pthread_mutex_t ime_composition_rect_mutex;
  extern CGRect ime_composition_rect;
  extern void macdrv_ime_set_text(HWND hwnd, CFStringRef text, bool complete,
 -                                unsigned int cursor_begin, unsigned int cursor_end, void *update);
 +                                unsigned int cursor_begin, unsigned int cursor_end);
  
- /* macdrv private window data */
- struct macdrv_win_data
+ /* surface.c */
+ 
 diff --git a/dlls/winemac.drv/macdrv_cocoa.h b/dlls/winemac.drv/macdrv_cocoa.h
+index 0e7bcdf1..9391d395 100644
 --- a/dlls/winemac.drv/macdrv_cocoa.h
 +++ b/dlls/winemac.drv/macdrv_cocoa.h
-@@ -267,6 +267,7 @@
+@@ -265,6 +265,7 @@ static inline CGPoint cgpoint_win_from_mac(CGPoint point)
      APP_QUIT_REQUESTED,
      DISPLAYS_CHANGED,
      HOTKEY_PRESS,
@@ -374,20 +381,20 @@ diff --git a/dlls/winemac.drv/macdrv_cocoa.h b/dlls/winemac.drv/macdrv_cocoa.h
      KEY_PRESS,
      KEY_RELEASE,
      KEYBOARD_CHANGED,
-@@ -337,6 +338,12 @@
+@@ -325,6 +326,12 @@ static inline CGPoint cgpoint_win_from_mac(CGPoint point)
+             unsigned int    keycode;
              unsigned long   time_ms;
          }                                           hotkey_press;
-         struct {
++        struct {
 +            CFStringRef     text;           /* owned by the event; NULL to end the composition */
 +            bool            complete;
 +            unsigned int    cursor_begin;
 +            unsigned int    cursor_end;
 +        }                                           im_set_text;
-+        struct {
+         struct {
              CGKeyCode                   keycode;
              CGEventFlags                modifiers;
-             unsigned long               time_ms;
-@@ -622,8 +629,8 @@
+@@ -589,8 +596,8 @@ extern int macdrv_draw_control(unsigned int kind, unsigned int state, unsigned i
  extern bool macdrv_get_view_backing_size(WineContentView *view, int backing_size[2]);
  extern void macdrv_set_view_backing_size(WineContentView *view, const int backing_size[2]);
  extern uint32_t macdrv_window_background_color(void);
@@ -396,5 +403,5 @@ diff --git a/dlls/winemac.drv/macdrv_cocoa.h b/dlls/winemac.drv/macdrv_cocoa.h
 +extern bool macdrv_send_keydown_to_input_source(int keyc, unsigned int flags, int repeat);
 +extern int macdrv_ime_process_key(int keyc, unsigned int flags, int repeat);
  extern void macdrv_clear_ime_text(void);
- extern bool macdrv_is_any_wine_window_visible(void);
+ 
  

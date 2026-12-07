@@ -14,10 +14,11 @@ Checked by tests/runtime/lucida-console.c: with the replacement the font is fixe
 
 Generated-by: LLM
 
-diff -ru a/loader/wine.inf.in b/loader/wine.inf.in
+diff --git a/loader/wine.inf.in b/loader/wine.inf.in
+index 34791703..b2a85af6 100644
 --- a/loader/wine.inf.in
 +++ b/loader/wine.inf.in
-@@ -1278,6 +1278,9 @@
+@@ -1280,6 +1280,9 @@ HKCU,Software\Wine\Fonts\Replacements,"Batang",0x10000,"AppleMyungjo","Apple SD
  HKCU,Software\Wine\Fonts\Replacements,"BatangChe",0x10000,"AppleMyungjo","Apple SD Gothic Neo","AppleGothic","Arial Unicode MS"
  HKCU,Software\Wine\Fonts\Replacements,"Gungsuh",0x10000,"AppleMyungjo","Apple SD Gothic Neo","AppleGothic","Arial Unicode MS"
  HKCU,Software\Wine\Fonts\Replacements,"GungsuhChe",0x10000,"AppleMyungjo","Apple SD Gothic Neo","AppleGothic","Arial Unicode MS"

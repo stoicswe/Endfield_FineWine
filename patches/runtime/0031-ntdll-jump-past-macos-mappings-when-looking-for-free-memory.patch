@@ -14,14 +14,14 @@ When a step is taken, the kernel now says where the mapping in the way ends (mac
 and the search goes on at the first aligned address past it: the same address stepping would
 reach, so the memory found is the same. The 300 threads now take 0.2 seconds.
 
+diff --git a/dlls/ntdll/unix/virtual.c b/dlls/ntdll/unix/virtual.c
+index a8aca673..ab6966d9 100644
 --- a/dlls/ntdll/unix/virtual.c
 +++ b/dlls/ntdll/unix/virtual.c
-@@ -1285,7 +1285,47 @@
-     *end_ptr = end;
-     return first;
+@@ -1375,6 +1375,46 @@ static struct wine_rb_entry *find_view_inside_range( void **base_ptr, void **end
  }
-+
-+
+ 
+ 
 +#ifdef __APPLE__
 +/* FineWine: the next place worth trying after start was found taken. Wine only knows its own
 + * views; between them, macOS has mappings of its own (the program image, the shared cache of
@@ -46,7 +46,7 @@ reach, so the memory found is the same. The 300 threads now take 0.2 seconds.
 +                        (vm_region_info_t)&info, &count, &dummy_object_name ) != KERN_SUCCESS ||
 +        address >= (mach_vm_address_t)start + size)
 +        return (char *)start + step;  /* nothing mapped in the way: the plain step */
- 
++
 +    if (step > 0)
 +    {
 +        next = (address + region_size + align_mask) & ~(mach_vm_address_t)align_mask;
@@ -61,10 +61,11 @@ reach, so the memory found is the same. The 300 threads now take 0.2 seconds.
 +    return (void *)next;
 +}
 +#endif
- 
++
  /***********************************************************************
   *           try_map_free_area
-@@ -1310,7 +1350,11 @@
+  *
+@@ -1398,7 +1438,11 @@ static void* try_map_free_area( void *base, void *end, ptrdiff_t step,
              (step < 0 && (char *)start - (char *)base < -step) ||
              step == 0)
              break;

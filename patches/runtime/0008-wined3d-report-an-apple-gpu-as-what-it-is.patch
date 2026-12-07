@@ -13,10 +13,10 @@ reports as video memory. Those are the values DXMT reports, so a program sees th
 whether the prefix uses DXMT or Wine's built-in Direct3D, and for Direct3D 12 either way.
 ---
 diff --git a/dlls/wined3d/adapter_gl.c b/dlls/wined3d/adapter_gl.c
-index 75c5daf..6a6416a 100644
+index 16e501c2..69fe8437 100644
 --- a/dlls/wined3d/adapter_gl.c
 +++ b/dlls/wined3d/adapter_gl.c
-@@ -3791,7 +3791,32 @@ static BOOL wined3d_adapter_init_gl_caps(struct wined3d_adapter_gl *adapter_gl,
+@@ -3792,7 +3792,32 @@ static BOOL wined3d_adapter_init_gl_caps(struct wined3d_adapter_gl *adapter_gl,
      gl_vendor = wined3d_guess_gl_vendor(gl_info, gl_vendor_str, gl_renderer_str, gl_version_str);
      TRACE("Guessed GL vendor %#x.\n", gl_vendor);
  

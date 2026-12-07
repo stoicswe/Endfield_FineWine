@@ -16,10 +16,10 @@ Two private data GUIDs give nvngx.dll what it needs, without a new interface:
 Neither changes anything for a program that does not use those GUIDs.
 
 diff --git a/libs/vkd3d/libs/vkd3d/command.c b/libs/vkd3d/libs/vkd3d/command.c
-index 0ece8fd..ff7ac38 100644
+index f2a61829..6fae8856 100644
 --- a/libs/vkd3d/libs/vkd3d/command.c
 +++ b/libs/vkd3d/libs/vkd3d/command.c
-@@ -2599,6 +2599,18 @@ static HRESULT STDMETHODCALLTYPE d3d12_command_list_SetPrivateData(ID3D12Graphic
+@@ -2608,6 +2608,18 @@ static HRESULT STDMETHODCALLTYPE d3d12_command_list_SetPrivateData(ID3D12Graphic
  
      TRACE("iface %p, guid %s, data_size %u, data %p.\n", iface, debugstr_guid(guid), data_size, data);
  
@@ -39,7 +39,7 @@ index 0ece8fd..ff7ac38 100644
  }
  
 diff --git a/libs/vkd3d/libs/vkd3d/resource.c b/libs/vkd3d/libs/vkd3d/resource.c
-index f1491cb..774ecbc 100644
+index 457c0cda..6d726fc5 100644
 --- a/libs/vkd3d/libs/vkd3d/resource.c
 +++ b/libs/vkd3d/libs/vkd3d/resource.c
 @@ -1327,6 +1327,21 @@ static HRESULT STDMETHODCALLTYPE d3d12_resource_GetPrivateData(ID3D12Resource2 *
@@ -65,10 +65,10 @@ index f1491cb..774ecbc 100644
  }
  
 diff --git a/libs/vkd3d/libs/vkd3d/vkd3d_private.h b/libs/vkd3d/libs/vkd3d/vkd3d_private.h
-index 822e172..0c681e4 100644
+index d063085c..eac4791a 100644
 --- a/libs/vkd3d/libs/vkd3d/vkd3d_private.h
 +++ b/libs/vkd3d/libs/vkd3d/vkd3d_private.h
-@@ -532,6 +532,18 @@ static inline struct d3d12_resource *impl_from_ID3D12Resource2(ID3D12Resource2 *
+@@ -537,6 +537,18 @@ static inline struct d3d12_resource *impl_from_ID3D12Resource2(ID3D12Resource2 *
      return CONTAINING_RECORD(iface, struct d3d12_resource, ID3D12Resource2_iface);
  }
  

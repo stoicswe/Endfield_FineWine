@@ -299,7 +299,7 @@
 "config.appearance_card" = "Appearance";
 "config.appearance_footnote" = "Applies to anything in this prefix that uses standard Windows controls, including the Wine tools. Window frames and title bars are always drawn by macOS. Games that draw their own interface are not affected.";
 "config.mac_appearance_title" = "Match macOS";
-"config.mac_appearance_desc" = "Windows controls take the Mac's light or dark colours, its accent colour and a Mac font, and buttons, check boxes, progress bars and scroll bars are drawn as the Mac draws them. It is refreshed when a Wine tool is opened after the Mac's appearance changes.";
+"config.mac_appearance_desc" = "Windows controls take the Mac's light or dark colours and its accent colour, and buttons, check boxes, progress bars and scroll bars are drawn as the Mac draws them. It is refreshed when a Wine tool is opened after the Mac's appearance changes.";
 "config.mac_icons_title" = "Mac-style app icons";
 "config.mac_icons_desc" = "Programs show in the Dock with their icon on a Mac app icon's rounded square, at the largest size the program has. Shortcut apps made from now on match.";
 "config.mac_file_dialogs_title" = "Mac open and save panels";
@@ -310,6 +310,12 @@
 "config.mac_menus_desc" = "A program's right-click menus, tray icon menus and drop-down lists are shown as Mac menus. A menu or list that a program draws itself stays the Windows one.";
 "config.mac_menu_bar_title" = "Menus in the Mac menu bar";
 "config.mac_menu_bar_desc" = "A window's menu bar is shown in the Mac's menu bar while the window is in front, instead of inside the window.";
+"config.native_troubleshooting_title" = "Troubleshooting: Mac components";
+"config.native_troubleshooting_desc" = "Wine's own windows, dialogs and controls always use the Mac's own components. Turn one off only if a program misbehaves with it.";
+"config.mac_font_title" = "Mac system font for Wine's own windows";
+"config.mac_font_desc" = "Wine's own dialogs and tools use the Mac's system font at the Mac's size. Programs keep their own fonts.";
+"config.mac_progress_title" = "Mac progress panels";
+"config.mac_progress_desc" = "Wine's own progress windows (updating the prefix, copying files, installing Wine Mono or Gecko) are shown as Mac panels.";
 "config.mac_pickers_title" = "Mac colour and font panels";
 "config.mac_pickers_desc" = "When a program asks for a colour or a font, the Mac's own panel is shown. A dialog that a program has customised stays the Windows one.";
 "config.mac_shell_title" = "Progress in the Dock and notifications";

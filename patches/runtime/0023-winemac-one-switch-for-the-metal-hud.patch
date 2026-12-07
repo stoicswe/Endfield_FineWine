@@ -10,17 +10,18 @@ read. The shortcut shown in the menu is Control-Command-H, which needs no functi
 Option-F12 still works.
 
 diff --git a/dlls/winemac.drv/cocoa_app.m b/dlls/winemac.drv/cocoa_app.m
+index faaad8be..656e7e5f 100644
 --- a/dlls/winemac.drv/cocoa_app.m
 +++ b/dlls/winemac.drv/cocoa_app.m
-@@ -19,6 +19,7 @@
-  */
- 
+@@ -21,6 +21,7 @@
  #import "config.h"
  #import "macdrv.h"
  #include <dlfcn.h>
 +#import <objc/runtime.h>
  
-@@ -356,8 +357,10 @@
+ #import "cocoa_app.h"
+ #import "cocoa_cursorclipping.h"
+@@ -357,8 +358,10 @@ - (void) transformProcessToForeground:(BOOL)activateIfTransformed
              submenu = [[[NSMenu alloc] initWithTitle:@"View"] autorelease];
              item = [submenu addItemWithTitle:@"Show Metal HUD"
                                        action:@selector(toggleMetalHUD:)
@@ -33,7 +34,7 @@ diff --git a/dlls/winemac.drv/cocoa_app.m b/dlls/winemac.drv/cocoa_app.m
              [item setTarget:self];
              item = [[[NSMenuItem alloc] init] autorelease];
              [item setTitle:@"View"];
-@@ -797,10 +800,15 @@
+@@ -775,10 +778,15 @@ - (BOOL) isMetalHUDShown
              metalHUDShown = metalHUDAvailable && (!shown || atoi(shown) != 0);
              metalHUDStateKnown = TRUE;
              /* Layers that do not come from Wine's own Metal view (a Direct3D layer may make
@@ -52,7 +53,7 @@ diff --git a/dlls/winemac.drv/cocoa_app.m b/dlls/winemac.drv/cocoa_app.m
          }
          return metalHUDShown;
      }
-@@ -816,10 +824,53 @@
+@@ -794,10 +802,53 @@ static void apply_metal_hud(CALayer *layer, BOOL show)
              apply_metal_hud(sub, show);
      }
  
@@ -106,7 +107,7 @@ diff --git a/dlls/winemac.drv/cocoa_app.m b/dlls/winemac.drv/cocoa_app.m
          for (NSWindow *window in [NSApp windows])
              apply_metal_hud([[window contentView] layer], show);
      }
-@@ -863,8 +914,14 @@
+@@ -841,8 +892,14 @@ - (void) finewineCloseWindow:(id)sender
  
      - (void) toggleMetalHUD:(id)sender
      {

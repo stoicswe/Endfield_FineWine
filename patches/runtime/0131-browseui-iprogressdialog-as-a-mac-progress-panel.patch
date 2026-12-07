@@ -1,0 +1,129 @@
+browseui: IProgressDialog as a Mac progress panel
+
+IProgressDialog (browseui) is the progress window shell operations and installers show. Its
+dialog is still created, so a program that asks for its window gets one, but kept hidden; the
+title, lines, value and cancel state go to the Mac progress panel of patch 0130 instead. A timer
+polls the panel's Cancel button and sends IDCANCEL, so HasUserCancelled answers as before.
+FINEWINE_NATIVE_PROGRESS=0 shows the classic dialog.
+
+Generated-by: LLM
+
+diff --git a/dlls/browseui/Makefile.in b/dlls/browseui/Makefile.in
+index 6da146a9..5191c4da 100644
+--- a/dlls/browseui/Makefile.in
++++ b/dlls/browseui/Makefile.in
+@@ -1,5 +1,5 @@
+ MODULE    = browseui.dll
+-IMPORTS   = uuid ole32 comctl32 user32 advapi32
++IMPORTS   = uuid ole32 comctl32 user32 gdi32 advapi32
+ 
+ EXTRADLLFLAGS = -Wb,--prefer-native
+ 
+diff --git a/dlls/browseui/progressdlg.c b/dlls/browseui/progressdlg.c
+index da73dbb4..fce649ab 100644
+--- a/dlls/browseui/progressdlg.c
++++ b/dlls/browseui/progressdlg.c
+@@ -37,6 +37,9 @@
+ #include "browseui.h"
+ #include "resids.h"
+ 
++#include "winternl.h"
++#include "../winemac.drv/maclook_client.h"
++
+ WINE_DEFAULT_DEBUG_CHANNEL(browseui);
+ 
+ #define CANCEL_MSG_LINE 2
+@@ -72,6 +75,7 @@ typedef struct tagProgressDialog {
+     ULONGLONG startTime;
+     LPWSTR remainingMsg[2];
+     LPWSTR timeMsg[3];
++    ULONGLONG panel;            /* FineWine: the Mac progress panel shown instead, or 0 */
+ } ProgressDialog;
+ 
+ static inline ProgressDialog *impl_from_IProgressDialog(IProgressDialog *iface)
+@@ -111,8 +115,45 @@ static void set_progress_marquee(ProgressDialog *This)
+         GetWindowLongW(hProgress, GWL_STYLE)|PBS_MARQUEE);
+ }
+ 
++/* FineWine (runtime patch 0131): on a Mac the dialog stays hidden and a progress panel
++ * (dlls/winemac.drv/maclook_client.h) shows what it would: the first line in bold, the second
++ * below it, the third (time left, or "Cancelling...") under the bar. The dialog window is still
++ * there, for IOleWindow and the messages. FINEWINE_NATIVE_PROGRESS=0 shows the dialog. */
++static void fill_panel(ProgressDialog *This, struct maclook_progress *p, WCHAR *cancel, UINT cancel_size)
++{
++    ULONGLONG total = This->ullTotal, completed = This->ullCompleted;
++
++    while (total >> 32)
++    {
++        total >>= 1;
++        completed >>= 1;
++    }
++    memset(p, 0, sizeof(*p));
++    p->owner = GetParent(This->hwnd);
++    if (!(This->dwFlags & PROGDLG_NOCANCEL)) p->flags |= MACDRV_PROGRESS_CANCEL;
++    if ((This->dwFlags & (PROGDLG_MARQUEEPROGRESS | PROGDLG_NOPROGRESSBAR)) || This->isCancelled || !total)
++        p->flags |= MACDRV_PROGRESS_INDETERMINATE;
++    p->title = This->isCancelled ? L"" : (This->lines[0] && This->lines[0][0] ? This->lines[0] : This->title);
++    p->text = This->isCancelled ? L"" : This->lines[1];
++    p->detail = This->isCancelled ? This->cancelMsg : This->lines[2];
++    if (!p->title) p->title = L"";
++    if (!p->text) p->text = L"";
++    if (!p->detail) p->detail = L"";
++    if (cancel && GetDlgItemTextW(This->hwnd, IDCANCEL, cancel, cancel_size)) p->cancel = cancel;
++    p->value = (UINT)completed;
++    p->max = (UINT)total;
++}
++
+ static void update_dialog(ProgressDialog *This, DWORD dwUpdate)
+ {
++    if (This->panel)
++    {
++        struct maclook_progress p;
++
++        fill_panel(This, &p, NULL, 0);
++        maclook_progress_update(This->panel, &p);
++    }
++
+     if (dwUpdate & UPDATE_TITLE)
+         SetWindowTextW(This->hwnd, This->title);
+ 
+@@ -190,6 +231,15 @@ static INT_PTR CALLBACK dialog_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM l
+             if (This->dwFlags & PROGDLG_NOMINIMIZE)
+                 SetWindowLongW(hwnd, GWL_STYLE, GetWindowLongW(hwnd, GWL_STYLE) & (~WS_MINIMIZEBOX));
+ 
++            if (maclook_progress_wanted())
++            {
++                struct maclook_progress p;
++                WCHAR cancel[64];
++
++                fill_panel(This, &p, cancel, ARRAY_SIZE(cancel));
++                if ((This->panel = maclook_progress_begin(&p)))
++                    SetTimer(hwnd, 1, 100, NULL);
++            }
+             update_dialog(This, 0xffffffff);
+             This->dwUpdate = 0;
+             This->isCancelled = FALSE;
+@@ -204,7 +254,23 @@ static INT_PTR CALLBACK dialog_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM l
+             LeaveCriticalSection(&This->cs);
+             return TRUE;
+ 
++        case WM_WINDOWPOSCHANGING:
++            /* the panel is shown instead */
++            if (This && This->panel) ((WINDOWPOS *)lParam)->flags &= ~SWP_SHOWWINDOW;
++            return FALSE;
++
++        case WM_TIMER:
++            if (This && This->panel && !This->isCancelled && maclook_progress_cancelled(This->panel))
++                SendMessageW(hwnd, WM_COMMAND, IDCANCEL, 0);
++            return TRUE;
++
+         case WM_DLG_DESTROY:
++            if (This->panel)
++            {
++                KillTimer(hwnd, 1);
++                maclook_progress_end(This->panel);
++                This->panel = 0;
++            }
+             DestroyWindow(hwnd);
+             PostThreadMessageW(GetCurrentThreadId(), WM_NULL, 0, 0); /* wake up the GetMessage */
+             return TRUE;

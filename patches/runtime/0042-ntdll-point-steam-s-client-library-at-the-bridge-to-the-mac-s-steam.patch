@@ -18,15 +18,13 @@ Nothing changes without FINEWINE_STEAM_BRIDGE, which only FineWine's Steam tool 
 jumps are x64 code written into an x64 library, so they are the same under the emulator.
 
 diff --git a/dlls/ntdll/loader.c b/dlls/ntdll/loader.c
+index d0c21459..c681d843 100644
 --- a/dlls/ntdll/loader.c
 +++ b/dlls/ntdll/loader.c
-@@ -2256,6 +2256,110 @@
- done:
-     RtlFreeHeap( GetProcessHeap(), 0, protect_old );
-     return status;
-+}
-+
-+
+@@ -2244,6 +2244,110 @@ done:
+ }
+ 
+ 
 +/*************************************************************************
 + *		steam_bridge_redirect
 + *
@@ -128,10 +126,13 @@ diff --git a/dlls/ntdll/loader.c b/dlls/ntdll/loader.c
 +#else
 +    return FALSE;
 +#endif
- }
- 
- 
-@@ -2298,6 +2402,8 @@
++}
++
++
+ /*************************************************************************
+  *		build_module
+  *
+@@ -2283,6 +2387,8 @@ static NTSTATUS build_module( LPCWSTR load_path, const UNICODE_STRING *nt_name,
  
      /* fixup imports */
  

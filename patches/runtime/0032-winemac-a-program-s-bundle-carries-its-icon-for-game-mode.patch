@@ -12,13 +12,14 @@ names it in the bundle's Info.plist, and LaunchServices is told the bundle chang
 written only when it differs from what is there. The loaders' own bundles are never touched.
 FINEWINE_BUNDLE_ICONS=0 turns it off.
 
+diff --git a/dlls/winemac.drv/cocoa_app.m b/dlls/winemac.drv/cocoa_app.m
+index d771e87e..83aebcd0 100644
 --- a/dlls/winemac.drv/cocoa_app.m
 +++ b/dlls/winemac.drv/cocoa_app.m
-@@ -282,7 +282,87 @@
-     }
+@@ -284,6 +284,86 @@ static CGRect finewine_icon_visible_part(CGImageRef image, double *coverage)
      return [[styled representations] count] ? styled : icon;
  }
-+
+ 
 +/* FineWine: macOS's own screens that show a running app without asking it, Game Mode's menu
 + * bar item and its notice among them, take the icon from the app's bundle on disk, not the one
 + * the app gives the Dock. A program started from a bundle of its own name (.finewine-apps in
@@ -45,7 +46,7 @@ FINEWINE_BUNDLE_ICONS=0 turns it off.
 +    contents = [bundle stringByAppendingPathComponent:@"Contents"];
 +    icnsPath = [contents stringByAppendingPathComponent:@"Resources/AppIcon.icns"];
 +    plistPath = [contents stringByAppendingPathComponent:@"Info.plist"];
- 
++
 +    data = [NSMutableData data];
 +    destination = CGImageDestinationCreateWithData((CFMutableDataRef)data, CFSTR("com.apple.icns"),
 +                                                   sizeof(sides) / sizeof(sides[0]), NULL);
@@ -102,7 +103,7 @@ FINEWINE_BUNDLE_ICONS=0 turns it off.
  @implementation WineApplicationController
  
      @synthesize keyboardType, lastFlagsChanged;
-@@ -1505,6 +1585,7 @@
+@@ -1484,6 +1564,7 @@ - (void) setApplicationIconFromCGImageArray:(NSArray*)images
          }
  
          self.applicationIcon = nsimage;

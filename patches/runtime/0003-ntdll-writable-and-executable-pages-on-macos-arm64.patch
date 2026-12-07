@@ -15,10 +15,10 @@ programs that patch their own code. It costs one fault per switch. A faster path
 the per-thread write toggle) is possible later for an emulator that can call the toggle itself.
 ---
 diff --git a/dlls/ntdll/unix/virtual.c b/dlls/ntdll/unix/virtual.c
-index 302ef1c..7fb6d70 100644
+index 12c80d3f..0939e094 100644
 --- a/dlls/ntdll/unix/virtual.c
 +++ b/dlls/ntdll/unix/virtual.c
-@@ -1096,11 +1096,27 @@ static int get_unix_prot( BYTE vprot )
+@@ -1184,11 +1184,27 @@ static int get_unix_prot( BYTE vprot )
          if (vprot & VPROT_WRITECOPY) prot |= PROT_WRITE | PROT_READ;
          if (vprot & VPROT_EXEC) prot |= PROT_EXEC | PROT_READ;
          if (vprot & VPROT_WRITEWATCH) prot &= ~PROT_WRITE;
@@ -46,7 +46,7 @@ index 302ef1c..7fb6d70 100644
  
  /***********************************************************************
   *           dump_view
-@@ -4291,6 +4307,27 @@ NTSTATUS virtual_handle_fault( struct thread_data *data, EXCEPTION_RECORD *rec,
+@@ -4567,6 +4583,27 @@ NTSTATUS virtual_handle_fault( struct thread_data *data, EXCEPTION_RECORD *rec,
      }
  #endif
  

@@ -1,0 +1,104 @@
+shell32: file operation confirmations as Mac alerts
+
+SHFileOperation's confirmations (delete, overwrite, move to Trash; Yes / Yes to All / No /
+Cancel) are shell32 dialogs. Their translated texts are read from a hidden copy of the dialog
+(maclook_dialog_texts in maclook_client.h) and asked as an NSAlert through the alert path of
+patch 0103, with the same answers. FINEWINE_NATIVE_MESSAGE_BOXES=0 keeps the dialogs;
+FINEWINE_ALERT_ANSWER answers them in tests.
+
+Generated-by: LLM
+
+diff --git a/dlls/shell32/shlfileop.c b/dlls/shell32/shlfileop.c
+index 16074d51..b5879c7e 100644
+--- a/dlls/shell32/shlfileop.c
++++ b/dlls/shell32/shlfileop.c
+@@ -44,6 +44,8 @@
+ #include "sherrors.h"
+ #include "wine/debug.h"
+ #include "wine/list.h"
++#include "winternl.h"
++#include "../winemac.drv/maclook_client.h"
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(shell);
+ 
+@@ -199,9 +201,43 @@ static INT_PTR CALLBACK ConfirmMsgBoxProc(HWND hDlg, UINT uMsg, WPARAM wParam, L
+     return FALSE;
+ }
+ 
++/* FineWine (runtime patch 0132): a Mac alert with the dialog's own buttons, translated as they
++ * are. FINEWINE_NATIVE_MESSAGE_BOXES=0 shows the dialog. -1 when no alert was shown. */
++static int confirm_alert(HWND hWnd, LPWSTR lpszText, BOOL bYesToAll)
++{
++    static const int ids[] = { IDYES, IDD_YESTOALL, IDNO, IDCANCEL };
++    WCHAR texts[ARRAY_SIZE(ids)][64];
++    struct maclook_alert alert = { 0 };
++    struct maclook_alert_result result;
++    int answers[ARRAY_SIZE(ids)];
++    UINT i;
++
++    if (maclook_env_off(L"FINEWINE_NATIVE_MESSAGE_BOXES") || !maclook_driver(TRUE)) return -1;
++    if (!maclook_dialog_texts(shell32_hInstance, L"SHELL_YESTOALL_MSGBOX", ids, ARRAY_SIZE(ids), texts)) return -1;
++
++    alert.owner = hWnd;
++    alert.title = lpszText;
++    alert.icon = MACDRV_ALERT_ICON_WARNING;
++    alert.cancel_button = ~0u;
++    alert.radio_default = ~0u;
++    for (i = 0; i < ARRAY_SIZE(ids); i++)
++    {
++        if ((ids[i] == IDD_YESTOALL || ids[i] == IDCANCEL) && !bYesToAll) continue;
++        if (ids[i] == IDCANCEL || (ids[i] == IDNO && !bYesToAll)) alert.cancel_button = alert.button_count;
++        answers[alert.button_count] = ids[i];
++        alert.buttons[alert.button_count++] = texts[i];
++    }
++    if (!maclook_run_alert(&alert, &result)) return -1;
++    if (result.button < 0 || result.button >= alert.button_count) return IDCANCEL;
++    return answers[result.button];
++}
++
+ static int SHELL_ConfirmMsgBox(HWND hWnd, LPWSTR lpszText, LPWSTR lpszCaption, HICON hIcon, BOOL bYesToAll)
+ {
+     struct confirm_msg_info info;
++    int ret;
++
++    if ((ret = confirm_alert(hWnd, lpszText, bYesToAll)) != -1) return ret;
+ 
+     info.lpszText = lpszText;
+     info.lpszCaption = lpszCaption;
+diff --git a/dlls/winemac.drv/maclook_client.h b/dlls/winemac.drv/maclook_client.h
+index 846a97f3..b181788c 100644
+--- a/dlls/winemac.drv/maclook_client.h
++++ b/dlls/winemac.drv/maclook_client.h
+@@ -616,4 +616,32 @@ static inline void maclook_progress_end( ULONGLONG panel )
+     __wine_unix_call( handle, MACDRV_UNIX_ALERT_END, &end );
+ }
+ 
++/* ---------- the texts of a dialog of Wine's own (runtime patch 0132) ----------
++ *
++ * Reads the texts of some controls of a dialog template, translated as the dialog would be,
++ * by creating it hidden: a Mac alert or panel then shows the same words. */
++
++static inline INT_PTR CALLBACK maclook_hidden_dialog_proc( HWND hwnd, UINT msg, WPARAM wp, LPARAM lp )
++{
++    if (msg == WM_WINDOWPOSCHANGING) ((WINDOWPOS *)lp)->flags &= ~SWP_SHOWWINDOW;
++    return msg == WM_INITDIALOG;
++}
++
++static inline BOOL maclook_dialog_texts( HINSTANCE instance, const WCHAR *name, const int *ids, UINT count,
++                                         WCHAR (*texts)[64] )
++{
++    HWND hwnd;
++    UINT i;
++
++    if (!(hwnd = CreateDialogParamW( instance, name, 0, maclook_hidden_dialog_proc, 0 ))) return FALSE;
++    for (i = 0; i < count; i++)
++    {
++        texts[i][0] = 0;
++        if (ids[i] == -1) GetWindowTextW( hwnd, texts[i], 64 );
++        else GetDlgItemTextW( hwnd, ids[i], texts[i], 64 );
++    }
++    DestroyWindow( hwnd );
++    return TRUE;
++}
++
+ #endif /* __WINE_MACDRV_MACLOOK_CLIENT_H */

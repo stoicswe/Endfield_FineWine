@@ -18,10 +18,10 @@ Each such read costs a trap. Reads made through Windows APIs go through this tre
 not trap.
 ---
 diff --git a/dlls/ntdll/unix/signal_arm64.c b/dlls/ntdll/unix/signal_arm64.c
-index b303e99..9fd6710 100644
+index 70121211..9f62a157 100644
 --- a/dlls/ntdll/unix/signal_arm64.c
 +++ b/dlls/ntdll/unix/signal_arm64.c
-@@ -1131,6 +1131,139 @@ static BOOL handle_syscall_fault( struct thread_data *data, ucontext_t *context,
+@@ -1230,6 +1230,139 @@ static BOOL handle_syscall_fault( struct thread_data *data, ucontext_t *context,
  }
  
  
@@ -161,15 +161,19 @@ index b303e99..9fd6710 100644
  /**********************************************************************
   *		segv_handler
   *
-@@ -1173,6 +1306,11 @@ static void segv_handler( int signal, siginfo_t *siginfo, void *_sigcontext )
+@@ -1272,6 +1405,15 @@ static void segv_handler( int signal, siginfo_t *siginfo, void *_sigcontext )
      rec.ExceptionInformation[1] = (ULONG_PTR)siginfo->si_addr;
      rec.NumberParameters = 2;
  
 +#ifdef __APPLE__
 +    if (rec.ExceptionInformation[0] == EXCEPTION_READ_FAULT &&
-+        emulate_shared_data_read( sigcontext, siginfo->si_addr )) return;
++        emulate_shared_data_read( sigcontext, siginfo->si_addr ))
++    {
++        leave_handler( data, sigcontext );
++        return;
++    }
 +#endif
 +
-     if (!virtual_handle_fault( data, &rec, (void *)SP_sig(sigcontext) )) return;
-     if (handle_syscall_fault( data, sigcontext, &rec )) return;
- 
+     if (!virtual_handle_fault( data, &rec, (void *)SP_sig(sigcontext) ))
+     {
+         leave_handler( data, sigcontext );

@@ -24,6 +24,7 @@ Ported from MacGameFix (engine patches 0026 and 0027). Checked by
 tests/runtime/dualstack-sockopt.c. Not tried with the game.
 
 diff --git a/dlls/ntdll/unix/socket.c b/dlls/ntdll/unix/socket.c
+index 3fa1a395..3041cdad 100644
 --- a/dlls/ntdll/unix/socket.c
 +++ b/dlls/ntdll/unix/socket.c
 @@ -30,6 +30,9 @@
@@ -36,15 +37,10 @@ diff --git a/dlls/ntdll/unix/socket.c b/dlls/ntdll/unix/socket.c
  #ifdef HAVE_IFADDRS_H
  # include <ifaddrs.h>
  #endif
-@@ -1613,7 +1616,152 @@
-     ret = setsockopt( fd, level, option, optval, optlen );
-     if (needs_close) close( fd );
-     if (ret) return sock_errno_to_status( errno );
-+    if (io) io->Status = STATUS_SUCCESS;
-+    return STATUS_SUCCESS;
-+}
-+
-+
+@@ -1823,6 +1826,151 @@ static NTSTATUS do_setsockopt( HANDLE handle, IO_STATUS_BLOCK *io, int level,
+ }
+ 
+ 
 +/* FINEWINE_DUALSTACK_IPV4_OPTIONS=0 turns the counterparts below off: the host's refusal is
 + * handed on as before, for a program that does worse with the counterpart than with
 + * WSAEINVAL. Read once. */
@@ -124,7 +120,7 @@ diff --git a/dlls/ntdll/unix/socket.c b/dlls/ntdll/unix/socket.c
 +    }
 +    if (needs_close) close( fd );
 +    if (err) return sock_errno_to_status( err );
-     if (io) io->Status = STATUS_SUCCESS;
++    if (io) io->Status = STATUS_SUCCESS;
 +    return STATUS_SUCCESS;
 +}
 +
@@ -186,10 +182,14 @@ diff --git a/dlls/ntdll/unix/socket.c b/dlls/ntdll/unix/socket.c
 +        io->Status = STATUS_SUCCESS;
 +        io->Information = len;
 +    }
-     return STATUS_SUCCESS;
- }
- 
-@@ -2156,6 +2304,9 @@
++    return STATUS_SUCCESS;
++}
++
++
+ #ifdef __linux__
+ static NTSTATUS do_ip_multicast_setsockopt( HANDLE handle, IO_STATUS_BLOCK *io, int option,
+                                             const void *in_buffer, ULONG in_size )
+@@ -2494,6 +2642,9 @@ NTSTATUS sock_ioctl( HANDLE handle, HANDLE event, PIO_APC_ROUTINE apc, void *apc
  #endif
  
          case IOCTL_AFD_WINE_GET_IP_DONTFRAGMENT:
@@ -199,7 +199,7 @@ diff --git a/dlls/ntdll/unix/socket.c b/dlls/ntdll/unix/socket.c
          {
              socklen_t len = out_size;
              int ret;
-@@ -2163,9 +2314,7 @@
+@@ -2501,9 +2652,7 @@ NTSTATUS sock_ioctl( HANDLE handle, HANDLE event, PIO_APC_ROUTINE apc, void *apc
              if ((status = server_get_unix_fd( handle, 0, &fd, &needs_close, NULL, NULL )))
                  return status;
  
@@ -210,7 +210,7 @@ diff --git a/dlls/ntdll/unix/socket.c b/dlls/ntdll/unix/socket.c
              {
                  int value;
  
-@@ -2193,10 +2342,11 @@
+@@ -2531,10 +2680,11 @@ NTSTATUS sock_ioctl( HANDLE handle, HANDLE event, PIO_APC_ROUTINE apc, void *apc
              }
              break;
          }
@@ -223,7 +223,7 @@ diff --git a/dlls/ntdll/unix/socket.c b/dlls/ntdll/unix/socket.c
  #elif defined(IP_MTU_DISCOVER) && defined(IP_PMTUDISC_DO) && defined(IP_PMTUDISC_DONT)
          {
              int value = *(DWORD *)in_buffer ? IP_PMTUDISC_DO : IP_PMTUDISC_DONT;
-@@ -2250,28 +2400,28 @@
+@@ -2588,28 +2738,28 @@ NTSTATUS sock_ioctl( HANDLE handle, HANDLE event, PIO_APC_ROUTINE apc, void *apc
          {
              int sock_type = get_sock_type( handle );
              if (sock_type != SOCK_DGRAM && sock_type != SOCK_RAW) return STATUS_INVALID_PARAMETER;
@@ -256,7 +256,7 @@ diff --git a/dlls/ntdll/unix/socket.c b/dlls/ntdll/unix/socket.c
          }
  
          case IOCTL_AFD_WINE_GET_IP_OPTIONS:
-@@ -2349,10 +2499,10 @@
+@@ -2671,10 +2821,10 @@ NTSTATUS sock_ioctl( HANDLE handle, HANDLE event, PIO_APC_ROUTINE apc, void *apc
              return do_setsockopt( handle, io, IPPROTO_IP, IP_TOS, in_buffer, in_size );
  
          case IOCTL_AFD_WINE_GET_IP_TTL:
