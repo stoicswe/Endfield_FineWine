@@ -1054,3 +1054,12 @@
 "storage.empty" = "このフォルダは空です。";
 "storage.counts" = "ファイル: %1$@ · フォルダ: %2$@";
 "storage.open_folder" = "フォルダを開く";
+
+/* The Mac menu bar */
+"menu_bar.add_new" = "新規追加…";
+"menu_bar.find" = "検索…";
+"menu_bar.as_list" = "プレフィックスをリストで表示";
+"menu_bar.as_grid" = "プレフィックスをグリッドで表示";
+"menu_bar.prefix" = "プレフィックス";
+"menu_bar.tools_panel" = "ツール…";
+"menu_bar.prefix_manager" = "プレフィックスマネージャ";

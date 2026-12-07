@@ -83,6 +83,8 @@ struct MainWindow: View {
     @State private var columns: NavigationSplitViewVisibility = .all
     /// "list" or "grid": how the sidebar lays out the prefixes.
     @AppStorage("FineWineSidebarLayout") private var sidebarLayout = "list"
+    /// Raised by Edit → Find: the search field opens and takes the keyboard.
+    @State private var findRequest = 0
 
     /// The prefix the right side shows, when a prefix (not Home) is chosen and still listed.
     private var shownPrefix: Prefix? {
@@ -132,6 +134,16 @@ struct MainWindow: View {
             .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
         }
         .frame(minWidth: 900, minHeight: 580)
+        // The menus act on this window: its prefix, sections, panels and sheets.
+        .focusedSceneValue(\.shellActions, ShellActions(
+            prefix: shownPrefix, section: section, isHome: shownPrefix == nil, layout: sidebarLayout,
+            goHome: { page = .home },
+            show: { wanted in section = wanted },
+            openPanel: { kind in panel = kind },
+            newPrefix: { panel = nil; showingNewPrefix = true },
+            importBottle: { panel = nil; showingBottleImport = true },
+            setLayout: { sidebarLayout = $0 },
+            find: { findRequest += 1 }))
         .onChange(of: columns) { _, shown in if shown != .all { columns = .all } }
         .onChange(of: page) { _, newPage in
             search = ""
@@ -266,7 +278,7 @@ struct MainWindow: View {
         // Keeps the search at the right edge (the window's title used to fill this gap).
         ToolbarSpacer(.flexible)
         ToolbarItem(placement: .primaryAction) {
-            ExpandingSearchField(text: $search, prompt: searchPrompt)
+            ExpandingSearchField(text: $search, prompt: searchPrompt, request: findRequest)
         }
     }
 
@@ -1280,12 +1292,14 @@ struct SteamCard: View {
     }
 }
 
-/// The search button at the right of the toolbar. It opens into a field (also with ⌘F) that
+/// The search button at the right of the toolbar. It opens into a field (also Edit → Find, ⌘F) that
 /// searches what the right side shows, and closes again when emptied and left, or with Escape.
 struct ExpandingSearchField: View {
     @ObservedObject private var l10n = LanguageManager.shared
     @Binding var text: String
     let prompt: String
+    /// Raised by Edit → Find (⌘F): the field opens and takes the keyboard.
+    let request: Int
     @State private var expanded = false
     @FocusState private var focused: Bool
 
@@ -1325,14 +1339,9 @@ struct ExpandingSearchField: View {
                 .help(prompt)
             }
         }
-        // ⌘F opens the field from anywhere in the window.
-        .background {
-            Button("") {
-                withAnimation(.snappy(duration: 0.2)) { expanded = true }
-                focused = true
-            }
-            .keyboardShortcut("f", modifiers: .command)
-            .hidden()
+        .onChange(of: request) {
+            withAnimation(.snappy(duration: 0.2)) { expanded = true }
+            focused = true
         }
     }
 
