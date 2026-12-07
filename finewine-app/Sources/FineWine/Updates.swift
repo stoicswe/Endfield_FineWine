@@ -234,7 +234,19 @@ final class UpdateModel: ObservableObject {
                 await AppModel.shared.closeEverythingForUpdate()
             }
 
+            // The runtime inside the app that is being replaced stays, as a runtime in the
+            // Runtimes folder, when the new app brings another one: prefixes on it keep it, and
+            // are asked at a program's start whether to move to the new one.
+            let store = AppModel.shared.service.runtimes
             try await Task.detached(priority: .userInitiated) {
+                // Before anything is replaced: if it cannot be kept, nothing has changed yet.
+                do {
+                    if let kept = try store.keepBuiltInRuntime(ofReplacedApp: installed, newApp: unpacked) {
+                        logger.say(tr("update.log_runtime_kept", kept.name))
+                    }
+                } catch {
+                    throw FineWineError(tr("update.err_runtime_keep", error.localizedDescription))
+                }
                 try UpdateInstaller.replace(installed: installed, with: unpacked) { logger.say($0) }
             }.value
             try? FileManager.default.removeItem(at: zip)

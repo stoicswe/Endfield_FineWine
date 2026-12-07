@@ -2,7 +2,66 @@ import SwiftUI
 import AppKit
 import FineWineCore
 
-/// The prefix manager: prefixes in the sidebar, the selected one's programs and settings beside it.
+/// What the right side of the manager shows: every program (Home), or one prefix.
+enum MainPage: Hashable {
+    case home
+    case prefix(UUID)
+}
+
+/// A prefix's sections: the second pill of the toolbar.
+enum PrefixSection: String, CaseIterable, Identifiable {
+    case programs, configuration, files, details
+    var id: String { rawValue }
+
+    /// The section's name in a `finewine://show` link.
+    var linkName: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .programs: return tr("detail.tab_programs")
+        case .configuration: return tr("detail.tab_config")
+        case .files: return tr("detail.tab_files")
+        case .details: return tr("detail.tab_details")
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .programs: return "square.grid.2x2"
+        case .configuration: return "slider.horizontal.3"
+        case .files: return "folder"
+        case .details: return "info.circle"
+        }
+    }
+
+    /// What the search field searches in this section.
+    var searchPrompt: String {
+        switch self {
+        case .programs: return tr("shell.search_programs")
+        case .configuration: return tr("shell.search_config")
+        case .files: return tr("shell.search_files")
+        case .details: return tr("shell.search_details")
+        }
+    }
+}
+
+/// The floating panels over the right side, opened from the toolbar's first pill.
+enum ShellPanel: String, Identifiable {
+    case tools, addNew
+    var id: String { rawValue }
+}
+
+/// Narrows the prefixes in the sidebar, beside the groups (Steam, Other, tags) it shows.
+/// Not kept across launches.
+struct PrefixFilter: Equatable {
+    var runtimeID: String?
+    var placeName: String?
+    var runningOnly = false
+    var isActive: Bool { runtimeID != nil || placeName != nil || runningOnly }
+}
+
+/// The prefix manager: Home and the prefixes in the sidebar; every program, or the selected
+/// prefix's programs, settings, game files and details beside it, under a floating toolbar.
 struct MainWindow: View {
     @EnvironmentObject private var model: AppModel
     @ObservedObject private var l10n = LanguageManager.shared
@@ -14,10 +73,30 @@ struct MainWindow: View {
     @State private var newPrefixProfileID = ""
     /// Set by the Profiles manager: the New Prefix sheet opens with it once the manager is closed.
     @State private var pendingNewPrefixProfileID: String?
+    /// The row chosen in the sidebar (optional, as a List selection is).
+    @State private var page: MainPage? = .home
+    @State private var section: PrefixSection = .programs
+    @State private var panel: ShellPanel?
+    @State private var search = ""
+    @State private var filter = PrefixFilter()
+    /// The sidebar is always shown: the window has no way to collapse it.
+    @State private var columns: NavigationSplitViewVisibility = .all
+    /// "list" or "grid": how the sidebar lays out the prefixes.
+    @AppStorage("FineWineSidebarLayout") private var sidebarLayout = "list"
+
+    /// The prefix the right side shows, when a prefix (not Home) is chosen and still listed.
+    private var shownPrefix: Prefix? {
+        guard case .prefix(let id) = page else { return nil }
+        return model.listedPrefixes.first { $0.id == id }
+    }
 
     var body: some View {
-        NavigationSplitView {
+        NavigationSplitView(columnVisibility: $columns) {
             sidebar
+                .toolbar(removing: .sidebarToggle)
+                .toolbar {
+                    ToolbarItem(placement: .automatic) { layoutPicker }
+                }
         } detail: {
             ZStack {
                 Backdrop()
@@ -36,8 +115,37 @@ struct MainWindow: View {
                     .padding(.bottom, 18)
                 }
             }
+            .overlay {
+                if let panel {
+                    SpotlightPanel(kind: panel, prefix: shownPrefix, close: { self.panel = nil },
+                                   newPrefix: { self.panel = nil; showingNewPrefix = true },
+                                   importBottle: { self.panel = nil; showingBottleImport = true },
+                                   openSettings: { self.panel = nil; openSettings() })
+                        .transition(.opacity.combined(with: .scale(scale: 0.97)))
+                }
+            }
+            .animation(.snappy(duration: 0.2), value: panel)
+            .toolbar { detailToolbar }
+            // The window's name would sit between the toolbar's items.
+            .toolbar(removing: .title)
+            // The frosted window runs up through the title bar, behind the pills.
+            .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
         }
-        .frame(minWidth: 860, minHeight: 560)
+        .frame(minWidth: 900, minHeight: 580)
+        .onChange(of: columns) { _, shown in if shown != .all { columns = .all } }
+        .onChange(of: page) { _, newPage in
+            search = ""
+            panel = nil
+            if case .prefix(let id) = newPage, model.selection != id { model.selection = id }
+        }
+        .onChange(of: section) { search = "" }
+        // The menu bar, a link or a notification asked for a prefix (and maybe a section).
+        // Another prefix chosen while one is shown (its context menu runs an installer in it).
+        // Home stays Home: links and the menu bar go through `requestedSection`.
+        .onChange(of: model.selection) { _, id in
+            if let id, case .prefix = page, page != .prefix(id) { page = .prefix(id) }
+        }
+        .onChange(of: model.requestedSection) { takeRequestedSection() }
         .sheet(isPresented: $showingBottleImport) {
             ImportBottleSheet().environmentObject(model)
         }
@@ -47,73 +155,6 @@ struct MainWindow: View {
         .sheet(isPresented: $showingRegenerateRuntime) {
             RegenerateRuntimeSheet().environmentObject(model)
         }
-        .alert(item: $model.alert) { alert in
-            Alert(title: Text(alert.title), message: Text(alert.message), dismissButton: .default(Text(l10n.tr("app.ok"))))
-        }
-        // While the manager is open FineWine behaves like a regular app (Dock icon, ⌘-Tab);
-        // with it closed it goes back to being only a menu bar item.
-        .onAppear {
-            NSApp.setActivationPolicy(.regular)
-            NSApp.activate()
-            model.reload()
-        }
-        .onDisappear { NSApp.setActivationPolicy(.accessory) }
-    }
-
-    /// The highlighted row. A prefix can be in more than one group, so rows are told apart by
-    /// group as well; `model.selection` stays the prefix that is shown.
-    @State private var rowSelection: SidebarRowID?
-
-    private var sidebar: some View {
-        let all = model.sidebarGroups
-        let visibleGroups = SidebarGrouping.visible(all, hidden: model.hiddenGroups)
-        let onlyHidden = SidebarGrouping.prefixesOnlyInHidden(all, hidden: model.hiddenGroups)
-        return List(selection: $rowSelection) {
-            // Every prefix is in groups that are hidden: say so, rather than an empty list.
-            if !visibleGroups.contains(where: { !$0.prefixes.isEmpty }), !onlyHidden.isEmpty {
-                allHiddenNotice(count: onlyHidden.count)
-                    .selectionDisabled()
-            }
-            ForEach(visibleGroups) { group in
-                Section(isExpanded: expandedBinding(group.id)) {
-                    if group.prefixes.isEmpty {
-                        // tag groups only: built-in groups without prefixes are not drawn
-                        Text(l10n.tr("sidebar.tag_group_empty"))
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .selectionDisabled()
-                    }
-                    ForEach(group.prefixes) { prefix in
-                        PrefixSidebarRow(prefix: prefix, group: group.id)
-                            .tag(SidebarRowID(group: group.id, prefix: prefix.id))
-                            .contextMenu { PrefixContextMenu(prefix: prefix) }
-                    }
-                } header: {
-                    SidebarGroupHeader(group: group)
-                }
-            }
-            // Prefixes on drives that are unplugged, until the drive is back (or hidden).
-            if model.showsDisconnectedPrefixes, !model.disconnectedPrefixes.isEmpty {
-                Section(l10n.tr("drive.not_connected_section")) {
-                    ForEach(model.disconnectedPrefixes, id: \.prefix.id) { entry in
-                        // Not selectable: the prefix isn't here to show. Its id is a UUID like a
-                        // real prefix's, so without this a click selected a prefix that isn't
-                        // loaded and emptied the window.
-                        DisconnectedPrefixRow(drive: entry.drive, prefix: entry.prefix)
-                            .selectionDisabled()
-                    }
-                }
-            }
-        }
-        .listStyle(.sidebar)
-        // A click on a row shows its prefix. A row going away (regrouping) leaves the prefix shown.
-        .onChange(of: rowSelection) { _, row in
-            if let row, row.prefix != model.selection { model.selection = row.prefix }
-        }
-        .onChange(of: model.selection) { syncRowSelection(visibleGroups) }
-        .onChange(of: visibleGroups) { _, groups in syncRowSelection(groups) }
-        .onAppear { syncRowSelection(visibleGroups) }
         .sheet(isPresented: $model.showsTagManager) {
             TagManagerSheet().environmentObject(model)
         }
@@ -128,36 +169,162 @@ struct MainWindow: View {
             ProfileManagerSheet { profile in pendingNewPrefixProfileID = profile.id }
                 .environmentObject(model)
         }
+        .alert(item: $model.alert) { alert in
+            Alert(title: Text(alert.title), message: Text(alert.message), dismissButton: .default(Text(l10n.tr("app.ok"))))
+        }
+        // While the manager is open FineWine behaves like a regular app (Dock icon, ⌘-Tab);
+        // with it closed it goes back to being only a menu bar item.
+        .onAppear {
+            NSApp.setActivationPolicy(.regular)
+            NSApp.activate()
+            model.reload()
+            takeRequestedSection()
+        }
+        .onDisappear { NSApp.setActivationPolicy(.accessory) }
+    }
+
+    /// Goes to the prefix and section a link or the menu bar asked for, once.
+    private func takeRequestedSection() {
+        guard let wanted = model.requestedSection else { return }
+        model.requestedSection = nil
+        if let id = model.selection { page = .prefix(id) }
+        if wanted.isEmpty { return }
+        if wanted == "tools" {
+            panel = .tools
+        } else if let match = PrefixSection.allCases.first(where: { $0.linkName == wanted }) {
+            section = match
+        }
+    }
+
+    private var searchPrompt: String {
+        shownPrefix == nil ? l10n.tr("shell.search_home") : section.searchPrompt
+    }
+
+    // MARK: Toolbar
+
+    @ToolbarContentBuilder
+    private var detailToolbar: some ToolbarContent {
+        // One item, so the order stays as drawn in the mockup: the Tools / Add New pill, the
+        // round Tags button, then the sections' pill. Separate toolbar items were reordered and
+        // merged by AppKit.
+        ToolbarItem(placement: .navigation) {
+            HStack(spacing: 10) {
+                HStack(spacing: 0) {
+                    toolbarIcon(l10n.tr("shell.tools"), symbol: "wrench.and.screwdriver", active: panel == .tools) { toggle(.tools) }
+                    toolbarIcon(l10n.tr("shell.add_new"), symbol: "plus", active: panel == .addNew) { toggle(.addNew) }
+                }
+                .padding(.horizontal, 4)
+                .fwGlass(interactive: true, in: Capsule())
+                Menu {
+                    if let prefix = shownPrefix {
+                        PrefixTagsMenuItems(prefix: prefix)
+                    } else {
+                        Button(l10n.tr("tags.new_title")) { model.askForNewTag() }
+                        Button(l10n.tr("tags.manage")) { model.showsTagManager = true }
+                    }
+                } label: {
+                    Image(systemName: "tag")
+                        .font(.system(size: 15, weight: .medium))
+                        .frame(width: 36, height: 36)
+                        .contentShape(Circle())
+                }
+                .menuStyle(.button)
+                .buttonStyle(.plain)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .fwGlass(interactive: true, in: Circle())
+                .help(shownPrefix == nil ? l10n.tr("tags.manage") : l10n.tr("tags.edit_help"))
+                .accessibilityLabel(l10n.tr("shell.tags"))
+                .disabled(shownPrefix.map { model.busy[$0.id] != nil } ?? false)
+                if shownPrefix != nil {
+                    // The sections: one glass pill, the chosen one highlighted, as a segmented
+                    // control (VoiceOver reads it as one, with the chosen section selected).
+                    HStack(spacing: 2) {
+                        ForEach(PrefixSection.allCases) { item in
+                            Button { section = item } label: {
+                                Image(systemName: item.symbol)
+                                    .font(.system(size: 15, weight: .medium))
+                                    .foregroundStyle(section == item ? Look.accent : Color.primary)
+                                    .frame(width: 40, height: 30)
+                                    .background(section == item ? AnyShapeStyle(.quaternary) : AnyShapeStyle(.clear), in: Capsule())
+                                    .contentShape(Capsule())
+                            }
+                            .buttonStyle(.plain)
+                            .help(item.title)
+                            .accessibilityLabel(item.title)
+                            .accessibilityAddTraits(section == item ? .isSelected : [])
+                        }
+                    }
+                    .padding(3)
+                    .fwGlass(interactive: true, in: Capsule())
+                    .accessibilityElement(children: .contain)
+                    .accessibilityLabel(l10n.tr("shell.section"))
+                }
+            }
+        }
+        .sharedBackgroundVisibility(.hidden)
+        // Keeps the search at the right edge (the window's title used to fill this gap).
+        ToolbarSpacer(.flexible)
+        ToolbarItem(placement: .primaryAction) {
+            ExpandingSearchField(text: $search, prompt: searchPrompt)
+        }
+    }
+
+    private func toolbarIcon(_ title: String, symbol: String, active: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 15, weight: .medium))
+                .foregroundStyle(active ? Look.accent : Color.primary)
+                .frame(width: 36, height: 36)
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .help(title)
+        .accessibilityLabel(title)
+    }
+
+    private func toggle(_ kind: ShellPanel) {
+        panel = panel == kind ? nil : kind
+    }
+
+    // MARK: Sidebar
+
+    private var layoutPicker: some View {
+        Picker(l10n.tr("shell.layout"), selection: $sidebarLayout) {
+            Label(l10n.tr("shell.layout_list"), systemImage: "list.bullet").labelStyle(.iconOnly).tag("list")
+            Label(l10n.tr("shell.layout_grid"), systemImage: "square.grid.2x2").labelStyle(.iconOnly).tag("grid")
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .fixedSize()
+        .help(l10n.tr("shell.layout"))
+    }
+
+    /// The prefixes the sidebar lists: those in a shown group (Steam, Other, tags), narrowed
+    /// by the filters.
+    private var sidebarPrefixes: [Prefix] {
+        let groups = SidebarGrouping.visible(model.sidebarGroups, hidden: model.hiddenGroups)
+        let ids = Set(groups.flatMap { $0.prefixes.map(\.id) })
+        return model.listedPrefixes.filter { prefix in
+            ids.contains(prefix.id)
+                && (filter.runtimeID == nil || model.runtime(for: prefix)?.id == filter.runtimeID)
+                && (filter.placeName == nil || model.placeName(prefix.place) == filter.placeName)
+                && (!filter.runningOnly || model.isRunning(prefix))
+        }
+    }
+
+    private var sidebar: some View {
+        let prefixes = sidebarPrefixes
+        return Group {
+            if sidebarLayout == "grid" {
+                gridSidebar(prefixes)
+            } else {
+                listSidebar(prefixes)
+            }
+        }
         .safeAreaInset(edge: .bottom) {
             HStack {
-                Button {
-                    showingNewPrefix = true
-                } label: {
-                    // the whole name where the sidebar is wide enough, else the plus alone
-                    ViewThatFits(in: .horizontal) {
-                        Label(l10n.tr("main.new_prefix"), systemImage: "plus").lineLimit(1).fixedSize()
-                        Image(systemName: "plus")
-                    }
-                }
-                .fwButton()
-                .help(l10n.tr("main.new_prefix"))
-                Button {
-                    showingBottleImport = true
-                } label: {
-                    Image(systemName: "square.and.arrow.down")
-                }
-                .fwButton()
-                .help(l10n.tr("bottle.import_btn"))
-                .disabled(model.usableRuntimes.isEmpty)
-                Button {
-                    model.showsProfileManager = true
-                } label: {
-                    Image(systemName: "square.stack.3d.up")
-                }
-                .fwButton()
-                .help(l10n.tr("profile.manager_button"))
-                .accessibilityLabel(l10n.tr("profile.manager_button"))
-                SidebarGroupsMenu()
+                PrefixFiltersMenu(filter: $filter)
                 Spacer()
                 Button {
                     openSettings()
@@ -166,57 +333,109 @@ struct MainWindow: View {
                 }
                 .fwButton()
                 .help(l10n.tr("main.settings_tooltip"))
+                .accessibilityLabel(l10n.tr("main.settings_tooltip"))
             }
             .padding(12)
         }
-        .navigationSplitViewColumnWidth(min: 210, ideal: 240, max: 320)
-    }
-
-    /// Open unless the user collapsed it; remembered across launches.
-    private func expandedBinding(_ id: SidebarGroupID) -> Binding<Bool> {
-        Binding(get: { !model.collapsedGroups.contains(id) }, set: { expanded in
-            if expanded { model.collapsedGroups.remove(id) } else { model.collapsedGroups.insert(id) }
-        })
-    }
-
-    /// Keeps the highlighted row on the prefix that is shown: in the group the user was in
-    /// while that group still has it, else its first visible group. A prefix only in hidden
-    /// groups (or no longer listed) gives way to the first prefix shown. Collapsed groups are
-    /// left collapsed.
-    private func syncRowSelection(_ groups: [SidebarGroup]) {
-        guard let selected = model.selection else { rowSelection = nil; return }
-        if let row = rowSelection, row.prefix == selected,
-           groups.contains(where: { $0.id == row.group && $0.prefixes.contains { $0.id == selected } }) { return }
-        if let row = SidebarGrouping.row(for: selected, in: groups, preferring: rowSelection?.group) {
-            rowSelection = row
-        } else if let first = groups.first(where: { !$0.prefixes.isEmpty })?.prefixes.first {
-            // the change of selection calls this again, which highlights its row
-            model.selection = first.id
-        } else {
-            rowSelection = nil
+        .navigationSplitViewColumnWidth(min: 220, ideal: 250, max: 340)
+        // A prefix that is no longer listed (deleted, filtered out of the app) gives way to Home.
+        .onChange(of: model.listedPrefixes.map(\.id)) { _, ids in
+            if case .prefix(let id) = page, !ids.contains(id) { page = .home }
         }
     }
 
-    private func allHiddenNotice(count: Int) -> some View {
+    private func listSidebar(_ prefixes: [Prefix]) -> some View {
+        List(selection: $page) {
+            Label(l10n.tr("shell.home"), systemImage: "house")
+                .tag(MainPage.home)
+            Section(l10n.tr("shell.prefixes_section")) {
+                if prefixes.isEmpty && !model.listedPrefixes.isEmpty {
+                    noMatchNotice.selectionDisabled()
+                }
+                ForEach(prefixes) { prefix in
+                    PrefixSidebarRow(prefix: prefix)
+                        .tag(MainPage.prefix(prefix.id))
+                        .contextMenu { PrefixContextMenu(prefix: prefix) }
+                }
+            }
+            disconnectedSection
+        }
+        .listStyle(.sidebar)
+    }
+
+    private func gridSidebar(_ prefixes: [Prefix]) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 10) {
+                Button { page = .home } label: {
+                    Label(l10n.tr("shell.home"), systemImage: "house")
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 10).padding(.vertical, 7)
+                        .background(page == .home ? Look.accent.opacity(0.22) : .clear,
+                                    in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                Text(l10n.tr("shell.prefixes_section"))
+                    .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                    .padding(.horizontal, 4)
+                if prefixes.isEmpty && !model.listedPrefixes.isEmpty { noMatchNotice }
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 96), spacing: 10)], spacing: 12) {
+                    ForEach(prefixes) { prefix in
+                        PrefixGridTile(prefix: prefix, selected: page == .prefix(prefix.id))
+                            .onTapGesture { page = .prefix(prefix.id) }
+                            .contextMenu { PrefixContextMenu(prefix: prefix) }
+                    }
+                }
+                if model.showsDisconnectedPrefixes, !model.disconnectedPrefixes.isEmpty {
+                    Text(l10n.tr("drive.not_connected_section"))
+                        .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                        .padding(.horizontal, 4).padding(.top, 6)
+                    ForEach(model.disconnectedPrefixes, id: \.prefix.id) { entry in
+                        DisconnectedPrefixRow(drive: entry.drive, prefix: entry.prefix)
+                            .padding(.horizontal, 4)
+                    }
+                }
+            }
+            .padding(10)
+        }
+    }
+
+    /// Prefixes on drives that are unplugged, until the drive is back (or hidden).
+    @ViewBuilder private var disconnectedSection: some View {
+        if model.showsDisconnectedPrefixes, !model.disconnectedPrefixes.isEmpty {
+            Section(l10n.tr("drive.not_connected_section")) {
+                ForEach(model.disconnectedPrefixes, id: \.prefix.id) { entry in
+                    // Not selectable: the prefix isn't here to show.
+                    DisconnectedPrefixRow(drive: entry.drive, prefix: entry.prefix)
+                        .selectionDisabled()
+                }
+            }
+        }
+    }
+
+    private var noMatchNotice: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Label(l10n.tr("sidebar.all_hidden_title"), systemImage: "eye.slash")
+            Label(l10n.tr("shell.no_match_title"), systemImage: "line.3.horizontal.decrease.circle")
                 .font(.callout.weight(.medium))
-            Text(count == 1 ? l10n.tr("sidebar.all_hidden_msg_single") : l10n.tr("sidebar.all_hidden_msg", count))
+            Text(l10n.tr("shell.no_match_msg"))
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
-            Button(l10n.tr("sidebar.show_all")) { model.showAllGroups() }
-                .fwButton()
-                .controlSize(.small)
+            Button(l10n.tr("shell.filter_clear")) {
+                filter = PrefixFilter()
+                model.showAllGroups()
+            }
+            .fwButton()
+            .controlSize(.small)
         }
         .padding(.vertical, 6)
     }
 
+    // MARK: Detail
+
     @ViewBuilder
     private var detail: some View {
-        if let prefix = model.shownPrefix {
-            PrefixDetailView(prefix: prefix).id(prefix.id)
-        } else if model.usableRuntimes.isEmpty {
+        if model.usableRuntimes.isEmpty && model.prefixes.isEmpty {
             EmptyState(symbol: "wineglass", title: l10n.tr("main.add_runtime_title"),
                        message: l10n.tr("main.add_runtime_desc")) {
                 Button(l10n.tr("runtime_regen.action_btn")) {
@@ -229,7 +448,7 @@ struct MainWindow: View {
                 }
                 .fwButton()
             }
-        } else {
+        } else if model.prefixes.isEmpty {
             EmptyState(symbol: "shippingbox", title: l10n.tr("main.first_prefix_title"),
                        message: l10n.tr("main.first_prefix_desc")) {
                 Button(l10n.tr("main.first_prefix_btn")) { showingNewPrefix = true }
@@ -238,6 +457,10 @@ struct MainWindow: View {
                 Button(l10n.tr("bottle.import_btn")) { showingBottleImport = true }
                     .fwButton()
             }
+        } else if let prefix = shownPrefix {
+            PrefixDetailView(prefix: prefix, section: $section, search: search).id(prefix.id)
+        } else {
+            HomeView(search: search) { page = .prefix($0) }
         }
     }
 }
@@ -408,12 +631,102 @@ struct NewPrefixSheet: View {
     }
 }
 
-/// App-wide settings: the Wine runtimes and whether FineWine starts at login.
+/// The categories of FineWine's settings, listed beside them as in the Mac's System Settings.
+enum SettingsCategory: String, CaseIterable, Identifiable {
+    case general, appearance, runtimes, updates, shaders, storage, steam, discord, support
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .general: return tr("shell.config_general")
+        case .appearance: return tr("config.appearance_card")
+        case .runtimes: return tr("settings.runtimes_card")
+        case .updates: return tr("update.card")
+        case .shaders: return tr("shaderprep.card")
+        case .storage: return tr("settings.storage_category")
+        case .steam: return tr("steam.card")
+        case .discord: return tr("settings.discord_card")
+        case .support: return tr("settings.support_card")
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .general: return "gearshape.fill"
+        case .appearance: return "paintpalette.fill"
+        case .runtimes: return "cpu.fill"
+        case .updates: return "arrow.triangle.2.circlepath"
+        case .shaders: return "wand.and.stars"
+        case .storage: return "externaldrive.fill"
+        case .steam: return "gamecontroller.fill"
+        case .discord: return "bubble.left.and.bubble.right.fill"
+        case .support: return "heart.fill"
+        }
+    }
+
+    var color: Color {
+        switch self {
+        case .general: return .gray
+        case .appearance: return .purple
+        case .runtimes: return .blue
+        case .updates: return .green
+        case .shaders: return .orange
+        case .storage: return .gray
+        case .steam: return .indigo
+        case .discord: return .cyan
+        case .support: return .pink
+        }
+    }
+
+    /// The strings of the settings in it, which the search looks through.
+    private var keys: [String] {
+        switch self {
+        case .general: return ["app.show_in_finder", "settings.currently_opens_with", "settings.general_card", "settings.language_card", "settings.language_label", "settings.login_item", "settings.open_with_finewine_desc", "settings.open_with_finewine_title", "settings.prefixes_logs_row", "settings.shortcuts_row", "settings.status_card", "settings.status_toggle_desc", "settings.status_toggle_title", "settings.when_opened_desc", "settings.when_opened_label", "settings.win_files_card", "settings.win_files_footnote"]
+        case .appearance: return []
+        case .runtimes: return ["dialog.choose_runtime_folder", "main.add_runtime_btn", "runtime_regen.action_btn", "settings.no_runtimes", "settings.runtimes_card", "settings.runtimes_footnote"]
+        case .updates: return ["update.automatic_desc", "update.automatic_title", "update.card", "update.card_footnote", "update.channel_beta", "update.channel_detail", "update.channel_label", "update.channel_nightly", "update.channel_release", "update.check_now", "update.checking", "update.current_build", "update.downloading_title", "update.installing_title", "update.last_checked", "update.never_checked", "update.status_available", "update.view"]
+        case .shaders: return ["shaderprep.card", "shaderprep.footnote", "shaderprep.icloud_desc", "shaderprep.icloud_title", "shaderprep.icloud_unavailable", "shaderprep.notify_import", "shaderprep.offer", "shaderprep.prepare_desc", "shaderprep.prepare_title"]
+        case .storage: return ["app.show_in_finder", "drive.card", "drive.card_footnote", "drive.default_detail", "drive.default_label", "drive.forget", "drive.forget_help", "drive.free", "drive.name_not_connected", "drive.prefix_count", "drive.prefix_count_single", "drive.show_disconnected_desc", "drive.show_disconnected_title", "drive.status_connected", "drive.status_not_connected", "drive.this_mac", "snapshot.card", "snapshot.count", "snapshot.on_this_mac", "snapshot.orphans_title", "snapshot.settings_footnote"]
+        case .steam: return ["app.remove", "shell.search", "shell.search_clear", "steam.card", "steam.footnote", "steam.hide_prefixes_desc", "steam.hide_prefixes_title", "steam.install", "steam.install_again", "steam.launch_options_problem", "steam.status_installed", "steam.status_no_bridge", "steam.status_no_enabler", "steam.status_no_steam", "steam.status_ready", "steam.tool_label", "steamsettings.launch_options_hint", "steamsettings.status_no_notproton", "steamsettings.status_off", "steamsettings.status_on", "steamsettings.status_too_old"]
+        case .discord: return ["settings.discord_app_id", "settings.discord_app_id_placeholder", "settings.discord_card", "settings.discord_footnote", "settings.discord_toggle_desc", "settings.discord_toggle_title"]
+        case .support: return ["menu.donate", "settings.donate_row_desc", "settings.donate_row_label", "settings.donate_tooltip", "settings.support_card", "settings.support_footnote"]
+        }
+    }
+
+    func matches(_ search: String) -> Bool {
+        let needle = search.trimmingCharacters(in: .whitespaces)
+        if needle.isEmpty || title.localizedCaseInsensitiveContains(needle) { return true }
+        // The Appearance card is not translated yet: its English words count as well.
+        if self == .appearance, ["Appearance", "Accent color", "Preview"].contains(where: { $0.localizedCaseInsensitiveContains(needle) }) { return true }
+        return keys.contains { tr($0).localizedCaseInsensitiveContains(needle) }
+    }
+}
+
+/// A category's icon in a coloured rounded tile, as System Settings draws them.
+struct SettingsIconTile: View {
+    let symbol: String
+    let color: Color
+
+    var body: some View {
+        Image(systemName: symbol)
+            .font(.system(size: 11, weight: .semibold))
+            .foregroundStyle(.white)
+            .frame(width: 22, height: 22)
+            .background(color.gradient, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+    }
+}
+
+/// FineWine's own settings, a category at a time, with the categories listed beside them as in
+/// the Mac's System Settings.
 struct SettingsView: View {
     @EnvironmentObject private var model: AppModel
     @ObservedObject private var l10n = LanguageManager.shared
     @AppStorage(AccentPalette.defaultsKey) private var accentPalette = AccentPalette.wine.rawValue
     @State private var showingRegenerateRuntime = false
+    @State private var category: SettingsCategory = .general
+    @State private var search = ""
+
+    private var categories: [SettingsCategory] { SettingsCategory.allCases.filter { $0.matches(search) } }
 
     private var discordStatus: String {
         if !model.showsDiscordPresence { return l10n.tr("settings.discord_status_off") }
@@ -427,144 +740,193 @@ struct SettingsView: View {
     }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                Card(title: l10n.tr("settings.language_card"), symbol: "globe") {
-                    Row(label: l10n.tr("settings.language_label")) {
-                        Picker(l10n.tr("settings.language_label"), selection: $l10n.selectedLanguage) {
-                            ForEach(AppLanguage.allCases) { lang in
-                                Text(lang.displayName).tag(lang)
-                            }
+        HStack(spacing: 0) {
+            VStack(spacing: 0) {
+                HStack(spacing: 6) {
+                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                    TextField(l10n.tr("shell.search"), text: $search).textFieldStyle(.plain)
+                    if !search.isEmpty {
+                        Button { search = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(l10n.tr("shell.search_clear"))
+                    }
+                }
+                .padding(.horizontal, 8).padding(.vertical, 5)
+                .background(.quaternary, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                .padding(.horizontal, 10).padding(.top, 12).padding(.bottom, 4)
+                List(selection: Binding(get: { category }, set: { if let chosen = $0 { category = chosen } })) {
+                    ForEach(categories) { item in
+                        Label {
+                            Text(item.title)
+                        } icon: {
+                            SettingsIconTile(symbol: item.symbol, color: item.color)
                         }
-                        .labelsHidden().fixedSize()
+                        .tag(item)
                     }
                 }
-
-                Card(title: "Appearance", symbol: "paintpalette",
-                     footnote: "Changes FineWine's background glow, glass tint and prominent buttons. It does not change your macOS accent colour.") {
-                    Row(label: "Accent color") {
-                        Picker("Accent color", selection: $accentPalette) {
-                            ForEach(AccentPalette.allCases) { palette in
-                                Label {
-                                    Text(palette.name)
-                                } icon: {
-                                    Circle().fill(palette.swatch).frame(width: 12, height: 12)
-                                }
-                                .tag(palette.rawValue)
-                            }
-                        }
-                        .labelsHidden()
-                        .pickerStyle(.menu)
-                        .fixedSize()
-                    }
-                    HStack(spacing: 8) {
-                        Circle().fill(Look.wine).frame(width: 18, height: 18)
-                        Text("Preview")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        Spacer()
-                        Button("Prominent button") { }
-                            .fwProminentButton()
-                            .controlSize(.small)
-                    }
-                }
-
-                Card(title: l10n.tr("settings.runtimes_card"), symbol: "cpu",
-                     footnote: l10n.tr("settings.runtimes_footnote")) {
-                    if model.runtimes.isEmpty {
-                        Text(l10n.tr("settings.no_runtimes")).foregroundStyle(.secondary)
-                    }
-                    ForEach(model.runtimes) { runtime in
-                        RuntimeRow(runtime: runtime)
-                        if runtime.id != model.runtimes.last?.id { Divider() }
-                    }
-                    HStack(spacing: 8) {
-                        Button(l10n.tr("runtime_regen.action_btn")) {
-                            showingRegenerateRuntime = true
-                        }
-                        .fwButton()
-                        Button(l10n.tr("main.add_runtime_btn")) {
-                            if let folder = Panels.chooseFolder(message: l10n.tr("dialog.choose_runtime_folder")) { model.addRuntime(from: folder) }
-                        }
-                        .fwButton()
-                    }
-                }
-
-                UpdatesCard()
-                ShaderPreparationCard()
-                DrivesCard()
-                SnapshotsSettingsCard()
-
-                SteamCard()
-
-                Card(title: l10n.tr("settings.discord_card"), symbol: "bubble.left.and.bubble.right",
-                     footnote: l10n.tr("settings.discord_footnote")) {
-                    Toggle(isOn: Binding(get: { model.showsDiscordPresence }, set: { model.showsDiscordPresence = $0 })) {
-                        Text(l10n.tr("settings.discord_toggle_title"))
-                        Text(l10n.tr("settings.discord_toggle_desc"))
-                    }
-                    Divider()
-                    Row(label: l10n.tr("settings.discord_app_id"), detail: discordStatus) {
-                        TextField(l10n.tr("settings.discord_app_id_placeholder"),
-                                  text: Binding(get: { model.customDiscordApplicationID },
-                                                set: { model.customDiscordApplicationID = $0 }))
-                            .textFieldStyle(.roundedBorder)
-                            .frame(width: 200)
-                            .labelsHidden()
-                    }
-                }
-
-                Card(title: l10n.tr("settings.support_card"), symbol: "heart",
-                     footnote: l10n.tr("settings.support_footnote")) {
-                    Row(label: l10n.tr("settings.donate_row_label"), detail: l10n.tr("settings.donate_row_desc")) {
-                        Button(l10n.tr("menu.donate")) { NSWorkspace.shared.open(Links.wineDonate) }
-                            .fwProminentButton()
-                            .help(l10n.tr("settings.donate_tooltip"))
-                    }
-                }
-
-                Card(title: l10n.tr("settings.status_card"), symbol: "hourglass") {
-                    Toggle(isOn: Binding(get: { model.showsStatusWindow }, set: { model.showsStatusWindow = $0 })) {
-                        Text(l10n.tr("settings.status_toggle_title"))
-                        Text(l10n.tr("settings.status_toggle_desc"))
-                    }
-                }
-
-                Card(title: l10n.tr("settings.win_files_card"), symbol: "doc.badge.gearshape",
-                     footnote: l10n.tr("settings.win_files_footnote")) {
-                    Row(label: l10n.tr("settings.when_opened_label"), detail: l10n.tr("settings.when_opened_desc")) {
-                        Picker(l10n.tr("settings.when_opened_label"), selection: Binding(get: { model.openedFilePolicy },
-                                                                             set: { model.openedFilePolicy = $0 })) {
-                            ForEach(OpenedFilePolicy.allCases, id: \.self) { Text($0.displayName).tag($0) }
-                        }
-                        .labelsHidden().fixedSize()
-                    }
-                    Divider()
-                    Toggle(isOn: Binding(get: { model.opensWindowsExecutables },
-                                         set: { enabled in Task { await model.setOpensWindowsExecutables(enabled) } })) {
-                        Text(l10n.tr("settings.open_with_finewine_title"))
-                        Text(l10n.tr("settings.open_with_finewine_desc"))
-                    }
-                    if !model.opensWindowsExecutables, let handler = model.currentExecutableHandlerName {
-                        Text(l10n.tr("settings.currently_opens_with", handler)).font(.footnote).foregroundStyle(.secondary)
-                    }
-                }
-
-                Card(title: l10n.tr("settings.general_card"), symbol: "gearshape") {
-                    Toggle(l10n.tr("settings.login_item"), isOn: Binding(get: { model.launchesAtLogin },
-                                                                   set: { model.setLaunchesAtLogin($0) }))
-                    Divider()
-                    Row(label: l10n.tr("settings.shortcuts_row"), detail: model.service.paths.shortcuts.path) {
-                        Button(l10n.tr("app.show_in_finder")) { reveal(model.service.paths.shortcuts) }.fwButton()
-                    }
-                    Row(label: l10n.tr("settings.prefixes_logs_row"), detail: model.service.paths.root.path) {
-                        Button(l10n.tr("app.show_in_finder")) { reveal(model.service.paths.root) }.fwButton()
+                .listStyle(.sidebar)
+                .scrollContentBackground(.hidden)
+                .overlay {
+                    if categories.isEmpty {
+                        Text(l10n.tr("settings.no_match")).font(.callout).foregroundStyle(.secondary)
                     }
                 }
             }
-            .padding(20)
+            .frame(width: 220)
+            Divider()
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    Text(category.title).font(.title2.weight(.semibold))
+                    switch category {
+                    case .general:
+                        Card(title: l10n.tr("settings.language_card"), symbol: "globe") {
+                            Row(label: l10n.tr("settings.language_label")) {
+                                Picker(l10n.tr("settings.language_label"), selection: $l10n.selectedLanguage) {
+                                    ForEach(AppLanguage.allCases) { lang in
+                                        Text(lang.displayName).tag(lang)
+                                    }
+                                }
+                                .labelsHidden().fixedSize()
+                            }
+                        }
+                        Card(title: l10n.tr("settings.general_card"), symbol: "gearshape") {
+                            Toggle(l10n.tr("settings.login_item"), isOn: Binding(get: { model.launchesAtLogin },
+                                                                           set: { model.setLaunchesAtLogin($0) }))
+                            Divider()
+                            Row(label: l10n.tr("settings.shortcuts_row"), detail: model.service.paths.shortcuts.path) {
+                                Button(l10n.tr("app.show_in_finder")) { reveal(model.service.paths.shortcuts) }.fwButton()
+                            }
+                            Row(label: l10n.tr("settings.prefixes_logs_row"), detail: model.service.paths.root.path) {
+                                Button(l10n.tr("app.show_in_finder")) { reveal(model.service.paths.root) }.fwButton()
+                            }
+                        }
+                        Card(title: l10n.tr("settings.status_card"), symbol: "hourglass") {
+                            Toggle(isOn: Binding(get: { model.showsStatusWindow }, set: { model.showsStatusWindow = $0 })) {
+                                Text(l10n.tr("settings.status_toggle_title"))
+                                Text(l10n.tr("settings.status_toggle_desc"))
+                            }
+                        }
+                        Card(title: l10n.tr("settings.win_files_card"), symbol: "doc.badge.gearshape",
+                             footnote: l10n.tr("settings.win_files_footnote")) {
+                            Row(label: l10n.tr("settings.when_opened_label"), detail: l10n.tr("settings.when_opened_desc")) {
+                                Picker(l10n.tr("settings.when_opened_label"), selection: Binding(get: { model.openedFilePolicy },
+                                                                                     set: { model.openedFilePolicy = $0 })) {
+                                    ForEach(OpenedFilePolicy.allCases, id: \.self) { Text($0.displayName).tag($0) }
+                                }
+                                .labelsHidden().fixedSize()
+                            }
+                            Divider()
+                            Toggle(isOn: Binding(get: { model.opensWindowsExecutables },
+                                                 set: { enabled in Task { await model.setOpensWindowsExecutables(enabled) } })) {
+                                Text(l10n.tr("settings.open_with_finewine_title"))
+                                Text(l10n.tr("settings.open_with_finewine_desc"))
+                            }
+                            if !model.opensWindowsExecutables, let handler = model.currentExecutableHandlerName {
+                                Text(l10n.tr("settings.currently_opens_with", handler)).font(.footnote).foregroundStyle(.secondary)
+                            }
+                        }
+                    case .appearance:
+                        Card(title: "Appearance", symbol: "paintpalette",
+                             footnote: "Changes FineWine's background glow, glass tint and prominent buttons. It does not change your macOS accent colour.") {
+                            Row(label: "Accent color") {
+                                Picker("Accent color", selection: $accentPalette) {
+                                    ForEach(AccentPalette.allCases) { palette in
+                                        Label {
+                                            Text(palette.name)
+                                        } icon: {
+                                            Circle().fill(palette.swatch).frame(width: 12, height: 12)
+                                        }
+                                        .tag(palette.rawValue)
+                                    }
+                                }
+                                .labelsHidden()
+                                .pickerStyle(.menu)
+                                .fixedSize()
+                            }
+                            HStack(spacing: 8) {
+                                Circle().fill(Look.wine).frame(width: 18, height: 18)
+                                Text("Preview")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                Spacer()
+                                Button("Prominent button") { }
+                                    .fwProminentButton()
+                                    .controlSize(.small)
+                            }
+                        }
+                    case .runtimes:
+                        Card(title: l10n.tr("settings.runtimes_card"), symbol: "cpu",
+                             footnote: l10n.tr("settings.runtimes_footnote")) {
+                            if model.runtimes.isEmpty {
+                                Text(l10n.tr("settings.no_runtimes")).foregroundStyle(.secondary)
+                            }
+                            ForEach(model.runtimes) { runtime in
+                                RuntimeRow(runtime: runtime)
+                                if runtime.id != model.runtimes.last?.id { Divider() }
+                            }
+                            Divider()
+                            RuntimeDownloadsSection()
+                            Divider()
+                            HStack(spacing: 8) {
+                                Button(l10n.tr("runtime_regen.action_btn")) {
+                                    showingRegenerateRuntime = true
+                                }
+                                .fwButton()
+                                Button(l10n.tr("main.add_runtime_btn")) {
+                                    if let folder = Panels.chooseFolder(message: l10n.tr("dialog.choose_runtime_folder")) { model.addRuntime(from: folder) }
+                                }
+                                .fwButton()
+                            }
+                        }
+                    case .updates:
+                        UpdatesCard()
+                    case .shaders:
+                        ShaderPreparationCard()
+                    case .storage:
+                        DrivesCard()
+                        SnapshotsSettingsCard()
+                    case .steam:
+                        SteamCard()
+                    case .discord:
+                        Card(title: l10n.tr("settings.discord_card"), symbol: "bubble.left.and.bubble.right",
+                             footnote: l10n.tr("settings.discord_footnote")) {
+                            Toggle(isOn: Binding(get: { model.showsDiscordPresence }, set: { model.showsDiscordPresence = $0 })) {
+                                Text(l10n.tr("settings.discord_toggle_title"))
+                                Text(l10n.tr("settings.discord_toggle_desc"))
+                            }
+                            Divider()
+                            Row(label: l10n.tr("settings.discord_app_id"), detail: discordStatus) {
+                                TextField(l10n.tr("settings.discord_app_id_placeholder"),
+                                          text: Binding(get: { model.customDiscordApplicationID },
+                                                        set: { model.customDiscordApplicationID = $0 }))
+                                    .textFieldStyle(.roundedBorder)
+                                    .frame(width: 200)
+                                    .labelsHidden()
+                            }
+                        }
+                    case .support:
+                        Card(title: l10n.tr("settings.support_card"), symbol: "heart",
+                             footnote: l10n.tr("settings.support_footnote")) {
+                            Row(label: l10n.tr("settings.donate_row_label"), detail: l10n.tr("settings.donate_row_desc")) {
+                                Button(l10n.tr("menu.donate")) { NSWorkspace.shared.open(Links.wineDonate) }
+                                    .fwProminentButton()
+                                    .help(l10n.tr("settings.donate_tooltip"))
+                            }
+                        }
+                    }
+                }
+                .padding(20)
+                .frame(maxWidth: 640, alignment: .leading)
+                .frame(maxWidth: .infinity)
+            }
+            .id(category)
         }
-        .frame(width: 560, height: 560)
+        .frame(width: 820, height: 600)
+        .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
+        .onChange(of: search) {
+            let shown = categories
+            if !shown.contains(category), let first = shown.first { category = first }
+        }
         .background { Backdrop() }
         .onAppear { model.reload() }
         // Views read the palette as plain values, so they are told when another is chosen.
@@ -915,5 +1277,68 @@ struct SteamCard: View {
                 .padding(.top, 4)
             }
         }
+    }
+}
+
+/// The search button at the right of the toolbar. It opens into a field (also with ⌘F) that
+/// searches what the right side shows, and closes again when emptied and left, or with Escape.
+struct ExpandingSearchField: View {
+    @ObservedObject private var l10n = LanguageManager.shared
+    @Binding var text: String
+    let prompt: String
+    @State private var expanded = false
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        Group {
+            if expanded || !text.isEmpty {
+                HStack(spacing: 6) {
+                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                    TextField(prompt, text: $text)
+                        .textFieldStyle(.plain)
+                        .focused($focused)
+                        .onExitCommand { collapse() }
+                        .onChange(of: focused) { _, isFocused in
+                            if !isFocused && text.isEmpty { withAnimation(.snappy(duration: 0.2)) { expanded = false } }
+                        }
+                    if !text.isEmpty {
+                        Button {
+                            text = ""
+                        } label: {
+                            Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                        .help(l10n.tr("shell.search_clear"))
+                        .accessibilityLabel(l10n.tr("shell.search_clear"))
+                    }
+                }
+                .padding(.horizontal, 10)
+                .frame(width: 240, height: 28)
+                .onAppear { focused = true }
+                .transition(.opacity.combined(with: .move(edge: .trailing)))
+            } else {
+                Button {
+                    withAnimation(.snappy(duration: 0.2)) { expanded = true }
+                } label: {
+                    Label(l10n.tr("shell.search"), systemImage: "magnifyingglass")
+                }
+                .help(prompt)
+            }
+        }
+        // ⌘F opens the field from anywhere in the window.
+        .background {
+            Button("") {
+                withAnimation(.snappy(duration: 0.2)) { expanded = true }
+                focused = true
+            }
+            .keyboardShortcut("f", modifiers: .command)
+            .hidden()
+        }
+    }
+
+    private func collapse() {
+        text = ""
+        focused = false
+        withAnimation(.snappy(duration: 0.2)) { expanded = false }
     }
 }

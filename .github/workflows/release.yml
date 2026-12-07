@@ -7,7 +7,14 @@
 #
 #   * tag/name:  1.0.1  /  "Endfield FineWine 1.0.1"
 #   * assets:    FineWine-<version>-<commit>.zip (FineWine.app), FineWine.Patcher.app.zip,
-#                endfield-wine-modules.tar.gz, SHA256SUMS.txt
+#                endfield-wine-modules.tar.gz, <runtime id>.tar.xz (the FineWine runtime
+#                that is inside the app, on its own), SHA256SUMS.txt
+#
+# The runtime on its own is what FineWine.app lists under Settings → Wine Runtimes, so a
+# user can install the runtime of an older release and keep prefixes on it. Its id is
+# finewine-<wine version>-<release version>: runtimes of two releases never share one.
+#
+# support/<line> branches publish the runtime alone: see support.yml.
 #
 # FineWine.app's update check on the Release channel looks for a zip named `FineWine-…zip`
 # in the newest release, and compares the commit in that name with its own, so the name
@@ -170,6 +177,9 @@ jobs:
     needs: version
     uses: ./.github/workflows/build-finewine-full.yml
     with:
+      # The runtime on its own too (finewine-runtime artifact), attached to the release.
+      runtime_archive: "1"
+      runtime_version: ${{ needs.version.outputs.version }}
       runner: "xcode-27" # keep in step with the Wine build above
       # The app reports the version it was released as, like the patcher.
       app_version: ${{ needs.version.outputs.version }}
@@ -213,6 +223,12 @@ jobs:
         with:
           name: finewine-app
           path: dl/finewine
+
+      - name: Download the FineWine runtime
+        uses: actions/download-artifact@v4
+        with:
+          name: finewine-runtime
+          path: dl/runtime
 
       # The release version is the source of truth: verify the artifact before publishing.
       - name: Verify the release version in FineWine Patcher.app
@@ -302,6 +318,12 @@ jobs:
           [ -n "$FW" ] || { echo "::error::no FineWine.app zip in the finewine-app artifact"; exit 1; }
           cp "$FW" release/
           echo "FINEWINE_ZIP=$(basename "$FW")" >> "$GITHUB_ENV"
+          # The runtime on its own (the one inside the app), for the app's runtime list.
+          RT="$(find dl/runtime -name 'finewine-*.tar.xz' | head -n1)"
+          [ -n "$RT" ] || { echo "::error::no runtime archive in the finewine-runtime artifact"; exit 1; }
+          [ "$(sha256sum "$RT" | cut -d' ' -f1)" = "$(cat "$RT.sha256")" ] || { echo "::error::the runtime archive does not match its checksum"; exit 1; }
+          cp "$RT" release/
+          echo "RUNTIME_ARCHIVE=$(basename "$RT")" >> "$GITHUB_ENV"
           ( cd release && sha256sum ./* > SHA256SUMS.txt && cat SHA256SUMS.txt )
           ls -lh release
 
@@ -321,6 +343,8 @@ jobs:
           # FINEWINE_ZIP (set when the assets were assembled) names FineWine.app's zip for
           # the "What's inside" table.
           NOTES_FINEWINE_ZIP: ${{ env.FINEWINE_ZIP }}
+          # RUNTIME_ARCHIVE names the runtime's own archive, for the same table.
+          NOTES_RUNTIME_ARCHIVE: ${{ env.RUNTIME_ARCHIVE }}
         run: |
           set -euo pipefail
           # Reuse the wiki generator's configured OpenRouter model.
@@ -343,6 +367,7 @@ jobs:
           set -euo pipefail
           ASSETS=(
             "release/$FINEWINE_ZIP"
+            "release/$RUNTIME_ARCHIVE"
             release/FineWine.Patcher.app.zip
             release/endfield-wine-modules.tar.gz
             release/SHA256SUMS.txt
@@ -453,7 +478,7 @@ jobs:
             echo "|---|---|"
             echo "| Tag | \`$TAG\` |"
             echo "| Version | \`${{ needs.version.outputs.version }}\` |"
-            echo "| Assets | FineWine.app zip · Patcher.app zip · modules tarball · SHA256SUMS.txt |"
+            echo "| Assets | FineWine.app zip · FineWine runtime ($RUNTIME_ARCHIVE) · Patcher.app zip · modules tarball · SHA256SUMS.txt |"
             echo "| URL | ${{ github.server_url }}/${{ github.repository }}/releases/tag/$TAG |"
           } >> "$GITHUB_STEP_SUMMARY"
 

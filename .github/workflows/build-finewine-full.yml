@@ -15,6 +15,13 @@
 # Every source it downloads is pinned to an exact commit in finewine-sources.lock, and the
 # build stops if what it fetched is not that; Homebrew's tools are checked by major version.
 #
+# Two more inputs are for releases: `runtime_archive` also makes the runtime's own archive
+# (<runtime id>.tar.xz, uploaded as the `finewine-runtime` artifact, which release.yml attaches
+# to the release so the app can download it on its own), and `target: runtime` builds the
+# runtime and its archive without the app (support/* releases, in release.yml).
+# `runtime_version` becomes the runtime's version and part of its id (finewine-<wine>-<it>), so
+# runtimes of different releases can be installed side by side.
+#
 # It takes hours, so nothing runs it on a push: beta.yml calls it for beta builds, and it can
 # be run by hand (Actions → build-finewine-full → Run workflow) to try the build without
 # publishing anything.
@@ -56,6 +63,27 @@ on:
           - "1"
           - "try"
           - "0"
+      target:
+        description: What to build (all = the runtime and FineWine.app; runtime = the runtime and its archive only)
+        required: false
+        default: "all"
+        type: choice
+        options:
+          - "all"
+          - "runtime"
+      runtime_archive:
+        description: Also make the runtime's own archive, as the finewine-runtime artifact (1 = yes)
+        required: false
+        default: "0"
+        type: choice
+        options:
+          - "0"
+          - "1"
+      runtime_version:
+        description: The runtime's version, part of its id (blank = 1)
+        required: false
+        default: ""
+        type: string
   workflow_call:
     inputs:
       runner:
@@ -78,6 +106,21 @@ on:
         required: false
         default: "1"
         type: string
+      target:
+        description: all = the runtime and FineWine.app; runtime = the runtime and its archive only
+        required: false
+        default: "all"
+        type: string
+      runtime_archive:
+        description: Also make the runtime's own archive, as the finewine-runtime artifact ("1" = yes)
+        required: false
+        default: "0"
+        type: string
+      runtime_version:
+        description: The runtime's version, part of its id (blank = 1)
+        required: false
+        default: ""
+        type: string
 
 permissions:
   contents: read
@@ -88,13 +131,17 @@ concurrency:
 
 jobs:
   finewine-full:
-    name: FineWine.app with its runtime
+    name: ${{ inputs.target == 'runtime' && 'FineWine runtime' || 'FineWine.app with its runtime' }}
     runs-on: ${{ inputs.runner || 'xcode-27' }}
     timeout-minutes: 330
     env:
       BUILD_DIR: ${{ github.workspace }}/build
       # KosmicKrisp: "1" unless the caller asked for "try" or "0" (see the Build step).
       KOSMICKRISP: ${{ inputs.kosmickrisp || '1' }}
+      # all: the runtime and the app; runtime: the runtime and its archive only.
+      TARGET: ${{ inputs.target || 'all' }}
+      # 1: make the runtime's own archive too (always with TARGET=runtime).
+      RUNTIME_ARCHIVE: ${{ (inputs.target == 'runtime' || inputs.runtime_archive == '1') && '1' || '0' }}
       HOMEBREW_NO_INSTALL_CLEANUP: "1"
       HOMEBREW_NO_AUTO_UPDATE: "1"
     steps:
@@ -242,7 +289,9 @@ jobs:
           FINEWINE_CHANNEL: ${{ inputs.channel }}
           FINEWINE_COMMIT: ${{ github.sha }}
           SKIP_TESTS: "1"     # see the note at the top; the unit tests ran above
-          SKIP_ARCHIVE: "1"   # the runtime ships inside the app here, not as its own archive
+          # The runtime ships inside the app; its own archive only when a release asks for it.
+          SKIP_ARCHIVE: ${{ (inputs.target == 'runtime' || inputs.runtime_archive == '1') && '0' || '1' }}
+          RUNTIME_VERSION: ${{ inputs.runtime_version }}
           # KOSMICKRISP comes from the job's env: "1" (the default, and what release, beta and
           # nightly use) makes KosmicKrisp and vkd3d-proton required, so a runner that cannot
           # build them fails the job instead of quietly shipping a build without them. "try"
@@ -255,7 +304,11 @@ jobs:
         run: |
           set -euo pipefail
           if [ -z "${FINEWINE_VERSION:-}" ]; then unset FINEWINE_VERSION; fi
-          ./scripts/build-finewine.sh all
+          if [ -z "${RUNTIME_VERSION:-}" ]; then unset RUNTIME_VERSION
+          elif ! printf '%s' "$RUNTIME_VERSION" | grep -Eq '^[A-Za-z0-9._-]+$'; then
+            echo "::error::runtime_version '$RUNTIME_VERSION' may only have letters, digits, '.', '-' and '_' (it is part of a folder name)"; exit 1
+          fi
+          ./scripts/build-finewine.sh "$TARGET"
           df -h "$RUNNER_WORKSPACE" | tail -1
 
       # Only a complete build has the stamp file (written last by build-kosmickrisp.sh deps).
@@ -284,9 +337,14 @@ jobs:
           APP="finewine-app/build/FineWine.app"
           RT="$APP/Contents/Resources/Runtime"
           fail(){ echo "::error::$*"; exit 1; }
-          plutil -lint "$APP/Contents/Info.plist"
-          codesign --verify --deep "$APP"
-          [ -x "$APP/Contents/MacOS/FineWine" ] || fail "no executable in the bundle"
+          if [ "$TARGET" = runtime ]; then
+            # No app: the same checks on the runtime that goes into the archive.
+            APP="build/finewine-runtime"; RT="$APP"
+          else
+            plutil -lint "$APP/Contents/Info.plist"
+            codesign --verify --deep "$APP"
+            [ -x "$APP/Contents/MacOS/FineWine" ] || fail "no executable in the bundle"
+          fi
           [ -x "$RT/bin/wine" ] || fail "the runtime is not in the app"
           [ -f "$RT/runtime.json" ] || fail "the runtime in the app has no runtime.json"
           for part in lib/wine/aarch64-unix/ntdll.so lib/wine/aarch64-unix/winemac.so \
@@ -398,6 +456,7 @@ jobs:
         run: |
           set -euo pipefail
           RT="$PWD/finewine-app/build/FineWine.app/Contents/Resources/Runtime"
+          [ "$TARGET" != runtime ] || RT="$PWD/build/finewine-runtime"
           export WINEPREFIX="$RUNNER_TEMP/finewine-smoke" WINEDEBUG=-all
           export WINEDLLOVERRIDES="winedbg.exe=d;winemenubuilder.exe=d;mscoree=d;mshtml=d"
           "$RT/bin/wine" --version
@@ -413,6 +472,7 @@ jobs:
           [ "$out" = "finewine-ok" ] && [ "$out32" = "x86" ]
 
       - name: Zip
+        if: env.TARGET != 'runtime'
         shell: bash
         env:
           WANTED_VERSION: ${{ inputs.app_version }}
@@ -430,12 +490,41 @@ jobs:
           ls -lh dist
 
       - uses: actions/upload-artifact@v4
+        if: env.TARGET != 'runtime'
         with:
           name: finewine-app
           path: dist/FineWine-${{ env.APP_VER }}-${{ env.SHORT_SHA }}.zip
           retention-days: 14
           if-no-files-found: error
           compression-level: 0 # it is a zip already
+
+      # The runtime's own archive (scripts/build-finewine-runtime.sh archive): <id>.tar.xz with
+      # one folder, <id>, inside, and its checksum. The app installs it from a release.
+      - name: Runtime archive
+        if: env.RUNTIME_ARCHIVE == '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          id="$(python3 -c 'import json; print(json.load(open("build/finewine-runtime/runtime.json"))["id"])')"
+          [ -f "build/$id.tar.xz" ] || { echo "::error::no runtime archive build/$id.tar.xz"; exit 1; }
+          if [ "$TARGET" != runtime ]; then
+            # The archive and the app's built-in runtime must be the same runtime.
+            inapp="$(python3 -c 'import json; print(json.load(open("finewine-app/build/FineWine.app/Contents/Resources/Runtime/runtime.json"))["id"])')"
+            [ "$inapp" = "$id" ] || { echo "::error::the app has runtime $inapp, the archive $id"; exit 1; }
+          fi
+          mkdir -p dist-runtime
+          mv "build/$id.tar.xz" "build/$id.tar.xz.sha256" dist-runtime/
+          echo "RUNTIME_ID=$id" >> "$GITHUB_ENV"
+          ls -lh dist-runtime
+
+      - uses: actions/upload-artifact@v4
+        if: env.RUNTIME_ARCHIVE == '1'
+        with:
+          name: finewine-runtime
+          path: dist-runtime/
+          retention-days: 14
+          if-no-files-found: error
+          compression-level: 0 # xz already
 
       - name: Upload logs on failure
         if: failure()
@@ -456,6 +545,7 @@ jobs:
             echo "## FineWine.app with its runtime"
             echo
             echo "- Version: \`${APP_VER:-not built}\` (\`$SHORT_SHA\`)"
+            echo "- Runtime archive: \`${RUNTIME_ID:-not made}\`"
             [ ! -f finewine-app/test.log ] || echo "- Unit tests: $(grep -E 'Executed [0-9]+ tests' finewine-app/test.log | tail -n 1 | sed 's/^[[:space:]]*//')"
             echo "- Runtime smoke check on this runner: ${{ steps.smoke.outcome }}"
             echo "- KosmicKrisp in the runtime: ${KOSMICKRISP_IN:-not built}; vkd3d-proton: ${VKD3D_PROTON_IN:-not built} (KOSMICKRISP=$KOSMICKRISP)"

@@ -106,7 +106,23 @@ enum AccentPalette: String, CaseIterable, Identifiable {
     }
 }
 
-/// The window background: the system colour with two blurred glows for the glass to refract.
+/// Frosted glass that shows what is behind the window (an `NSVisualEffectView` blending behind
+/// the window, as Finder's and Music's sidebars do).
+struct WindowFrost: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let view = NSVisualEffectView()
+        view.blendingMode = .behindWindow
+        view.material = .underWindowBackground
+        // Stays frosted when the window is not the key window, rather than turning opaque grey.
+        view.state = .active
+        return view
+    }
+
+    func updateNSView(_ view: NSVisualEffectView, context: Context) {}
+}
+
+/// The window background: frosted glass showing what is behind the window, with soft accent
+/// glows for the Liquid Glass controls to refract.
 struct Backdrop: View {
     @Environment(\.colorScheme) private var colorScheme
     // read so the glows are drawn again when another accent is chosen
@@ -115,9 +131,10 @@ struct Backdrop: View {
     var opaque = true
 
     var body: some View {
-        let strength = colorScheme == .dark ? 0.42 : 0.26
+        // Fainter over the frosted window, so what is behind it still shows through.
+        let strength = (colorScheme == .dark ? 0.42 : 0.26) * (opaque ? 0.55 : 1)
         ZStack {
-            if opaque { Color(nsColor: .windowBackgroundColor) }
+            if opaque { WindowFrost() }
             GeometryReader { geo in
                 let side = max(geo.size.width, geo.size.height)
                 Circle().fill(Look.wine.opacity(strength))

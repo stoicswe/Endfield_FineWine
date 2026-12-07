@@ -184,6 +184,14 @@ def compose(
             f"time: it is ad-hoc signed). Needs an Apple silicon Mac on macOS 26 or later; it does "
             f"not need CrossOver or Rosetta. An installed FineWine offers this release by itself. |",
         ]
+    # The runtime inside the app, on its own (release.yml, NOTES_RUNTIME_ARCHIVE).
+    runtime_archive = os.environ.get("NOTES_RUNTIME_ARCHIVE", "").strip()
+    if runtime_archive:
+        out += [
+            f"| `{runtime_archive}` | **The FineWine runtime** of this release on its own, the one "
+            f"inside FineWine.app. FineWine lists it under Settings → Wine Runtimes, so a prefix can "
+            f"stay on this release's runtime after FineWine is updated. |",
+        ]
     out += [
         f"| `FineWine.Patcher.app.zip` | **FineWine Patcher.app** — patches a copy of your "
         f"CrossOver {cx_ver} with the anti-cheat Wine modules and a patched MoltenVK "

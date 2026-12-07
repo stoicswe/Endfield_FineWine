@@ -1,0 +1,137 @@
+# support.yml — the FineWine runtime on its own, from a `support/<line>` branch.
+#
+# Pushing to a branch such as `support/3.3.x` builds the FineWine runtime alone (no app, no
+# patcher) with build-finewine-full.yml (`target: runtime`, which takes hours) and publishes it
+# as a release of its own:
+#
+#   * tag/name:  support_<line>_<yyyymmdd>.<run>  /  "FineWine runtime (support/<line>, …)"
+#   * assets:    <runtime id>.tar.xz, SHA256SUMS.txt
+#
+# The runtime's id is finewine-<wine version>-support-<line>-<yyyymmdd>.<run>, so it never
+# clashes with the runtime of a full release or of another support build. FineWine.app lists
+# it under Settings → Wine Runtimes, where it can be downloaded and chosen for a prefix.
+#
+# The release is never marked latest and has no app zip, so the app's update check passes over
+# it; "latest" stays the newest full release (release.yml). Every push makes a new release, so
+# the tag is unique and immutable releases are no obstacle. No release-notes generator,
+# announcements or wiki: those are for full releases.
+#
+# The workflow that runs is the one on the pushed branch: a support branch needs this file,
+# build-finewine-full.yml with its `target` input, and scripts/build-finewine-runtime.sh with
+# the RUNTIME_VERSION naming.
+
+name: support
+
+on:
+  push:
+    branches:
+      - 'support/**'
+  workflow_dispatch: # on a support/* branch: publish its runtime again without a push
+
+permissions:
+  contents: write # create the release and its tag
+
+concurrency:
+  group: support-${{ github.ref }}
+  cancel-in-progress: false # never kill a release mid-publish
+
+jobs:
+  version:
+    name: Resolve the runtime release
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      version: ${{ steps.resolve.outputs.version }}
+      tag: ${{ steps.resolve.outputs.tag }}
+      title: ${{ steps.resolve.outputs.title }}
+      commits: ${{ steps.resolve.outputs.commits }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 20
+
+      - name: Resolve version and tag
+        id: resolve
+        shell: bash
+        run: |
+          set -euo pipefail
+          case "$GITHUB_REF_NAME" in
+            support/*) ;;
+            *) echo "::error::support.yml publishes from a support/<line> branch, not '$GITHUB_REF_NAME'"; exit 1 ;;
+          esac
+          # The line, made safe for a folder name and a tag (support/3.3.x -> 3.3.x).
+          LINE="$(printf '%s' "${GITHUB_REF_NAME#support/}" | tr -c 'A-Za-z0-9._-' '-')"
+          STAMP="$(date -u +%Y%m%d).$GITHUB_RUN_NUMBER"
+          {
+            echo "version=support-$LINE-$STAMP"
+            echo "tag=support_${LINE}_$STAMP"
+            echo "title=FineWine runtime (support/$LINE, $STAMP)"
+            echo "commits<<EOF"
+            git log --oneline --no-decorate -20 HEAD
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+          echo "Resolved support_${LINE}_$STAMP"
+
+  runtime:
+    name: Build the FineWine runtime
+    needs: version
+    uses: ./.github/workflows/build-finewine-full.yml
+    with:
+      runner: "xcode-27" # keep in step with release.yml
+      target: runtime
+      runtime_version: ${{ needs.version.outputs.version }}
+
+  publish:
+    name: Publish the runtime release
+    needs: [version, runtime]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Download the FineWine runtime
+        uses: actions/download-artifact@v4
+        with:
+          name: finewine-runtime
+          path: dl/runtime
+
+      - name: Assemble and publish
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.version.outputs.tag }}
+          TITLE: ${{ needs.version.outputs.title }}
+          COMMITS: ${{ needs.version.outputs.commits }}
+          RELEASE_URL: ${{ github.server_url }}/${{ github.repository }}/releases/tag/${{ needs.version.outputs.tag }}
+        run: |
+          set -euo pipefail
+          mkdir -p release
+          RT="$(find dl/runtime -name 'finewine-*.tar.xz' | head -n1)"
+          [ -n "$RT" ] || { echo "::error::no runtime archive in the finewine-runtime artifact"; exit 1; }
+          [ "$(sha256sum "$RT" | cut -d' ' -f1)" = "$(cat "$RT.sha256")" ] || { echo "::error::the runtime archive does not match its checksum"; exit 1; }
+          cp "$RT" release/
+          NAME="$(basename "$RT")"
+          ( cd release && sha256sum ./* > SHA256SUMS.txt && cat SHA256SUMS.txt )
+          {
+            echo "The FineWine runtime from \`$GITHUB_REF_NAME\` at \`${GITHUB_SHA::8}\`, on its own."
+            echo
+            echo "FineWine.app lists it under **Settings → Wine Runtimes**, where it can be downloaded and"
+            echo "chosen for a prefix. By hand: unpack \`$NAME\` and add the folder inside as a runtime."
+            echo
+            echo "<details><summary>Latest commits</summary>"
+            echo
+            printf '%s\n' "$COMMITS" | sed 's/^/- /'
+            echo
+            echo "</details>"
+          } > notes.md
+          # Never "latest": that stays the newest full release, whose app the update check offers.
+          gh release create "$TAG" "release/$NAME" release/SHA256SUMS.txt \
+            --title "$TITLE" --target "$GITHUB_SHA" --latest=false --notes-file notes.md
+          {
+            echo "## Published $TITLE"
+            echo
+            echo "| | |"
+            echo "|---|---|"
+            echo "| Tag | \`$TAG\` |"
+            echo "| Runtime | \`$NAME\` |"
+            echo "| URL | $RELEASE_URL |"
+          } >> "$GITHUB_STEP_SUMMARY"

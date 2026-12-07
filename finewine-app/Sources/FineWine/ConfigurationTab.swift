@@ -1,11 +1,78 @@
 import SwiftUI
 import FineWineCore
 
-/// The prefix's settings. Edits go to a draft; Apply stores them and writes them to the registry.
+/// The groups of a prefix's settings, listed beside them as in the Mac's System Settings.
+enum ConfigCategory: String, CaseIterable, Identifiable {
+    case general, graphics, performance, appearance, folders, input, advanced
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .general: return tr("shell.config_general")
+        case .graphics: return tr("config.graphics_card")
+        case .performance: return tr("config.perf_card")
+        case .appearance: return tr("config.appearance_card")
+        case .folders: return tr("config.folders_card")
+        case .input: return tr("shell.config_input")
+        case .advanced: return tr("shell.config_advanced")
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .general: return "gearshape.fill"
+        case .graphics: return "display"
+        case .performance: return "speedometer"
+        case .appearance: return "paintbrush.fill"
+        case .folders: return "folder.fill"
+        case .input: return "keyboard.fill"
+        case .advanced: return "wrench.and.screwdriver.fill"
+        }
+    }
+
+    /// The colour of its icon's tile.
+    var color: Color {
+        switch self {
+        case .general: return .gray
+        case .graphics: return .blue
+        case .performance: return .orange
+        case .appearance: return .purple
+        case .folders: return .cyan
+        case .input: return .green
+        case .advanced: return .indigo
+        }
+    }
+
+    /// The strings of the settings in it, which the search looks through.
+    private var keys: [String] {
+        switch self {
+        case .general: return ["app.default", "app.none", "config.build_number_detail", "config.build_number_label", "config.nonunicode_detail", "config.nonunicode_label", "config.runtime_label", "config.runtime_upgrade_ask_again", "config.runtime_upgrade_off_detail", "config.runtime_upgrade_off_label", "config.win_version_label", "config.windows_card", "profile.card", "profile.card_footnote", "profile.delete", "profile.detach", "profile.export", "profile.import", "profile.label", "profile.manage", "profile.no_profiles", "profile.none", "profile.rename", "profile.save_new", "profile.update"]
+        case .graphics: return ["config.auto_dpi_desc_normal", "config.auto_dpi_desc_retina", "config.auto_dpi_title", "config.d3d12_label", "config.d3d9_label", "config.direct3d_label", "config.dlss_metalfx_dxmt_desc", "config.dlss_metalfx_general_desc", "config.dlss_metalfx_title", "config.fullscreen_detail", "config.fullscreen_label", "config.game_fixes_desc", "config.game_fixes_title", "config.game_mode_desc", "config.game_mode_title", "config.graphics_card", "config.height_label", "config.hide_wine_desc", "config.hide_wine_title", "config.hoyoverse_steam_desc", "config.hoyoverse_steam_title", "config.metal_hud_desc", "config.metal_hud_title", "config.metalfx_upscale_desc", "config.metalfx_upscale_title", "config.native_display_mode_desc", "config.native_display_mode_title", "config.pipeline_archive_desc", "config.pipeline_archive_title", "config.render_size_desc", "config.render_size_title", "config.report_nvidia_desc", "config.report_nvidia_title", "config.restore_gamma_desc", "config.restore_gamma_title", "config.retina_desc", "config.retina_title", "config.rounded_windows_desc", "config.rounded_windows_title", "config.screen_dpi_detail", "config.screen_dpi_label", "config.skip_unreal_setup_desc", "config.skip_unreal_setup_title", "config.star_rail_desc", "config.star_rail_title", "config.start_wine_ahead_desc", "config.start_wine_ahead_title", "config.trust_finewine_nvngx_desc", "config.trust_finewine_nvngx_title", "config.tune_compile_desc", "config.tune_compile_title", "config.virtual_desktop_desc", "config.virtual_desktop_title", "config.vulkan_driver_detail", "config.vulkan_driver_label", "config.width_label", "shadercache.card", "shadercache.clear", "shadercache.clear_all", "shadercache.clear_all_message", "shadercache.clear_all_title", "shadercache.footnote", "shadercache.none", "shadercache.running", "shadercache.shared_header", "shadercache.show", "shadercache.total"]
+        case .performance: return ["config.audio_period_desc", "config.audio_period_title", "config.compact_records_desc", "config.compact_records_title", "config.fast_x87_desc", "config.fast_x87_title", "config.hide_hypervisor_desc", "config.hide_hypervisor_title", "config.perf_card", "config.sync_detail", "config.sync_label", "config.zero_pages_desc", "config.zero_pages_title"]
+        case .appearance: return ["config.appearance_card", "config.appearance_footnote", "config.live_controls_desc", "config.live_controls_title", "config.mac_appearance_desc", "config.mac_appearance_title", "config.mac_file_dialogs_desc", "config.mac_file_dialogs_title", "config.mac_font_desc", "config.mac_font_title", "config.mac_icons_desc", "config.mac_icons_title", "config.mac_menu_bar_desc", "config.mac_menu_bar_title", "config.mac_menus_desc", "config.mac_menus_title", "config.mac_message_boxes_desc", "config.mac_message_boxes_title", "config.mac_pickers_desc", "config.mac_pickers_title", "config.mac_progress_desc", "config.mac_progress_title", "config.mac_shell_desc", "config.mac_shell_title", "config.native_troubleshooting_desc", "config.native_troubleshooting_title"]
+        case .folders: return ["config.folder_keep_desc", "config.folder_keep_title", "config.folders_card", "config.folders_footnote"]
+        case .input: return ["config.ds_bluetooth_desc", "config.ds_bluetooth_title", "config.ds_ds4_desc", "config.ds_ds4_title", "config.ds_edge_desc", "config.ds_edge_title", "config.ds_rumble_improved_desc", "config.ds_rumble_improved_title", "config.ds_trigger_l2_label", "config.ds_trigger_r2_label", "config.ds_trigger_replace_desc", "config.ds_trigger_replace_title", "config.ds_xinput_detail", "config.ds_xinput_label", "config.ds_xinput_pad_note", "config.dualsense_card", "config.dualsense_footnote", "config.keyboard_card", "config.left_opt_alt", "config.raw_mouse_desc", "config.raw_mouse_title", "config.right_opt_alt"]
+        case .advanced: return ["config.add_override", "config.debug_card", "config.debug_footnote", "config.debug_logging_desc", "config.debug_logging_title", "config.dll_overrides_card", "config.dll_overrides_footnote", "config.env_card", "config.env_footnote", "config.order_label", "config.remove_override", "config.streamline_log_desc", "config.streamline_log_title"]
+        }
+    }
+
+    /// Whether the search text is in its title or in one of its settings' texts.
+    func matches(_ search: String) -> Bool {
+        let needle = search.trimmingCharacters(in: .whitespaces)
+        if needle.isEmpty || title.localizedCaseInsensitiveContains(needle) { return true }
+        return keys.contains { tr($0).localizedCaseInsensitiveContains(needle) }
+    }
+}
+
+/// The prefix's settings, a category at a time with the categories listed beside them. Edits
+/// go to a draft; Apply stores them and writes them to the registry.
 struct ConfigurationTab: View {
     @EnvironmentObject private var model: AppModel
     @ObservedObject private var l10n = LanguageManager.shared
     let prefix: Prefix
+    /// The toolbar's search text: it narrows the categories to those with a matching setting.
+    let search: String
+    @State private var category: ConfigCategory = .general
     @State private var draft: PrefixSettings
     @State private var runtimeID: String?
     /// The profile the prefix uses once applied (`PrefixMetadata.profileID`).
@@ -14,10 +81,11 @@ struct ConfigurationTab: View {
     @State private var desktopWidth: Int
     @State private var desktopHeight: Int
 
-    init(prefix: Prefix) {
+    init(prefix: Prefix, search: String = "") {
         self.prefix = prefix
+        self.search = search
         _draft = State(initialValue: prefix.metadata.settings)
-        _runtimeID = State(initialValue: prefix.metadata.runtimeID)
+        _runtimeID = State(initialValue: AppModel.shared.runtime(for: prefix)?.id ?? prefix.metadata.runtimeID)
         _profileID = State(initialValue: prefix.metadata.profileID)
         _desktopEnabled = State(initialValue: prefix.metadata.settings.virtualDesktop != nil)
         _desktopWidth = State(initialValue: prefix.metadata.settings.virtualDesktop?.width ?? 1920)
@@ -32,12 +100,16 @@ struct ConfigurationTab: View {
     }
 
     private var hasChanges: Bool {
-        edited != prefix.metadata.settings || runtimeID != prefix.metadata.runtimeID
+        edited != prefix.metadata.settings || runtimeID != startingRuntimeID
             || profileID != prefix.metadata.profileID
             || prefix.metadata.settings != prefix.metadata.appliedSettings
     }
 
     private var selectedRuntime: WineRuntime? { model.runtimes.first { $0.id == runtimeID } }
+
+    /// The runtime the prefix starts with now: its own, or the built-in one when its own is gone.
+    /// The picker starts there, and only choosing another one is a change to apply.
+    private var startingRuntimeID: String? { model.runtime(for: prefix)?.id ?? prefix.metadata.runtimeID }
 
     /// Whether the chosen runtime is without a FineWine feature: its settings are greyed out,
     /// as nothing in that runtime would act on them.
@@ -50,15 +122,46 @@ struct ConfigurationTab: View {
         return l10n.tr("config.runtime_limited", runtime.name)
     }
 
+    private var categories: [ConfigCategory] { ConfigCategory.allCases.filter { $0.matches(search) } }
+
     var body: some View {
         let problems = edited.validationProblems()
-        ScrollView {
-            settings(problems: problems)
-                .padding(20)
-                // room under the last setting for the floating buttons
-                .padding(.bottom, hasChanges ? 56 : 0)
-                .frame(maxWidth: 760)
-                .frame(maxWidth: .infinity)
+        let categories = categories
+        HStack(spacing: 0) {
+            List(selection: Binding(get: { category }, set: { if let chosen = $0 { category = chosen } })) {
+                ForEach(categories) { item in
+                    Label {
+                        Text(item.title)
+                    } icon: {
+                        Image(systemName: item.symbol)
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .frame(width: 22, height: 22)
+                            .background(item.color.gradient, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    }
+                    .tag(item)
+                }
+            }
+            .listStyle(.sidebar)
+            .scrollContentBackground(.hidden)
+            .frame(width: 210)
+            Divider()
+            ScrollView {
+                if categories.isEmpty {
+                    NoSearchResults(search: search)
+                } else {
+                    settings(problems: problems)
+                        .padding(20)
+                        // room under the last setting for the floating buttons
+                        .padding(.bottom, hasChanges ? 56 : 0)
+                        .frame(maxWidth: 720)
+                        .frame(maxWidth: .infinity)
+                }
+            }
+        }
+        // The search moves to the first category with a match when the shown one has none.
+        .onChange(of: search) {
+            if !categories.contains(category), let first = categories.first { category = first }
         }
         // The bar at the top scrolls away with the settings, and a change made further down
         // was easy to leave unapplied (a switch turned on, never stored). While something is
@@ -68,7 +171,7 @@ struct ConfigurationTab: View {
                 HStack(spacing: 8) {
                     Button(l10n.tr("app.revert")) { revert() }
                         .fwButton()
-                        .disabled(edited == prefix.metadata.settings && runtimeID == prefix.metadata.runtimeID && profileID == prefix.metadata.profileID)
+                        .disabled(edited == prefix.metadata.settings && runtimeID == startingRuntimeID && profileID == prefix.metadata.profileID)
                     Button {
                         Task { await model.apply(edited, runtimeID: runtimeID, profileID: profileID, to: prefix) }
                     } label: {
@@ -92,7 +195,7 @@ struct ConfigurationTab: View {
 
     private func revert() {
         load(prefix.metadata.settings)
-        runtimeID = prefix.metadata.runtimeID
+        runtimeID = startingRuntimeID
         profileID = prefix.metadata.profileID
     }
 
@@ -171,6 +274,7 @@ struct ConfigurationTab: View {
         VStack(alignment: .leading, spacing: 16) {
             applyBar(problems: problems)
 
+            if category == .general {
             profileCard
 
             if let note = limitedRuntimeNote {
@@ -208,8 +312,19 @@ struct ConfigurationTab: View {
                     }
                     .labelsHidden().fixedSize()
                 }
+                // "Don't ask again" at a program's start, undone here.
+                if (model.prefix(prefix.id) ?? prefix).metadata.neverAskToUpgradeRuntime {
+                    Row(label: l10n.tr("config.runtime_upgrade_off_label"), detail: l10n.tr("config.runtime_upgrade_off_detail")) {
+                        Button(l10n.tr("config.runtime_upgrade_ask_again")) {
+                            model.setAsksToUpgradeRuntime(true, for: model.prefix(prefix.id) ?? prefix)
+                        }
+                        .fwButton()
+                    }
+                }
+            }
             }
 
+            if category == .graphics {
             Card(title: l10n.tr("config.graphics_card"), symbol: "display", footnote: graphicsNote) {
                 Row(label: l10n.tr("config.direct3d_label"), detail: GraphicsBackend.scopeNote) {
                     Picker(l10n.tr("config.direct3d_label"), selection: $draft.graphicsBackend) {
@@ -394,7 +509,9 @@ struct ConfigurationTab: View {
             }
 
             ShaderCacheCard(prefix: prefix)
+            }
 
+            if category == .performance {
             Card(title: l10n.tr("config.perf_card"), symbol: "speedometer", footnote: syncNote) {
                 Row(label: l10n.tr("config.sync_label"), detail: l10n.tr("config.sync_detail")) {
                     Picker(l10n.tr("config.sync_label"), selection: $draft.syncMode) {
@@ -434,7 +551,9 @@ struct ConfigurationTab: View {
                 }
                 .disabled(lacks(.audioDevicePeriod))
             }
+            }
 
+            if category == .appearance {
             Card(title: l10n.tr("config.appearance_card"), symbol: "paintbrush",
                  footnote: l10n.tr("config.appearance_footnote")) {
                 Toggle(isOn: $draft.macStyleIcons) {
@@ -503,7 +622,9 @@ struct ConfigurationTab: View {
                     .padding(.top, 6)
                 }
             }
+            }
 
+            if category == .folders {
             Card(title: l10n.tr("config.folders_card"), symbol: "folder", footnote: l10n.tr("config.folders_footnote")) {
                 // Documents is always kept inside the prefix (PrefixSettings.foldersKeptInPrefix).
                 ForEach([ProtectedMacFolder.downloads]) { folder in
@@ -518,7 +639,9 @@ struct ConfigurationTab: View {
                     }
                 }
             }
+            }
 
+            if category == .input {
             Card(title: l10n.tr("config.keyboard_card"), symbol: "keyboard") {
                 Toggle(l10n.tr("config.left_opt_alt"), isOn: $draft.leftOptionIsAlt)
                 Toggle(l10n.tr("config.right_opt_alt"), isOn: $draft.rightOptionIsAlt)
@@ -531,7 +654,9 @@ struct ConfigurationTab: View {
             }
 
             dualSenseCard
+            }
 
+            if category == .advanced {
             Card(title: l10n.tr("config.dll_overrides_card"), symbol: "puzzlepiece.extension",
                  footnote: l10n.tr("config.dll_overrides_footnote")) {
                 ForEach($draft.dllOverrides) { $override in
@@ -581,6 +706,7 @@ struct ConfigurationTab: View {
                     Text(l10n.tr("config.streamline_log_title"))
                     Text(l10n.tr("config.streamline_log_desc", PrefixSettings.streamlineLogName))
                 }
+            }
             }
         }
         .onChange(of: prefix.metadata.settings) { _, new in
@@ -751,7 +877,7 @@ struct ConfigurationTab: View {
             Spacer()
             Button(l10n.tr("app.revert")) { revert() }
             .fwButton()
-            .disabled(edited == prefix.metadata.settings && runtimeID == prefix.metadata.runtimeID && profileID == prefix.metadata.profileID)
+            .disabled(edited == prefix.metadata.settings && runtimeID == startingRuntimeID && profileID == prefix.metadata.profileID)
             Button(l10n.tr("app.apply")) {
                 Task { await model.apply(edited, runtimeID: runtimeID, profileID: profileID, to: prefix) }
             }

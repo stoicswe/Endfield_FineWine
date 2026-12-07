@@ -16,7 +16,8 @@ public enum AppLanguage: String, CaseIterable, Identifiable, Sendable {
     public var displayName: String {
         switch self {
         case .system:
-            return "System Default / 系统默认"
+            // In the language FineWine is shown in; the others are each in their own language.
+            return tr("settings.language_system")
         case .en:
             return "English"
         case .zhHans:

@@ -2,18 +2,17 @@ import SwiftUI
 import AppKit
 import FineWineCore
 
-// The sidebar's groups (Steam, Other and one per tag) and the user's tags: the row shown in
-// every group, group headers, the groups menu, the Tags menu of a prefix, and the tag manager.
+// The sidebar's prefixes (list rows and grid tiles), its Filters menu (Steam, Other and one
+// group per tag, runtime, location, running), the Tags menu of a prefix, and the tag manager.
 
 // MARK: - Sidebar row
 
-/// A prefix in the sidebar. The same in every group it appears in.
+/// A prefix in the sidebar's list: its name, how many programs it has and the space it takes,
+/// and whether it is running. Its tags, location and runtime are shown beside its programs.
 struct PrefixSidebarRow: View {
     @EnvironmentObject private var model: AppModel
     @ObservedObject private var l10n = LanguageManager.shared
     let prefix: Prefix
-    /// The group the row is drawn in, which VoiceOver says after the name.
-    let group: SidebarGroupID
 
     var body: some View {
         HStack(spacing: 8) {
@@ -22,39 +21,89 @@ struct PrefixSidebarRow: View {
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 1) {
                 Text(prefix.name).lineLimit(1)
-                Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                Label(model.placeName(prefix.place), systemImage: model.placeSymbol(prefix.place))
-                    .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
-                    .help(l10n.tr("drive.stored_on", model.placeName(prefix.place)))
-                PrefixBadgeLine(prefix: prefix, tags: model.tags(for: prefix))
+                Text(PrefixSidebarRow.subtitle(prefix, model: model))
+                    .font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
-            Spacer()
-            if let size = model.sizeText(for: prefix) {
-                // how much space the prefix takes on its drive
-                Text(size)
-                    .font(.caption2.weight(.medium).monospacedDigit())
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .fixedSize()
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(.quaternary, in: Capsule())
-                    .help(l10n.tr("prefix.size_help"))
-            }
-            if model.busy[prefix.id] != nil {
-                ProgressView().controlSize(.small)
-            } else if model.isRunning(prefix) {
-                Circle().fill(.green).frame(width: 8, height: 8)
-                    .accessibilityLabel(l10n.tr("app.running"))
-            }
+            Spacer(minLength: 4)
+            PrefixRunState(prefix: prefix)
         }
-        .accessibilityHint(l10n.tr("sidebar.row_group_hint", model.groupTitle(group)))
     }
 
-    private var subtitle: String {
+    /// "3 programs · 12.4 GB".
+    @MainActor static func subtitle(_ prefix: Prefix, model: AppModel) -> String {
         let count = prefix.metadata.programs.count
-        let programs = count == 1 ? l10n.tr("main.program_count_single") : l10n.tr("main.program_count_multiple", count)
-        return model.profile(for: prefix).map { "\($0.name) · \(programs)" } ?? programs
+        let programs = count == 1 ? tr("main.program_count_single") : tr("main.program_count_multiple", count)
+        return [programs, model.sizeText(for: prefix)].compactMap { $0 }.joined(separator: " · ")
+    }
+}
+
+/// A spinner while FineWine works on the prefix, a green dot while it runs, else nothing.
+struct PrefixRunState: View {
+    @EnvironmentObject private var model: AppModel
+    @ObservedObject private var l10n = LanguageManager.shared
+    let prefix: Prefix
+
+    var body: some View {
+        if model.busy[prefix.id] != nil {
+            ProgressView().controlSize(.small)
+        } else if model.isRunning(prefix) {
+            Circle().fill(.green).frame(width: 8, height: 8)
+                .accessibilityLabel(l10n.tr("app.running"))
+                .help(l10n.tr("app.running"))
+        }
+    }
+}
+
+/// A prefix in the sidebar's grid: a rounded glass window into the prefix showing small icons
+/// of the programs in it (up to four), with its name and details under it.
+struct PrefixGridTile: View {
+    @EnvironmentObject private var model: AppModel
+    @ObservedObject private var l10n = LanguageManager.shared
+    let prefix: Prefix
+    let selected: Bool
+
+    private static let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
+
+    var body: some View {
+        let programs = Array(prefix.metadata.programs.prefix(4))
+        VStack(spacing: 6) {
+            ZStack(alignment: .topTrailing) {
+                Group {
+                    if programs.isEmpty {
+                        Image(systemName: "shippingbox")
+                            .font(.system(size: 26, weight: .regular))
+                            .foregroundStyle(Look.accent.opacity(0.7))
+                    } else if programs.count == 1 {
+                        ProgramArtwork(prefix: prefix, program: programs[0], size: 46)
+                    } else {
+                        LazyVGrid(columns: [GridItem(.fixed(32), spacing: 8), GridItem(.fixed(32), spacing: 8)], spacing: 8) {
+                            ForEach(programs) { ProgramArtwork(prefix: prefix, program: $0, size: 32) }
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                PrefixRunState(prefix: prefix).padding(8)
+            }
+            .aspectRatio(1, contentMode: .fit)
+            .fwGlass(tint: Look.wine.opacity(selected ? 0.28 : 0.10), interactive: true, in: Self.shape)
+            .overlay {
+                Self.shape.strokeBorder(selected ? Look.accent : .clear, lineWidth: 2)
+            }
+            Text(prefix.name)
+                .font(.caption.weight(.semibold))
+                .lineLimit(1)
+                .truncationMode(.tail)
+            Text(PrefixSidebarRow.subtitle(prefix, model: model))
+                .font(.caption2).foregroundStyle(.secondary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+        }
+        .padding(4)
+        .contentShape(.rect)
+        .help(prefix.name)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(prefix.name), \(PrefixSidebarRow.subtitle(prefix, model: model))")
+        .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
     }
 }
 
@@ -170,18 +219,26 @@ struct TagColorChoices: View {
     }
 }
 
-/// What the groups button at the bottom of the sidebar offers: which groups show, expanding
-/// and collapsing them all, and the tags.
-struct SidebarGroupsMenu: View {
+/// The Filters button at the bottom of the sidebar: which groups show (Steam, Other, each
+/// tag), and narrowing by runtime, by where prefixes are kept and to those running.
+struct PrefixFiltersMenu: View {
     @EnvironmentObject private var model: AppModel
     @ObservedObject private var l10n = LanguageManager.shared
+    @Binding var filter: PrefixFilter
+
+    private var isActive: Bool { filter.isActive || !model.hiddenGroups.isEmpty }
+
+    /// Where the listed prefixes are kept, each place once.
+    private var places: [String] {
+        var seen = Set<String>()
+        return model.listedPrefixes.map { model.placeName($0.place) }.filter { seen.insert($0).inserted }
+    }
 
     var body: some View {
         Menu {
             Section(l10n.tr("sidebar.show_groups")) {
                 toggle(.steam, title: l10n.tr("sidebar.group_steam"))
                     .disabled(model.hidesSteamPrefixes || !canSwitch(.steam))
-                    .help(model.hidesSteamPrefixes ? l10n.tr("sidebar.steam_hidden_in_settings") : "")
                 toggle(.other, title: l10n.tr("sidebar.group_other"))
                     .disabled(!canSwitch(.other))
                 ForEach(model.tags) { tag in
@@ -192,21 +249,34 @@ struct SidebarGroupsMenu: View {
                 }
             }
             Divider()
-            Button(l10n.tr("sidebar.show_all")) { model.showAllGroups() }
-                .disabled(model.hiddenGroups.isEmpty)
-            Button(l10n.tr("sidebar.expand_all")) { model.expandAllGroups() }
-            Button(l10n.tr("sidebar.collapse_all")) { model.collapseAllGroups() }
+            Picker(l10n.tr("shell.filter_runtime"), selection: $filter.runtimeID) {
+                Text(l10n.tr("shell.filter_any")).tag(String?.none)
+                Divider()
+                ForEach(model.runtimes) { Text($0.name).tag(Optional($0.id)) }
+            }
+            Picker(l10n.tr("shell.filter_location"), selection: $filter.placeName) {
+                Text(l10n.tr("shell.filter_any")).tag(String?.none)
+                Divider()
+                ForEach(places, id: \.self) { Text($0).tag(Optional($0)) }
+            }
+            Toggle(l10n.tr("shell.filter_running"), isOn: $filter.runningOnly)
+            Divider()
+            Button(l10n.tr("shell.filter_clear")) {
+                filter = PrefixFilter()
+                model.showAllGroups()
+            }
+            .disabled(!isActive)
             Divider()
             Button(l10n.tr("tags.new_and_assign")) { model.askForNewTag() }
             Button(l10n.tr("tags.manage")) { model.showsTagManager = true }
         } label: {
-            Image(systemName: "line.3.horizontal.decrease.circle")
+            Image(systemName: isActive ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
         }
         .menuIndicator(.hidden)
         .fwButton()
         .fixedSize()
-        .help(l10n.tr("sidebar.groups_menu"))
-        .accessibilityLabel(l10n.tr("sidebar.groups_menu"))
+        .help(l10n.tr("shell.filters"))
+        .accessibilityLabel(l10n.tr("shell.filters"))
     }
 
     private func toggle(_ id: SidebarGroupID, title: String) -> some View {

@@ -7,9 +7,10 @@ struct MenuBarView: View {
     @EnvironmentObject private var model: AppModel
     @ObservedObject private var l10n = LanguageManager.shared
     @Environment(\.openSettings) private var openSettings
-    @Environment(\.openWindow) private var openWindow
     /// How tall the list of prefixes may get, as the user last set it.
     @AppStorage("MenuPanelListHeight") private var listLimit: Double = 520
+    /// "grid" (every program's icon) or "list" (a card per prefix).
+    @AppStorage("MenuPanelLayout") private var layout = "grid"
     @State private var dragOffset: Double = 0
     @State private var contentHeight: Double = 200
 
@@ -43,10 +44,14 @@ struct MenuBarView: View {
                 ScrollView {
                     FWGlassContainer(spacing: 10) {
                         VStack(spacing: 10) {
-                            ForEach(model.listedPrefixes) { prefix in
-                                MenuPrefixCard(prefix: prefix)
+                            if layout == "grid" {
+                                MenuProgramGrid()
+                            } else {
+                                ForEach(model.listedPrefixes) { prefix in
+                                    MenuPrefixCard(prefix: prefix)
+                                }
                             }
-                            if model.showsDisconnectedPrefixes, !model.disconnectedPrefixes.isEmpty {
+                            if layout != "grid", model.showsDisconnectedPrefixes, !model.disconnectedPrefixes.isEmpty {
                                 VStack(alignment: .leading, spacing: 6) {
                                     Text(l10n.tr("drive.not_connected_section")).font(.caption.weight(.semibold))
                                         .foregroundStyle(.secondary)
@@ -119,6 +124,16 @@ struct MenuBarView: View {
             if model.runningCount > 0 {
                 Pill(text: l10n.tr("app.running_count", model.runningCount), symbol: "play.fill", tint: .green)
             }
+            if !model.listedPrefixes.isEmpty {
+                Picker(l10n.tr("shell.layout"), selection: $layout) {
+                    Label(l10n.tr("shell.layout_grid"), systemImage: "square.grid.2x2").labelStyle(.iconOnly).tag("grid")
+                    Label(l10n.tr("shell.layout_list"), systemImage: "list.bullet").labelStyle(.iconOnly).tag("list")
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .fixedSize()
+                .help(l10n.tr("shell.layout"))
+            }
         }
     }
 
@@ -127,24 +142,12 @@ struct MenuBarView: View {
             Button {
                 model.openMainWindow()
             } label: {
-                Label(l10n.tr("menu.manage_prefixes"), systemImage: "square.grid.2x2")
+                Image(systemName: "square.grid.2x2")
             }
             .fwProminentButton()
+            .help(l10n.tr("menu.manage_prefixes"))
+            .accessibilityLabel(l10n.tr("menu.manage_prefixes"))
             Spacer()
-            Menu {
-                Button(l10n.tr("menu.donate")) { NSWorkspace.shared.open(Links.wineDonate) }
-                    .help(l10n.tr("menu.donate_help"))
-                Divider()
-                Button("Bottle Settings…") { openWindow(id: "bottle-settings"); NSApp.activate() }
-                Button("Mod Framework (EFMI)…") { openWindow(id: "efmi-tools"); NSApp.activate() }
-                Button("Steam / NotProton…") { openWindow(id: "notproton-tools"); NSApp.activate() }
-                Button("Metal HUD…") { openWindow(id: "metal-hud"); NSApp.activate() }
-            } label: {
-                Image(systemName: "wrench.and.screwdriver")
-            }
-            .menuStyle(.button)
-            .fwButton()
-            .help("CrossOver tools")
             Button {
                 openSettings()
                 NSApp.activate()
@@ -153,13 +156,64 @@ struct MenuBarView: View {
             }
             .fwButton()
             .help(l10n.tr("menu.settings"))
-            Button {
-                NSApp.terminate(nil)
-            } label: {
-                Image(systemName: "power")
+            .accessibilityLabel(l10n.tr("menu.settings"))
+        }
+    }
+}
+
+/// The panel's grid: every program in every listed prefix as its icon. A click plays it; a
+/// right-click opens its prefix or the prefix's settings.
+private struct MenuProgramGrid: View {
+    @EnvironmentObject private var model: AppModel
+    @ObservedObject private var l10n = LanguageManager.shared
+
+    var body: some View {
+        let entries = model.listedPrefixes.flatMap { prefix in prefix.metadata.programs.map { (prefix, $0) } }
+        if entries.isEmpty {
+            Text(l10n.tr("shell.home_empty_msg"))
+                .font(.callout).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .glassCard(padding: 12)
+        } else {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 76), spacing: 8)], spacing: 12) {
+                ForEach(entries, id: \.1.id) { prefix, program in
+                    Button {
+                        model.launch(program, in: prefix)
+                    } label: {
+                        VStack(spacing: 5) {
+                            ProgramArtwork(prefix: prefix, program: program, size: 48)
+                                .overlay(alignment: .topTrailing) {
+                                    if model.isRunning(prefix) {
+                                        Circle().fill(.green).frame(width: 8, height: 8).offset(x: 3, y: -3)
+                                    }
+                                }
+                            Text(program.name)
+                                .font(.caption)
+                                .lineLimit(2)
+                                .multilineTextAlignment(.center)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .top)
+                        .contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(model.busy[prefix.id] != nil)
+                    .help(l10n.tr("shell.play_in_help", program.name, prefix.name))
+                    .contextMenu {
+                        Button(l10n.tr("app.play")) { model.launch(program, in: prefix) }
+                        Divider()
+                        Button(l10n.tr("shell.open_prefix", prefix.name)) { model.show(prefixID: prefix.id) }
+                        Button(l10n.tr("menu.configure_prefix")) { model.show(prefixID: prefix.id, section: "configuration") }
+                        if model.isRunning(prefix) {
+                            Divider()
+                            Button(l10n.tr("menu.shut_down")) { Task { await model.shutDown(prefix) } }
+                        }
+                    }
+                }
             }
-            .fwButton()
-            .help(l10n.tr("menu.quit_help"))
+            .padding(.vertical, 4)
+            .frame(maxWidth: .infinity)
+            .glassCard(padding: 12)
         }
     }
 }

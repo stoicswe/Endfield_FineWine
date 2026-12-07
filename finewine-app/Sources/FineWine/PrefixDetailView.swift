@@ -2,188 +2,162 @@ import SwiftUI
 import AppKit
 import FineWineCore
 
-/// Everything about one prefix, in five tabs.
+/// One prefix: its name and tags (location, runtime, Steam, size, the user's tags) over the
+/// section chosen in the toolbar (Programs, Configuration, Game Files, Details).
 struct PrefixDetailView: View {
-    enum Tab: String, CaseIterable, Identifiable {
-        case programs = "Programs", files = "Game Files", configuration = "Configuration", tools = "Wine Tools", details = "Details"
-        var id: String { rawValue }
-        /// The tab's name in a `finewine://show` link.
-        var linkName: String {
-            switch self {
-            case .programs: return "programs"
-            case .files: return "files"
-            case .configuration: return "configuration"
-            case .tools: return "tools"
-            case .details: return "details"
-            }
-        }
-        var localizedTitle: String {
-            switch self {
-            case .programs: return tr("detail.tab_programs")
-            case .files: return tr("detail.tab_files")
-            case .configuration: return tr("detail.tab_config")
-            case .tools: return tr("detail.tab_tools")
-            case .details: return tr("detail.tab_details")
-            }
-        }
-    }
-
     @EnvironmentObject private var model: AppModel
     @ObservedObject private var l10n = LanguageManager.shared
     let prefix: Prefix
-    @State private var tab: Tab = .programs
-    /// The Game Files tab shows once a game has written a settings file into the prefix.
-    @State private var hasGameFiles = false
-
-    private var tabs: [Tab] { Tab.allCases.filter { $0 != .files || hasGameFiles } }
+    @Binding var section: PrefixSection
+    /// The toolbar's search text: each section filters what it shows by it.
+    let search: String
 
     var body: some View {
         VStack(spacing: 0) {
             header
-                .onAppear { takeRequestedTab() }
-                .onChange(of: model.requestedSection) { takeRequestedTab() }
             Group {
-                if tab == .configuration {
+                switch section {
+                case .configuration:
                     // scrolls by itself: its Apply button floats over the settings
-                    ConfigurationTab(prefix: prefix)
-                } else {
+                    ConfigurationTab(prefix: prefix, search: search)
+                case .files:
+                    GameFilesTab(prefix: prefix, search: search)
+                case .programs:
                     ScrollView {
-                        Group {
-                            switch tab {
-                            case .programs: ProgramsTab(prefix: prefix)
-                            case .files: GameFilesTab(prefix: prefix)
-                            case .configuration: EmptyView()
-                            case .tools: ToolsTab(prefix: prefix)
-                            case .details: DetailsTab(prefix: prefix)
-                            }
-                        }
-                        .padding(20)
-                        .frame(maxWidth: 760)
-                        .frame(maxWidth: .infinity)
+                        ProgramsTab(prefix: prefix, search: search)
+                            .padding(20)
+                            .frame(maxWidth: .infinity)
                     }
+                case .details:
+                    DetailsTab(prefix: prefix, search: search)
                 }
             }
             .disabled(model.busy[prefix.id] != nil)
         }
-        // Looked at again when the prefix is opened, when a game in it stops and when FineWine
-        // comes to the front.
-        .task(id: "\(prefix.id)|\(model.running[prefix.id]?.count ?? 0)") { await checkGameFiles() }
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            Task { await checkGameFiles() }
-        }
-    }
-
-    private func checkGameFiles() async {
-        let prefix = prefix
-        let found = await Task.detached(priority: .utility) { GameFiles.hasSettingsFiles(for: prefix) }.value
-        hasGameFiles = found
-        if !found && tab == .files { tab = .programs }
-    }
-
-    /// Switches to the tab a link or the menu bar asked for, once.
-    private func takeRequestedTab() {
-        guard let section = model.requestedSection else { return }
-        model.requestedSection = nil
-        if let wanted = Tab.allCases.first(where: { $0.linkName == section }) { tab = wanted }
     }
 
     private var header: some View {
-        VStack(spacing: 12) {
-            HStack(alignment: .center, spacing: 12) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(prefix.name).font(.title.weight(.semibold)).lineLimit(1)
-                    FlowLayout(spacing: 6) {
-                        if let runtime = model.runtime(for: prefix) {
-                            Pill(text: runtime.name, symbol: "cpu")
-                        } else {
-                            Pill(text: l10n.tr("detail.no_runtime"), symbol: "exclamationmark.triangle", tint: .orange)
-                        }
-                        if let profile = model.profile(for: prefix) {
-                            Pill(text: profile.settings == prefix.metadata.settings
-                                    ? profile.name : l10n.tr("profile.pill_changed", profile.name),
-                                 symbol: "square.stack.3d.up")
-                                .help(l10n.tr("profile.pill_help"))
-                        }
-                        if prefix.isSteamPrefix, let appID = prefix.metadata.steamAppID {
-                            // made by the Steam tool for a game in the Steam library
-                            Pill(text: l10n.tr("steam.prefix_pill"), symbol: "gamecontroller.fill", tint: Look.accent)
-                                .help(l10n.tr("steam.prefix_pill_help", appID))
-                        }
-                        if let size = model.sizeText(for: prefix) {
-                            Pill(text: size, symbol: "internaldrive").help(l10n.tr("prefix.size_help"))
-                        }
-                        if model.isRunning(prefix) { Pill(text: l10n.tr("app.running"), symbol: "play.fill", tint: .green) }
-                        if prefix.metadata.settings != prefix.metadata.appliedSettings {
-                            Pill(text: l10n.tr("detail.settings_not_applied"), symbol: "clock.arrow.circlepath", tint: .orange)
-                        }
-                        ForEach(model.tags(for: prefix)) { TagPill(tag: $0) }
-                        Menu {
-                            PrefixTagsMenuItems(prefix: prefix)
-                        } label: {
-                            Image(systemName: "tag")
-                        }
-                        .menuStyle(.button)
-                        .menuIndicator(.hidden)
-                        .fwButton()
-                        .controlSize(.small)
-                        .fixedSize()
-                        .help(l10n.tr("tags.edit_help"))
-                        .accessibilityLabel(l10n.tr("tags.edit"))
-                        .disabled(model.busy[prefix.id] != nil)
-                    }
-                }
-                Spacer()
-                if let status = model.busy[prefix.id] {
-                    if let copy = model.copies[prefix.id] {
-                        ProgressView(value: copy.fraction).frame(width: 90)
-                    } else {
-                        ProgressView().controlSize(.small)
-                    }
-                    Text(status).foregroundStyle(.secondary).monospacedDigit()
-                    if model.copies[prefix.id] != nil {
-                        Button(l10n.tr("app.cancel")) { model.cancelCopy(prefix.id) }.fwButton()
-                    }
-                } else if model.isRunning(prefix) {
-                    Menu {
-                        Button(l10n.tr("menu.shut_down")) { Task { await model.shutDown(prefix) } }
-                        Button(l10n.tr("menu.force_shut_down"), role: .destructive) { Task { await model.forceShutDown(prefix) } }
-                    } label: {
-                        Label(l10n.tr("menu.shut_down"), systemImage: "power")
-                    } primaryAction: {
-                        Task { await model.shutDown(prefix) }
-                    }
-                    .menuStyle(.button)
-                    .fwButton()
-                    .fixedSize()
-                    .help(l10n.tr("menu.shut_down_help"))
-                    .help(l10n.tr("detail.stop_prefix_help"))
-                }
+        HStack(alignment: .center, spacing: 12) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(prefix.name).font(.title2.weight(.semibold)).lineLimit(1)
+                PrefixTagLine(prefix: prefix, section: $section)
             }
-            Picker("Section", selection: $tab) {
-                ForEach(tabs) { Text($0.localizedTitle).tag($0) }
+            Spacer()
+            if let status = model.busy[prefix.id] {
+                if let copy = model.copies[prefix.id] {
+                    ProgressView(value: copy.fraction).frame(width: 90)
+                } else {
+                    ProgressView().controlSize(.small)
+                }
+                Text(status).foregroundStyle(.secondary).monospacedDigit()
+                if model.copies[prefix.id] != nil {
+                    Button(l10n.tr("app.cancel")) { model.cancelCopy(prefix.id) }.fwButton()
+                }
+            } else if model.isRunning(prefix) {
+                Menu {
+                    Button(l10n.tr("menu.shut_down")) { Task { await model.shutDown(prefix) } }
+                    Button(l10n.tr("menu.force_shut_down"), role: .destructive) { Task { await model.forceShutDown(prefix) } }
+                } label: {
+                    Label(l10n.tr("menu.shut_down"), systemImage: "power")
+                } primaryAction: {
+                    Task { await model.shutDown(prefix) }
+                }
+                .menuStyle(.button)
+                .fwButton()
+                .fixedSize()
+                .help(l10n.tr("detail.stop_prefix_help"))
             }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .tint(Look.wine)
-            .frame(maxWidth: 620)
         }
         .padding(.horizontal, 24)
-        .padding(.top, 8)
-        .padding(.bottom, 12)
+        .padding(.top, 10)
+        .padding(.bottom, 10)
+    }
+}
+
+/// A prefix's tags, in one row: where it is kept, its runtime, Steam, its profile, its size,
+/// whether it runs, and the user's own tags. Location and runtime open a menu.
+struct PrefixTagLine: View {
+    @EnvironmentObject private var model: AppModel
+    @ObservedObject private var l10n = LanguageManager.shared
+    @Environment(\.openSettings) private var openSettings
+    let prefix: Prefix
+    @Binding var section: PrefixSection
+
+    var body: some View {
+        let busy = model.busy[prefix.id] != nil
+        FlowLayout(spacing: 6) {
+            Menu {
+                Button(l10n.tr("app.show_in_finder")) { NSWorkspace.shared.activateFileViewerSelecting([prefix.directory]) }
+                Menu(l10n.tr("move.menu")) { MoveDestinations(prefix: prefix) }
+                    .disabled(busy || model.isRunning(prefix))
+                Button(l10n.tr("context.duplicate")) { Task { await model.duplicate(prefix) } }
+                    .disabled(busy)
+            } label: {
+                Pill(text: model.placeName(prefix.place), symbol: model.placeSymbol(prefix.place))
+            }
+            .menuStyle(.button)
+            .buttonStyle(.plain)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .help(l10n.tr("shell.location_help", prefix.directory.path))
+
+            Menu {
+                Button(l10n.tr("shell.change_runtime")) { section = .configuration }
+                Button(l10n.tr("shell.manage_runtimes")) { openSettings() }
+            } label: {
+                if let runtime = model.runtime(for: prefix) {
+                    Pill(text: runtime.name, symbol: "cpu")
+                } else {
+                    Pill(text: l10n.tr("detail.no_runtime"), symbol: "exclamationmark.triangle", tint: .orange)
+                }
+            }
+            .menuStyle(.button)
+            .buttonStyle(.plain)
+            .menuIndicator(.hidden)
+            .fixedSize()
+
+            if prefix.isSteamPrefix, let appID = prefix.metadata.steamAppID {
+                // made by the Steam tool for a game in the Steam library
+                Pill(text: l10n.tr("steam.prefix_pill"), symbol: "gamecontroller.fill", tint: Look.accent)
+                    .help(l10n.tr("steam.prefix_pill_help", appID))
+            }
+            if let profile = model.profile(for: prefix) {
+                Pill(text: profile.settings == prefix.metadata.settings
+                        ? profile.name : l10n.tr("profile.pill_changed", profile.name),
+                     symbol: "square.stack.3d.up")
+                    .help(l10n.tr("profile.pill_help"))
+            }
+            if let size = model.sizeText(for: prefix) {
+                Pill(text: size, symbol: "internaldrive").help(l10n.tr("prefix.size_help"))
+            }
+            if model.isRunning(prefix) { Pill(text: l10n.tr("app.running"), symbol: "play.fill", tint: .green) }
+            if prefix.metadata.settings != prefix.metadata.appliedSettings {
+                Pill(text: l10n.tr("detail.settings_not_applied"), symbol: "clock.arrow.circlepath", tint: .orange)
+            }
+            ForEach(model.tags(for: prefix)) { TagPill(tag: $0) }
+        }
     }
 }
 
 // MARK: - Programs
 
+/// The prefix's programs as a grid of icons: a click plays one, a right-click offers the rest.
 private struct ProgramsTab: View {
     @EnvironmentObject private var model: AppModel
     @ObservedObject private var l10n = LanguageManager.shared
     let prefix: Prefix
-    @State private var editing: Program?
+    let search: String
+
+    private var shown: [Program] {
+        let needle = search.trimmingCharacters(in: .whitespaces)
+        guard !needle.isEmpty else { return prefix.metadata.programs }
+        return prefix.metadata.programs.filter { $0.name.localizedCaseInsensitiveContains(needle) }
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 8) {
+        if prefix.metadata.programs.isEmpty {
+            EmptyState(symbol: "macwindow.badge.plus", title: l10n.tr("detail.no_programs_title"),
+                       message: l10n.tr("detail.no_programs_desc")) {
                 Button {
                     if let url = Panels.chooseExecutable(message: l10n.tr("dialog.choose_executable", prefix.name)) {
                         model.runInstaller(url, in: prefix)
@@ -192,12 +166,7 @@ private struct ProgramsTab: View {
                     Label(l10n.tr("detail.run_installer"), systemImage: "arrow.down.circle")
                 }
                 .fwProminentButton()
-                Button {
-                    addProgram()
-                } label: {
-                    Label(l10n.tr("detail.add_program"), systemImage: "plus")
-                }
-                .fwButton()
+                .controlSize(.large)
                 Button {
                     model.findInstalledPrograms(in: prefix)
                 } label: {
@@ -205,98 +174,161 @@ private struct ProgramsTab: View {
                 }
                 .fwButton()
                 .help(l10n.tr("detail.find_installed_help"))
-                Spacer()
             }
-
-            if prefix.metadata.programs.isEmpty {
-                EmptyState(symbol: "macwindow.badge.plus", title: l10n.tr("detail.no_programs_title"),
-                           message: l10n.tr("detail.no_programs_desc")) { EmptyView() }
-                    .frame(minHeight: 260)
-            } else {
-                FWGlassContainer(spacing: 12) {
-                    VStack(spacing: 12) {
-                        ForEach(prefix.metadata.programs) { program in
-                            ProgramCard(prefix: prefix, program: program) { editing = program }
-                        }
-                    }
+            .frame(minHeight: 320)
+        } else if shown.isEmpty {
+            NoSearchResults(search: search)
+        } else {
+            LazyVGrid(columns: ProgramTile.columns, spacing: 22) {
+                ForEach(shown) { program in
+                    ProgramTile(prefix: prefix, program: program)
                 }
             }
         }
-        .sheet(item: $editing) { program in
-            ProgramEditor(prefix: prefix, program: program).environmentObject(model)
-        }
-    }
-
-    private func addProgram() {
-        guard let url = Panels.chooseExecutable(in: prefix.driveC, message: l10n.tr("dialog.choose_program_in_prefix")) else { return }
-        let name = url.deletingPathExtension().lastPathComponent
-        model.addProgram(Program(name: name, windowsPath: WindowsPath.windowsPath(for: url, inPrefix: prefix.directory)), to: prefix)
     }
 }
 
-private struct ProgramCard: View {
+/// Said when the search finds nothing.
+struct NoSearchResults: View {
+    @ObservedObject private var l10n = LanguageManager.shared
+    let search: String
+
+    var body: some View {
+        ContentUnavailableView.search(text: search)
+            .frame(maxWidth: .infinity, minHeight: 240)
+    }
+}
+
+/// A program as an icon with its name under it. A click plays it; a right-click offers editing,
+/// its shortcut app, diagnostics and removing it.
+struct ProgramTile: View {
     @EnvironmentObject private var model: AppModel
     @ObservedObject private var l10n = LanguageManager.shared
     let prefix: Prefix
     let program: Program
-    let edit: () -> Void
+    /// Set on Home: the right-click menu then also opens the program's prefix, and the tooltip
+    /// names it.
+    var openPrefix: (() -> Void)?
+    @State private var editing = false
     @State private var confirmingRemoval = false
+    @State private var hovering = false
+
+    static let columns = [GridItem(.adaptive(minimum: 116, maximum: 150), spacing: 16)]
 
     private var hasShortcut: Bool {
         program.shortcutPath.map { FileManager.default.fileExists(atPath: $0) } ?? false
     }
 
     var body: some View {
-        HStack(spacing: 12) {
-            ProgramIcon(shortcutPath: program.shortcutPath, size: 44)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(program.name).font(.headline).lineLimit(1)
-                Text(program.windowsPath).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
-                if hasShortcut { Pill(text: l10n.tr("detail.in_applications"), symbol: "checkmark", tint: .green) }
-            }
-            Spacer(minLength: 8)
-            Menu {
-                if hasShortcut {
-                    Button(l10n.tr("detail.show_shortcut")) {
-                        NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: program.shortcutPath!)])
+        Button {
+            model.launch(program, in: prefix)
+        } label: {
+            VStack(spacing: 6) {
+                ProgramArtwork(prefix: prefix, program: program, size: 64)
+                    .overlay(alignment: .bottomTrailing) {
+                        if hovering {
+                            Image(systemName: "play.circle.fill")
+                                .font(.system(size: 22))
+                                .symbolRenderingMode(.palette)
+                                .foregroundStyle(.white, Look.wine)
+                                .shadow(radius: 3)
+                                .offset(x: 6, y: 6)
+                                .transition(.scale.combined(with: .opacity))
+                        }
                     }
-                    Button(l10n.tr("detail.remove_shortcut")) { model.removeShortcut(for: program.id, in: prefix) }
-                } else {
-                    Button(l10n.tr("detail.make_shortcut")) { model.createShortcut(for: program.id, in: prefix) }
-                }
-                Button(l10n.tr("app.edit"), action: edit)
-                Menu(l10n.tr("detail.diagnostics")) {
-                    Button(l10n.tr("detail.play_memory_log")) { model.launch(program, in: prefix, memoryTrace: true) }
-                    Button(l10n.tr("context.show_logs")) {
-                        let logs = model.service.paths.logs.appendingPathComponent(prefix.directory.lastPathComponent)
-                        try? FileManager.default.createDirectory(at: logs, withIntermediateDirectories: true)
-                        NSWorkspace.shared.open(logs)
-                    }
-                    Button(l10n.tr("context.collect_logs")) { Task { await model.collectLogs(for: prefix) } }
-                }
-                Divider()
-                Button(l10n.tr("detail.remove_from_finewine"), role: .destructive) { confirmingRemoval = true }
-            } label: {
-                Image(systemName: "ellipsis")
+                Text(program.name)
+                    .font(.callout.weight(.medium))
+                    .lineLimit(2)
+                    .multilineTextAlignment(.center)
             }
-            .menuStyle(.button)
-            .menuIndicator(.hidden)
-            .fwButton()
-            .help(l10n.tr("detail.more_actions"))
-            .fixedSize()
-            Button {
-                model.launch(program, in: prefix)
-            } label: {
-                Label(l10n.tr("app.play"), systemImage: "play.fill")
-            }
-            .fwProminentButton()
+            .frame(maxWidth: .infinity, alignment: .top)
+            .padding(.vertical, 10).padding(.horizontal, 6)
+            .background(hovering ? AnyShapeStyle(.quaternary) : AnyShapeStyle(.clear),
+                        in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .contentShape(.rect(cornerRadius: 14))
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .glassCard(padding: 14)
+        .buttonStyle(.plain)
+        .onHover { inside in withAnimation(.snappy(duration: 0.15)) { hovering = inside } }
+        .help(openPrefix == nil ? l10n.tr("shell.play_help", program.name)
+              : l10n.tr("shell.play_in_help", program.name, prefix.name))
+        .disabled(model.busy[prefix.id] != nil)
+        .contextMenu { menu }
+        .sheet(isPresented: $editing) {
+            ProgramEditor(prefix: model.prefix(prefix.id) ?? prefix, program: program).environmentObject(model)
+        }
         .confirmationDialog(l10n.tr("detail.remove_program_title", program.name), isPresented: $confirmingRemoval) {
             Button(l10n.tr("app.remove"), role: .destructive) { model.removeProgram(program, from: prefix) }
         } message: {
             Text(l10n.tr("detail.remove_program_msg"))
+        }
+    }
+
+    @ViewBuilder private var menu: some View {
+        Button(l10n.tr("app.play")) { model.launch(program, in: prefix) }
+        if let openPrefix {
+            Button(l10n.tr("shell.open_prefix", prefix.name), action: openPrefix)
+        }
+        Divider()
+        Button(l10n.tr("shell.edit_program")) { editing = true }
+        if hasShortcut {
+            Button(l10n.tr("detail.show_shortcut")) {
+                NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: program.shortcutPath!)])
+            }
+            Button(l10n.tr("detail.remove_shortcut")) { model.removeShortcut(for: program.id, in: prefix) }
+        } else {
+            Button(l10n.tr("detail.make_shortcut")) { model.createShortcut(for: program.id, in: prefix) }
+        }
+        Button(l10n.tr("shell.show_exe")) {
+            if let url = WindowsPath.macURL(for: program.windowsPath, inPrefix: prefix.directory) {
+                NSWorkspace.shared.activateFileViewerSelecting([url])
+            }
+        }
+        Menu(l10n.tr("detail.diagnostics")) {
+            Button(l10n.tr("detail.play_memory_log")) { model.launch(program, in: prefix, memoryTrace: true) }
+            Button(l10n.tr("context.show_logs")) {
+                let logs = model.service.paths.logs.appendingPathComponent(prefix.directory.lastPathComponent)
+                try? FileManager.default.createDirectory(at: logs, withIntermediateDirectories: true)
+                NSWorkspace.shared.open(logs)
+            }
+            Button(l10n.tr("context.collect_logs")) { Task { await model.collectLogs(for: prefix) } }
+        }
+        Divider()
+        Button(l10n.tr("detail.remove_from_finewine"), role: .destructive) { confirmingRemoval = true }
+    }
+}
+
+/// A program's icon: its shortcut app's, else the one in its executable (looked up once, in
+/// the background), else a placeholder.
+struct ProgramArtwork: View {
+    let prefix: Prefix
+    let program: Program
+    var size: CGFloat = 64
+    // Read so the icon is looked up again when a shortcut app is made again.
+    @ObservedObject private var model = AppModel.shared
+    @State private var image: NSImage?
+
+    @MainActor private static let cache = NSCache<NSString, NSImage>()
+
+    private var key: String { "\(prefix.id)|\(program.windowsPath)|\(program.iconPath ?? "")" }
+
+    var body: some View {
+        Group {
+            if let path = program.shortcutPath, FileManager.default.fileExists(atPath: path) {
+                ProgramIcon(shortcutPath: path, size: size)
+            } else if let image {
+                Image(nsImage: image).resizable().interpolation(.high).frame(width: size, height: size)
+            } else {
+                ProgramIcon(shortcutPath: nil, size: size)
+            }
+        }
+        .task(id: key) {
+            if let cached = Self.cache.object(forKey: key as NSString) { image = cached; return }
+            let program = program, prefix = prefix
+            let data = await Task.detached(priority: .utility) { PrefixService.iconData(for: program, in: prefix) }.value
+            if let data, let loaded = NSImage(data: data) {
+                Self.cache.setObject(loaded, forKey: key as NSString)
+                image = loaded
+            }
         }
     }
 }
@@ -517,141 +549,118 @@ struct EnvironmentEditor: View {
     }
 }
 
-// MARK: - Wine tools
+// MARK: - Details
 
-private struct ToolsTab: View {
-    @EnvironmentObject private var model: AppModel
-    @ObservedObject private var l10n = LanguageManager.shared
-    let prefix: Prefix
+/// The groups of a prefix's details, listed beside them as in the Mac's System Settings.
+enum DetailsCategory: String, CaseIterable, Identifiable {
+    case general, storage, windows, snapshots
+    var id: String { rawValue }
 
-    private let columns = [GridItem(.adaptive(minimum: 220), spacing: 12)]
+    var title: String {
+        switch self {
+        case .general: return tr("shell.config_general")
+        case .storage: return tr("storage.title")
+        case .windows: return tr("details.reports_card")
+        case .snapshots: return tr("snapshot.card")
+        }
+    }
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            FWGlassContainer(spacing: 12) {
-                LazyVGrid(columns: columns, spacing: 12) {
-                    ForEach(WineTool.allCases) { tool in
-                        Button {
-                            Task { await model.open(tool, in: prefix) }
-                        } label: {
-                            VStack(alignment: .leading, spacing: 6) {
-                                Image(systemName: tool.symbol).font(.title2).foregroundStyle(Look.accent)
-                                Text(tool.displayName).font(.headline)
-                                Text(tool.summary).font(.footnote).foregroundStyle(.secondary)
-                                    .multilineTextAlignment(.leading)
-                                    .fixedSize(horizontal: false, vertical: true)
-                            }
-                            .frame(maxWidth: .infinity, minHeight: 104, alignment: .topLeading)
-                            .glassCard(padding: 14, interactive: true)
-                            .contentShape(.rect(cornerRadius: Look.cardRadius))
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-            }
+    var symbol: String {
+        switch self {
+        case .general: return "info.circle.fill"
+        case .storage: return "internaldrive.fill"
+        case .windows: return "macwindow"
+        case .snapshots: return "clock.arrow.trianglehead.counterclockwise.rotate.90"
+        }
+    }
 
-            Card(title: l10n.tr("tools.maintenance_card"), symbol: "wrench.and.screwdriver") {
-                Row(label: l10n.tr("tools.restart_win_label"), detail: l10n.tr("tools.restart_win_detail")) {
-                    Button(l10n.tr("tools.restart_win_btn")) { Task { await model.wineboot(.restart, in: prefix, status: l10n.tr("splash.restarting_windows")) } }
-                        .fwButton()
-                }
-                Divider()
-                Row(label: l10n.tr("tools.update_prefix_label"), detail: l10n.tr("tools.update_prefix_detail")) {
-                    Button(l10n.tr("tools.update_prefix_btn")) { Task { await model.wineboot(.update, in: prefix, status: l10n.tr("splash.updating")) } }
-                        .fwButton()
-                }
-                Divider()
-                Row(label: l10n.tr("tools.shut_down_label"), detail: l10n.tr("tools.shut_down_detail")) {
-                    Button(l10n.tr("menu.shut_down")) { Task { await model.shutDown(prefix) } }.fwButton()
-                }
-                Divider()
-                Row(label: l10n.tr("tools.force_shut_down_label"), detail: l10n.tr("tools.force_shut_down_detail")) {
-                    Button(l10n.tr("menu.force_shut_down"), role: .destructive) { Task { await model.forceShutDown(prefix) } }.fwButton()
-                }
-            }
-
-            Card(title: l10n.tr("tools.files_card"), symbol: "folder") {
-                Row(label: l10n.tr("tools.c_drive_label")) {
-                    Button(l10n.tr("app.show_in_finder")) { NSWorkspace.shared.open(prefix.driveC) }.fwButton()
-                }
-                Divider()
-                Row(label: l10n.tr("tools.logs_label"), detail: l10n.tr("tools.logs_detail")) {
-                    Button(l10n.tr("app.show_in_finder")) {
-                        let logs = model.service.paths.logs.appendingPathComponent(prefix.directory.lastPathComponent)
-                        try? FileManager.default.createDirectory(at: logs, withIntermediateDirectories: true)
-                        NSWorkspace.shared.open(logs)
-                    }
-                    .fwButton()
-                }
-                Divider()
-                Row(label: l10n.tr("tools.collect_logs_label"), detail: l10n.tr("tools.collect_logs_detail")) {
-                    Button(l10n.tr("tools.collect_logs_btn")) { Task { await model.collectLogs(for: prefix) } }
-                        .fwButton()
-                }
-            }
+    var color: Color {
+        switch self {
+        case .general: return .gray
+        case .storage: return .blue
+        case .windows: return .indigo
+        case .snapshots: return .orange
         }
     }
 }
 
-// MARK: - Details
-
+/// Details: the prefix's name, where it is kept, duplicating and deleting it (General), where
+/// its space goes (Storage), what Windows reports in it, and its snapshots, a category at a time.
 private struct DetailsTab: View {
     @EnvironmentObject private var model: AppModel
     @ObservedObject private var l10n = LanguageManager.shared
     let prefix: Prefix
+    let search: String
     @State private var name: String
     @State private var confirmingDelete = false
     @State private var snapshot = PrefixRegistrySnapshot()
+    @State private var category: DetailsCategory = .general
 
-    init(prefix: Prefix) {
+    init(prefix: Prefix, search: String) {
         self.prefix = prefix
+        self.search = search
         _name = State(initialValue: prefix.name)
     }
 
+    /// The texts each category is found by.
+    private func texts(_ category: DetailsCategory) -> [String] {
+        switch category {
+        case .general:
+            return [l10n.tr("details.name_card"), prefix.name, l10n.tr("details.about_card"), l10n.tr("details.created"),
+                    l10n.tr("drive.stored_on_label"), l10n.tr("details.location"), prefix.directory.path,
+                    model.placeName(prefix.place), l10n.tr("move.menu"), l10n.tr("details.duplicate_delete_card"),
+                    l10n.tr("details.duplicate_label"), l10n.tr("details.delete_label")]
+        case .storage:
+            return [l10n.tr("storage.title"), l10n.tr("storage.total"), l10n.tr("storage.largest_files"),
+                    l10n.tr("storage.free"), l10n.tr("storage.contents"), l10n.tr("shell.files_size")]
+        case .windows:
+            return [l10n.tr("details.reports_card"), l10n.tr("details.win_version"), l10n.tr("details.build"), l10n.tr("details.dpi"),
+                    l10n.tr("details.retina_mode"), l10n.tr("details.virtual_desktop"), l10n.tr("details.dll_overrides")]
+        case .snapshots:
+            return [l10n.tr("snapshot.card"), l10n.tr("snapshot.take_now")]
+        }
+    }
+
+    private var categories: [DetailsCategory] {
+        let needle = search.trimmingCharacters(in: .whitespaces)
+        guard !needle.isEmpty else { return DetailsCategory.allCases }
+        return DetailsCategory.allCases.filter { c in
+            c.title.localizedCaseInsensitiveContains(needle) || texts(c).contains { $0.localizedCaseInsensitiveContains(needle) }
+        }
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Card(title: l10n.tr("details.name_card"), symbol: "textformat") {
-                HStack {
-                    TextField(l10n.tr("details.name_card"), text: $name).textFieldStyle(.roundedBorder)
-                    Button(l10n.tr("app.rename")) { model.rename(prefix, to: name) }
-                        .fwButton()
-                        .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty || name == prefix.name)
+        let categories = categories
+        HStack(spacing: 0) {
+            List(selection: Binding(get: { category }, set: { if let chosen = $0 { category = chosen } })) {
+                ForEach(categories) { item in
+                    Label {
+                        Text(item.title)
+                    } icon: {
+                        SettingsIconTile(symbol: item.symbol, color: item.color)
+                    }
+                    .tag(item)
                 }
             }
-
-            Card(title: l10n.tr("details.reports_card"), symbol: "doc.text.magnifyingglass",
-                 footnote: l10n.tr("details.reports_footnote")) {
-                info(l10n.tr("details.win_version"), snapshot.windowsVersion.flatMap { WindowsVersion(rawValue: $0)?.displayName } ?? snapshot.windowsVersion ?? l10n.tr("details.wine_default"))
-                info(l10n.tr("details.build"), snapshot.windowsBuild ?? "—")
-                info(l10n.tr("details.dpi"), snapshot.dpi.map(String.init) ?? "—")
-                info(l10n.tr("details.retina_mode"), snapshot.retinaMode.map { $0 ? l10n.tr("app.on") : l10n.tr("app.off") } ?? "—")
-                info(l10n.tr("details.virtual_desktop"), snapshot.virtualDesktop ?? l10n.tr("app.off"))
-                info(l10n.tr("details.dll_overrides"), snapshot.dllOverrides.isEmpty ? l10n.tr("app.none")
-                     : snapshot.dllOverrides.sorted { $0.key < $1.key }.map { "\($0.key) = \($0.value.isEmpty ? l10n.tr("details.disabled") : $0.value)" }.joined(separator: "\n"))
-            }
-
-            Card(title: l10n.tr("details.about_card"), symbol: "info.circle") {
-                info(l10n.tr("details.created"), prefix.metadata.createdAt.formatted(date: .abbreviated, time: .shortened))
-                info(l10n.tr("drive.stored_on_label"), model.placeName(prefix.place))
-                info(l10n.tr("details.location"), prefix.directory.path)
-                HStack {
-                    Button(l10n.tr("app.show_in_finder")) { NSWorkspace.shared.activateFileViewerSelecting([prefix.directory]) }
-                        .fwButton()
-                    MoveMenu(prefix: prefix)
+            .listStyle(.sidebar)
+            .scrollContentBackground(.hidden)
+            .frame(width: 210)
+            Divider()
+            ScrollView {
+                Group {
+                    if categories.isEmpty {
+                        NoSearchResults(search: search)
+                    } else {
+                        content
+                    }
                 }
+                .padding(20)
+                .frame(maxWidth: 760)
+                .frame(maxWidth: .infinity)
             }
-
-            SnapshotsCard(prefix: prefix)
-
-            Card(title: l10n.tr("details.duplicate_delete_card"), symbol: "square.on.square") {
-                Row(label: l10n.tr("details.duplicate_label"), detail: l10n.tr("details.duplicate_detail")) {
-                    Button(l10n.tr("app.duplicate")) { Task { await model.duplicate(prefix) } }.fwButton()
-                }
-                Divider()
-                Row(label: l10n.tr("details.delete_label"), detail: l10n.tr("details.delete_detail")) {
-                    Button(l10n.tr("app.delete"), role: .destructive) { confirmingDelete = true }.fwButton()
-                }
-            }
+        }
+        .onChange(of: search) {
+            if !categories.contains(category), let first = categories.first { category = first }
         }
         .onAppear { snapshot = PrefixRegistrySnapshot.read(prefix: prefix.directory) }
         .onChange(of: prefix.metadata.appliedSettings) { snapshot = PrefixRegistrySnapshot.read(prefix: prefix.directory) }
@@ -659,6 +668,61 @@ private struct DetailsTab: View {
             Button(l10n.tr("context.delete_action"), role: .destructive) { Task { await model.delete(prefix) } }
         } message: {
             Text(l10n.tr("details.delete_confirm_msg"))
+        }
+    }
+
+    @ViewBuilder private var content: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text(category.title).font(.title2.weight(.semibold))
+            switch category {
+            case .general: general
+            case .storage: PrefixStorageView(prefix: prefix)
+            case .windows: reports
+            case .snapshots: SnapshotsCard(prefix: prefix)
+            }
+        }
+    }
+
+    @ViewBuilder private var general: some View {
+        Card(title: l10n.tr("details.name_card"), symbol: "textformat") {
+            HStack {
+                TextField(l10n.tr("details.name_card"), text: $name).textFieldStyle(.roundedBorder)
+                Button(l10n.tr("app.rename")) { model.rename(prefix, to: name) }
+                    .fwButton()
+                    .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty || name == prefix.name)
+            }
+        }
+        Card(title: l10n.tr("details.about_card"), symbol: "info.circle") {
+            info(l10n.tr("details.created"), prefix.metadata.createdAt.formatted(date: .abbreviated, time: .shortened))
+            info(l10n.tr("drive.stored_on_label"), model.placeName(prefix.place))
+            info(l10n.tr("details.location"), prefix.directory.path)
+            HStack {
+                Button(l10n.tr("app.show_in_finder")) { NSWorkspace.shared.activateFileViewerSelecting([prefix.directory]) }
+                    .fwButton()
+                MoveMenu(prefix: prefix)
+            }
+        }
+        Card(title: l10n.tr("details.duplicate_delete_card"), symbol: "square.on.square") {
+            Row(label: l10n.tr("details.duplicate_label"), detail: l10n.tr("details.duplicate_detail")) {
+                Button(l10n.tr("app.duplicate")) { Task { await model.duplicate(prefix) } }.fwButton()
+            }
+            Divider()
+            Row(label: l10n.tr("details.delete_label"), detail: l10n.tr("details.delete_detail")) {
+                Button(l10n.tr("app.delete"), role: .destructive) { confirmingDelete = true }.fwButton()
+            }
+        }
+    }
+
+    private var reports: some View {
+        Card(title: l10n.tr("details.reports_card"), symbol: "doc.text.magnifyingglass",
+             footnote: l10n.tr("details.reports_footnote")) {
+            info(l10n.tr("details.win_version"), snapshot.windowsVersion.flatMap { WindowsVersion(rawValue: $0)?.displayName } ?? snapshot.windowsVersion ?? l10n.tr("details.wine_default"))
+            info(l10n.tr("details.build"), snapshot.windowsBuild ?? "—")
+            info(l10n.tr("details.dpi"), snapshot.dpi.map(String.init) ?? "—")
+            info(l10n.tr("details.retina_mode"), snapshot.retinaMode.map { $0 ? l10n.tr("app.on") : l10n.tr("app.off") } ?? "—")
+            info(l10n.tr("details.virtual_desktop"), snapshot.virtualDesktop ?? l10n.tr("app.off"))
+            info(l10n.tr("details.dll_overrides"), snapshot.dllOverrides.isEmpty ? l10n.tr("app.none")
+                 : snapshot.dllOverrides.sorted { $0.key < $1.key }.map { "\($0.key) = \($0.value.isEmpty ? l10n.tr("details.disabled") : $0.value)" }.joined(separator: "\n"))
         }
     }
 

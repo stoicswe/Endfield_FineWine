@@ -288,7 +288,9 @@ final class AppModel: ObservableObject {
     var usableRuntimes: [WineRuntime] { runtimes.filter(\.isUsable) }
 
     func prefix(_ id: UUID?) -> Prefix? { prefixes.first { $0.id == id } }
-    func runtime(for prefix: Prefix) -> WineRuntime? { runtimes.first { $0.id == prefix.metadata.runtimeID } }
+    /// The runtime the prefix starts with: its own, or the built-in one when its own is gone
+    /// (an older built-in runtime after an update of the app), as `PrefixService` decides.
+    func runtime(for prefix: Prefix) -> WineRuntime? { runtimes.runtime(forPrefixRuntimeID: prefix.metadata.runtimeID) }
     /// The profile the prefix was made from or last switched to, if it still exists.
     func profile(for prefix: Prefix) -> SettingsProfile? { profiles.first { $0.id == prefix.metadata.profileID } }
     /// The prefix's shader caches on disk, with their sizes (read off the main thread).
@@ -961,10 +963,49 @@ final class AppModel: ObservableObject {
         }
         // The Mac folders the prefix links to: macOS asks FineWine, before the program starts.
         Task {
+            // A prefix on an older FineWine runtime is offered the newest one first.
+            let prefix = await offerRuntimeUpgrade(for: prefix)
             guard let ready = await MacFolderPermissions.shared.prepare(toStart: program.name, in: prefix),
                   let current = ready.program(id: program.id) else { return }
             start(current, in: ready, memoryTrace: memoryTrace)
         }
+    }
+
+    /// Asks, before a program starts, whether a prefix on an older FineWine runtime (one kept
+    /// from an earlier FineWine, or one downloaded from an older release) should move to the
+    /// runtime inside the app (`RuntimeUpgrade`). "Don't ask again" is kept for that prefix only
+    /// (`PrefixMetadata.neverAskToUpgradeRuntime`). Not asked while the prefix runs programs:
+    /// its runtime cannot change then. Returns the prefix as it is afterwards.
+    func offerRuntimeUpgrade(for prefix: Prefix) async -> Prefix {
+        guard (running[prefix.id] ?? []).isEmpty,
+              let newer = RuntimeUpgrade.offer(for: prefix.metadata, among: runtimes),
+              let current = runtime(for: prefix) else { return prefix }
+        let alert = NSAlert()
+        alert.messageText = tr("runtime_upgrade.title", prefix.name)
+        alert.informativeText = tr("runtime_upgrade.message", current.name, newer.name)
+        alert.addButton(withTitle: tr("runtime_upgrade.upgrade"))
+        alert.addButton(withTitle: tr("runtime_upgrade.keep"))
+        alert.showsSuppressionButton = true
+        alert.suppressionButton?.title = tr("runtime_upgrade.dont_ask")
+        NSApp.activate()
+        let upgrade = alert.runModal() == .alertFirstButtonReturn
+        let neverAsk = alert.suppressionButton?.state == .on
+        if upgrade {
+            await apply(prefix.metadata.settings, runtimeID: newer.id, profileID: prefix.metadata.profileID, to: prefix)
+        }
+        if neverAsk { setAsksToUpgradeRuntime(false, for: self.prefix(prefix.id) ?? prefix) }
+        return self.prefix(prefix.id) ?? prefix
+    }
+
+    /// Whether FineWine offers this prefix a newer runtime at a program's start.
+    func setAsksToUpgradeRuntime(_ asks: Bool, for prefix: Prefix) {
+        guard prefix.metadata.neverAskToUpgradeRuntime == asks else { return }
+        var updated = prefix
+        updated.metadata.neverAskToUpgradeRuntime = !asks
+        do {
+            try service.prefixes.save(updated)
+            replace(updated)
+        } catch { show(error, title: tr("dialog.err_settings_save")) }
     }
 
     private func start(_ program: Program, in prefix: Prefix, memoryTrace: Bool) {
@@ -1135,7 +1176,8 @@ final class AppModel: ObservableObject {
     /// Brings the manager window forward on one prefix, optionally on a particular tab.
     func show(prefixID: UUID, section: String? = nil) {
         selection = prefixID
-        requestedSection = section
+        // "" goes to the prefix without changing its section.
+        requestedSection = section ?? ""
         openMainWindow()
     }
 
