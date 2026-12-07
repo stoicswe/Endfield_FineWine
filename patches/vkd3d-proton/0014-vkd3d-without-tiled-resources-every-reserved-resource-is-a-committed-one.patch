@@ -1,0 +1,133 @@
+vkd3d: without tiled resources, every reserved resource is a committed one
+
+vkd3d-proton already makes a reserved single-aspect 2D texture a committed one when the device
+cannot make that format sparse ("VRAM bloat expected"), and ignores UpdateTileMappings on it.
+Reserved buffers and 3D textures had no such fallback: they always became sparse Vulkan
+resources, which a device without sparse binding cannot create. KosmicKrisp has no sparse
+binding (TiledResourcesTier 0). Games that check the tier don't create reserved resources, but
+RE Engine's Monster Hunter Wilds does create them, and so may others.
+
+With TiledResourcesTier 0, every reserved resource is now a committed, fully resident one
+(warned once). Tile mapping calls on such resources are ignored: UpdateTileMappings already
+did this, and CopyTileMappings now does too. The non-sparse tiling description, which only
+handled 2D textures (and asserted on anything else), also handles 3D textures, with D3D12's
+standard 64 KB 3D tile shapes.
+
+Checked with a test program on KosmicKrisp: a 64 MB reserved buffer, a 256x256x64 3D texture
+and a 1024x1024 2D texture are created; GetResourceTiling, UpdateTileMappings and
+CopyTileMappings return. No game with reserved resources was tried.
+
+diff --git a/libs/vkd3d/command.c b/libs/vkd3d/command.c
+index 2fa163c..40fd1df 100644
+--- a/libs/vkd3d/command.c
++++ b/libs/vkd3d/command.c
+@@ -23891,6 +23891,14 @@ VKD3D_METHODENTRY(void) d3d12_command_queue_CopyTileMappings(ID3D12CommandQueue
+             iface, dst_resource, dst_region_start_coordinate, src_resource,
+             src_region_start_coordinate, region_size, flags);
+ 
++    /* FineWine: as in UpdateTileMappings, a fallback reserved resource (a committed one) has no
++     * tile mappings to copy. */
++    if (!(dst_res->flags & VKD3D_RESOURCE_RESERVED) || !(src_res->flags & VKD3D_RESOURCE_RESERVED))
++    {
++        WARN("Ignoring CopyTileMappings on a fallback reserved resource.\n");
++        return;
++    }
++
+     sub.type = VKD3D_SUBMISSION_BIND_SPARSE;
+     sub.bind_sparse.mode = VKD3D_SPARSE_MEMORY_BIND_MODE_COPY;
+     sub.bind_sparse.bind_count = region_size->NumTiles;
+diff --git a/libs/vkd3d/resource.c b/libs/vkd3d/resource.c
+index e19f287..cbea026 100644
+--- a/libs/vkd3d/resource.c
++++ b/libs/vkd3d/resource.c
+@@ -2110,8 +2110,10 @@ static void d3d12_resource_get_tiling(struct d3d12_device *device, struct d3d12_
+                 sizes = &size_table[i];
+ 
+         /* Just have to hallucinate something reasonable. Pretend every LOD is standard layout.
+-         * We only attempt this for 2D images, ignore 3D cases. */
+-        assert(desc->Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE2D);
++         * FineWine: 3D images too (every reserved resource is a fallback one on a device without
++         * tiled resources), with D3D12's standard 64 KB 3D tile shapes below. */
++        assert(desc->Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE2D ||
++                desc->Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE3D);
+         packed_mip_info->NumStandardMips = desc->MipLevels;
+         packed_mip_info->NumTilesForPackedMips = 0;
+         packed_mip_info->NumPackedMips = 0;
+@@ -2131,12 +2133,34 @@ static void d3d12_resource_get_tiling(struct d3d12_device *device, struct d3d12_
+         }
+         block_extent.depth = 1;
+ 
++        if (desc->Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE3D)
++        {
++            /* D3D12's standard swizzle 3D tile shapes, by bytes per element. */
++            static const struct { unsigned int byte_count, width, height, depth; } size_table_3d[] = {
++                { 1, 64, 32, 32 }, { 2, 32, 32, 32 }, { 4, 32, 32, 16 }, { 8, 32, 16, 16 }, { 16, 16, 16, 16 },
++            };
++
++            block_extent.width = 32;
++            block_extent.height = 32;
++            block_extent.depth = 16;
++            for (i = 0; i < ARRAY_SIZE(size_table_3d); i++)
++            {
++                if (size_table_3d[i].byte_count == format->byte_count)
++                {
++                    block_extent.width = size_table_3d[i].width * format->block_width;
++                    block_extent.height = size_table_3d[i].height * format->block_height;
++                    block_extent.depth = size_table_3d[i].depth;
++                    break;
++                }
++            }
++        }
++
+         vk_info->formatProperties.imageGranularity = block_extent;
+         vk_info->formatProperties.aspectMask = format->vk_aspect_mask;
+ 
+         tile_shape->WidthInTexels = block_extent.width;
+         tile_shape->HeightInTexels = block_extent.height;
+-        tile_shape->DepthInTexels = 1;
++        tile_shape->DepthInTexels = block_extent.depth;
+ 
+         tile_count = 0;
+ 
+@@ -2146,12 +2170,13 @@ static void d3d12_resource_get_tiling(struct d3d12_device *device, struct d3d12_
+             VkExtent3D mip_extent = d3d12_resource_desc_get_subresource_extent(desc, format, mip_level);
+             unsigned int tile_count_w = align(mip_extent.width, block_extent.width) / block_extent.width;
+             unsigned int tile_count_h = align(mip_extent.height, block_extent.height) / block_extent.height;
++            unsigned int tile_count_d = align(mip_extent.depth, block_extent.depth) / block_extent.depth;
+ 
+             tilings[i].WidthInTiles = tile_count_w;
+             tilings[i].HeightInTiles = tile_count_h;
+-            tilings[i].DepthInTiles = 1;
++            tilings[i].DepthInTiles = tile_count_d;
+             tilings[i].StartTileIndexInOverallResource = tile_count;
+-            tile_count += tile_count_w * tile_count_h;
++            tile_count += tile_count_w * tile_count_h * tile_count_d;
+         }
+ 
+         *total_tile_count = tile_count;
+@@ -4900,6 +4925,25 @@ HRESULT d3d12_resource_create_reserved(struct d3d12_device *device,
+     struct d3d12_resource *object;
+     HRESULT hr;
+ 
++    /* FineWine: without any tiled resources support (KosmicKrisp has no sparse binding), every
++     * reserved resource is a committed one, as single-aspect 2D textures already were below:
++     * buffers and 3D textures would otherwise become sparse Vulkan resources the device cannot
++     * create. Tile mapping calls on such a resource are ignored, and it is fully resident.
++     * Games that check the tier never get here; this is for those that create reserved
++     * resources regardless (Monster Hunter Wilds does). */
++    if (device->d3d12_caps.options.TiledResourcesTier == D3D12_TILED_RESOURCES_TIER_NOT_SUPPORTED)
++    {
++        static bool warned;
++
++        if (!warned)
++        {
++            WARN("No tiled resources: reserved resources are committed ones, fully resident.\n");
++            warned = true;
++        }
++        return d3d12_resource_create_reserved_fallback(device, desc, initial_state,
++                optimized_clear_value, num_castable_formats, castable_formats, resource);
++    }
++
+     if (desc->Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE2D)
+     {
+         format = vkd3d_get_format(device, desc->Format, !!(desc->Flags & D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL));
