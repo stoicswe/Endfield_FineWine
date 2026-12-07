@@ -46,7 +46,30 @@ Visual C++ set-up program.
 
 On Wine 12, free space is found in growing low and high ranges (alloc_reserved_area); the
 window lies outside both, so a request confined to the window is served from it directly.
+Wine 12 also starts a new thread in 64-bit mode when its entry point has bits above 4 GB
+(a9dd4878, for DbgUiRemoteBreakin). A 32-bit entry point in the window has the window's upper
+bits, so dlls/ntdll/loader.c counts those as 32-bit too; before this every new 32-bit thread
+ran its 32-bit start address as 64-bit code and never started.
 
+diff --git a/dlls/ntdll/loader.c b/dlls/ntdll/loader.c
+index c681d843..fdd69bd3 100644
+--- a/dlls/ntdll/loader.c
++++ b/dlls/ntdll/loader.c
+@@ -4627,7 +4627,13 @@ void loader_init( CONTEXT *context, void **entry )
+     else
+     {
+ #ifdef _WIN64
+-        if (NtCurrentTeb()->WowTebOffset && !((ULONG_PTR)*entry >> 32)) init_wow64( context );
++        /* FineWine: 32-bit addresses lie in the 4 GB window at 1 TB on macOS ARM64, so a 32-bit
++         * entry point has the window's upper bits (those of the 32-bit TEB), not none. Only an
++         * entry with other upper bits is 64-bit (DbgUiRemoteBreakin from a 64-bit debugger). */
++        if (NtCurrentTeb()->WowTebOffset &&
++            (!((ULONG_PTR)*entry >> 32) ||
++             ((ULONG_PTR)*entry >> 32) == ((ULONG_PTR)NtCurrentTeb() + NtCurrentTeb()->WowTebOffset) >> 32))
++            init_wow64( context );
+ #endif
+ #ifdef __arm64ec__
+         arm64ec_thread_init();
 diff --git a/dlls/ntdll/locale.c b/dlls/ntdll/locale.c
 index 04d307eb..30c7374c 100644
 --- a/dlls/ntdll/locale.c

@@ -90,7 +90,7 @@ index feee54e0..dd4e847f 100644
          return STATUS_SUCCESS;
      }
 diff --git a/dlls/ntdll/loader.c b/dlls/ntdll/loader.c
-index 6e0b77cf..31482e4d 100644
+index 6e76a4c5..ccd83c4f 100644
 --- a/dlls/ntdll/loader.c
 +++ b/dlls/ntdll/loader.c
 @@ -2052,6 +2052,44 @@ NTSTATUS WINAPI LdrUnlockLoaderLock( ULONG flags, ULONG_PTR magic )

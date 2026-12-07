@@ -19,7 +19,7 @@ compiles a shader with it; x64 and ARM64 (also passes as 32-bit). Before: loaded
 Generated-by: LLM
 
 diff --git a/dlls/ntdll/loader.c b/dlls/ntdll/loader.c
-index 31482e4d..c6232e81 100644
+index ccd83c4f..00d7220f 100644
 --- a/dlls/ntdll/loader.c
 +++ b/dlls/ntdll/loader.c
 @@ -1170,6 +1170,19 @@ static BOOL import_dll( WINE_MODREF *wm, const IMAGE_IMPORT_DESCRIPTOR *descr, L

@@ -46,10 +46,10 @@ checkout) plus the ARM series the build script applies first. They were applied 
 - **0137** (new, Mac system font): Wine 12's `Peb->ImageBaseAddress` is an `HMODULE`, so it
   needs a cast. CoreText does not list the system font (`SFNS.ttf`), so win32u adds it by path.
 
-### Found by the runtime tests: Wine 12 memory changes
+### Found by the runtime tests
 
 All patches applied and built, but the first test run had no x64 or 32-bit program working.
-Two of Wine 12's memory changes hit FineWine patches that had applied cleanly:
+Wine 12 changes hit FineWine patches that had applied cleanly:
 
 - **x64 (ARM64EC) programs crashed at start** in `update_arm64ec_ranges` → `set_vprot`, a
   memset at a tiny address. Wine 12 allocates a view's page protection table only when the view
@@ -63,6 +63,18 @@ Two of Wine 12's memory changes hit FineWine patches that had applied cleanly:
   **0043**: such a request is served from the window directly, as on 11.21. A prefix made while
   32-bit was broken has an empty `syswow64`, because wineboot's 32-bit half could not run.
   Make it again (or run `wineboot -u`) after the fix.
+- **New 32-bit threads never ran**, and a program that waited for one hung at exit. Wine 12
+  starts a thread in 64-bit mode when its entry point has bits above 4 GB (a9dd4878, so a
+  64-bit debugger can call `DbgUiRemoteBreakin`). In FineWine's window every 32-bit address
+  has the window's upper bits, so each new 32-bit thread ran its start address as 64-bit code.
+  It recursed on exceptions until its stack ran out and died holding a lock of the 64-bit
+  ntdll. Fix in **0043**: an entry point with the 32-bit TEB's upper bits counts as 32-bit.
+  The main thread was not affected, so single-threaded 32-bit programs had run.
+- **DirectWrite found no CJK fallback font without a locale.** Wine 12 lists four Noto fonts
+  per neutral CJK entry, and patch 0029's Mac font names came after them in a list of four
+  names. Fix in **0029**: room for eight.
+- Not a runtime change: Wine 12 moves executables built with a dynamic base, as Windows does
+  (8eb8dd99). `tests/runtime/suite32.c` expected 0x400000 and now checks the image's own flag.
 
 ### The Mac driver interface
 
@@ -76,6 +88,25 @@ The runtime tests check it (D3D11 presents through DXMT).
 The native Mac UI work (runtime patches 0130–0139) was built on this rebase: see
 [55](55-native-mac-ui-by-default.md). The build script now also replaces Wine's wine-glass
 icon with FineWine's.
+
+## Test results (2026-12-07)
+
+`scripts/test-finewine-runtime.sh` on the 12.0-rc1 runtime, after the fixes above, with FEX,
+DXMT and DXVK installed into it: **141 checks pass**. Among them are ARM64, x64 and 32-bit
+programs, the 78-check 32-bit suite (with and without MSync), silent code rewriting and
+FlushProcessWriteBuffers on x64 and 32-bit, CJK text, and the reported GPU ids. Direct3D 9,
+11 and 12, Vulkan and OpenGL draw and present. DXMT presents through winemac's
+`macdrv_functions`. The Lucida Console check (0129) was run on its own and passes.
+
+The 10 shader-overlay checks fail on this Mac, with the overlay switched off. The overlay
+follows the Darwin notification state `finewine.shaderoverlay`, which the running FineWine app
+had set to 1 (off). With the state unset for one run, the overlay showed over the window and
+went again (MoltenVK, 41 compiles), and the state was put back to 1. They are not a Wine 12
+fault. Run the suite with the app's overlay setting on, or with the state unset.
+
+The FEX in this build is the old pin (ea43314f). Nothing in the runtime patches names a FEX
+commit. Runtime patch 0043 needs FEX's 32-bit window patch (fex 0011), which FEX-2612 keeps.
+Wine 12 has not yet been run with FEX-2612.
 
 ## Risks
 

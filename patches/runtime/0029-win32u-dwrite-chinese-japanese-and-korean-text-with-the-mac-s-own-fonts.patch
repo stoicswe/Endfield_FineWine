@@ -27,7 +27,7 @@ DirectWrite (Chromium-based launchers) alike. The code pages were never the prob
 Checked by tests/runtime/cjk.c in Endfield_FineWine (scripts/test-finewine-runtime.sh).
 
 diff --git a/dlls/dwrite/analyzer.c b/dlls/dwrite/analyzer.c
-index 325d9b9d..beaf4a5b 100644
+index 325d9b9d..a21b86c9 100644
 --- a/dlls/dwrite/analyzer.c
 +++ b/dlls/dwrite/analyzer.c
 @@ -224,6 +224,10 @@ const char *debugstr_sa_script(UINT16 script)
@@ -188,6 +188,15 @@ index 325d9b9d..beaf4a5b 100644
 +
      return neutral;
  }
+ 
+@@ -3108,7 +3138,7 @@ static BOOL WINAPI dwrite_system_fallback_initonce(INIT_ONCE *once, void *param,
+     unsigned int range_count, families_count;
+     IDWriteFactory7 *factory = param;
+     DWRITE_UNICODE_RANGE ranges[16];
+-    WCHAR *families[4], *str;
++    WCHAR *families[8], *str;  /* FineWine: room for the Mac-mapped names after Wine 12's four Noto CJK ones */
+     HRESULT hr;
+     size_t i;
  
 diff --git a/dlls/win32u/font.c b/dlls/win32u/font.c
 index 97936e93..9842a31f 100644

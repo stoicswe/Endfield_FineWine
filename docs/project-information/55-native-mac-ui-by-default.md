@@ -113,6 +113,23 @@ regedit's dialogs. If one misbehaves, `FINEWINE_LIVE_CONTROLS=0` turns it off.
   `testNativeMacUIIsTurnedOnOnceForOlderPrefixes`,
   `MacStyleTests.testStylingLeavesProgramsFontsToWine`.
 
+## Test results (2026-12-07)
+
+In the full runtime test run (doc 54), x64, ARM64 and 32-bit all pass "Wine's progress,
+confirmations and About as Mac panels; Mac font for Wine's dialogs only":
+
+- the IProgressDialog window stays hidden behind the Mac panel, and is shown with
+  `FINEWINE_NATIVE_PROGRESS=0`;
+- a delete answered Yes deletes, and answered No keeps;
+- ShellAbout returns;
+- a program's own "MS Shell Dlg" 8 pt dialog gives the same font, the same selected face and the
+  same units (150x163 for 100x100) with the Mac font on and off;
+- shell32's own template gets "System Font", and does not with `FINEWINE_MAC_FONT=0`.
+
+The earlier Mac UI checks (message boxes, file panels, menus, Dock, task dialogs, colour and
+font panels, Mac-drawn controls, live controls) and the CJK checks with the Mac dialog font also
+pass. The app's Swift tests pass (69).
+
 ## Not verified
 
 - By eye: the wineboot panel on a real prefix update, the Mono/Gecko download panel, the crash
