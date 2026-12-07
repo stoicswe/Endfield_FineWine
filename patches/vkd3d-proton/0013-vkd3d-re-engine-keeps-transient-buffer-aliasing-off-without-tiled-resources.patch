@@ -1,0 +1,183 @@
+vkd3d: RE Engine keeps transient buffer aliasing off without tiled resources
+
+Patch 0011 reports feature level 12_0 on KosmicKrisp without tiled resources. On Windows,
+12_0 guarantees tiled resources tier 2, and RE Engine relies on that: it turns on its
+transient-buffer aliasing (a device capability bit, 1 << 32) from a setting alone, while it only
+makes transient buffers reserved resources and registers them for per-frame aliasing when tiled
+tier 2 is there (its capability bit 11). With tier 0 the transient flag stays on buffers that
+were never registered, the per-frame alias table stays empty, and the first copy into such a
+buffer reads through the table's NULL bucket array. PRAGMATA stopped 20 s after start with an
+access violation, then RE Engine's crash reporter (itself a .NET program that fails under Wine).
+
+With tiled tier below 2, vkd3d-proton now takes the engine's own path for aliasing switched
+off when it creates a device for an RE Engine program (its application database, or
+re_chunk_000.pak next to the program): the conditional jump that skips setting the bit becomes
+unconditional. The jump is found by its shape (an "or [caps], 0x8000" shortly before, then
+"je; mov reg, 0x100000000; or [caps], reg" with the je landing right after), not by an
+address, so builds and games with the same engine code are covered. Exactly one match is
+patched, once per process; otherwise nothing changes and a warning is logged.
+FW_VKD3D_RE_ENGINE_ALIASING_FIX=0 turns it off.
+
+Verified with PRAGMATA (Steam 3357650) on KosmicKrisp: the jump is patched at device creation,
+before the engine reads the setting, and the game runs. Other RE Engine games are untested.
+
+diff --git a/libs/vkd3d/device.c b/libs/vkd3d/device.c
+index e5c5596..bef5648 100644
+--- a/libs/vkd3d/device.c
++++ b/libs/vkd3d/device.c
+@@ -10669,6 +10669,145 @@ static void d3d12_device_reserve_internal_sparse_queue(struct d3d12_device *devi
+     }
+ }
+ 
++#ifdef _WIN32
++/* FineWine: RE Engine games on a device without tiled resources tier 2.
++ *
++ * RE Engine turns on its transient-buffer aliasing from a setting alone (a device capability
++ * bit, 1 << 32), but it only makes transient buffers reserved resources and registers them for
++ * per-frame aliasing when tiled resources tier 2 or better is reported. Without tiled resources
++ * (KosmicKrisp has no sparse binding) the transient flag stays on buffers that were never
++ * registered, the per-frame alias table stays empty, and the first copy into such a buffer reads
++ * through a NULL bucket array (PRAGMATA, 2026-12-07). Every Windows and Linux GPU has tier 2, so
++ * the engine never meets this case there.
++ *
++ * The fix is the engine's own path for aliasing switched off: the conditional jump that skips
++ * "capabilities |= 1 << 32" becomes unconditional. It is found by its shape, not its address:
++ *   or qword [reg+caps], 0x8000      (shortly before)
++ *   je  past                         (the jump made unconditional)
++ *   mov reg, [...]
++ *   mov r64, 0x100000000
++ *   or  [reg+caps], r64              <- past
++ * Only a single match is patched, only in RE Engine programs (vkd3d-proton's application
++ * database, or re_chunk_000.pak next to the program), and only once per process.
++ * FW_VKD3D_RE_ENGINE_ALIASING_FIX=0 turns it off. */
++static const BYTE *vkd3d_re_engine_find_aliasing_jump(const BYTE *base, SIZE_T size, unsigned int *count)
++{
++    const BYTE *hit = NULL, *p, *o, *end, *je, *q;
++    unsigned int k;
++    DWORD disp;
++    SIZE_T i;
++
++    *count = 0;
++    if (size < 160)
++        return NULL;
++
++    for (i = 128; i + 24 < size; i++)
++    {
++        p = base + i;
++        /* mov r64, imm64 (REX.W B8+r) with 0x100000000. */
++        if ((p[0] & 0xfe) != 0x48 || (p[1] & 0xf8) != 0xb8)
++            continue;
++        if (memcmp(p + 2, "\x00\x00\x00\x00\x01\x00\x00\x00", 8))
++            continue;
++        /* or [base+disp32], r64: REX.W 09 modrm (mod 10, no SIB) disp32. */
++        o = p + 10;
++        if ((o[0] & 0xf8) != 0x48 || o[1] != 0x09 || (o[2] & 0xc0) != 0x80 || (o[2] & 7) == 4)
++            continue;
++        memcpy(&disp, o + 3, sizeof(disp));
++        end = o + 7;
++
++        je = NULL;
++        for (k = 2; k <= 16; k++)
++        {
++            if (p[-(int)k] == 0x74 && p - k + 2 + (signed char)p[1 - (int)k] == end)
++            {
++                je = p - k;
++                break;
++            }
++        }
++        if (!je)
++            continue;
++
++        /* or qword [reg+disp32], 0x8000 (REX.W 81 /1 disp32 imm32) into the same field. */
++        for (q = je - 80; q < je; q++)
++        {
++            if (q[-2] == 0x81 && !memcmp(q, &disp, sizeof(disp)) && !memcmp(q + 4, "\x00\x80\x00\x00", 4))
++                break;
++        }
++        if (q >= je)
++            continue;
++
++        (*count)++;
++        hit = je;
++    }
++
++    return hit;
++}
++
++static void vkd3d_re_engine_aliasing_fix(struct d3d12_device *device)
++{
++    static LONG done;
++    WCHAR path[MAX_PATH + 32], *slash;
++    const IMAGE_SECTION_HEADER *sections;
++    const IMAGE_NT_HEADERS *nt;
++    unsigned int count, total;
++    const BYTE *site, *hit;
++    char env[8];
++    DWORD old;
++    BYTE *image;
++    WORD i;
++
++    if (device->d3d12_caps.options.TiledResourcesTier >= D3D12_TILED_RESOURCES_TIER_2)
++        return;
++    if (vkd3d_get_env_var("FW_VKD3D_RE_ENGINE_ALIASING_FIX", env, sizeof(env)) && !strcmp(env, "0"))
++        return;
++    if (InterlockedCompareExchange(&done, 1, 0))
++        return;
++
++    /* RE Engine as vkd3d-proton's own application database knows it, or by its data files. */
++    if (vkd3d_get_instance_application_version() != VKD3D_APPLICATION_VERSION_ENGINE_RE_ENGINE)
++    {
++        if (!GetModuleFileNameW(NULL, path, MAX_PATH))
++            return;
++        if (!(slash = wcsrchr(path, '\\')))
++            return;
++        wcscpy(slash + 1, L"re_chunk_000.pak");
++        if (GetFileAttributesW(path) == INVALID_FILE_ATTRIBUTES)
++            return;
++    }
++
++    image = (BYTE *)GetModuleHandleW(NULL);
++    nt = (const IMAGE_NT_HEADERS *)(image + ((const IMAGE_DOS_HEADER *)image)->e_lfanew);
++    sections = IMAGE_FIRST_SECTION(nt);
++    total = 0;
++    site = NULL;
++    for (i = 0; i < nt->FileHeader.NumberOfSections; i++)
++    {
++        if (!(sections[i].Characteristics & IMAGE_SCN_MEM_EXECUTE))
++            continue;
++        hit = vkd3d_re_engine_find_aliasing_jump(image + sections[i].VirtualAddress,
++                sections[i].Misc.VirtualSize, &count);
++        total += count;
++        if (hit)
++            site = hit;
++    }
++
++    if (total != 1 || !site)
++    {
++        WARN("RE Engine without tiled resources tier 2, but %u places look like its aliasing switch; "
++                "nothing changed.\n", total);
++        return;
++    }
++
++    if (!VirtualProtect((void *)site, 1, PAGE_EXECUTE_READWRITE, &old))
++        return;
++    *(BYTE *)site = 0xeb;
++    VirtualProtect((void *)site, 1, old, &old);
++    FlushInstructionCache(GetCurrentProcess(), site, 2);
++    INFO("RE Engine without tiled resources tier 2: transient buffer aliasing kept off (%p).\n", site);
++}
++#endif
++
+ static HRESULT d3d12_device_init(struct d3d12_device *device,
+         struct vkd3d_instance *instance, const struct vkd3d_device_create_info *create_info)
+ {
+@@ -10811,6 +10950,9 @@ static HRESULT d3d12_device_init(struct d3d12_device *device,
+         IUnknown_AddRef(device->parent);
+ 
+     d3d12_device_caps_init(device);
++#ifdef _WIN32
++    vkd3d_re_engine_aliasing_fix(device);
++#endif
+ 
+     vkd3d_init_shader_extensions(device);
+     vkd3d_compute_shader_interface_key(device);
