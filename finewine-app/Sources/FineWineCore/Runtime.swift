@@ -126,12 +126,18 @@ public struct RuntimeManifest: Codable, Equatable, Sendable {
     public var capabilities: [String]?
     /// The arguments the loader sets a new prefix up with (default `wineboot --init`).
     public var prefixSetup: [String]?
+    /// When the runtime was built, ISO 8601 in UTC (`2026-12-07T18:00:00Z`). FineWine's build
+    /// writes it; the app uses it to tell which of two FineWine runtimes is the newer one.
+    public var built: String?
+
+    /// `built` as a date, when it is there and readable.
+    public var builtDate: Date? { built.flatMap { ISO8601DateFormatter().date(from: $0) } }
 
     public init(id: String, name: String, version: String, wineVersion: String,
                 architecture: String = "arm64", graphics: [String: GraphicsBackendSpec] = [:],
                 formatVersion: Int? = nil, root: String? = nil, loader: String? = nil, server: String? = nil,
                 libraryPath: [String]? = nil, environment: [String: String]? = nil,
-                capabilities: [String]? = nil, prefixSetup: [String]? = nil) {
+                capabilities: [String]? = nil, prefixSetup: [String]? = nil, built: String? = nil) {
         self.id = id
         self.name = name
         self.version = version
@@ -146,6 +152,7 @@ public struct RuntimeManifest: Codable, Equatable, Sendable {
         self.environment = environment
         self.capabilities = capabilities
         self.prefixSetup = prefixSetup
+        self.built = built
     }
 
     public init(from decoder: Decoder) throws {
@@ -164,6 +171,7 @@ public struct RuntimeManifest: Codable, Equatable, Sendable {
         environment = try c.decodeIfPresent([String: String].self, forKey: .environment)
         capabilities = try c.decodeIfPresent([String].self, forKey: .capabilities)
         prefixSetup = try c.decodeIfPresent([String].self, forKey: .prefixSetup)
+        built = try? c.decodeIfPresent(String.self, forKey: .built)
     }
 
     /// Variables a description may not set: FineWine finds a prefix's processes by them.
@@ -172,6 +180,19 @@ public struct RuntimeManifest: Codable, Equatable, Sendable {
     /// A path inside the build: relative, and not leading out of it.
     static func isInsidePath(_ path: String) -> Bool {
         !path.isEmpty && !path.hasPrefix("/") && !path.hasPrefix("~") && !path.split(separator: "/").contains("..")
+    }
+}
+
+public extension Array where Element == WineRuntime {
+    /// The runtime a prefix that names `id` starts with: that one when it is here, else the one
+    /// built into the app (`PrefixService.runtime(for:)` does the same). An update of the app
+    /// brings a built-in runtime with a new id (finewine-11.21-1 became finewine-12.0-rc1-1),
+    /// and prefixes made with the old one go on with the new one; so does a prefix whose
+    /// runtime was removed or is on a drive that is not connected. The prefix keeps the id it
+    /// names, so it goes back to that runtime when it is there again.
+    func runtime(forPrefixRuntimeID id: String?) -> WineRuntime? {
+        if let id, let own = first(where: { $0.id == id }) { return own }
+        return first { $0.kind == .bundled }
     }
 }
 

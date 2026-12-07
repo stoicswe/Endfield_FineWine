@@ -2,6 +2,21 @@ import XCTest
 @testable import FineWineCore
 
 final class RuntimeTests: XCTestCase {
+    /// After an update of the app its built-in runtime has a new id; prefixes that name the old
+    /// one, or a runtime that is gone, show and start with the built-in one; one that is here
+    /// stays theirs.
+    func testAPrefixWhoseRuntimeIsGoneUsesTheBuiltInOne() {
+        func runtime(_ id: String, _ kind: WineRuntime.Kind) -> WineRuntime {
+            WineRuntime(manifest: RuntimeManifest(id: id, name: id, version: "1", wineVersion: "12.0"),
+                        root: URL(fileURLWithPath: "/tmp/\(id)"), kind: kind)
+        }
+        let list = [runtime("finewine-12.0-rc1-1", .bundled), runtime("other-wine", .managed)]
+        XCTAssertEqual(list.runtime(forPrefixRuntimeID: "finewine-11.21-1")?.id, "finewine-12.0-rc1-1")
+        XCTAssertEqual(list.runtime(forPrefixRuntimeID: nil)?.id, "finewine-12.0-rc1-1")
+        XCTAssertEqual(list.runtime(forPrefixRuntimeID: "other-wine")?.id, "other-wine")
+        XCTAssertNil([runtime("other-wine", .managed)].runtime(forPrefixRuntimeID: "gone"))
+    }
+
     func testCompleteRuntimeIsUsable() {
         let sandbox = Sandbox()
         let root = sandbox.makeRuntime()

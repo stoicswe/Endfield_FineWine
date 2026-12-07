@@ -39,6 +39,7 @@ and `lib/wine`. It is used where it is and is taken to have no FineWine features
 | `environment` | object | none | Variables every Wine process gets. See placeholders below. |
 | `capabilities` | list of text | every capability | The FineWine features the build has. See the list below. |
 | `prefixSetup` | list of text | `["wineboot", "--init"]` | The arguments the loader is given to set a new prefix up. Placeholders work here too. |
+| `built` | text | when `runtime.json` was written | When the build was made, ISO 8601 in UTC (`2026-12-07T18:00:00Z`). FineWine's own build writes it. Of two FineWine runtimes (ids starting `finewine-`), the later one is the newer: a prefix on an older one is asked at a program's start whether to move to the runtime inside the app. |
 
 `loader`, `server` and `libraryPath` must be relative paths that stay inside the build (no
 leading `/` or `~`, no `..`).

@@ -95,26 +95,23 @@ struct FineWineApp: App {
 /// Commands for macOS menu bar (Language switching).
 struct FineWineCommands: Commands {
     @ObservedObject private var l10n = LanguageManager.shared
+    @Environment(\.openWindow) private var openWindow
 
     var body: some Commands {
+        // The CrossOver tools (they were in the menu bar panel's wrench menu); the donation link is
+        // in Help, and Quit in the FineWine menu as in every Mac app.
+        CommandMenu(l10n.tr("shell.tools")) {
+            Button("Bottle Settings…") { openWindow(id: "bottle-settings"); NSApp.activate() }
+            Button("Mod Framework (EFMI)…") { openWindow(id: "efmi-tools"); NSApp.activate() }
+            Button("Steam / NotProton…") { openWindow(id: "notproton-tools"); NSApp.activate() }
+            Button("Metal HUD…") { openWindow(id: "metal-hud"); NSApp.activate() }
+        }
+        CommandGroup(after: .help) {
+            Button(l10n.tr("menu.donate")) { NSWorkspace.shared.open(Links.wineDonate) }
+        }
         CommandGroup(after: .appInfo) {
             Button(l10n.tr("update.check_menu")) {
                 Task { await UpdateModel.shared.check(manual: true) }
-            }
-        }
-        CommandMenu(l10n.tr("menu.language")) {
-            ForEach(AppLanguage.allCases) { lang in
-                Button {
-                    l10n.selectedLanguage = lang
-                } label: {
-                    HStack {
-                        Text(lang.displayName)
-                        if l10n.selectedLanguage == lang {
-                            Spacer()
-                            Image(systemName: "checkmark")
-                        }
-                    }
-                }
             }
         }
     }

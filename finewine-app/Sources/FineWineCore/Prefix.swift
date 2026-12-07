@@ -74,6 +74,9 @@ public struct PrefixMetadata: Codable, Equatable, Sendable {
     /// Unknown ids are kept, since the tag may belong to another Mac that uses the same drive,
     /// but not shown.
     public var tagIDs: [UUID] = []
+    /// The user chose "Don't ask again" when FineWine offered to move this prefix from an older
+    /// runtime to the newest one, at a program's start. Then it is never offered for this prefix.
+    public var neverAskToUpgradeRuntime: Bool = false
 
     public init(id: UUID = UUID(), name: String, runtimeID: String? = nil, profileID: String? = nil,
                 createdAt: Date = Date(), settings: PrefixSettings = PrefixSettings(),
@@ -105,6 +108,7 @@ public struct PrefixMetadata: Codable, Equatable, Sendable {
         steamAppID = try c.decodeIfPresent(String.self, forKey: .steamAppID)
         // A damaged value must not make the prefix disappear from the list: no tags then.
         tagIDs = ((try? c.decodeIfPresent([UUID].self, forKey: .tagIDs)) ?? nil)?.withoutRepeats() ?? []
+        neverAskToUpgradeRuntime = ((try? c.decodeIfPresent(Bool.self, forKey: .neverAskToUpgradeRuntime)) ?? nil) ?? false
     }
 }
 

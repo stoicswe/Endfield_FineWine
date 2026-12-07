@@ -2,29 +2,67 @@ import AppKit
 import SwiftUI
 import FineWineCore
 
-/// The Game Files tab: what games keep in the prefix's user folders (Documents, Saved Games,
-/// AppData; Documents is always the prefix's own): show them in the Finder and edit settings
-/// files. Shown only once a game has written a settings file (`GameFiles.hasSettingsFiles`).
+/// A row of the Game Files list: a folder of files (one game's, usually) or a file in it.
+struct GameFileNode: Identifiable, Hashable {
+    let id: String
+    let name: String
+    let size: Int64
+    let modified: Date?
+    let url: URL
+    let file: GameFile?
+    var children: [GameFileNode]?
+}
+
+/// Game Files: what games keep in the prefix's user folders (Documents, Saved Games, AppData;
+/// Documents is always the prefix's own) and settings files in their install folders, laid out
+/// as in the Finder: the places on the left, their folders and files as a list on the right.
+/// Settings files open in an editor.
 struct GameFilesTab: View {
     @EnvironmentObject private var model: AppModel
     @ObservedObject private var l10n = LanguageManager.shared
     let prefix: Prefix
+    /// The toolbar's search text: it narrows the files by name.
+    var search: String = ""
     @State private var root: GameFileRoot = .documents
     @State private var groups: [GameFileGroup] = []
     @State private var loading = false
     @State private var linked = false
-    @State private var search = ""
-    @State private var expanded: Set<String> = []
+    @State private var selection: Set<String> = []
     @State private var editing: GameFile?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            filesCard
+        HStack(spacing: 0) {
+            List(selection: Binding(get: { root }, set: { if let chosen = $0 { root = chosen } })) {
+                Section(l10n.tr("shell.files_places")) {
+                    ForEach(GameFileRoot.allCases) { place in
+                        Label(place.displayName, systemImage: symbol(place)).tag(place)
+                    }
+                }
+            }
+            .listStyle(.sidebar)
+            .scrollContentBackground(.hidden)
+            .frame(width: 200)
+            Divider()
+            VStack(spacing: 0) {
+                contentHeader
+                Divider()
+                content
+            }
         }
         .task(id: "\(root.rawValue)|\(prefix.metadata.appliedSettings?.foldersKeptInPrefix.map(\.rawValue) ?? [])") { await reload() }
+        .onChange(of: root) { selection = [] }
         .sheet(item: $editing) { file in
             ConfigEditorSheet(prefix: prefix, file: file) { Task { await reload() } }
                 .environmentObject(model)
+        }
+    }
+
+    private func symbol(_ place: GameFileRoot) -> String {
+        switch place {
+        case .documents: return "doc.text"
+        case .savedGames: return "gamecontroller"
+        case .roaming, .local, .localLow: return "folder"
+        case .gameFolder: return "shippingbox"
         }
     }
 
@@ -41,98 +79,100 @@ struct GameFilesTab: View {
         }
     }
 
-    private var filesCard: some View {
-        Card(title: l10n.tr("gamefiles.files_card"), symbol: "doc.on.doc", footnote: l10n.tr("gamefiles.files_footnote")) {
-            HStack(spacing: 8) {
-                Picker(l10n.tr("gamefiles.folder_label"), selection: $root) {
-                    ForEach(GameFileRoot.allCases) { Text($0.displayName).tag($0) }
-                }
-                .labelsHidden()
-                .fixedSize()
-                TextField(l10n.tr("gamefiles.search"), text: $search)
-                    .textFieldStyle(.roundedBorder)
-                    .frame(maxWidth: 220)
-                Spacer()
-                if loading { ProgressView().controlSize(.small) }
-                Button { Task { await reload() } } label: { Image(systemName: "arrow.clockwise") }
-                    .fwButton()
-                    .help(l10n.tr("gamefiles.refresh"))
-                Button(l10n.tr("app.show_in_finder")) { reveal(root) }
-                    .fwButton()
-                    .disabled(root == .documents && linked)
+    /// The groups as folders with their files in them; files lying directly in the place are
+    /// listed at the top level.
+    private var nodes: [GameFileNode] {
+        filtered.flatMap { group -> [GameFileNode] in
+            let files = group.files.map { file in
+                GameFileNode(id: file.id, name: file.name, size: file.size, modified: file.modified,
+                             url: file.url, file: file, children: nil)
             }
-            if root == .documents && linked {
-                Text(l10n.tr("gamefiles.linked_not_listed"))
-                    .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            } else if filtered.isEmpty && !loading {
-                Text(l10n.tr(search.isEmpty ? "gamefiles.empty" : "gamefiles.no_match", root.displayName))
-                    .foregroundStyle(.secondary)
-            } else {
-                ForEach(filtered) { group in
-                    Divider()
-                    groupView(group)
-                }
-            }
+            if group.name.isEmpty { return files }
+            return [GameFileNode(id: group.id, name: group.name, size: group.totalSize, modified: group.lastModified,
+                                 url: group.folder, file: nil, children: files)]
         }
     }
 
-    private func groupView(_ group: GameFileGroup) -> some View {
-        DisclosureGroup(isExpanded: Binding(
-            get: { expanded.contains(group.id) || !search.isEmpty || filtered.count == 1 },
-            set: { if $0 { expanded.insert(group.id) } else { expanded.remove(group.id) } })) {
-            VStack(alignment: .leading, spacing: 6) {
-                ForEach(group.files) { file in fileRow(file) }
-            }
-            .padding(.leading, 4)
-            .padding(.top, 4)
-        } label: {
-            HStack {
-                Image(systemName: group.name.isEmpty ? "doc" : "folder").foregroundStyle(Look.accent)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(group.name.isEmpty ? l10n.tr("gamefiles.loose_files", root.displayName) : group.name)
-                        .fontWeight(.medium).lineLimit(1).truncationMode(.middle)
-                    Text(l10n.tr("gamefiles.group_detail", group.files.count,
-                                 ByteCountFormatter.string(fromByteCount: group.totalSize, countStyle: .file),
-                                 group.lastModified?.formatted(date: .abbreviated, time: .shortened) ?? "—"))
-                        .font(.footnote).foregroundStyle(.secondary)
-                }
-                Spacer()
-                Button(l10n.tr("app.show_in_finder")) { NSWorkspace.shared.activateFileViewerSelecting([group.folder]) }
-                    .fwButton()
-                    .controlSize(.small)
-            }
-        }
+    private func node(_ id: String) -> GameFileNode? {
+        nodes.flatMap { [$0] + ($0.children ?? []) }.first { $0.id == id }
     }
 
-    private func fileRow(_ file: GameFile) -> some View {
-        HStack(spacing: 8) {
-            Image(systemName: file.isSettingsFile ? "slider.horizontal.3" : "doc")
-                .foregroundStyle(file.isSettingsFile ? Look.accent : .secondary)
-                .frame(width: 18)
+    private var contentHeader: some View {
+        let count = filtered.reduce(0) { $0 + $1.files.count }
+        return HStack(spacing: 8) {
             VStack(alignment: .leading, spacing: 1) {
-                Text(file.name).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
-                Text("\(ByteCountFormatter.string(fromByteCount: file.size, countStyle: .file)) · \(file.modified?.formatted(date: .abbreviated, time: .shortened) ?? "—")")
-                    .font(.caption).foregroundStyle(.secondary)
+                Text(root.displayName).font(.headline)
+                Text(l10n.tr("shell.files_count", count)).font(.caption).foregroundStyle(.secondary)
             }
             Spacer()
-            if file.isSettingsFile {
-                Button(l10n.tr("app.edit")) { editing = file }
-                    .fwButton()
-                    .controlSize(.small)
-            }
-            Menu {
-                if !file.isSettingsFile {
-                    Button(l10n.tr("gamefiles.open_as_text")) { editing = file }
+            if loading { ProgressView().controlSize(.small) }
+            Button { Task { await reload() } } label: { Image(systemName: "arrow.clockwise") }
+                .fwButton()
+                .help(l10n.tr("gamefiles.refresh"))
+                .accessibilityLabel(l10n.tr("gamefiles.refresh"))
+            Button(l10n.tr("app.show_in_finder")) { reveal(root) }
+                .fwButton()
+                .disabled(root == .documents && linked)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+    }
+
+    @ViewBuilder private var content: some View {
+        if root == .documents && linked {
+            Text(l10n.tr("gamefiles.linked_not_listed"))
+                .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                .padding(20)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        } else if nodes.isEmpty && !loading {
+            if search.trimmingCharacters(in: .whitespaces).isEmpty {
+                ContentUnavailableView {
+                    Label(root.displayName, systemImage: symbol(root))
+                } description: {
+                    Text(l10n.tr("gamefiles.empty", root.displayName))
                 }
-                Button(l10n.tr("app.show_in_finder")) { NSWorkspace.shared.activateFileViewerSelecting([file.url]) }
-            } label: {
-                Image(systemName: "ellipsis")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                NoSearchResults(search: search)
             }
-            .menuStyle(.button)
-            .menuIndicator(.hidden)
-            .fwButton()
-            .controlSize(.small)
-            .fixedSize()
+        } else {
+            Table(nodes, children: \.children, selection: $selection) {
+                TableColumn(l10n.tr("shell.files_name")) { node in
+                    HStack(spacing: 6) {
+                        Image(systemName: node.file == nil ? "folder.fill"
+                              : node.file!.isSettingsFile ? "slider.horizontal.3" : "doc")
+                            .foregroundStyle(node.file == nil || node.file!.isSettingsFile ? Look.accent : .secondary)
+                            .frame(width: 16)
+                        Text(node.name).lineLimit(1).truncationMode(.middle)
+                    }
+                }
+                TableColumn(l10n.tr("shell.files_size")) { node in
+                    Text(ByteCountFormatter.string(fromByteCount: node.size, countStyle: .file))
+                        .foregroundStyle(.secondary).monospacedDigit()
+                }
+                .width(min: 60, ideal: 80, max: 110)
+                TableColumn(l10n.tr("shell.files_modified")) { node in
+                    Text(node.modified?.formatted(date: .abbreviated, time: .shortened) ?? "—")
+                        .foregroundStyle(.secondary)
+                }
+                .width(min: 110, ideal: 150, max: 200)
+            }
+            .scrollContentBackground(.hidden)
+            .contextMenu(forSelectionType: String.self) { ids in
+                if let id = ids.first, let node = node(id) {
+                    if let file = node.file {
+                        Button(file.isSettingsFile ? l10n.tr("app.edit") : l10n.tr("gamefiles.open_as_text")) { editing = file }
+                    }
+                    Button(l10n.tr("app.show_in_finder")) {
+                        NSWorkspace.shared.activateFileViewerSelecting(ids.compactMap { self.node($0)?.url })
+                    }
+                }
+            } primaryAction: { ids in
+                // A double-click edits a settings file, and shows anything else in the Finder.
+                guard let id = ids.first, let node = node(id) else { return }
+                if let file = node.file, file.isSettingsFile { editing = file }
+                else { NSWorkspace.shared.activateFileViewerSelecting([node.url]) }
+            }
         }
     }
 

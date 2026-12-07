@@ -152,7 +152,7 @@ final class ShaderPreparationScheduler: NSObject, ObservableObject {
     // MARK: Shared lists
 
     private func driverBuild(for prefix: Prefix) -> String? {
-        guard let runtime = AppModel.shared.runtimes.first(where: { $0.id == prefix.metadata.runtimeID }) ?? AppModel.shared.runtimes.first
+        guard let runtime = AppModel.shared.runtime(for: prefix)
         else { return nil }
         return ShaderPreparation.machOUUID(of: runtime.root.appendingPathComponent("lib/kosmickrisp/libvulkan_kosmickrisp.dylib"))
     }
