@@ -18,14 +18,20 @@ address, so builds and games with the same engine code are covered. Exactly one 
 patched, once per process; otherwise nothing changes and a warning is logged.
 FW_VKD3D_RE_ENGINE_ALIASING_FIX=0 turns it off.
 
+The original byte goes back at the first Present: the jump only matters while the renderer
+device is set up, and PRAGMATA is protected against changes to its code. With the byte left
+changed it called a corrupted function pointer (an illegal instruction, 0xc000001d, landing on
+a ud2 inside its function-table setup code) about five minutes in, while compiling shaders.
+
 Verified with PRAGMATA (Steam 3357650) on KosmicKrisp: the jump is patched at device creation,
-before the engine reads the setting, and the game runs. Other RE Engine games are untested.
+before the engine reads the setting, put back at the first frame, and the game runs. Other RE
+Engine games are untested.
 
 diff --git a/libs/vkd3d/device.c b/libs/vkd3d/device.c
-index e5c5596..bef5648 100644
+index e5c5596..62d33d0 100644
 --- a/libs/vkd3d/device.c
 +++ b/libs/vkd3d/device.c
-@@ -10669,6 +10669,145 @@ static void d3d12_device_reserve_internal_sparse_queue(struct d3d12_device *devi
+@@ -10669,6 +10669,170 @@ static void d3d12_device_reserve_internal_sparse_queue(struct d3d12_device *devi
      }
  }
  
@@ -104,6 +110,30 @@ index e5c5596..bef5648 100644
 +    return hit;
 +}
 +
++/* The patched jump, put back once the engine has read it (see vkd3d_re_engine_aliasing_fix_done). */
++static BYTE *vkd3d_re_engine_patched_site;
++
++/* PRAGMATA is protected against changes to its code: a byte left changed made it call a
++ * corrupted function pointer (an illegal instruction) minutes later, while compiling shaders.
++ * The jump only matters while the renderer device is set up, which is over by the first
++ * frame presented, so the original byte goes back then. */
++void vkd3d_re_engine_aliasing_fix_done(void)
++{
++    BYTE *site;
++    DWORD old;
++
++    if (!vkd3d_re_engine_patched_site)
++        return;
++    if (!(site = InterlockedExchangePointer((void **)&vkd3d_re_engine_patched_site, NULL)))
++        return;
++    if (!VirtualProtect(site, 1, PAGE_EXECUTE_READWRITE, &old))
++        return;
++    *site = 0x74;
++    VirtualProtect(site, 1, old, &old);
++    FlushInstructionCache(GetCurrentProcess(), site, 2);
++    INFO("RE Engine renderer set up; its code is as it was again (%p).\n", site);
++}
++
 +static void vkd3d_re_engine_aliasing_fix(struct d3d12_device *device)
 +{
 +    static LONG done;
@@ -164,6 +194,7 @@ index e5c5596..bef5648 100644
 +    *(BYTE *)site = 0xeb;
 +    VirtualProtect((void *)site, 1, old, &old);
 +    FlushInstructionCache(GetCurrentProcess(), site, 2);
++    vkd3d_re_engine_patched_site = (BYTE *)site;
 +    INFO("RE Engine without tiled resources tier 2: transient buffer aliasing kept off (%p).\n", site);
 +}
 +#endif
@@ -171,7 +202,7 @@ index e5c5596..bef5648 100644
  static HRESULT d3d12_device_init(struct d3d12_device *device,
          struct vkd3d_instance *instance, const struct vkd3d_device_create_info *create_info)
  {
-@@ -10811,6 +10950,9 @@ static HRESULT d3d12_device_init(struct d3d12_device *device,
+@@ -10811,6 +10975,9 @@ static HRESULT d3d12_device_init(struct d3d12_device *device,
          IUnknown_AddRef(device->parent);
  
      d3d12_device_caps_init(device);
@@ -181,3 +212,32 @@ index e5c5596..bef5648 100644
  
      vkd3d_init_shader_extensions(device);
      vkd3d_compute_shader_interface_key(device);
+diff --git a/libs/vkd3d/swapchain.c b/libs/vkd3d/swapchain.c
+index 672c753..883fb76 100644
+--- a/libs/vkd3d/swapchain.c
++++ b/libs/vkd3d/swapchain.c
+@@ -1256,6 +1256,8 @@ static HRESULT STDMETHODCALLTYPE dxgi_vk_swap_chain_Present(IDXGIVkSwapChain2 *i
+             iface, SyncInterval, PresentFlags, pPresentParameters);
+     (void)pPresentParameters;
+ 
++    vkd3d_re_engine_aliasing_fix_done();
++
+     /* A D3D12 swap chain is not occluded when its window is minimized. Such a
+      * present is queued like any other and paced as if it had been displayed,
+      * so there is nothing for a test present to report. */
+diff --git a/libs/vkd3d/vkd3d_private.h b/libs/vkd3d/vkd3d_private.h
+index 19c1341..f41543d 100644
+--- a/libs/vkd3d/vkd3d_private.h
++++ b/libs/vkd3d/vkd3d_private.h
+@@ -7291,6 +7291,11 @@ bool vkd3d_application_requires_min16_denorms(void);
+ bool vkd3d_application_attempts_complex_multiview(void);
+ void d3d12_device_init_workarounds(struct d3d12_device *device);
+ uint32_t vkd3d_get_instance_application_version(void);
++#ifdef _WIN32
++void vkd3d_re_engine_aliasing_fix_done(void);
++#else
++static inline void vkd3d_re_engine_aliasing_fix_done(void) {}
++#endif
+ 
+ enum vkd3d_application_version_engine
+ {

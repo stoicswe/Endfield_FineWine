@@ -1,0 +1,113 @@
+kk: render pipelines Metal cannot build for ICBs are built without ICB support
+
+FineWine's own change. Patch 0031 builds every render pipeline with indirect command buffer
+support, so that generated (D3D12 ExecuteIndirect) draws can run from a Metal ICB. With that
+support on, Metal's compiler fails some fragment functions: "AGX: second-level indirections not
+handled in EI uniform ABI", then "Failed to create MTLRenderPipelineState: Internal error during
+function compilation". The same pipeline without the support builds. In PRAGMATA (RE Engine,
+vkd3d-proton) twelve fragment shaders with ~160 samples each failed this way; vkd3d-proton
+returned the error to the game, which stopped with "Fatal D3D error (6, E_OUTOFMEMORY)".
+Reproduced outside the game with MTL4Compiler on one of the recorded MSL libraries: fails with
+supportIndirectCommandBuffers on, builds with it off. Patch 0047's stand-in textures are not
+the cause (the shader with those selects removed fails the same way).
+
+When building a render pipeline (or a variant for a pass's attachments) with ICB support fails,
+it is built again without, and the vertex shader is marked (kk_pipeline_handles.gfx.no_icb, set
+before the pipeline is returned). kk_dgc_icb_draw_no then gives "pipeline without indirect
+command buffer support" for it, so its generated draws take the direct path; a preprocessed call
+checks again after its state flush, which may have just built such a variant. A warning is
+logged once per shader.
+
+Generated-by: LLM
+
+diff --git a/src/kosmickrisp/vulkan/kk_cmd_draw.c b/src/kosmickrisp/vulkan/kk_cmd_draw.c
+index bbcbc9e..6550269 100644
+--- a/src/kosmickrisp/vulkan/kk_cmd_draw.c
++++ b/src/kosmickrisp/vulkan/kk_cmd_draw.c
+@@ -3374,6 +3374,11 @@ kk_dgc_icb_draw_no(struct kk_cmd_buffer *cmd, struct kk_draw_command *data)
+    if (!dev->dgc_icb.on)
+       return "off";
+ 
++   /* A render pipeline of the vertex shader was built without ICB support */
++   struct kk_shader *vs = cmd->state.shaders[MESA_SHADER_VERTEX];
++   if (vs && p_atomic_read(&vs->pipeline.gfx.no_icb))
++      return "pipeline without indirect command buffer support";
++
+    /* GS, tessellation and transform feedback emulation: per-sequence
+     * compute passes */
+    if (cmd->state.shaders[MESA_SHADER_TESS_EVAL])
+@@ -3818,6 +3823,18 @@ kk_cmd_draw_preprocessed(struct kk_cmd_buffer *cmd,
+ 
+    kk_flush_gfx_state(cmd);
+ 
++   /* The flush may have just built the pass's pipeline variant, and without
++    * ICB support (kk_new_render_pipeline): then not from the ICB either. */
++   struct kk_shader *fw_vs = cmd->state.shaders[MESA_SHADER_VERTEX];
++   if (fw_vs && p_atomic_read(&fw_vs->pipeline.gfx.no_icb)) {
++      kk_dgc_icb_log_line("FineWine dgc icb: execute, maxSequenceCount %u: "
++                          "preprocessed but done again (pipeline without "
++                          "indirect command buffer support)",
++                          info->maxSequenceCount);
++      kk_cmd_draw_generated(cmd, layout, info);
++      return;
++   }
++
+    if (cmd->state.shaders[MESA_SHADER_FRAGMENT])
+       kk_cmd_barrier_chain_clear_stage(cmd, MTL_STAGE_FRAGMENT);
+    kk_cmd_barrier_chain_clear_stage(cmd, MTL_STAGE_VERTEX);
+diff --git a/src/kosmickrisp/vulkan/kk_shader.c b/src/kosmickrisp/vulkan/kk_shader.c
+index e5e5d13..99362f9 100644
+--- a/src/kosmickrisp/vulkan/kk_shader.c
++++ b/src/kosmickrisp/vulkan/kk_shader.c
+@@ -6,6 +6,7 @@
+  */
+ 
+ #include "kk_shader.h"
++#include "util/u_atomic.h"
+ 
+ #include "kk_cmd_buffer.h"
+ #include "kk_debug.h"
+@@ -2432,6 +2433,26 @@ kk_new_render_pipeline(struct kk_device *device, struct kk_shader *vs,
+       vs->fw_meta ? NULL : kk_shader_compile_begin();
+    mtl_render_pipeline_state *render =
+       mtl_new_render_pipeline(device->mtl_compiler_handle, pipeline_descriptor);
++
++   /* FineWine: Metal's compiler fails some fragment functions only when the
++    * pipeline supports indirect command buffers ("AGX: second-level
++    * indirections not handled in EI uniform ABI", then "Internal error during
++    * function compilation"; PRAGMATA, shaders with ~160 samples). Without the
++    * support the same pipeline builds; its generated draws then take the
++    * direct path. */
++   if (render == NULL && kk_dgc_icb_pipelines(device)) {
++      mtl_render_pipeline_descriptor_set_support_icb(pipeline_descriptor,
++                                                     false);
++      render = mtl_new_render_pipeline(device->mtl_compiler_handle,
++                                       pipeline_descriptor);
++      if (render != NULL) {
++         if (!p_atomic_read(&pipe->gfx.no_icb))
++            mesa_logw("kk: render pipeline built without indirect command "
++                      "buffer support (Metal could not compile it with); "
++                      "its generated draws are not run from one");
++         p_atomic_set(&pipe->gfx.no_icb, true);
++      }
++   }
+    kk_shader_compile_end(fw);
+    mtl_release(pipeline_descriptor);
+    return render;
+diff --git a/src/kosmickrisp/vulkan/kk_shader.h b/src/kosmickrisp/vulkan/kk_shader.h
+index a12a16b..f5f8717 100644
+--- a/src/kosmickrisp/vulkan/kk_shader.h
++++ b/src/kosmickrisp/vulkan/kk_shader.h
+@@ -151,6 +151,12 @@ struct kk_pipeline_handles {
+          mtl_function_descriptor *vertex_function;
+          mtl_function_descriptor *fragment_function;
+          struct kk_render_variants *variants;
++         /* FineWine: set (before it is returned) when one of this shader's
++          * render pipelines had to be built without indirect command buffer
++          * support, which Metal's compiler cannot always give; its
++          * generated draws then do not run from an ICB (kk_dgc_icb_draw_no).
++          * Read with p_atomic_read. */
++         bool no_icb;
+       } gfx;
+       mtl_compute_pipeline_state *cs;
+    };
