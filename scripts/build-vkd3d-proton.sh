@@ -90,6 +90,72 @@ check_arm64x(){   # <dll> <an export it must have>
   [ "$(echo "$out" | grep -c "Name: $sym\$")" = 2 ] || die "$dll does not export $sym for both ARM64 and ARM64EC"
 }
 
+# Thread-local variables without the x18 register. LLVM reads a Windows-on-ARM thread_local
+# through x18 (the TEB), but macOS zeroes x18, so every such read faults and Wine emulates it
+# (runtime patch 0005): dxil-spirv's per-thread allocator does that on every allocation, and
+# shader translation spent most of its time in the signal handler (DS2, PRAGMATA: 5 pipeline
+# threads at ~90% in _sigtramp). With -femulated-tls the compiler calls __emutls_get_address
+# (compiler-rt, TlsGetValue underneath), which reads the TEB without x18. Linked by hand:
+# lld does not find the ARM64EC member of the ARM64X compiler-rt archive, `llvm-ar p` picks the
+# wrong one of the two emutls.c.obj, and ARM64EC code calls the plain __emutls_get_address that
+# the EC object only defines as "#__emutls_get_address" (a stub gives it the plain name).
+emutls_cross_file(){   # prints the path of a meson cross file adding emulated TLS
+  local dir="$BUILD_DIR/vkd3d-proton-emutls" rt
+  rt="$(ls "$MINGW"/lib/clang/*/lib/windows/libclang_rt.builtins-aarch64.a 2>/dev/null | head -1)"
+  [ -f "$rt" ] || die "no libclang_rt.builtins-aarch64.a in $MINGW"
+  rm -rf "$dir"; mkdir -p "$dir"
+  python3 - "$rt" "$dir" <<'PY' || die "could not take emutls out of $rt"
+import sys
+# Takes both emutls.c.obj members (ARM64 and ARM64EC) out of the archive by their full names.
+path, out = sys.argv[1], sys.argv[2]
+data = open(path, 'rb').read()
+assert data[:8] == b'!<arch>\n'
+want = {b'emutls.c.obj': 'emutls-arm64.obj', b'obj.arm64ec/emutls.c.obj': 'emutls-arm64ec.obj'}
+i, longnames = 8, b''
+while i + 60 <= len(data):
+    head = data[i:i+60]; name = head[:16].rstrip(); size = int(head[48:58]); body = data[i+60:i+60+size]
+    if name == b'//':
+        longnames = body
+    else:
+        if name.startswith(b'/') and name[1:].isdigit():
+            o = int(name[1:])
+            e = min(x for x in (longnames.find(b'\n', o), longnames.find(b'\0', o), len(longnames)) if x >= 0)
+            name = longnames[o:e]
+        name = name.rstrip(b'/')
+        if name in want:
+            open(out + '/' + want.pop(name), 'wb').write(body)
+    i += 60 + size + (size & 1)
+sys.exit('missing: ' + ', '.join(n.decode() for n in want) if want else 0)
+PY
+  cat > "$dir/emutls-ec-name.S" <<'ASM'
+    .text
+    .globl __emutls_get_address
+    .p2align 2
+__emutls_get_address:
+    b "#__emutls_get_address"
+ASM
+  "$MINGW/bin/arm64ec-w64-mingw32-clang" -c "$dir/emutls-ec-name.S" -o "$dir/emutls-ec-name.obj" \
+    || die "could not assemble the emutls name stub"
+  local objs="'$dir/emutls-arm64.obj','$dir/emutls-arm64ec.obj','$dir/emutls-ec-name.obj'"
+  cat > "$dir/emutls-cross.txt" <<EOF
+[built-in options]
+c_args = ['-march=armv8.2-a','-mtune=cortex-x3','-marm64x','-femulated-tls']
+cpp_args = ['-march=armv8.2-a','-mtune=cortex-x3','-marm64x','-femulated-tls']
+c_link_args = ['-marm64x',$objs]
+cpp_link_args = ['-marm64x',$objs]
+EOF
+  echo "$dir/emutls-cross.txt"
+}
+
+# Stops if a DLL still reads thread-local variables through x18. A few reads are left in
+# libc++abi's exception globals (__cxa_get_globals), which only run when C++ throws.
+check_no_x18_tls(){   # <dll> <how many reads are allowed>
+  local n
+  n="$("$MINGW/bin/llvm-objdump" -d "$1" | grep -c '\[x18' || true)"
+  [ "$n" -le "$2" ] || die "$1 reads x18 in $n places (at most $2 expected): emulated TLS is not in effect"
+  echo "$(basename "$1"): $n x18 reads"
+}
+
 cmd_build(){
   log "Building vkd3d-proton for ARM64X"
   [ -d "$SRC/.git" ] || die "run 'fetch' first"
@@ -104,13 +170,17 @@ cmd_build(){
   # llvm-mingw's bare clang must not stand in for the Mac's own.
   export PATH="$PATH:$MINGW/bin"
   rm -rf "$OBJ"
-  ( cd "$SRC" && meson setup --cross-file "$SRC/build-arm64x.txt" --buildtype release \
+  local emutls; emutls="$(emutls_cross_file)"
+  # Changed cross-file arguments need a new build folder: `meson --reconfigure` keeps the old.
+  ( cd "$SRC" && meson setup --cross-file "$SRC/build-arm64x.txt" --cross-file "$emutls" --buildtype release \
       -Denable_tests=false -Denable_extras=false "$OBJ" ) \
     > "$BUILD_DIR/vkd3d-proton-setup.log" 2>&1 || die "meson setup failed, see $BUILD_DIR/vkd3d-proton-setup.log"
   ninja -C "$OBJ" libs/d3d12/d3d12.dll libs/d3d12core/d3d12core.dll \
     > "$BUILD_DIR/vkd3d-proton-compile.log" 2>&1 || die "build failed, see $BUILD_DIR/vkd3d-proton-compile.log"
   check_arm64x "$OBJ/libs/d3d12/d3d12.dll" D3D12CreateDevice
   check_arm64x "$OBJ/libs/d3d12core/d3d12core.dll" D3D12GetInterface
+  check_no_x18_tls "$OBJ/libs/d3d12/d3d12.dll" 0
+  check_no_x18_tls "$OBJ/libs/d3d12core/d3d12core.dll" 8
 
   # Staged without the debug information; the copies in the build folder keep theirs.
   rm -rf "$STAGE/aarch64-windows" "$STAGE/licenses"
