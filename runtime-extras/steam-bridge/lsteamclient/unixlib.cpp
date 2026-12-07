@@ -23,6 +23,9 @@ char *g_tmppath;
 struct callback_entry
 {
     struct list entry;
+    callback_before_delivery_func_t before_delivery;
+    callback_set_result_func_t set_result;
+    uint64_t context;
     struct callback callback;
 };
 
@@ -153,6 +156,129 @@ void queue_vtable_callback_0_friends_responded( struct w_iface *w_iface, CSteamI
     pthread_mutex_lock( &callbacks_lock );
     list_add_tail( &callbacks, &entry->entry );
     pthread_mutex_unlock( &callbacks_lock );
+}
+
+void queue_create_connection_signaling_callback( w_create_connection_signaling_callback_func w_func,
+        void *u_ISteamNetworkingSockets, int iface_version, const SteamNetworkingIdentity *identityPeer,
+        int nLocalVirtualPort, int nRemoteVirtualPort, callback_set_result_func_t set_result_func,
+        uint64_t context )
+{
+    uint32_t size = 0;
+    struct callback_entry *entry;
+
+    size += sizeof(struct callback_entry);
+    if (!(entry = (struct callback_entry *)calloc( 1, size ))) return;
+    entry->callback.type = CALL_CREATE_CONNECTION_SIGNALING;
+    size -= offsetof( struct callback_entry, callback );
+    entry->callback.size = size;
+    entry->set_result = set_result_func;
+    entry->context = context;
+
+    entry->callback.create_connection_signaling.w_func = w_func;
+    sprintf( entry->callback.create_connection_signaling.iface_version, "SteamNetworkingSockets%03d", iface_version );
+    entry->callback.create_connection_signaling.u_ISteamNetworkingSockets = (ULONG_PTR)u_ISteamNetworkingSockets;
+    entry->callback.create_connection_signaling.identityPeer = *identityPeer;
+    entry->callback.create_connection_signaling.nLocalVirtualPort = nLocalVirtualPort;
+    entry->callback.create_connection_signaling.nRemoteVirtualPort = nRemoteVirtualPort;
+
+    pthread_mutex_lock( &callbacks_lock );
+    list_add_tail( &callbacks, &entry->entry );
+    pthread_mutex_unlock( &callbacks_lock );
+}
+
+void queue_connection_send_signal( uint64_t win_class,  uint32_t hConn, const SteamNetConnectionInfo_t_153a *info,
+                                   uint32_t cbMsg, const void *msg, callback_before_delivery_func_t before_delivery,
+                                   callback_set_result_func_t set_result_func, uint64_t context )
+{
+    uint32_t msg_size = cbMsg, size = msg_size;
+    struct callback_entry *entry;
+
+    size += sizeof(struct callback_entry);
+    if (!(entry = (struct callback_entry *)calloc( 1, size ))) return;
+    entry->callback.type = CALL_IFACE_VTABLE_0_CONNECTION_SEND_SIGNAL;
+    size -= offsetof( struct callback_entry, callback );
+    entry->callback.size = size;
+    entry->before_delivery = before_delivery;
+    entry->set_result = set_result_func;
+    entry->context = context;
+
+    entry->callback.connection_send_signal.win_class = win_class;
+    entry->callback.connection_send_signal.hConn = hConn;
+    entry->callback.connection_send_signal.info = *info;
+    entry->callback.connection_send_signal.cbMsg = cbMsg;
+    memcpy( (void *)entry->callback.connection_send_signal.msg, msg, cbMsg );
+
+    pthread_mutex_lock( &callbacks_lock );
+    list_add_tail( &callbacks, &entry->entry );
+    pthread_mutex_unlock( &callbacks_lock );
+}
+
+void queue_connection_release( uint64_t win_class, callback_before_delivery_func_t before_delivery,
+                               callback_set_result_func_t set_result_func, uint64_t context )
+{
+    uint32_t size = 0;
+    struct callback_entry *entry;
+
+    size += sizeof(struct callback_entry);
+    if (!(entry = (struct callback_entry *)calloc( 1, size ))) return;
+    entry->callback.type = CALL_IFACE_VTABLE_1_CONNECTION_RELEASE;
+    size -= offsetof( struct callback_entry, callback );
+    entry->callback.size = size;
+    entry->before_delivery = before_delivery;
+    entry->set_result = set_result_func;
+    entry->context = context;
+
+    entry->callback.connection_release.win_class = win_class;
+
+    pthread_mutex_lock( &callbacks_lock );
+    list_add_tail( &callbacks, &entry->entry );
+    pthread_mutex_unlock( &callbacks_lock );
+}
+
+void queue_on_connect_request( uint64_t win_class, uint32_t hconn, const SteamNetworkingIdentity *identityPeer, int nLocalVirtualPort,
+                               callback_set_result_func_t set_result_func, uint64_t context )
+{
+    uint32_t size = 0;
+    struct callback_entry *entry;
+
+    size += sizeof(struct callback_entry);
+    if (!(entry = (struct callback_entry *)calloc( 1, size ))) return;
+    entry->callback.type = CALL_IFACE_VTABLE_0_ON_CONNECT_REQUEST;
+    size -= offsetof( struct callback_entry, callback );
+    entry->callback.size = size;
+    entry->set_result = set_result_func;
+    entry->context = context;
+
+    entry->callback.on_connect_request.win_class = win_class;
+    entry->callback.on_connect_request.hConn = hconn;
+    entry->callback.on_connect_request.identityPeer = *identityPeer;
+    entry->callback.on_connect_request.nLocalVirtualPort = nLocalVirtualPort;
+
+    pthread_mutex_lock( &callbacks_lock );
+    list_add_tail( &callbacks, &entry->entry );
+    pthread_mutex_unlock( &callbacks_lock );
+}
+
+void queue_send_rejection_signal( uint64_t win_class, const SteamNetworkingIdentity *identityPeer, uint32_t cbMsg, const void *msg )
+{
+    uint32_t msg_size = cbMsg, size = msg_size;
+    struct callback_entry *entry;
+
+    size += sizeof(struct callback_entry);
+    if (!(entry = (struct callback_entry *)calloc( 1, size ))) return;
+    entry->callback.type = CALL_IFACE_VTABLE_1_SEND_REJECTION_SIGNAL;
+    size -= offsetof( struct callback_entry, callback );
+    entry->callback.size = size;
+
+    entry->callback.send_rejection_signal.win_class = win_class;
+    entry->callback.send_rejection_signal.identityPeer = *identityPeer;
+    entry->callback.send_rejection_signal.cbMsg = cbMsg;
+    memcpy( (void *)entry->callback.send_rejection_signal.msg, msg, cbMsg );
+
+    pthread_mutex_lock( &callbacks_lock );
+    list_add_tail( &callbacks, &entry->entry );
+    pthread_mutex_unlock( &callbacks_lock );
+
 }
 
 static w_FSteamNetworkingSocketsDebugOutput w_steam_networking_socket_debug_output;
@@ -304,10 +430,21 @@ static NTSTATUS steamclient_next_callback( Params *params, bool wow64 )
     struct list *ptr;
 
     pthread_mutex_lock( &callbacks_lock );
-    if ((ptr = list_head( &callbacks )))
+    while ((ptr = list_head( &callbacks )))
     {
         struct callback_entry *entry = LIST_ENTRY( ptr, struct callback_entry, entry );
 
+        if (entry->before_delivery)
+        {
+            if (!entry->before_delivery( &entry->callback, entry->context ))
+            {
+                list_remove( &entry->entry );
+                free( entry );
+                continue;
+            }
+        }
+        params->set_result_context = entry->context;
+        params->set_result_function = (ULONG_PTR)entry->set_result;
         params->size = entry->callback.size;
         if (params->size <= capacity)
         {
@@ -315,10 +452,20 @@ static NTSTATUS steamclient_next_callback( Params *params, bool wow64 )
             list_remove( &entry->entry );
             free( entry );
         }
+        break;
     }
     pthread_mutex_unlock( &callbacks_lock );
 
     params->_ret = !!ptr;
+    return 0;
+}
+
+template< typename Params >
+static NTSTATUS steamclient_set_callback_result( Params *params, bool wow64 )
+{
+    callback_set_result_func_t func = (callback_set_result_func_t)(ULONG_PTR)params->function;
+
+    func( params->result, params->context );
     return 0;
 }
 
@@ -1031,21 +1178,31 @@ static void url_unescape( WCHAR *s )
 {
     unsigned int i, len;
     unsigned char c, d1, d2;
+    char *tmp, *d;
 
     len = wcslen( s );
     if (len < 3) return;
+    tmp = (char *)malloc( len + 1 );
+    d = tmp;
     for (i = 0; i < len - 3; ++i)
     {
-        if (s[i] != '%') continue;
-        if ((d1 = hexdigit( s[i + 1] )) == 0xff || (d2 = hexdigit( s[i + 2] )) == 0xff)
+        if (s[i] != '%')
         {
-            ERR( "Invalid escape %s.\n", debugstr_wn( s, 3 ) );
+            *d++ = s[i];
             continue;
         }
-        s[i] = d1 * 0x10 + d2;
-        len -= 2;
-        memmove( &s[i + 1], &s[i + 3], (len - i) * sizeof(*s) );
+        if ((d1 = hexdigit( s[i + 1] )) == 0xff || (d2 = hexdigit( s[i + 2] )) == 0xff)
+        {
+            ERR( "Invalid escape %s.\n", debugstr_wn( s, 3 ));
+            continue;
+        }
+        *d++ = d1 * 0x10 + d2;
+        i += 2;
     }
+    for (    ; i <= len; ++i) *d++ = s[i];
+    RtlUTF8ToUnicodeN( s, (len + 1) * sizeof(*s), &len, tmp, strlen( tmp ) + 1 );
+    free( tmp );
+    TRACE( "-> %s.\n", debugstr_w( s ));
 }
 
 char *steamclient_dos_to_unix_path( const char *src, int is_url )
@@ -1126,12 +1283,39 @@ char *steamclient_dos_to_unix_path( const char *src, int is_url )
     }
 
 done:
-    len = strlen( buffer ) + 1;
-    if (!(dst = (char *)malloc( len ))) return NULL;
-    memcpy( dst, buffer, len );
-
+    if (is_url || !IS_ABSOLUTE(src) || !(dst = realpath( buffer, NULL )))
+    {
+        len = strlen( buffer ) + 1;
+        if (!(dst = (char *)malloc( len ))) return NULL;
+        memcpy( dst, buffer, len );
+    }
     TRACE( "-> %s\n", debugstr_a(dst) );
     return dst;
+}
+
+char *steamclient_dos_to_unix_path_fixup_slash( const char *src, int is_url )
+{
+    const char *install_dir_env;
+    char *path, *install_path, *p;
+    size_t len;
+
+    if (!(path = steamclient_dos_to_unix_path( src, is_url ))) return path;
+    if (!(install_dir_env = getenv( "STEAM_COMPAT_INSTALL_PATH" ))) return path;
+    if (!(install_path = realpath( install_dir_env, NULL ))) return path;
+    len = strlen( install_path );
+    if (!memcmp( path, install_path, len ))
+    {
+        p = path + len;
+        if (*p == '/') ++p;
+        while (*p)
+        {
+            if (*p == '/') *p = '\\';
+            ++p;
+        }
+    }
+    free( install_path );
+    TRACE( "-> %s\n", debugstr_a(path) );
+    return path;
 }
 
 void steamclient_free_path( char *path )
@@ -1377,6 +1561,7 @@ void convert_callback_utow( int id, void *u_callback, int u_callback_len, void *
 STEAMCLIENT_UNIX_FUNC( steamclient_init )
 STEAMCLIENT_UNIX_FUNC( steamclient_init_registry )
 STEAMCLIENT_UNIX_FUNC( steamclient_next_callback )
+STEAMCLIENT_UNIX_FUNC( steamclient_set_callback_result )
 STEAMCLIENT_UNIX_FUNC( steamclient_get_unix_buffer )
 STEAMCLIENT_UNIX_FUNC( steamclient_CreateInterface )
 STEAMCLIENT_UNIX_FUNC( steamclient_Steam_GetAPICallResult )

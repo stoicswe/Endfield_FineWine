@@ -30,7 +30,7 @@
 #      and lets a fault on a thread Wine did not create crash the process instead of hanging it
 #      (tests/runtime/native-thread-fault.c)
 #   6a. draws Chinese, Japanese and Korean text, and uses each language's code page when asked
-#      (tests/runtime/cjk.c)
+#      (tests/runtime/cjk.c); "Lucida Console" is a fixed-pitch Mac font (lucida-console.c)
 #   6b. gives the Dock a program's largest icon, drawn as a Mac app icon (tests/runtime/app-icon.c)
 #   6c. with FINEWINE_TEST_ACTIVATE=1 (it switches apps three times): switching to a program does
 #      not make Wine read the displays again when they have not changed (tests/runtime/idle-window.c)
@@ -1476,6 +1476,17 @@ if "$REPO/build/llvm-mingw/bin/aarch64-w64-mingw32-clang" -O1 -mconsole -municod
     *) fail "Chinese, Japanese and Korean text with the Mac dialog font:"; echo "$out" | grep -E "^FAIL" | head -n 5 ;; esac
 else
   fail "could not build tests/runtime/cjk.c"; tail -n 3 "$WORK/cjk-build.log"
+fi
+
+# "Lucida Console" is a Mac monospaced font (runtime patch 0129, from Proton 11.0-3): without
+# it Wine falls back to a proportional font and text laid out in columns overlaps.
+if "$REPO/build/llvm-mingw/bin/aarch64-w64-mingw32-clang" -O1 -o "$WORK/lucida-console.exe" "$REPO/tests/runtime/lucida-console.c" \
+     -lgdi32 >"$WORK/lucida-console-build.log" 2>&1; then
+  out="$("$RT/bin/wine" "$WORK/lucida-console.exe" </dev/null 2>/dev/null | tr -d '\r')"
+  case "$out" in *"lucida-console: ok"*) pass "Lucida Console is a fixed-pitch Mac font" ;;
+    *) fail "Lucida Console:"; echo "$out" | head -n 2 ;; esac
+else
+  fail "could not build tests/runtime/lucida-console.c"; tail -n 3 "$WORK/lucida-console-build.log"
 fi
 
 # The Dock icon (tests/runtime/app-icon.c, icons from tests/runtime/make-icons.py): every size of

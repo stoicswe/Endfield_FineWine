@@ -3,6 +3,9 @@
 Status on 2026-12-04: **built and checked with the runtime's own tests; not tried with the
 games.** Runtime patches 0119 to 0125 and three GameFixes entries, all uncommitted.
 
+Update 2026-12-07: the Steam bridge's lsteamclient and Valve's changes after 2026-12-03 are
+in [52-proton-11.0-3-update.md](52-proton-11.0-3-update.md).
+
 The first port ([34-proton-features.md](34-proton-features.md), runtime 0058/0059) was taken
 from DWProton 11.0-16 (its Wine tree is a snapshot of 2026-10-31, Valve's `proton_11.0` with
 DWProton's additions) and from Valve's `proton` script at tag proton-11.0-2e. This update

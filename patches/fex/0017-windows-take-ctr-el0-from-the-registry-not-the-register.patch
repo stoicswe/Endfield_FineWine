@@ -1,0 +1,62 @@
+windows: take CTR_EL0 from Wine's registry, not from the register (FineWine, macOS)
+
+Local patch. FEX does not accept AI-written code: this is not to be sent upstream.
+
+FEX-2612 ("CPUID: Expose ARM identification registers") reports the host's ID registers in its
+hypervisor CPUID leaves. Both Windows front ends now call GetCPUIDFeatureRegisters() at process
+start, and that reads CTR_EL0 with mrs. Linux and Windows let programs read CTR_EL0; macOS does
+not, so with FEX-2612 every x64 and 32-bit program ended at once with
+EXCEPTION_ILLEGAL_INSTRUCTION inside xtajit64.dll / xtajit.dll (mrs x8, ctr_el0).
+
+The Windows front ends already read every other ID register from Wine's processor key, and FEX
+read CTR_EL0 from there ("CP 5801") before this release; the registry-backed feature reader now
+records that value and GetCPUIDFeatureRegisters() uses it instead of the register.
+
+diff --git a/Source/Common/HostFeatures.h b/Source/Common/HostFeatures.h
+--- a/Source/Common/HostFeatures.h
++++ b/Source/Common/HostFeatures.h
+@@ -698,9 +698,18 @@ public:
+ 
+   FEXCore::CPUID::ARMFeatureRegisters GetCPUIDFeatureRegisters() const {
+     uint64_t CTR = 0;
+-#if defined(ARCHITECTURE_arm64) && !defined(VIXL_SIMULATOR)
+-    __asm volatile("mrs %[ctr], ctr_el0" : [ctr] "=r"(CTR));
++    if (HostCTRKnown) {
++      // FineWine (macOS): the Windows front ends take CTR_EL0 from Wine's processor registry
++      // key ("CP 5801"), as FEX did before; macOS does not let programs read it themselves, and
++      // reading it ended every x64 and 32-bit process with an illegal instruction at start.
++      CTR = HostCTR;
++    } else {
++      // Never on Windows: there the registry reader always sets HostCTR, and an mrs left in the
++      // DLL would only be a trap waiting on macOS (scripts/build-fex.sh counts them).
++#if defined(ARCHITECTURE_arm64) && !defined(VIXL_SIMULATOR) && !defined(_WIN32)
++      __asm volatile("mrs %[ctr], ctr_el0" : [ctr] "=r"(CTR));
+ #endif
++    }
+ 
+     return {
+       .ISAR0 = ISAR0.Get(),
+@@ -728,6 +737,11 @@ public:
+ protected:
+   void FillFeatureFlags();
+ 
++  // FineWine: CTR_EL0 as the host reported it, when it was read from somewhere other than the
++  // register (see GetCPUIDFeatureRegisters).
++  uint64_t HostCTR {};
++  bool HostCTRKnown {};
++
+   uint64_t FeatureBits[(FEXCore::ToUnderlying(Feature::MAX) / (sizeof(uint64_t) * 8)) + 1] {};
+ 
+   void SetFeature(Feature feat) {
+diff --git a/Source/Windows/Common/CPUFeatures.cpp b/Source/Windows/Common/CPUFeatures.cpp
+--- a/Source/Windows/Common/CPUFeatures.cpp
++++ b/Source/Windows/Common/CPUFeatures.cpp
+@@ -60,6 +60,8 @@ public:
+     ZFR0.SetReg(ReadRegU64(Key, "CP 4024"));
+     SMFR0.SetReg(ReadRegU64(Key, "CP 4025"));
+     DCZID.SetReg(Get_DCZID_EL0());
++    HostCTR = ReadRegU64(Key, "CP 5801");
++    HostCTRKnown = true;
+     FillFeatureFlags();
+   }
+ };

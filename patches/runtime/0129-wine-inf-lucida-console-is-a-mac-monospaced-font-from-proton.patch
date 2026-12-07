@@ -1,0 +1,29 @@
+wine.inf: Lucida Console is a Mac monospaced font, from Proton
+
+Proton 11.0-3 ships a generated "Lucida Console" (ValveSoftware/Proton 138d30cc, CW bug 27025:
+Noto Sans Mono with maths and symbol ranges under that name), because a program that asks for
+it on a system without it gets Wine's default font, which is proportional: text laid out in
+columns or measured as one width per character overlaps or runs short. macOS has no Lucida
+Console either (only Lucida Grande, which is proportional). FineWine does not ship generated
+fonts (CJK names are mapped to the Mac's own fonts, patch 0029), so this maps the name the
+same way: Menlo, then Monaco, Andale Mono, Courier New. A real Lucida Console installed in the
+prefix still wins.
+
+Checked by tests/runtime/lucida-console.c: with the replacement the font is fixed-pitch and
+'i' is as wide as 'W'; without it neither holds.
+
+Generated-by: LLM
+
+diff -ru a/loader/wine.inf.in b/loader/wine.inf.in
+--- a/loader/wine.inf.in
++++ b/loader/wine.inf.in
+@@ -1278,6 +1278,9 @@
+ HKCU,Software\Wine\Fonts\Replacements,"BatangChe",0x10000,"AppleMyungjo","Apple SD Gothic Neo","AppleGothic","Arial Unicode MS"
+ HKCU,Software\Wine\Fonts\Replacements,"Gungsuh",0x10000,"AppleMyungjo","Apple SD Gothic Neo","AppleGothic","Arial Unicode MS"
+ HKCU,Software\Wine\Fonts\Replacements,"GungsuhChe",0x10000,"AppleMyungjo","Apple SD Gothic Neo","AppleGothic","Arial Unicode MS"
++; Western, monospaced (from Proton 11.0-3, which ships a generated font of this name; runtime
++; patch 0129)
++HKCU,Software\Wine\Fonts\Replacements,"Lucida Console",0x10000,"Menlo","Monaco","Andale Mono","Courier New"
+ 
+ [LicenseInformation]
+ ; based on information from http://www.geoffchappell.com/notes/windows/license/install.htm

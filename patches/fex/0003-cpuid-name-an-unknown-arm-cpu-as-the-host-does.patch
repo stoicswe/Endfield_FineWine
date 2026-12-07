@@ -10,10 +10,32 @@ core the table does not know. CrossOver's ARM build gets the same through FineWi
 
 FEX's own RegGetValueA takes no flags and returns a string's stored bytes, which are UTF-16.
 
+diff --git a/FEXCore/Source/Interface/Core/CPUID.cpp b/FEXCore/Source/Interface/Core/CPUID.cpp
+--- a/FEXCore/Source/Interface/Core/CPUID.cpp
++++ b/FEXCore/Source/Interface/Core/CPUID.cpp
+@@ -430,6 +430,18 @@ void CPUIDEmu::SetupHostHybridFlag() {
+       }
+     }
+   }
++
++  // FineWine: a CPU the table does not know is called what the host calls it ("Apple M3")
++  // rather than "Unknown ARM CPU". On a Mac that is every CPU: macOS does not tell programs
++  // the CPU's ID, so the table cannot be consulted.
++  const char* HostName = CTX->HostFeatures.HostProductName;
++  if (HostName && HostName[0]) {
++    for (size_t i = 0; i < Cores; ++i) {
++      if (PerCPUData[i].ProductName == ProductNames::ARM_UNKNOWN) {
++        PerCPUData[i].ProductName = HostName;
++      }
++    }
++  }
+ }
+ 
+ #else
 diff --git a/FEXCore/include/FEXCore/Core/HostFeatures.h b/FEXCore/include/FEXCore/Core/HostFeatures.h
 --- a/FEXCore/include/FEXCore/Core/HostFeatures.h
 +++ b/FEXCore/include/FEXCore/Core/HostFeatures.h
-@@ -134,5 +134,10 @@
+@@ -135,5 +135,10 @@ struct HostFeatures {
    // The Linux PID of this process. Useful for punching through perf-top information.
    uint32_t ProcessPID {};
    uint32_t pad2 {};
@@ -24,34 +46,12 @@ diff --git a/FEXCore/include/FEXCore/Core/HostFeatures.h b/FEXCore/include/FEXCo
 +  const char* HostProductName {};
  };
  } // namespace FEXCore
-diff --git a/FEXCore/Source/Interface/Core/CPUID.cpp b/FEXCore/Source/Interface/Core/CPUID.cpp
---- a/FEXCore/Source/Interface/Core/CPUID.cpp
-+++ b/FEXCore/Source/Interface/Core/CPUID.cpp
-@@ -427,6 +427,18 @@
-         PerCPUData[i].ProductName = MIDROption->ProductName ?: ProductNames::ARM_UNKNOWN;
-       } else {
-         PerCPUData[i].ProductName = ProductNames::ARM_UNKNOWN;
-+      }
-+    }
-+  }
-+
-+  // FineWine: a CPU the table does not know is called what the host calls it ("Apple M3")
-+  // rather than "Unknown ARM CPU". On a Mac that is every CPU: macOS does not tell programs
-+  // the CPU's ID, so the table cannot be consulted.
-+  const char* HostName = CTX->HostFeatures.HostProductName;
-+  if (HostName && HostName[0]) {
-+    for (size_t i = 0; i < Cores; ++i) {
-+      if (PerCPUData[i].ProductName == ProductNames::ARM_UNKNOWN) {
-+        PerCPUData[i].ProductName = HostName;
-       }
-     }
-   }
 diff --git a/Source/Windows/Common/CPUFeatures.cpp b/Source/Windows/Common/CPUFeatures.cpp
 --- a/Source/Windows/Common/CPUFeatures.cpp
 +++ b/Source/Windows/Common/CPUFeatures.cpp
-@@ -65,10 +65,28 @@
- 
-   CPUFeaturesFromRegistry Features(Key);
+@@ -83,10 +83,28 @@ FEXCore::HostFeatures CPUFeatures::FetchHostFeatures(bool IsWine, FEXCore::HostF
+     ERROR_AND_DIE_FMT("Couldn't detect CPU features");
+   }
  
 +  // FineWine: Wine fills ProcessorNameString with the host's name for its CPU ("Apple M3").
 +  // CPUID reports it when the CPU's ID is unknown (see HostFeatures::HostProductName).
