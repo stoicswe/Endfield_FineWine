@@ -40,6 +40,9 @@ struct FineWineApp: App {
         // Windows program, or a shortcut app's finewine:// link, must not bring the manager up:
         // the delegate handles those, and the manager is opened only when there is a reason.
         .handlesExternalEvents(matching: [])
+        // SwiftUI lists every Window scene in the Window menu; FineWine's own Window items
+        // (Prefix Manager and the utility windows) stand in for those entries.
+        .commandsRemoved()
         .commands {
             FineWineCommands()
         }
@@ -56,30 +59,35 @@ struct FineWineApp: App {
         .defaultSize(width: 640, height: 560)
         .windowResizability(.contentMinSize)
         .handlesExternalEvents(matching: [])
+        .commandsRemoved()
 
         Window("Bottle Settings", id: "bottle-settings") {
             CrossOverToolsView(tool: .bottleSettings).tint(Look.accent)
         }
         .defaultSize(width: 640, height: 570)
         .windowResizability(.contentMinSize)
+        .commandsRemoved()
 
         Window("Mod Framework (EFMI)", id: "efmi-tools") {
             CrossOverToolsView(tool: .efmi).tint(Look.accent)
         }
         .defaultSize(width: 640, height: 570)
         .windowResizability(.contentMinSize)
+        .commandsRemoved()
 
         Window("Steam / NotProton", id: "notproton-tools") {
             CrossOverToolsView(tool: .notProton).tint(Look.accent)
         }
         .defaultSize(width: 640, height: 510)
         .windowResizability(.contentMinSize)
+        .commandsRemoved()
 
         Window("Metal HUD", id: "metal-hud") {
             CrossOverToolsView(tool: .metalHUD).tint(Look.accent)
         }
         .defaultSize(width: 640, height: 460)
         .windowResizability(.contentMinSize)
+        .commandsRemoved()
 
         Settings {
             SettingsView()
@@ -93,26 +101,185 @@ struct FineWineApp: App {
 }
 
 /// Commands for macOS menu bar (Language switching).
+/// What the manager window offers the menu bar: the prefix it shows and its actions. Nil while
+/// the manager is not the focused window, which greys the menu items out.
+struct ShellActions {
+    var prefix: Prefix?
+    var section: PrefixSection
+    var isHome: Bool
+    var layout: String
+    let goHome: () -> Void
+    let show: (PrefixSection) -> Void
+    let openPanel: (ShellPanel) -> Void
+    let newPrefix: () -> Void
+    let importBottle: () -> Void
+    let setLayout: (String) -> Void
+    let find: () -> Void
+}
+
+extension FocusedValues {
+    @Entry var shellActions: ShellActions?
+}
+
+/// FineWine's menus, arranged as Mac apps arrange theirs: making things in File, Find in Edit,
+/// sections and layout in View, the shown prefix's actions in Prefix, the utility windows in
+/// Window, and Help. Check for Updates sits under About; Settings and Quit are the system's.
 struct FineWineCommands: Commands {
     @ObservedObject private var l10n = LanguageManager.shared
+    @ObservedObject private var model = AppModel.shared
     @Environment(\.openWindow) private var openWindow
+    @FocusedValue(\.shellActions) private var shell
+
+    /// The prefix shown in the manager, as the model has it now.
+    private var prefix: Prefix? { shell?.prefix.flatMap { model.prefix($0.id) } }
+    private var idle: Bool { prefix.map { model.busy[$0.id] == nil } ?? false }
 
     var body: some Commands {
-        // The CrossOver tools (they were in the menu bar panel's wrench menu); the donation link is
-        // in Help, and Quit in the FineWine menu as in every Mac app.
-        CommandMenu(l10n.tr("shell.tools")) {
-            Button("Bottle Settings…") { openWindow(id: "bottle-settings"); NSApp.activate() }
-            Button("Mod Framework (EFMI)…") { openWindow(id: "efmi-tools"); NSApp.activate() }
-            Button("Steam / NotProton…") { openWindow(id: "notproton-tools"); NSApp.activate() }
-            Button("Metal HUD…") { openWindow(id: "metal-hud"); NSApp.activate() }
-        }
-        CommandGroup(after: .help) {
-            Button(l10n.tr("menu.donate")) { NSWorkspace.shared.open(Links.wineDonate) }
-        }
         CommandGroup(after: .appInfo) {
             Button(l10n.tr("update.check_menu")) {
                 Task { await UpdateModel.shared.check(manual: true) }
             }
+        }
+
+        // File
+        CommandGroup(replacing: .newItem) {
+            Button(l10n.tr("shell.add_prefix") + "…") { shell?.newPrefix() }
+                .keyboardShortcut("n")
+                .disabled(shell == nil || model.usableRuntimes.isEmpty)
+            Button(l10n.tr("menu_bar.add_new")) { shell?.openPanel(.addNew) }
+                .keyboardShortcut("n", modifiers: [.command, .shift])
+                .disabled(shell == nil)
+            Divider()
+            Button(l10n.tr("context.run_installer")) {
+                guard let prefix, let url = Panels.chooseExecutable(message: l10n.tr("dialog.choose_executable", prefix.name)) else { return }
+                model.runInstaller(url, in: prefix)
+            }
+            .keyboardShortcut("o")
+            .disabled(!idle)
+            Button(l10n.tr("bottle.import_btn")) { shell?.importBottle() }
+                .disabled(shell == nil || model.usableRuntimes.isEmpty)
+        }
+
+        // Edit: Find searches the window (the text-editing submenus are of no use in this app,
+        // and their own ⌘F would shadow this one).
+        CommandGroup(replacing: .textEditing) {
+            Button(l10n.tr("menu_bar.find")) { shell?.find() }
+                .keyboardShortcut("f")
+                .disabled(shell == nil)
+        }
+
+        // View: the sidebar cannot be hidden, so its item is replaced by the window's pages.
+        CommandGroup(replacing: .sidebar) {
+            Button(l10n.tr("shell.home")) { shell?.goHome() }
+                .keyboardShortcut("0")
+                .disabled(shell == nil)
+            ForEach(Array(PrefixSection.allCases.enumerated()), id: \.element) { index, section in
+                Button(section.title) { shell?.show(section) }
+                    .keyboardShortcut(KeyEquivalent(Character("\(index + 1)")))
+                    .disabled(shell?.prefix == nil)
+            }
+            Divider()
+            Picker(l10n.tr("shell.layout"), selection: Binding(get: { shell?.layout ?? "list" }, set: { shell?.setLayout($0) })) {
+                Text(l10n.tr("menu_bar.as_list")).tag("list")
+                Text(l10n.tr("menu_bar.as_grid")).tag("grid")
+            }
+            .pickerStyle(.inline)
+            .disabled(shell == nil)
+            Divider()
+        }
+
+        // Prefix: what is done to the prefix shown, as its right-click menu offers it.
+        CommandMenu(l10n.tr("menu_bar.prefix")) {
+            Button(l10n.tr("detail.add_program")) {
+                guard let prefix, let url = Panels.chooseExecutable(in: prefix.driveC, message: l10n.tr("dialog.choose_program_in_prefix")) else { return }
+                model.addProgram(Program(name: url.deletingPathExtension().lastPathComponent,
+                                         windowsPath: WindowsPath.windowsPath(for: url, inPrefix: prefix.directory)), to: prefix)
+            }
+            .disabled(!idle)
+            Button(l10n.tr("context.find_programs")) { if let prefix { model.findInstalledPrograms(in: prefix) } }
+                .disabled(!idle)
+            Divider()
+            Button(l10n.tr("menu_bar.tools_panel")) { shell?.openPanel(.tools) }
+                .keyboardShortcut("t", modifiers: [.command, .shift])
+                .disabled(prefix == nil)
+            Menu(l10n.tr("context.wine_tools")) {
+                ForEach(WineTool.allCases) { tool in
+                    Button(tool.displayName) { if let prefix { Task { await model.open(tool, in: prefix) } } }
+                }
+            }
+            .disabled(!idle)
+            Divider()
+            Button(l10n.tr("tools.restart_win_btn")) {
+                if let prefix { Task { await model.wineboot(.restart, in: prefix, status: l10n.tr("splash.restarting_windows")) } }
+            }
+            .disabled(!idle)
+            Button(l10n.tr("tools.update_prefix_btn")) {
+                if let prefix { Task { await model.wineboot(.update, in: prefix, status: l10n.tr("splash.updating")) } }
+            }
+            .disabled(!idle)
+            Button(l10n.tr("context.shut_down")) { if let prefix { Task { await model.shutDown(prefix) } } }
+                .disabled(!idle || !(prefix.map(model.isRunning) ?? false))
+            Button(l10n.tr("context.force_shut_down")) { if let prefix { Task { await model.forceShutDown(prefix) } } }
+                .keyboardShortcut(.escape, modifiers: [.command, .option, .shift])
+                .disabled(!idle)
+            Divider()
+            Button(l10n.tr("context.rename")) {
+                if let prefix, let name = Panels.askForName(title: l10n.tr("dialog.rename_title", prefix.name), current: prefix.name) {
+                    model.rename(prefix, to: name)
+                }
+            }
+            .disabled(!idle)
+            Button(l10n.tr("context.duplicate")) { if let prefix { Task { await model.duplicate(prefix) } } }
+                .keyboardShortcut("d")
+                .disabled(!idle)
+            Menu(l10n.tr("move.menu")) { if let prefix { MoveDestinations(prefix: prefix) } }
+                .disabled(!idle || (prefix.map(model.isRunning) ?? true))
+            Button(l10n.tr("snapshot.take_now")) { if let prefix { Task { await model.takeSnapshot(of: prefix) } } }
+                .disabled(!idle || (prefix.map(model.isRunning) ?? true))
+            Button(l10n.tr("profile.save_from_prefix")) {
+                if let prefix { model.saveProfile(prefix.metadata.settings, suggestedName: prefix.name, markingPrefix: prefix) }
+            }
+            .disabled(!idle)
+            Divider()
+            Button(l10n.tr("app.show_in_finder")) { if let prefix { NSWorkspace.shared.activateFileViewerSelecting([prefix.directory]) } }
+                .keyboardShortcut("r", modifiers: [.command, .shift])
+                .disabled(prefix == nil)
+            Button(l10n.tr("context.show_drive_c")) { if let prefix { NSWorkspace.shared.open(prefix.driveC) } }
+                .disabled(prefix == nil)
+            Button(l10n.tr("context.show_logs")) {
+                guard let prefix else { return }
+                let logs = model.service.logFile(for: prefix, name: "x").deletingLastPathComponent()
+                try? FileManager.default.createDirectory(at: logs, withIntermediateDirectories: true)
+                NSWorkspace.shared.open(logs)
+            }
+            .disabled(prefix == nil)
+            Button(l10n.tr("context.collect_logs")) { if let prefix { Task { await model.collectLogs(for: prefix) } } }
+                .disabled(prefix == nil)
+            Divider()
+            Button(l10n.tr("context.delete")) {
+                guard let prefix, Panels.confirm(title: l10n.tr("context.delete_confirm_title", prefix.name),
+                                                 message: l10n.tr("context.delete_confirm_msg"),
+                                                 action: l10n.tr("context.delete_action")) else { return }
+                Task { await model.delete(prefix) }
+            }
+            .disabled(!idle)
+        }
+
+        // Window: FineWine's utility windows, above the list of open windows.
+        CommandGroup(before: .windowList) {
+            Button(l10n.tr("menu_bar.prefix_manager")) { model.openMainWindow() }
+                .keyboardShortcut("0", modifiers: [.command, .shift])
+            Divider()
+            Button("Bottle Settings") { openWindow(id: "bottle-settings"); NSApp.activate() }
+            Button("Mod Framework (EFMI)") { openWindow(id: "efmi-tools"); NSApp.activate() }
+            Button("Steam / NotProton") { openWindow(id: "notproton-tools"); NSApp.activate() }
+            Button("Metal HUD") { openWindow(id: "metal-hud"); NSApp.activate() }
+            Divider()
+        }
+
+        // Help: FineWine has no help book, so the empty Help item is replaced.
+        CommandGroup(replacing: .help) {
+            Button(l10n.tr("menu.donate")) { NSWorkspace.shared.open(Links.wineDonate) }
         }
     }
 }

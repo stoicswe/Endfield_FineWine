@@ -1183,3 +1183,12 @@
 "storage.empty" = "This folder is empty.";
 "storage.counts" = "Files: %1$@ · Folders: %2$@";
 "storage.open_folder" = "Open Folder";
+
+/* The Mac menu bar */
+"menu_bar.add_new" = "Add New…";
+"menu_bar.find" = "Find…";
+"menu_bar.as_list" = "Prefixes as List";
+"menu_bar.as_grid" = "Prefixes as Grid";
+"menu_bar.prefix" = "Prefix";
+"menu_bar.tools_panel" = "Tools…";
+"menu_bar.prefix_manager" = "Prefix Manager";

@@ -112,3 +112,27 @@ each language's existing words (프리픽스, 容器, حاوية, 執行階段 �
 - By hand: every click path (panels, menus in pills, Filters, grid sidebar, table
   double-click), keyboard use (Escape, ⌘F, Return in the panels), VoiceOver, and right-to-left
   (Arabic) layout of the toolbar and panels.
+
+## The Mac menu bar
+
+Arranged as Mac apps arrange theirs (`FineWineCommands`, FineWineApp.swift). The manager window
+publishes a `ShellActions` focused value (its prefix, section, layout and actions); items that
+need it are greyed out when the manager is not the focused window.
+
+| Menu | Items |
+|---|---|
+| FineWine | About, Check for Updates…, Settings… (⌘,), Hide, Quit |
+| File | New Prefix… ⌘N, Add New… ⇧⌘N, Run Installer… ⌘O, Import CrossOver Bottle… |
+| Edit | Undo/Redo, Cut/Copy/Paste, Select All, Find… ⌘F (opens the toolbar search) |
+| View | Home ⌘0, Programs/Configuration/Game Files/Details ⌘1–⌘4, Prefixes as List/Grid, full screen |
+| Prefix | Add Program, Find Installed Programs · Tools… ⇧⌘T, Wine Tools ▸ · Restart Windows, Update Prefix, Shut Down, Force Shut Down ⌥⇧⌘⎋ · Rename, Duplicate ⌘D, Move To ▸, Take Snapshot, Save as Profile · Show in Finder ⇧⌘R, Show C: Drive, Show Logs, Collect Logs · Delete |
+| Window | Minimize/Zoom, Prefix Manager ⇧⌘0, Bottle Settings, Mod Framework (EFMI), Steam / NotProton, Metal HUD, the open windows |
+| Help | Donate |
+
+- The old custom "Tools" menu (CrossOver utility windows) moved to the Window menu; the View
+  menu's sidebar toggle is replaced, since the sidebar cannot be hidden.
+- Edit's text-editing submenus (Find, Spelling, Substitutions …) are replaced by one Find item:
+  their own ⌘F would shadow the window search.
+- Delete has no shortcut on purpose: ⌘⌫ would fire while typing in a text field.
+- Every Window scene has `.commandsRemoved()`, so SwiftUI does not list them a second time in the Window menu.
+- Not checked by eye.

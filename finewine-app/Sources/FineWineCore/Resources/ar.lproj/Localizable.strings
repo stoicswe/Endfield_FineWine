@@ -1049,3 +1049,12 @@
 "storage.empty" = "هذا المجلد فارغ.";
 "storage.counts" = "الملفات: %1$@ · المجلدات: %2$@";
 "storage.open_folder" = "فتح المجلد";
+
+/* The Mac menu bar */
+"menu_bar.add_new" = "إضافة جديد…";
+"menu_bar.find" = "بحث…";
+"menu_bar.as_list" = "الحاويات كقائمة";
+"menu_bar.as_grid" = "الحاويات كشبكة";
+"menu_bar.prefix" = "الحاوية";
+"menu_bar.tools_panel" = "الأدوات…";
+"menu_bar.prefix_manager" = "مدير الحاويات";

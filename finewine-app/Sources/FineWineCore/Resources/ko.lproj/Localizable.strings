@@ -1054,3 +1054,12 @@
 "storage.empty" = "이 폴더는 비어 있습니다.";
 "storage.counts" = "파일: %1$@ · 폴더: %2$@";
 "storage.open_folder" = "폴더 열기";
+
+/* The Mac menu bar */
+"menu_bar.add_new" = "새로 추가…";
+"menu_bar.find" = "찾기…";
+"menu_bar.as_list" = "프리픽스를 목록으로 보기";
+"menu_bar.as_grid" = "프리픽스를 격자로 보기";
+"menu_bar.prefix" = "프리픽스";
+"menu_bar.tools_panel" = "도구…";
+"menu_bar.prefix_manager" = "프리픽스 관리자";

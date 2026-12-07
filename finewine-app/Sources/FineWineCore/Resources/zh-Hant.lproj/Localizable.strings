@@ -1054,3 +1054,12 @@
 "storage.empty" = "此檔案夾是空的。";
 "storage.counts" = "檔案：%1$@ · 檔案夾：%2$@";
 "storage.open_folder" = "打開檔案夾";
+
+/* The Mac menu bar */
+"menu_bar.add_new" = "新增⋯";
+"menu_bar.find" = "尋找⋯";
+"menu_bar.as_list" = "以列表顯示容器";
+"menu_bar.as_grid" = "以格狀顯示容器";
+"menu_bar.prefix" = "容器";
+"menu_bar.tools_panel" = "工具⋯";
+"menu_bar.prefix_manager" = "容器管理器";
