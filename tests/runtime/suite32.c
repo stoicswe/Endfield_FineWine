@@ -138,7 +138,16 @@ static void test_memory(void)
     if (map) CloseHandle( map );
 
     check( VirtualQuery( &stack_var, &info, sizeof(info) ) && (char *)info.BaseAddress <= (char *)&stack_var, "memory: the stack is queryable" );
-    check( (ULONG_PTR)GetModuleHandleA( NULL ) == 0x400000, "memory: the program is at its own base (0x400000)" );
+    {
+        /* Since Wine 12 an executable built with a dynamic base is moved, as Windows does (ASLR);
+         * one without stays at the base it asks for. */
+        const BYTE *base = (const BYTE *)GetModuleHandleA( NULL );
+        const IMAGE_NT_HEADERS32 *nt = (const IMAGE_NT_HEADERS32 *)(base + ((const IMAGE_DOS_HEADER *)base)->e_lfanew);
+        if (nt->OptionalHeader.DllCharacteristics & IMAGE_DLLCHARACTERISTICS_DYNAMIC_BASE)
+            check( !((ULONG_PTR)base & 0xffff), "memory: the program is at a 64 KB boundary (dynamic base)" );
+        else
+            check( (ULONG_PTR)base == nt->OptionalHeader.ImageBase, "memory: the program is at its own base" );
+    }
 }
 
 /* ---- files, registry, environment ---- */

@@ -15,7 +15,7 @@ Checked with tests/runtime/suite32.c (a library with a missing import, loaded 30
 Portal started through the Steam bridge.
 
 diff --git a/dlls/ntdll/loader.c b/dlls/ntdll/loader.c
-index c681d843..6e0b77cf 100644
+index fdd69bd3..6e76a4c5 100644
 --- a/dlls/ntdll/loader.c
 +++ b/dlls/ntdll/loader.c
 @@ -2258,7 +2258,7 @@ done:
