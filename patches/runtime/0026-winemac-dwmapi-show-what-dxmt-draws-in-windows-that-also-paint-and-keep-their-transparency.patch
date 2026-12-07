@@ -23,16 +23,287 @@ a subclass that knows better. Such a window is not given FineWine's own round co
 draws its shape itself. This is the fix patches/x64/stage1-macos 0009 and 0010 made for
 CrossOver's Wine, done again for this one.
 
-diff --git a/dlls/winemac.drv/window.c b/dlls/winemac.drv/window.c
---- a/dlls/winemac.drv/window.c
-+++ b/dlls/winemac.drv/window.c
-@@ -298,10 +298,43 @@
-         macdrv_window_use_per_pixel_alpha(data->cocoa_window, per_pixel_alpha);
-         data->per_pixel_alpha = per_pixel_alpha;
+diff --git a/dlls/dwmapi/dwmapi_main.c b/dlls/dwmapi/dwmapi_main.c
+index 49e05cd2..46baf674 100644
+--- a/dlls/dwmapi/dwmapi_main.c
++++ b/dlls/dwmapi/dwmapi_main.c
+@@ -164,6 +164,18 @@ HRESULT WINAPI DwmEnableBlurBehindWindow(HWND hWnd, const DWM_BLURBEHIND *pBlurB
+ {
+     FIXME("%p %p\n", hWnd, pBlurBuf);
+ 
++    /* HACK: There is no DWM to composite the window's alpha.  Mark the window, so
++     * the Mac driver can have the window server do it, and let the driver know
++     * through a no-op SetWindowPos().  The call still fails as before. */
++    if (pBlurBuf && (pBlurBuf->dwFlags & DWM_BB_ENABLE) &&
++        !GetPropW(hWnd, L"__wine_dwm_blur_behind") != !pBlurBuf->fEnable)
++    {
++        if (pBlurBuf->fEnable) SetPropW(hWnd, L"__wine_dwm_blur_behind", ULongToHandle(1));
++        else RemovePropW(hWnd, L"__wine_dwm_blur_behind");
++        SetWindowPos(hWnd, 0, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER |
++                     SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_NOSENDCHANGING);
++    }
++
+     return E_NOTIMPL;
+ }
+ 
+diff --git a/dlls/winemac.drv/cocoa_window.m b/dlls/winemac.drv/cocoa_window.m
+index a6594b38..c7a6d67c 100644
+--- a/dlls/winemac.drv/cocoa_window.m
++++ b/dlls/winemac.drv/cocoa_window.m
+@@ -257,9 +257,26 @@ @interface WineMetalView : WineBaseView
+ }
+ 
+     - (id) initWithFrame:(NSRect)frame device:(id<MTLDevice>)device;
++    - (void) updateCompositesAlpha;
+ 
+ @end
+ 
++/* FineWine: a Metal layer that stays see-through where its picture is, when its window is one
++ * Windows would have composited (see macdrv_window_composite_alpha). DXMT declares every
++ * layer opaque; it cannot know. */
++@interface WineMetalLayer : CAMetalLayer
++@property (atomic) BOOL compositesAlpha;
++@end
++
++@implementation WineMetalLayer
++    @synthesize compositesAlpha;
++
++    - (void) setOpaque:(BOOL)opaque
++    {
++        [super setOpaque:opaque && !self.compositesAlpha];
++    }
++@end
++
+ 
+ @interface WineContentView : WineBaseView <NSTextInput, NSViewLayerContentScaleDelegate>
+ {
+@@ -292,6 +309,8 @@ - (void) wine_getBackingSize:(int*)outBackingSize;
+     - (void) wine_setBackingSize:(const int*)newBackingSize;
+ 
+     - (WineMetalView*) newMetalViewWithDevice:(id<MTLDevice>)device;
++    - (BOOL) hasMetalDescendant;
++    - (void) updateCompositesAlpha;
+     - (void) addCALayerHostViewWithContextId:(CAContextID)contextId;
+     - (void) removeCALayerHostView:(CAContextID)contextId;
+ 
+@@ -317,6 +336,7 @@ @interface WineWindow ()
+     - (void) wine_updateRoundedCorners;
+ 
+ @property (nonatomic) BOOL usePerPixelAlpha;
++@property (nonatomic) BOOL compositesAlpha;
+ 
+ @property (assign, nonatomic) void* ime_update;
+ @property (nonatomic) BOOL commandDone;
+@@ -433,6 +453,14 @@ - (void) updateLayer
+         if (window.closing)
+             return;
+ 
++        /* FineWine: the window surface sits behind the Metal view and has no alpha, so it
++         * would show (white) wherever the swap chain's picture is transparent. */
++        if (window.compositesAlpha && [self hasMetalDescendant])
++        {
++            layer.contents = nil;
++            return;
++        }
++
+         layer.position = surfaceRect.origin;
+         layer.contents = _ioSurface;
+         [window windowDidDrawContent];
+@@ -580,6 +608,29 @@ - (void) wine_setBackingSize:(const int*)newBackingSize
+         }
      }
+ 
++    - (BOOL) hasMetalDescendant
++    {
++        if (_metalView)
++            return YES;
++        for (WineContentView* view in [self subviews])
++        {
++            if ([view isKindOfClass:[WineContentView class]] && [view hasMetalDescendant])
++                return YES;
++        }
++        return NO;
++    }
++
++    - (void) updateCompositesAlpha
++    {
++        [_metalView updateCompositesAlpha];
++        for (WineContentView* view in [self subviews])
++        {
++            if ([view isKindOfClass:[WineContentView class]])
++                [view updateCompositesAlpha];
++        }
++        [self setNeedsDisplay:YES];
++    }
++
+     - (WineMetalView*) newMetalViewWithDevice:(id<MTLDevice>)device
+     {
+         if (_metalView) return _metalView;
+@@ -589,6 +640,11 @@ - (WineMetalView*) newMetalViewWithDevice:(id<MTLDevice>)device
+         [self setAutoresizesSubviews:YES];
+         [self addSubview:view positioned:NSWindowBelow relativeTo:nil];
+         _metalView = view;
++        if (((WineWindow*)self.window).compositesAlpha)
++        {
++            [view updateCompositesAlpha];
++            [[self.window contentView] setNeedsDisplay:YES];
++        }
+ 
+         [(WineWindow*)self.window windowDidDrawContent];
+ 
+@@ -875,7 +931,7 @@ - (void) setRetinaMode:(BOOL)mode
+ 
+     - (CALayer*) makeBackingLayer
+     {
+-        CAMetalLayer *layer = [CAMetalLayer layer];
++        WineMetalLayer *layer = [WineMetalLayer layer];
+         layer.device = _device;
+         layer.framebufferOnly = YES;
+         layer.magnificationFilter = kCAFilterNearest;
+@@ -893,7 +949,31 @@ - (CALayer*) makeBackingLayer
+ 
+     - (BOOL) isOpaque
+     {
+-        return YES;
++        return !((WineWindow*)self.window).compositesAlpha;
++    }
++
++    /* FineWine: see macdrv_window_composite_alpha. */
++    - (void) updateCompositesAlpha
++    {
++        BOOL compositesAlpha = ((WineWindow*)self.window).compositesAlpha;
++        WineMetalLayer* layer = (WineMetalLayer*)self.layer;
++
++        if (![layer isKindOfClass:[WineMetalLayer class]]) return;
++        layer.compositesAlpha = compositesAlpha;
++        layer.backgroundColor = CGColorGetConstantColor(compositesAlpha ? kCGColorClear : kCGColorBlack);
++        layer.opaque = !compositesAlpha;
++    }
++
++    /* The view is made before it is in its window, which is where the answer comes from. */
++    - (void) viewDidMoveToWindow
++    {
++        [super viewDidMoveToWindow];
++        [self updateCompositesAlpha];
++        if (((WineWindow*)self.window).compositesAlpha)
++        {
++            [[self.window contentView] setNeedsDisplay:YES];
++            [(WineWindow*)self.window checkTransparency];
++        }
+     }
+ 
+ @end
+@@ -906,7 +986,7 @@ @implementation WineWindow
+     @synthesize disabled, noForeground, preventsAppActivation, floating, fullscreen, fakingClose, closing, latentParentWindow, hwnd, queue;
+     @synthesize drawnSinceShown;
+     @synthesize shapeChangedSinceLastDraw;
+-    @synthesize usePerPixelAlpha;
++    @synthesize usePerPixelAlpha, compositesAlpha;
+     @synthesize ime_update, commandDone;
+     @synthesize contentViewMaskLayer;
+ 
+@@ -2036,6 +2116,7 @@ - (BOOL) wine_wantsRoundedCorners
+         if (screen && NSWidth(frame) >= NSWidth(screen.frame) && NSHeight(frame) >= NSHeight(screen.frame) - 40) return NO;
+         if ([self level] > NSFloatingWindowLevel) return NO;
+         if (view.layer.mask || [view hasShape] || self.usePerPixelAlpha) return NO;
++        if (self.compositesAlpha) return NO;   /* such a window draws its own shape */
+         return YES;
+     }
+ 
+@@ -2057,6 +2138,7 @@ - (BOOL) needsTransparency
+     {
+         WineContentView *view = self.contentView;
+         return roundedCorners || self.contentView.layer.mask || [view hasShape] || self.usePerPixelAlpha ||
++                self.compositesAlpha ||
+                 (gl_surface_mode == GL_SURFACE_BEHIND && [view hasGLDescendant]);
+     }
+ 
+@@ -3619,6 +3701,27 @@ void macdrv_set_window_alpha(WineWindow *window, CGFloat alpha)
+ }
+ }
+ 
++/***********************************************************************
++ *              macdrv_window_composite_alpha
++ *
++ * FineWine: make the window's Metal views non-opaque, so the window server composites
++ * their alpha as Windows' DWM would have. For windows that asked for "blur behind", which is
++ * how a program with a translucent or rounded Direct3D window (a Qt launcher) gets one.
++ */
++void macdrv_window_composite_alpha(WineWindow *window, bool composite_alpha)
++{
++@autoreleasepool
++{
++    OnMainThread(^{
++        window.compositesAlpha = composite_alpha;
++        [(WineContentView*)window.contentView updateCompositesAlpha];
++        [window wine_updateRoundedCorners];
++        [window checkTransparency];
++        [window invalidateShadow];
++    });
++}
 +}
 +
-+
+ /***********************************************************************
+  *              macdrv_window_use_per_pixel_alpha
+  */
+diff --git a/dlls/winemac.drv/macdrv.h b/dlls/winemac.drv/macdrv.h
+index 45d6cf53..094bf544 100644
+--- a/dlls/winemac.drv/macdrv.h
++++ b/dlls/winemac.drv/macdrv.h
+@@ -198,6 +198,7 @@ extern void macdrv_SetLayeredWindowAttributes(HWND hwnd, COLORREF key, BYTE alph
+ extern BOOL macdrv_GetWindowStyleMasks(HWND hwnd, UINT style, UINT ex_style, UINT *style_mask, UINT *ex_style_mask);
+ extern struct client_surface *macdrv_CreateClientSurface(HWND hwnd, int pixel_format, BOOL raw);
+ extern D3DKMT_HANDLE macdrv_CreateD3DKMTResource(D3DDDIFORMAT format, SIZE size, D3DKMT_HANDLE *global);
++extern BOOL macdrv_finewine_is_dxmt_view(WineContentView *view);
+ extern BOOL macdrv_CreateWindowSurface(HWND hwnd, BOOL layered, const RECT *surface_rect, struct window_surface **surface);
+ extern void macdrv_WindowPosChanged(HWND hwnd, HWND insert_after, HWND owner_hint, UINT swp_flags,
+                                     const struct window_rects *new_rects, struct window_surface *surface);
+@@ -246,6 +247,7 @@ extern void macdrv_ime_set_text(HWND hwnd, CFStringRef text, bool complete,
+     unsigned int        layered : 1;            /* is window layered and with valid attributes? */
+     unsigned int        ulw_layered : 1;        /* has UpdateLayeredWindow() been called for window? */
+     unsigned int        per_pixel_alpha : 1;    /* is window using per-pixel alpha? */
++    unsigned int        composite_alpha : 1;    /* FineWine: does the window server composite its Metal alpha? */
+     unsigned int        minimized : 1;          /* is window minimized? */
+     unsigned int        fullscreen : 1;         /* is the window visible rect fullscreen? (unrelated to native AppKit/Cocoa fullscreen) */
+ };
+diff --git a/dlls/winemac.drv/macdrv_cocoa.h b/dlls/winemac.drv/macdrv_cocoa.h
+index e6161319..4a51d03c 100644
+--- a/dlls/winemac.drv/macdrv_cocoa.h
++++ b/dlls/winemac.drv/macdrv_cocoa.h
+@@ -459,6 +459,7 @@ extern void macdrv_order_cocoa_window(WineWindow *window, WineWindow *prev,
+ extern void macdrv_set_window_shape(WineWindow *window, const CGRect *rects, int count);
+ extern void macdrv_set_window_alpha(WineWindow *window, CGFloat alpha);
+ extern void macdrv_window_use_per_pixel_alpha(WineWindow *window, bool use_per_pixel_alpha);
++extern void macdrv_window_composite_alpha(WineWindow *window, bool composite_alpha);
+ extern void macdrv_set_window_mask(WineWindow *window, CGRect rect);
+ extern void macdrv_give_cocoa_window_focus(WineWindow *window, bool activate);
+ extern void macdrv_set_window_min_max_sizes(WineWindow *window, CGSize min_size, CGSize max_size);
+diff --git a/dlls/winemac.drv/surface.c b/dlls/winemac.drv/surface.c
+index 916733c3..91d8ea7c 100644
+--- a/dlls/winemac.drv/surface.c
++++ b/dlls/winemac.drv/surface.c
+@@ -178,7 +178,12 @@ static BOOL macdrv_surface_flush(struct window_surface *window_surface, const RE
+      * content in the window_surface */
+     if ((data = get_win_data(window_surface->hwnd)))
+     {
+-        if (data->client_view)
++        /* FineWine: not a view DXMT presents into. Wine's own Direct3D and OpenGL say so each
++         * time they present, which shows their view again; DXMT presents straight to Metal and
++         * never says, so a view of its that was hidden here stayed hidden: one ordinary paint
++         * (Qt fills its window once when it starts) and the window was blank for good, with
++         * frames still being presented into it. */
++        if (data->client_view && !macdrv_finewine_is_dxmt_view(data->client_view))
+         {
+             macdrv_set_view_hidden(data->client_view, TRUE);
+             data->client_view = NULL;
+diff --git a/dlls/winemac.drv/window.c b/dlls/winemac.drv/window.c
+index 92d0da8d..3a48d068 100644
+--- a/dlls/winemac.drv/window.c
++++ b/dlls/winemac.drv/window.c
+@@ -301,6 +301,39 @@ static void sync_window_opacity(struct macdrv_win_data *data, BYTE alpha,
+ }
+ 
+ 
 +/***********************************************************************
 + *              window_composites_alpha
 + *
@@ -46,10 +317,10 @@ diff --git a/dlls/winemac.drv/window.c b/dlls/winemac.drv/window.c
 +{
 +    static const WCHAR prop[] = {'_','_','w','i','n','e','_','d','w','m','_','b','l','u','r','_','b','e','h','i','n','d',0};
 +    return NtUserGetProp(hwnd, prop) != NULL;
- }
- 
- 
- /***********************************************************************
++}
++
++
++/***********************************************************************
 + *              sync_window_composite_alpha
 + */
 +static void sync_window_composite_alpha(struct macdrv_win_data *data)
@@ -66,11 +337,10 @@ diff --git a/dlls/winemac.drv/window.c b/dlls/winemac.drv/window.c
 +}
 +
 +
-+/***********************************************************************
+ /***********************************************************************
   *              sync_window_min_max_info
   */
- static void sync_window_min_max_info(HWND hwnd)
-@@ -490,6 +523,8 @@
+@@ -490,6 +523,8 @@ static void create_cocoa_window(struct macdrv_win_data *data)
      /* set the window opacity */
      if (!NtUserGetLayeredWindowAttributes(data->hwnd, &key, &alpha, &layered_flags)) layered_flags = 0;
      sync_window_opacity(data, alpha, FALSE, layered_flags);
@@ -79,16 +349,16 @@ diff --git a/dlls/winemac.drv/window.c b/dlls/winemac.drv/window.c
  
  done:
      if (win_rgn) NtGdiDeleteObjectApp(win_rgn);
-@@ -1071,6 +1106,8 @@
- 
+@@ -1084,6 +1119,8 @@ static void macdrv_client_surface_destroy(struct client_surface *client)
      if (surface->metal_swapchain) macdrv_destroy_swapchain(surface->metal_swapchain);
  }
-+
-+static void finewine_dxmt_show_remaining(HWND hwnd, struct client_surface *leaving, BOOL detaching);
  
++static void finewine_dxmt_show_remaining(HWND hwnd, struct client_surface *leaving, BOOL detaching);
++
  static void macdrv_client_surface_detach(struct client_surface *client)
  {
-@@ -1091,6 +1128,8 @@
+     struct macdrv_client_surface *surface = impl_from_client_surface(client);
+@@ -1103,6 +1140,8 @@ static void macdrv_client_surface_detach(struct client_surface *client)
  
          macdrv_dispose_view(surface->cocoa_view);
      }
@@ -97,18 +367,18 @@ diff --git a/dlls/winemac.drv/window.c b/dlls/winemac.drv/window.c
  }
  
  static void macdrv_client_surface_update(struct client_surface *client)
-@@ -1647,6 +1686,10 @@
- 
+@@ -1663,6 +1702,10 @@ void macdrv_WindowPosChanged(HWND hwnd, HWND insert_after, HWND owner_hint, UINT
      TRACE("win %p/%p new_rects %s style %08x flags %08x surface %p\n", hwnd, data->cocoa_window,
            debugstr_window_rects(new_rects), new_style, swp_flags, surface);
-+
+ 
 +    /* FineWine: dwmapi asks for this with a SetWindowPos() that changes nothing, when a
 +     * program turns "blur behind" on or off for the window. */
 +    sync_window_composite_alpha(data);
- 
++
      if (!data->cocoa_window) goto done;
  
-@@ -2238,9 +2281,56 @@
+     if (data->on_screen)
+@@ -2213,9 +2256,56 @@ static struct
      WineContentView        *client_view;
      WineMetalView          *metal_view;
      struct client_surface  *surface;
@@ -116,7 +386,7 @@ diff --git a/dlls/winemac.drv/window.c b/dlls/winemac.drv/window.c
  } finewine_dxmt_views[32];
 +static unsigned int finewine_dxmt_order;
  static pthread_mutex_t finewine_dxmt_mutex = PTHREAD_MUTEX_INITIALIZER;
-+
+ 
 +/* A window shows one client view at a time, the one last presented, and hides the one before.
 + * Programs make more than one on a window and let some go again: a second swap chain, or an
 + * OpenGL or Vulkan surface made only to see what the graphics card can do (Qt does both when
@@ -130,7 +400,7 @@ diff --git a/dlls/winemac.drv/window.c b/dlls/winemac.drv/window.c
 +{
 +    struct client_surface *remaining = NULL;
 +    unsigned int i, order = 0;
- 
++
 +    pthread_mutex_lock(&finewine_dxmt_mutex);
 +    for (i = 0; i < ARRAY_SIZE(finewine_dxmt_views); i++)
 +        if (finewine_dxmt_views[i].surface && finewine_dxmt_views[i].metal_view &&
@@ -165,7 +435,7 @@ diff --git a/dlls/winemac.drv/window.c b/dlls/winemac.drv/window.c
  static struct finewine_dxmt_win_data *finewine_dxmt_get_win_data(HWND hwnd)
  {
      struct finewine_dxmt_win_data *ret;
-@@ -2263,6 +2353,7 @@
+@@ -2238,6 +2328,7 @@ static struct finewine_dxmt_win_data *finewine_dxmt_get_win_data(HWND hwnd)
          finewine_dxmt_views[i].surface = client;
          finewine_dxmt_views[i].client_view = ret->client_cocoa_view;
          finewine_dxmt_views[i].metal_view = NULL;
@@ -173,7 +443,7 @@ diff --git a/dlls/winemac.drv/window.c b/dlls/winemac.drv/window.c
          break;
      }
      pthread_mutex_unlock(&finewine_dxmt_mutex);
-@@ -2333,7 +2424,12 @@
+@@ -2308,7 +2399,12 @@ static void finewine_dxmt_release_metal_view(WineMetalView *metal_view)
          }
      pthread_mutex_unlock(&finewine_dxmt_mutex);
      macdrv_view_release_metal_view(metal_view);
@@ -187,273 +457,3 @@ diff --git a/dlls/winemac.drv/window.c b/dlls/winemac.drv/window.c
  }
  
  /* The members and their order are DXMT's (src/winemetal/unix/winemetal_unix.c); it uses the
-diff --git a/dlls/winemac.drv/surface.c b/dlls/winemac.drv/surface.c
---- a/dlls/winemac.drv/surface.c
-+++ b/dlls/winemac.drv/surface.c
-@@ -124,7 +124,12 @@
-      * content in the window_surface */
-     if ((data = get_win_data(window_surface->hwnd)))
-     {
--        if (data->client_view)
-+        /* FineWine: not a view DXMT presents into. Wine's own Direct3D and OpenGL say so each
-+         * time they present, which shows their view again; DXMT presents straight to Metal and
-+         * never says, so a view of its that was hidden here stayed hidden: one ordinary paint
-+         * (Qt fills its window once when it starts) and the window was blank for good, with
-+         * frames still being presented into it. */
-+        if (data->client_view && !macdrv_finewine_is_dxmt_view(data->client_view))
-         {
-             macdrv_set_view_hidden(data->client_view, TRUE);
-             data->client_view = NULL;
-diff --git a/dlls/winemac.drv/macdrv.h b/dlls/winemac.drv/macdrv.h
---- a/dlls/winemac.drv/macdrv.h
-+++ b/dlls/winemac.drv/macdrv.h
-@@ -196,6 +196,7 @@
- extern BOOL macdrv_WindowPosChanging(HWND hwnd, UINT swp_flags, BOOL shaped, const struct window_rects *rects);
- extern BOOL macdrv_GetWindowStyleMasks(HWND hwnd, UINT style, UINT ex_style, UINT *style_mask, UINT *ex_style_mask);
- extern struct client_surface *macdrv_CreateClientSurface(HWND hwnd, int pixel_format, BOOL raw);
-+extern BOOL macdrv_finewine_is_dxmt_view(WineContentView *view);
- extern BOOL macdrv_CreateWindowSurface(HWND hwnd, BOOL layered, const RECT *surface_rect, struct window_surface **surface);
- extern void macdrv_WindowPosChanged(HWND hwnd, HWND insert_after, HWND owner_hint, UINT swp_flags,
-                                     const struct window_rects *new_rects, struct window_surface *surface);
-@@ -240,6 +241,7 @@
-     unsigned int        layered : 1;            /* is window layered and with valid attributes? */
-     unsigned int        ulw_layered : 1;        /* has UpdateLayeredWindow() been called for window? */
-     unsigned int        per_pixel_alpha : 1;    /* is window using per-pixel alpha? */
-+    unsigned int        composite_alpha : 1;    /* FineWine: does the window server composite its Metal alpha? */
-     unsigned int        minimized : 1;          /* is window minimized? */
-     unsigned int        fullscreen : 1;         /* is the window visible rect fullscreen? (unrelated to native AppKit/Cocoa fullscreen) */
- };
-diff --git a/dlls/winemac.drv/macdrv_cocoa.h b/dlls/winemac.drv/macdrv_cocoa.h
---- a/dlls/winemac.drv/macdrv_cocoa.h
-+++ b/dlls/winemac.drv/macdrv_cocoa.h
-@@ -492,6 +492,7 @@
- extern void macdrv_set_window_shape(WineWindow *window, const CGRect *rects, int count);
- extern void macdrv_set_window_alpha(WineWindow *window, CGFloat alpha);
- extern void macdrv_window_use_per_pixel_alpha(WineWindow *window, bool use_per_pixel_alpha);
-+extern void macdrv_window_composite_alpha(WineWindow *window, bool composite_alpha);
- extern void macdrv_set_window_mask(WineWindow *window, CGRect rect);
- extern void macdrv_give_cocoa_window_focus(WineWindow *window, bool activate);
- extern void macdrv_set_window_min_max_sizes(WineWindow *window, CGSize min_size, CGSize max_size);
-diff --git a/dlls/winemac.drv/cocoa_window.m b/dlls/winemac.drv/cocoa_window.m
---- a/dlls/winemac.drv/cocoa_window.m
-+++ b/dlls/winemac.drv/cocoa_window.m
-@@ -237,10 +237,27 @@
- }
- 
-     - (id) initWithFrame:(NSRect)frame device:(id<MTLDevice>)device;
-+    - (void) updateCompositesAlpha;
- 
- @end
- 
-+/* FineWine: a Metal layer that stays see-through where its picture is, when its window is one
-+ * Windows would have composited (see macdrv_window_composite_alpha). DXMT declares every
-+ * layer opaque; it cannot know. */
-+@interface WineMetalLayer : CAMetalLayer
-+@property (atomic) BOOL compositesAlpha;
-+@end
- 
-+@implementation WineMetalLayer
-+    @synthesize compositesAlpha;
-+
-+    - (void) setOpaque:(BOOL)opaque
-+    {
-+        [super setOpaque:opaque && !self.compositesAlpha];
-+    }
-+@end
-+
-+
- @interface WineContentView : WineBaseView <NSTextInput, NSViewLayerContentScaleDelegate>
- {
-     CGRect surfaceRect;
-@@ -272,6 +289,8 @@
-     - (void) wine_setBackingSize:(const int*)newBackingSize;
- 
-     - (WineMetalView*) newMetalViewWithDevice:(id<MTLDevice>)device;
-+    - (BOOL) hasMetalDescendant;
-+    - (void) updateCompositesAlpha;
-     - (void) addCALayerHostViewWithContextId:(CAContextID)contextId;
-     - (void) removeCALayerHostView:(CAContextID)contextId;
- 
-@@ -297,6 +316,7 @@
-     - (void) wine_updateRoundedCorners;
- 
- @property (nonatomic) BOOL usePerPixelAlpha;
-+@property (nonatomic) BOOL compositesAlpha;
- 
- @property (assign, nonatomic) void* ime_update;
- @property (nonatomic) BOOL commandDone;
-@@ -412,7 +432,15 @@
-             return;
- 
-         if (window.closing)
-+            return;
-+
-+        /* FineWine: the window surface sits behind the Metal view and has no alpha, so it
-+         * would show (white) wherever the swap chain's picture is transparent. */
-+        if (window.compositesAlpha && [self hasMetalDescendant])
-+        {
-+            layer.contents = nil;
-             return;
-+        }
- 
-         imageRect = layer.bounds;
-         imageRect.origin.x *= layer.contentsScale;
-@@ -574,6 +602,29 @@
-         }
-     }
- 
-+    - (BOOL) hasMetalDescendant
-+    {
-+        if (_metalView)
-+            return YES;
-+        for (WineContentView* view in [self subviews])
-+        {
-+            if ([view isKindOfClass:[WineContentView class]] && [view hasMetalDescendant])
-+                return YES;
-+        }
-+        return NO;
-+    }
-+
-+    - (void) updateCompositesAlpha
-+    {
-+        [_metalView updateCompositesAlpha];
-+        for (WineContentView* view in [self subviews])
-+        {
-+            if ([view isKindOfClass:[WineContentView class]])
-+                [view updateCompositesAlpha];
-+        }
-+        [self setNeedsDisplay:YES];
-+    }
-+
-     - (WineMetalView*) newMetalViewWithDevice:(id<MTLDevice>)device
-     {
-         if (_metalView) return _metalView;
-@@ -583,6 +634,11 @@
-         [self setAutoresizesSubviews:YES];
-         [self addSubview:view positioned:NSWindowBelow relativeTo:nil];
-         _metalView = view;
-+        if (((WineWindow*)self.window).compositesAlpha)
-+        {
-+            [view updateCompositesAlpha];
-+            [[self.window contentView] setNeedsDisplay:YES];
-+        }
- 
-         [(WineWindow*)self.window windowDidDrawContent];
- 
-@@ -861,7 +917,7 @@
- 
-     - (CALayer*) makeBackingLayer
-     {
--        CAMetalLayer *layer = [CAMetalLayer layer];
-+        WineMetalLayer *layer = [WineMetalLayer layer];
-         layer.device = _device;
-         layer.framebufferOnly = YES;
-         layer.magnificationFilter = kCAFilterNearest;
-@@ -879,7 +935,31 @@
- 
-     - (BOOL) isOpaque
-     {
--        return YES;
-+        return !((WineWindow*)self.window).compositesAlpha;
-+    }
-+
-+    /* FineWine: see macdrv_window_composite_alpha. */
-+    - (void) updateCompositesAlpha
-+    {
-+        BOOL compositesAlpha = ((WineWindow*)self.window).compositesAlpha;
-+        WineMetalLayer* layer = (WineMetalLayer*)self.layer;
-+
-+        if (![layer isKindOfClass:[WineMetalLayer class]]) return;
-+        layer.compositesAlpha = compositesAlpha;
-+        layer.backgroundColor = CGColorGetConstantColor(compositesAlpha ? kCGColorClear : kCGColorBlack);
-+        layer.opaque = !compositesAlpha;
-+    }
-+
-+    /* The view is made before it is in its window, which is where the answer comes from. */
-+    - (void) viewDidMoveToWindow
-+    {
-+        [super viewDidMoveToWindow];
-+        [self updateCompositesAlpha];
-+        if (((WineWindow*)self.window).compositesAlpha)
-+        {
-+            [[self.window contentView] setNeedsDisplay:YES];
-+            [(WineWindow*)self.window checkTransparency];
-+        }
-     }
- 
- @end
-@@ -892,7 +972,7 @@
-     @synthesize disabled, noForeground, preventsAppActivation, floating, fullscreen, fakingClose, closing, latentParentWindow, hwnd, queue;
-     @synthesize drawnSinceShown;
-     @synthesize shapeChangedSinceLastDraw;
--    @synthesize usePerPixelAlpha;
-+    @synthesize usePerPixelAlpha, compositesAlpha;
-     @synthesize ime_update, commandDone;
-     @synthesize contentViewMaskLayer;
- 
-@@ -2031,6 +2111,7 @@
-         if (screen && NSWidth(frame) >= NSWidth(screen.frame) && NSHeight(frame) >= NSHeight(screen.frame) - 40) return NO;
-         if ([self level] > NSFloatingWindowLevel) return NO;
-         if (view.layer.mask || [view hasShapeImage] || self.usePerPixelAlpha) return NO;
-+        if (self.compositesAlpha) return NO;   /* such a window draws its own shape */
-         return YES;
-     }
- 
-@@ -2052,6 +2133,7 @@
-     {
-         WineContentView *view = self.contentView;
-         return roundedCorners || self.contentView.layer.mask || [view hasShapeImage] || self.usePerPixelAlpha ||
-+                self.compositesAlpha ||
-                 (gl_surface_mode == GL_SURFACE_BEHIND && [view hasGLDescendant]);
-     }
- 
-@@ -3565,6 +3647,27 @@
- {
-     OnMainThread(^{
-         [window setAlphaValue:alpha];
-+    });
-+}
-+}
-+
-+/***********************************************************************
-+ *              macdrv_window_composite_alpha
-+ *
-+ * FineWine: make the window's Metal views non-opaque, so the window server composites
-+ * their alpha as Windows' DWM would have. For windows that asked for "blur behind", which is
-+ * how a program with a translucent or rounded Direct3D window (a Qt launcher) gets one.
-+ */
-+void macdrv_window_composite_alpha(WineWindow *window, bool composite_alpha)
-+{
-+@autoreleasepool
-+{
-+    OnMainThread(^{
-+        window.compositesAlpha = composite_alpha;
-+        [(WineContentView*)window.contentView updateCompositesAlpha];
-+        [window wine_updateRoundedCorners];
-+        [window checkTransparency];
-+        [window invalidateShadow];
-     });
- }
- }
-diff --git a/dlls/dwmapi/dwmapi_main.c b/dlls/dwmapi/dwmapi_main.c
---- a/dlls/dwmapi/dwmapi_main.c
-+++ b/dlls/dwmapi/dwmapi_main.c
-@@ -163,6 +163,18 @@
- HRESULT WINAPI DwmEnableBlurBehindWindow(HWND hWnd, const DWM_BLURBEHIND *pBlurBuf)
- {
-     FIXME("%p %p\n", hWnd, pBlurBuf);
-+
-+    /* HACK: There is no DWM to composite the window's alpha.  Mark the window, so
-+     * the Mac driver can have the window server do it, and let the driver know
-+     * through a no-op SetWindowPos().  The call still fails as before. */
-+    if (pBlurBuf && (pBlurBuf->dwFlags & DWM_BB_ENABLE) &&
-+        !GetPropW(hWnd, L"__wine_dwm_blur_behind") != !pBlurBuf->fEnable)
-+    {
-+        if (pBlurBuf->fEnable) SetPropW(hWnd, L"__wine_dwm_blur_behind", ULongToHandle(1));
-+        else RemovePropW(hWnd, L"__wine_dwm_blur_behind");
-+        SetWindowPos(hWnd, 0, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER |
-+                     SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_NOSENDCHANGING);
-+    }
- 
-     return E_NOTIMPL;
- }

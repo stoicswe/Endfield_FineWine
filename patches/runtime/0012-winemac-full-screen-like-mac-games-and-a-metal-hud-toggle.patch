@@ -21,12 +21,12 @@ developerHUDProperties then decide whether it is drawn. FINEWINE_METAL_HUD says 
 starts shown or hidden. Without MTL_HUD_ENABLED the menu item is disabled.
 
 diff --git a/dlls/winemac.drv/cocoa_app.h b/dlls/winemac.drv/cocoa_app.h
-index 1132545..ce64e52 100644
+index c92e5527..ef01b204 100644
 --- a/dlls/winemac.drv/cocoa_app.h
 +++ b/dlls/winemac.drv/cocoa_app.h
 @@ -129,6 +129,12 @@ - (NSPoint) flippedMouseLocation:(NSPoint)point;
- 
      - (WineWindow*) frontWineWindow;
+     - (BOOL) isAnyWineWindowVisible;
      - (void) adjustWindowLevels;
 +
 +    /* FineWine: Metal's performance overlay. See cocoa_app.m. */
@@ -38,10 +38,10 @@ index 1132545..ce64e52 100644
  
      - (BOOL) handleEvent:(NSEvent*)anEvent;
 diff --git a/dlls/winemac.drv/cocoa_app.m b/dlls/winemac.drv/cocoa_app.m
-index 0e3cbb5..a439ae3 100644
+index 26e38c32..f6ee2ee8 100644
 --- a/dlls/winemac.drv/cocoa_app.m
 +++ b/dlls/winemac.drv/cocoa_app.m
-@@ -299,6 +299,19 @@ - (void) transformProcessToForeground:(BOOL)activateIfTransformed
+@@ -300,6 +300,19 @@ - (void) transformProcessToForeground:(BOOL)activateIfTransformed
              [item setSubmenu:submenu];
              [mainMenu addItem:item];
  
@@ -61,7 +61,7 @@ index 0e3cbb5..a439ae3 100644
              [NSApp setMainMenu:mainMenu];
              [NSApp setWindowsMenu:submenu];
  
-@@ -700,8 +713,101 @@ - (void) adjustWindowLevels
+@@ -678,8 +691,101 @@ - (void) adjustWindowLevels
          [self adjustWindowLevels:[NSApp isActive]];
      }
  
@@ -163,7 +163,7 @@ index 0e3cbb5..a439ae3 100644
          if (capture_displays_for_fullscreen && [NSApp isActive])
          {
              BOOL anyFullscreen = FALSE;
-@@ -1803,6 +1909,16 @@ - (BOOL) handleEvent:(NSEvent*)anEvent
+@@ -1781,6 +1887,16 @@ - (BOOL) handleEvent:(NSEvent*)anEvent
              [self handleScrollWheel:anEvent];
              ret = mouseCaptureWindow != nil;
          }
@@ -181,7 +181,7 @@ index 0e3cbb5..a439ae3 100644
          {
              // -[NSApplication sendEvent:] seems to consume presses of the Help
 diff --git a/dlls/winemac.drv/cocoa_window.h b/dlls/winemac.drv/cocoa_window.h
-index a5ee46d..e77177a 100644
+index 466ee870..009492d9 100644
 --- a/dlls/winemac.drv/cocoa_window.h
 +++ b/dlls/winemac.drv/cocoa_window.h
 @@ -25,6 +25,17 @@
@@ -215,10 +215,10 @@ index a5ee46d..e77177a 100644
      NSPoint dragStartPosition;
      NSPoint dragWindowStartPosition;
 diff --git a/dlls/winemac.drv/cocoa_window.m b/dlls/winemac.drv/cocoa_window.m
-index 1ec3729..f45efcb 100644
+index b29b057d..216c66b8 100644
 --- a/dlls/winemac.drv/cocoa_window.m
 +++ b/dlls/winemac.drv/cocoa_window.m
-@@ -85,6 +85,19 @@ static NSUInteger style_mask_for_features(const struct macdrv_window_features* w
+@@ -87,6 +87,19 @@ static NSUInteger style_mask_for_features(const struct macdrv_window_features* w
  }
  
  
@@ -238,7 +238,7 @@ index 1ec3729..f45efcb 100644
  static BOOL frame_intersects_screens(NSRect frame, NSArray* screens)
  {
      NSScreen* screen;
-@@ -849,6 +862,13 @@ - (CALayer*) makeBackingLayer
+@@ -863,6 +876,13 @@ - (CALayer*) makeBackingLayer
          layer.magnificationFilter = kCAFilterNearest;
          layer.backgroundColor = CGColorGetConstantColor(kCGColorBlack);
          layer.contentsScale = retina_on ? 2.0 : 1.0;
@@ -252,7 +252,7 @@ index 1ec3729..f45efcb 100644
          return layer;
      }
  
-@@ -1009,9 +1029,10 @@ - (void) adjustFullScreenBehavior:(NSWindowCollectionBehavior)behavior
+@@ -1023,9 +1043,10 @@ - (void) adjustFullScreenBehavior:(NSWindowCollectionBehavior)behavior
      {
          NSUInteger style = [self styleMask];
  
@@ -265,7 +265,7 @@ index 1ec3729..f45efcb 100644
          {
              behavior |= NSWindowCollectionBehaviorFullScreenPrimary;
              behavior &= ~NSWindowCollectionBehaviorFullScreenAuxiliary;
-@@ -1111,7 +1132,9 @@ - (NSInteger) minimumLevelForActive:(BOOL)active
+@@ -1125,7 +1146,9 @@ - (NSInteger) minimumLevelForActive:(BOOL)active
  
              captured = (fullscreen || [self screen]) && [[WineApplicationController sharedController] areDisplaysCaptured];
  
@@ -276,7 +276,7 @@ index 1ec3729..f45efcb 100644
              {
                  if (captured)
                      level = CGShieldingWindowLevel() + 1; /* Need +1 or we don't get mouse moves */
-@@ -1679,6 +1702,11 @@ - (void) orderBelow:(WineWindow*)prev orAbove:(WineWindow*)next activate:(BOOL)a
+@@ -1690,6 +1713,11 @@ - (void) orderBelow:(WineWindow*)prev orAbove:(WineWindow*)next activate:(BOOL)a
                  [controller adjustWindowLevels];
              }
  
@@ -288,7 +288,7 @@ index 1ec3729..f45efcb 100644
              if (pendingMinimize)
              {
                  [self setStyleMask:([self styleMask] | NSWindowStyleMaskMiniaturizable)];
-@@ -1761,6 +1789,21 @@ - (void) updateFullscreen
+@@ -1766,6 +1794,21 @@ - (void) updateFullscreen
          NSRect contentRect = [self contentRectForFrameRect:self.wine_fractionalFrame];
          BOOL nowFullscreen = !([self styleMask] & NSWindowStyleMaskFullScreen) && screen_covered_by_rect(contentRect, [NSScreen screens]);
  
@@ -310,7 +310,7 @@ index 1ec3729..f45efcb 100644
          if (nowFullscreen != fullscreen)
          {
              WineApplicationController* controller = [WineApplicationController sharedController];
-@@ -1773,6 +1816,35 @@ - (void) updateFullscreen
+@@ -1778,6 +1821,35 @@ - (void) updateFullscreen
          }
      }
  
@@ -346,7 +346,7 @@ index 1ec3729..f45efcb 100644
      - (void) setFrameAndWineFrame:(NSRect)frame
      {
          [self setFrame:frame display:YES];
-@@ -1811,6 +1883,25 @@ - (void) setFrameFromWine:(NSRect)contentRect
+@@ -1816,6 +1888,25 @@ - (void) setFrameFromWine:(NSRect)contentRect
          [queue discardEventsMatchingMask:event_mask_for_type(WINDOW_FRAME_CHANGED)
                                 forWindow:self];
  
@@ -372,7 +372,7 @@ index 1ec3729..f45efcb 100644
          if (!NSIsEmptyRect(contentRect))
          {
              NSRect frame, oldFrame;
-@@ -2722,6 +2813,12 @@ - (void) windowDidEnterFullScreen:(NSNotification*)notification
+@@ -2732,6 +2823,12 @@ - (void) windowDidEnterFullScreen:(NSNotification*)notification
          enteredFullScreenTime = [[NSProcessInfo processInfo] systemUptime];
          if (pendingOrderOut)
              [self doOrderOut];
@@ -385,8 +385,8 @@ index 1ec3729..f45efcb 100644
      }
  
      - (void) windowDidExitFullScreen:(NSNotification*)notification
-@@ -2737,6 +2834,8 @@ - (void) windowDidFailToEnterFullScreen:(NSWindow*)window
-     {
+@@ -2751,6 +2848,8 @@ - (void) windowDidFailToEnterFullScreen:(NSWindow*)window
+ 
          enteringFullScreen = FALSE;
          enteredFullScreenTime = 0;
 +        autoFullScreen = autoFullScreenExitPending = FALSE;
@@ -394,9 +394,9 @@ index 1ec3729..f45efcb 100644
          if (pendingOrderOut)
              [self doOrderOut];
      }
-@@ -2868,6 +2967,13 @@ - (void) windowWillEnterFullScreen:(NSNotification*)notification
-     - (void) windowWillExitFullScreen:(NSNotification*)notification
-     {
+@@ -2894,6 +2993,13 @@ - (void) windowWillExitFullScreen:(NSNotification*)notification
+         TRACE("win %p/%p\n", self.hwnd, self);
+ 
          exitingFullScreen = TRUE;
 +        if (autoFullScreen)
 +        {

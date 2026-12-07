@@ -298,7 +298,7 @@
 "config.appearance_card" = "모양 및 스타일";
 "config.appearance_footnote" = "Wine 도구를 포함하여 표준 Windows 컨트롤을 사용하는 프로그램에 적용됩니다. 창 프레임은 macOS가 그리며, 자체 UI를 렌더링하는 게임은 영향받지 않습니다.";
 "config.mac_appearance_title" = "macOS 스타일 일치";
-"config.mac_appearance_desc" = "Windows 컨트롤에 Mac의 라이트/다크 모드 색상, 강조 색상 및 시스템 폰트를 적용하고, 버튼·체크박스·진행 막대·스크롤 막대를 Mac 방식으로 그립니다.";
+"config.mac_appearance_desc" = "Windows 컨트롤에 Mac의 라이트/다크 모드 색상과 강조 색상을 적용하고, 버튼·체크박스·진행 막대·스크롤 막대를 Mac 방식으로 그립니다.";
 "config.mac_icons_title" = "Mac 스타일 앱 아이콘";
 "config.mac_icons_desc" = "프로그램이 가진 가장 큰 크기의 아이콘을 Mac 앱 아이콘의 둥근 사각형 위에 Dock에 표시합니다. 앞으로 만드는 바로 가기 앱도 같게 표시됩니다.";
 "config.mac_file_dialogs_title" = "Mac 열기 및 저장 패널";
@@ -309,6 +309,12 @@
 "config.mac_menus_desc" = "프로그램의 오른쪽 클릭 메뉴, 트레이 아이콘 메뉴와 드롭다운 목록을 Mac 메뉴로 표시합니다. 프로그램이 직접 그리는 메뉴나 목록은 Windows 방식 그대로 표시됩니다.";
 "config.mac_menu_bar_title" = "Mac 메뉴 막대의 메뉴";
 "config.mac_menu_bar_desc" = "창이 앞에 있을 때 창의 메뉴 막대를 창 안이 아니라 Mac 메뉴 막대에 표시합니다.";
+"config.native_troubleshooting_title" = "문제 해결: Mac 구성 요소";
+"config.native_troubleshooting_desc" = "Wine 자체의 창, 대화상자, 컨트롤은 항상 Mac의 구성 요소를 사용합니다. 프로그램이 제대로 동작하지 않을 때만 끄십시오.";
+"config.mac_font_title" = "Wine 창에 Mac 시스템 서체 사용";
+"config.mac_font_desc" = "Wine 자체의 대화상자와 도구에 Mac 시스템 서체를 Mac 크기로 사용합니다. 프로그램의 서체는 바뀌지 않습니다.";
+"config.mac_progress_title" = "Mac 진행 상황 패널";
+"config.mac_progress_desc" = "Wine 자체의 진행 창(프리픽스 업데이트, 파일 복사, Wine Mono 또는 Gecko 설치)을 Mac 패널로 표시합니다.";
 "config.mac_pickers_title" = "Mac 색상 및 서체 패널";
 "config.mac_pickers_desc" = "프로그램이 색상이나 서체를 물을 때 Mac 패널을 표시합니다. 프로그램이 직접 바꾼 대화 상자는 Windows 방식 그대로 표시됩니다.";
 "config.mac_shell_title" = "Dock 진행률 및 알림";

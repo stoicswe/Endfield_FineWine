@@ -298,7 +298,7 @@
 "config.appearance_card" = "外觀樣式";
 "config.appearance_footnote" = "適用於使用標準 Windows 控制項目的介面（包含 Wine 工具）。視窗邊框與標題列由 macOS 繪製。遊戲自繪介面不受影響。";
 "config.mac_appearance_title" = "符合 macOS 風格";
-"config.mac_appearance_desc" = "Windows 原生控制項目自動套用 macOS 的淺色或深色外觀、輔色與系統字體，按鈕、核取方塊、進度列與捲軸也以 Mac 的方式繪製。";
+"config.mac_appearance_desc" = "Windows 原生控制項目自動套用 macOS 的淺色或深色外觀與輔色，按鈕、核取方塊、進度列與捲軸也以 Mac 的方式繪製。";
 "config.mac_icons_title" = "Mac 風格的應用程式圖像";
 "config.mac_icons_desc" = "程式在 Dock 中以其最大尺寸的圖像顯示，並放在與 Mac 應用程式相同的圓角方形上。此後建立的捷徑應用程式也會一致。";
 "config.mac_file_dialogs_title" = "Mac 打開與儲存面板";
@@ -309,6 +309,12 @@
 "config.mac_menus_desc" = "程式的右鍵選單、系統匣圖示選單與下拉式清單會以 Mac 選單顯示。程式自行繪製的選單或清單仍維持 Windows 樣式。";
 "config.mac_menu_bar_title" = "在 Mac 選單列中顯示選單";
 "config.mac_menu_bar_desc" = "視窗在最前方時，其選單列會顯示在 Mac 的選單列中，而不是視窗內。";
+"config.native_troubleshooting_title" = "疑難排解：Mac 元件";
+"config.native_troubleshooting_desc" = "Wine 本身的視窗、對話框與控制項目一律使用 Mac 的原生元件。只有在程式因此出問題時才關閉。";
+"config.mac_font_title" = "Wine 視窗使用 Mac 系統字體";
+"config.mac_font_desc" = "Wine 本身的對話框與工具以 Mac 的字級使用 Mac 系統字體。程式自己的字體不變。";
+"config.mac_progress_title" = "Mac 進度面板";
+"config.mac_progress_desc" = "Wine 本身的進度視窗（更新前綴、拷貝檔案、安裝 Wine Mono 或 Gecko）以 Mac 面板顯示。";
 "config.mac_pickers_title" = "Mac 顏色與字體面板";
 "config.mac_pickers_desc" = "程式要求選擇顏色或字體時，顯示 Mac 內建的面板。程式自訂過的對話方塊仍維持 Windows 樣式。";
 "config.mac_shell_title" = "Dock 進度與通知";

@@ -16,8 +16,8 @@
 # Format: KEY=value, one per line; # starts a comment.
 
 # Wine (scripts/build-finewine-runtime.sh), from gitlab.winehq.org/wine/wine
-WINE_TAG=wine-11.21
-WINE_COMMIT=2528aff26208257fdbf980666a4f0e66d47563ce
+WINE_TAG=wine-12.0-rc1
+WINE_COMMIT=42c95e676ec8d00245af5839d39ba330dc6576d0
 
 # FEX, x64 emulation (scripts/build-fex.sh), from github.com/FEX-Emu/FEX
 # release FEX-2612 (tag FEX-2612, 2026-12-04)
@@ -160,7 +160,7 @@ VKD3D_PROTON_GIT=https://github.com/HansKristian-Work/vkd3d-proton.git
 VKD3D_PROTON_COMMIT=71cae091b06571e51446cf2a937f0b04c237c04d
 
 # Wine Mono, Wine's .NET Framework (scripts/build-wine-mono.sh), the release archive from
-# dl.winehq.org/wine/wine-mono, the version Wine 11.21 asks for (WINE_MONO_VERSION in
+# dl.winehq.org/wine/wine-mono, the version Wine 12.0-rc1 asks for (WINE_MONO_VERSION in
 # dlls/mscoree/mscoree_private.h). The arm64 archive holds the ARM64, x86_64 and x86 builds of
 # libmono, so ARM64, x64 (ARM64EC) and 32-bit programs all find theirs. Unpacked into the
 # runtime's share/wine/mono, where Wine looks before offering a download. MIT / LGPL; see the

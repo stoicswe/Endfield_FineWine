@@ -14,6 +14,7 @@ program is an app without a Dock icon that owns one clear pixel of window and en
 process does. Windows' own programs get none. FINEWINE_GAME_PRESENCE=0 turns it off.
 
 diff --git a/dlls/winemac.drv/cocoa_app.m b/dlls/winemac.drv/cocoa_app.m
+index 93315e99..147557c5 100644
 --- a/dlls/winemac.drv/cocoa_app.m
 +++ b/dlls/winemac.drv/cocoa_app.m
 @@ -21,6 +21,7 @@
@@ -24,11 +25,10 @@ diff --git a/dlls/winemac.drv/cocoa_app.m b/dlls/winemac.drv/cocoa_app.m
  #import <objc/runtime.h>
  
  #import "cocoa_app.h"
-@@ -117,6 +118,74 @@
- 
+@@ -119,6 +120,74 @@ - (void) applicationDidBecomeActive:(NSNotification *)notification;
  // FineWine: the program's own name, and making macOS use it.
  static NSString* finewineApplicationName;
-+
+ 
 +// FineWine: the program's Windows file with its folder ("Arknights Endfield/Endfield.exe").
 +static NSString* finewineProgramFile;
 +
@@ -96,10 +96,11 @@ diff --git a/dlls/winemac.drv/cocoa_app.m b/dlls/winemac.drv/cocoa_app.m
 +    }
 +    while (waitpid(child, &status, 0) == -1 && errno == EINTR) ;
 +}
- 
++
  static void finewine_apply_application_name(void)
  {
-@@ -496,6 +565,7 @@
+     // LaunchServices keeps the name the Dock, the app switcher, Force Quit and Activity
+@@ -497,6 +566,7 @@ - (void) transformProcessToForeground:(BOOL)activateIfTransformed
  
              // FineWine: the program goes by its own name (see macdrv_set_application_name).
              finewine_apply_application_name();
@@ -107,10 +108,11 @@ diff --git a/dlls/winemac.drv/cocoa_app.m b/dlls/winemac.drv/cocoa_app.m
  
              // Application menu
              submenu = [[[NSMenu alloc] initWithTitle:WineLocalizedString(STRING_MENU_WINE)] autorelease];
-@@ -3170,6 +3240,18 @@
+@@ -3147,6 +3217,18 @@ void macdrv_set_application_name(CFStringRef name)
+         finewineApplicationName = [(NSString*)name copy];
  }
  
- /***********************************************************************
++/***********************************************************************
 + *              macdrv_set_program_file
 + *
 + * FineWine: the program's Windows file with its folder, for finewine_start_presence().
@@ -122,14 +124,14 @@ diff --git a/dlls/winemac.drv/cocoa_app.m b/dlls/winemac.drv/cocoa_app.m
 +        finewineProgramFile = [(NSString*)file copy];
 +}
 +
-+/***********************************************************************
+ /***********************************************************************
   *              macdrv_set_application_icon
   *
-  * Set the application icon.  The images array contains CGImages.  If
 diff --git a/dlls/winemac.drv/macdrv_cocoa.h b/dlls/winemac.drv/macdrv_cocoa.h
+index 4a51d03c..75ae59a1 100644
 --- a/dlls/winemac.drv/macdrv_cocoa.h
 +++ b/dlls/winemac.drv/macdrv_cocoa.h
-@@ -192,6 +192,7 @@
+@@ -194,6 +194,7 @@ static inline CGPoint cgpoint_win_from_mac(CGPoint point)
  extern void macdrv_beep(void);
  extern void macdrv_set_application_icon(CFArrayRef images);
  extern void macdrv_set_application_name(CFStringRef name);
@@ -138,17 +140,13 @@ diff --git a/dlls/winemac.drv/macdrv_cocoa.h b/dlls/winemac.drv/macdrv_cocoa.h
  extern int macdrv_finewine_primary_top_inset(void);
  extern void macdrv_finewine_displays_changed(void);
 diff --git a/dlls/winemac.drv/macdrv_main.c b/dlls/winemac.drv/macdrv_main.c
+index 6d9c4c65..6a975e7b 100644
 --- a/dlls/winemac.drv/macdrv_main.c
 +++ b/dlls/winemac.drv/macdrv_main.c
-@@ -570,6 +570,41 @@
-     if (string)
-     {
-         macdrv_set_application_name( string );
-+        CFRelease( string );
-+    }
-+}
-+
-+
+@@ -575,6 +575,41 @@ static void finewine_name_application(void)
+ }
+ 
+ 
 +/* FineWine: the program's file as an app that looks for running games by file name knows it:
 + * the file name with the folder it is in ("Arknights Endfield/Endfield.exe"). Windows' own
 + * programs are left out. See finewine_start_presence() in cocoa_app.m. */
@@ -179,14 +177,19 @@ diff --git a/dlls/winemac.drv/macdrv_main.c b/dlls/winemac.drv/macdrv_main.c
 +    if ((string = CFStringCreateWithCharacters( NULL, (const UniChar *)file, len )))
 +    {
 +        macdrv_set_program_file( string );
-         CFRelease( string );
-     }
- }
-@@ -597,6 +632,7 @@
++        CFRelease( string );
++    }
++}
++
++
+ /***********************************************************************
+  *              macdrv_init
+  */
+@@ -597,6 +632,7 @@ static NTSTATUS macdrv_init(void *arg)
      setup_options();
      load_strings(params->strings);
      finewine_name_application();
 +    finewine_note_program_file();
  
-     if (macdrv_start_cocoa_app(NtGetTickCount()))
+     if (!macdrv_start_cocoa_app(NtGetTickCount()))
      {

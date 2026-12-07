@@ -1,5 +1,5 @@
 diff --git a/dlls/comctl32_v6/taskdialog.c b/dlls/comctl32_v6/taskdialog.c
-index 5018eb0..48674a9 100644
+index 5018eb01..48674a95 100644
 --- a/dlls/comctl32_v6/taskdialog.c
 +++ b/dlls/comctl32_v6/taskdialog.c
 @@ -33,6 +33,8 @@
@@ -220,7 +220,7 @@ index 5018eb0..48674a9 100644
  
      template = create_taskdialog_template(taskconfig);
 diff --git a/dlls/comdlg32/Makefile.in b/dlls/comdlg32/Makefile.in
-index daeaab2..e514870 100644
+index daeaab2f..e5148708 100644
 --- a/dlls/comdlg32/Makefile.in
 +++ b/dlls/comdlg32/Makefile.in
 @@ -19,6 +19,7 @@ SOURCES = \
@@ -232,7 +232,7 @@ index daeaab2..e514870 100644
  	pd32_landscape.svg \
  	pd32_nocollate.svg \
 diff --git a/dlls/comdlg32/colordlg.c b/dlls/comdlg32/colordlg.c
-index 6fec7bc..c2594cf 100644
+index 6fec7bc9..c2594cf2 100644
 --- a/dlls/comdlg32/colordlg.c
 +++ b/dlls/comdlg32/colordlg.c
 @@ -37,6 +37,7 @@
@@ -257,7 +257,7 @@ index 6fec7bc..c2594cf 100644
      {
          if (!(template = LockResource(lpChCol->hInstance)))
 diff --git a/dlls/comdlg32/fontdlg.c b/dlls/comdlg32/fontdlg.c
-index ad957a1..4392139 100644
+index ad957a12..4392139d 100644
 --- a/dlls/comdlg32/fontdlg.c
 +++ b/dlls/comdlg32/fontdlg.c
 @@ -34,6 +34,7 @@
@@ -298,7 +298,7 @@ index ad957a1..4392139 100644
          template=lpChFont->hInstance;
 diff --git a/dlls/comdlg32/macpicker.c b/dlls/comdlg32/macpicker.c
 new file mode 100644
-index 0000000..386f440
+index 00000000..386f4407
 --- /dev/null
 +++ b/dlls/comdlg32/macpicker.c
 @@ -0,0 +1,169 @@
@@ -473,7 +473,7 @@ index 0000000..386f440
 +}
 diff --git a/dlls/comdlg32/macpicker.h b/dlls/comdlg32/macpicker.h
 new file mode 100644
-index 0000000..dbb29cb
+index 00000000..dbb29cbf
 --- /dev/null
 +++ b/dlls/comdlg32/macpicker.h
 @@ -0,0 +1,28 @@
@@ -506,7 +506,7 @@ index 0000000..dbb29cb
 +
 +#endif /* __WINE_COMDLG32_MACPICKER_H */
 diff --git a/dlls/shlwapi/msgbox.c b/dlls/shlwapi/msgbox.c
-index bb227a1..16efd36 100644
+index bb227a12..16efd36f 100644
 --- a/dlls/shlwapi/msgbox.c
 +++ b/dlls/shlwapi/msgbox.c
 @@ -28,6 +28,8 @@
@@ -608,7 +608,7 @@ index bb227a1..16efd36 100644
    d.lpszTitle = lpszTitle;
    d.lpszText = lpszText;
 diff --git a/dlls/user32/msgbox.c b/dlls/user32/msgbox.c
-index 8f30e7a..5caedc2 100644
+index 8f30e7a7..5caedc24 100644
 --- a/dlls/user32/msgbox.c
 +++ b/dlls/user32/msgbox.c
 @@ -518,9 +518,11 @@ INT WINAPI MessageBoxIndirectA( LPMSGBOXPARAMSA msgbox )
@@ -699,7 +699,7 @@ index 8f30e7a..5caedc2 100644
      HeapFree( GetProcessHeap(), 0, text );
      return ret;
 diff --git a/dlls/winemac.drv/cocoa_maclook.m b/dlls/winemac.drv/cocoa_maclook.m
-index f1a6ef2..a15018a 100644
+index f1a6ef2e..a15018a8 100644
 --- a/dlls/winemac.drv/cocoa_maclook.m
 +++ b/dlls/winemac.drv/cocoa_maclook.m
 @@ -1,9 +1,12 @@
@@ -1392,10 +1392,10 @@ index f1a6ef2..a15018a 100644
  }
  
 diff --git a/dlls/winemac.drv/macdrv_cocoa.h b/dlls/winemac.drv/macdrv_cocoa.h
-index 68ce578..39b1c7c 100644
+index 582c2592..a088e23a 100644
 --- a/dlls/winemac.drv/macdrv_cocoa.h
 +++ b/dlls/winemac.drv/macdrv_cocoa.h
-@@ -575,7 +575,10 @@ extern int macdrv_show_notification(WineStatusItem *item, CFStringRef title, CFS
+@@ -544,7 +544,10 @@ extern int macdrv_show_notification(WineStatusItem *item, CFStringRef title, CFS
  /* the Mac's look for Wine's own windows (FineWine), see cocoa_maclook.m */
  struct macdrv_alert_request;
  extern unsigned long long macdrv_alert_begin(const struct macdrv_alert_request *request);
@@ -1408,10 +1408,10 @@ index 68ce578..39b1c7c 100644
  extern int macdrv_draw_control(unsigned int kind, unsigned int state, unsigned int width, unsigned int height,
                                 unsigned int scale, void *bits);
 diff --git a/dlls/winemac.drv/macdrv_main.c b/dlls/winemac.drv/macdrv_main.c
-index 22f8b58..dfc5128 100644
+index ffe2a2f6..4aee799a 100644
 --- a/dlls/winemac.drv/macdrv_main.c
 +++ b/dlls/winemac.drv/macdrv_main.c
-@@ -889,10 +889,23 @@ static NTSTATUS macdrv_unix_alert_poll(void *arg)
+@@ -890,10 +890,23 @@ static NTSTATUS macdrv_unix_alert_poll(void *arg)
  {
      struct macdrv_alert_poll_params *params = arg;
  
@@ -1436,7 +1436,7 @@ index 22f8b58..dfc5128 100644
  static NTSTATUS macdrv_unix_alert_end(void *arg)
  {
      struct macdrv_alert_end_params *params = arg;
-@@ -952,6 +965,7 @@ const unixlib_entry_t __wine_unix_call_funcs[] =
+@@ -953,6 +966,7 @@ const unixlib_entry_t __wine_unix_call_funcs[] =
      macdrv_unix_draw_control,
      macdrv_unix_dock_progress,
      macdrv_unix_dock_overlay,
@@ -1444,7 +1444,7 @@ index 22f8b58..dfc5128 100644
  };
  
  C_ASSERT( ARRAYSIZE(__wine_unix_call_funcs) == unix_funcs_count );
-@@ -987,6 +1001,7 @@ const unixlib_entry_t __wine_unix_call_wow64_funcs[] =
+@@ -988,6 +1002,7 @@ const unixlib_entry_t __wine_unix_call_wow64_funcs[] =
      macdrv_unix_draw_control,
      macdrv_unix_dock_progress,
      macdrv_unix_dock_overlay,
@@ -1453,7 +1453,7 @@ index 22f8b58..dfc5128 100644
  
  C_ASSERT( ARRAYSIZE(__wine_unix_call_wow64_funcs) == unix_funcs_count );
 diff --git a/dlls/winemac.drv/maclook.h b/dlls/winemac.drv/maclook.h
-index 23191e6..89cc7d2 100644
+index 23191e62..89cc7d2f 100644
 --- a/dlls/winemac.drv/maclook.h
 +++ b/dlls/winemac.drv/maclook.h
 @@ -37,10 +37,16 @@
@@ -1533,7 +1533,7 @@ index 23191e6..89cc7d2 100644
  
  struct macdrv_alert_end_params
 diff --git a/dlls/winemac.drv/maclook_client.h b/dlls/winemac.drv/maclook_client.h
-index 345c4ae..3637e56 100644
+index 345c4ae1..3637e568 100644
 --- a/dlls/winemac.drv/maclook_client.h
 +++ b/dlls/winemac.drv/maclook_client.h
 @@ -197,4 +197,244 @@ static inline BOOL maclook_draw( HDC hdc, const RECT *rect, UINT kind, UINT stat
@@ -1782,7 +1782,7 @@ index 345c4ae..3637e56 100644
 +
  #endif /* __WINE_MACDRV_MACLOOK_CLIENT_H */
 diff --git a/dlls/winemac.drv/unixlib.h b/dlls/winemac.drv/unixlib.h
-index a0e1358..2072b05 100644
+index a0e13588..2072b055 100644
 --- a/dlls/winemac.drv/unixlib.h
 +++ b/dlls/winemac.drv/unixlib.h
 @@ -32,6 +32,7 @@

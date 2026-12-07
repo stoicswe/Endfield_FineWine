@@ -44,161 +44,54 @@ The emulator's side is patches/fex/0011. Checked with tests/runtime/suite32.c (t
 exceptions, generated code, window messages, drawing, child processes) and Microsoft's 32-bit
 Visual C++ set-up program.
 
-diff --git a/include/basetsd.h b/include/basetsd.h
---- a/include/basetsd.h
-+++ b/include/basetsd.h
-@@ -288,6 +288,32 @@
- #define UlongToHandle(ul)       ULongToHandle(ul)
- #define UintToPtr(ui)           UIntToPtr(ui)
- #define UlongToPtr(ul)          ULongToPtr(ul)
-+
-+/* FineWine 32-bit: on macOS/arm64 a 32-bit program's memory is a 4 GB window at a base that
-+ * is a multiple of 4 GB (dlls/ntdll/unix/virtual.c). In the Unix libraries of such a process,
-+ * a 32-bit value that is a pointer gets the base; NULL, atoms and ordinals (below 64K) and
-+ * the top 64K (-1 and friends) are not addresses. The base is 0 in every other process. */
-+#if defined(WINE_UNIX_LIB) && defined(__APPLE__) && defined(__aarch64__) && defined(_WIN64)
-+extern unsigned __int64 __wine_wow_window_base;
-+static inline void *__wine_wow_window_ptr( ULONG32 ul )
-+{
-+    if (ul < 0x10000 || ul >= 0xffff0000) return (void *)(ULONG_PTR)ul;
-+    return (void *)((ULONG_PTR)ul | __wine_wow_window_base);
-+}
-+/* The same for a pointer a 32-bit program stored in a 64-bit field, where it has no base. */
-+static inline void *__wine_wow_window_ptr64( unsigned __int64 value )
-+{
-+    if (value >= 0x10000 && value < 0xffff0000) value |= __wine_wow_window_base;
-+    return (void *)(ULONG_PTR)value;
-+}
-+#undef ULongToPtr
-+#undef UlongToPtr
-+#define ULongToPtr(ul) __wine_wow_window_ptr( ul )
-+#define UlongToPtr(ul) __wine_wow_window_ptr( ul )
-+#define WINE_WOW_WINDOW_PTR64(value) __wine_wow_window_ptr64( value )
-+#else
-+#define WINE_WOW_WINDOW_PTR64(value) ((void *)(ULONG_PTR)(value))
-+#endif
- 
- typedef LONG_PTR SHANDLE_PTR;
- typedef ULONG_PTR HANDLE_PTR;
-diff --git a/dlls/ntdll/unix/virtual.c b/dlls/ntdll/unix/virtual.c
---- a/dlls/ntdll/unix/virtual.c
-+++ b/dlls/ntdll/unix/virtual.c
-@@ -190,6 +190,18 @@
- static struct file_view *arm64ec_view;
- 
- ULONG_PTR user_space_wow_limit = 0;
-+
-+/* FineWine 32-bit: macOS gives an arm64 process no memory below 4 GB, so a 32-bit
-+ * program's 4 GB are a window at wow_base instead. wow_base is a multiple of 4 GB: an address
-+ * in the window, cut to 32 bits, is the address the 32-bit program sees, and the other way
-+ * round is adding wow_base. Zero when the window could not be reserved. */
-+#define WOW_WINDOW_BASE 0x10000000000ull   /* 1 TB: above the shared region (6 GB to 63 GB) and the guard after it (to 448 GB) */
-+ULONG_PTR wow_base = 0;
-+/* Whether this process is a 32-bit one and so lives in the window. Nothing about memory
-+ * changes in any other process: the window stays reserved and unused there. */
-+static BOOL wow_window_active;
-+/* The same, for the Unix libraries: set once the process is known to be a 32-bit one. */
-+DECLSPEC_EXPORT unsigned __int64 __wine_wow_window_base = 0;
- /* FineWine: Windows has this page at 0x7ffe0000, but macOS gives an ARM64 process no memory
-  * below 4 GB, so Wine keeps it at the same offset in the next 4 GB instead. */
- struct _KUSER_SHARED_DATA *user_shared_data = (void *)0x17ffe0000;
-@@ -2034,6 +2046,11 @@
-         return STATUS_SUCCESS;
-     }
- 
-+    if (wow_window_active && limit_high && limit_high <= limit_4g)
-+    {
-+        limit_low = wow_base + max( limit_low, (ULONG_PTR)0x10000 );
-+        limit_high += wow_base;
-+    }
-     if (limit_high && limit_low >= limit_high) return STATUS_INVALID_PARAMETER;
- 
-     if (use_kernel_writewatch && vprot & VPROT_WRITEWATCH)
-@@ -3353,6 +3370,15 @@
-     BOOL top_down = (image_info->image_charact & IMAGE_FILE_DLL) &&
-                     (image_info->image_flags & IMAGE_FLAGS_ImageDynamicallyRelocated);
- 
-+    /* FineWine 32-bit: a 32-bit image always goes in the window, also when it is loaded by
-+     * name with no limit given (a built-in program started while the prefix is being made). */
-+    if (wow_base && !wow_window_active && !main_image_info.Machine && image_info->machine == IMAGE_FILE_MACHINE_I386)
-+    {
-+        /* the first 32-bit image mapped before the main image is known is the main image */
-+        wow_window_active = TRUE;
-+        __wine_wow_window_base = wow_base;
-+    }
-+    if (wow_window_active && !limit_high && image_info->machine == IMAGE_FILE_MACHINE_I386) limit_high = limit_2g - 1;
-     limit_low = max( limit_low, (ULONG_PTR)address_space_start );  /* make sure the DOS area remains free */
-     if (!limit_high) limit_high = (ULONG_PTR)user_space_limit;
- 
-@@ -3368,6 +3394,8 @@
-         base = wine_server_get_ptr( image_info->base );
-         if ((ULONG_PTR)base != image_info->base) base = NULL;
-     }
-+    if (base && wow_window_active && (ULONG_PTR)base < limit_4g && limit_high && limit_high <= limit_4g)
-+        base = (char *)base + wow_base;
-     if (base)
-     {
-         status = map_view( view_ret, base, size, alloc_type, vprot, limit_low, limit_high, 0 );
-@@ -3669,6 +3697,18 @@
-     else if (is_win64)
-     {
-         reserve_area( (void *)0x00010000, (void *)0x200000000 );
-+#if defined(__APPLE__) && defined(__aarch64__)
-+        {
-+            mach_vm_address_t addr = WOW_WINDOW_BASE;
-+            if (!mach_vm_map( mach_task_self(), &addr, limit_4g, 0, VM_FLAGS_FIXED, MEMORY_OBJECT_NULL, 0, 0,
-+                              PROT_NONE, VM_PROT_ALL, VM_INHERIT_COPY ))
-+            {
-+                set_mem_area_state( (void *)WOW_WINDOW_BASE, limit_4g, AREA_RESERVED );
-+                wow_base = WOW_WINDOW_BASE;
-+            }
-+            else ERR( "the 32-bit window at %p could not be reserved: 32-bit programs will not run\n", (void *)WOW_WINDOW_BASE );
-+        }
-+#endif
-     }
-     else
-     {
-@@ -4043,7 +4083,8 @@
-         char *end, *start = address_space_start;  /* low 64K */
-         address_space_start = (void *)0x110000;
-         end = min( address_space_start, main_module );
--        if (end > start) map_fixed_area( start, end - start, PROT_READ | PROT_WRITE );
-+        if (wow_window_active) address_space_start = (void *)0x10000;
-+        else if (end > start) map_fixed_area( start, end - start, PROT_READ | PROT_WRITE );
-     }
- 
-     if (is_win64)
-@@ -4052,12 +4093,12 @@
-         {
-             user_space_wow_limit = limit_4g - 1;
-             /* block a bit of top memory: some apps break if the entire high 2G is available */
--            set_mem_area_state( (void *)0xfffe0000, 0x20000, AREA_BLOCKED );
-+            set_mem_area_state( (char *)(wow_window_active ? wow_base : 0) + 0xfffe0000, 0x20000, AREA_BLOCKED );
-         }
-         else
-         {
-             user_space_wow_limit = limit_2g - 1;
--            set_mem_area_state( (void *)0x7fff0000, 0x10000, AREA_BLOCKED );
-+            set_mem_area_state( (char *)(wow_window_active ? wow_base : 0) + 0x7fff0000, 0x10000, AREA_BLOCKED );
-         }
-     }
-     else if (!(main_image_info.ImageCharacteristics & IMAGE_FILE_LARGE_ADDRESS_AWARE))
-@@ -4539,6 +4580,14 @@
-         ERR( "failed to remap the process USD: %d\n", res );
-         exit(1);
-     }
-+    /* in every process: this runs before the main image is known, and the page costs nothing */
-+    if (wow_base)
-+    {
-+        void *alias = (char *)wow_base + 0x7ffe0000;
-+        if (alias != mmap( alias, page_size, PROT_READ, MAP_SHARED|MAP_FIXED, fd, 0 ))
-+            ERR( "failed to map the USD for 32-bit code at %p\n", alias );
-+        else set_mem_area_state( alias, 0x10000, AREA_BLOCKED );
-+    }
-     if (needs_close) close( fd );
-     NtClose( section );
+On Wine 12, free space is found in growing low and high ranges (alloc_reserved_area); the
+window lies outside both, so a request confined to the window is served from it directly.
+
+diff --git a/dlls/ntdll/locale.c b/dlls/ntdll/locale.c
+index 04d307eb..30c7374c 100644
+--- a/dlls/ntdll/locale.c
++++ b/dlls/ntdll/locale.c
+@@ -97,6 +97,16 @@ invalid:
+     return STATUS_INVALID_PARAMETER;
  }
+ 
++/* FineWine 32-bit: where a 32-bit program's memory is a window in the 64-bit process and not
++ * its low 4 GB, the 64-bit side's own pointers show where the window is: a pointer written
++ * for that side needs the same upper half. Zero everywhere else. */
++static ULONG64 get_wow_window_base( void )
++{
++    TEB64 *teb64 = NtCurrentTeb64();
++
++    return teb64 ? (teb64->Peb & ~(ULONG64)0xffffffff) : 0;
++}
++
+ static PEB64 *get_peb64( void )
+ {
+     TEB64 *teb64 = NtCurrentTeb64();
+@@ -366,18 +376,18 @@ void locale_init(void)
+ 
+     NtGetNlsSectionPtr( 10, 0, NULL, &case_ptr, &size );
+     NtCurrentTeb()->Peb->UnicodeCaseTableData = case_ptr;
+-    if (peb64) peb64->UnicodeCaseTableData = PtrToUlong( case_ptr );
++    if (peb64) peb64->UnicodeCaseTableData = PtrToUlong( case_ptr ) | get_wow_window_base();
+     if (ansi_cp != CP_UTF8)
+     {
+         NtGetNlsSectionPtr( 11, ansi_cp, NULL, &ansi_ptr, &size );
+         NtCurrentTeb()->Peb->AnsiCodePageData = ansi_ptr;
+-        if (peb64) peb64->AnsiCodePageData = PtrToUlong( ansi_ptr );
++        if (peb64) peb64->AnsiCodePageData = PtrToUlong( ansi_ptr ) | get_wow_window_base();
+     }
+     if (oem_cp != CP_UTF8)
+     {
+         NtGetNlsSectionPtr( 11, oem_cp, NULL, &oem_ptr, &size );
+         NtCurrentTeb()->Peb->OemCodePageData = oem_ptr;
+-        if (peb64) peb64->OemCodePageData = PtrToUlong( oem_ptr );
++        if (peb64) peb64->OemCodePageData = PtrToUlong( oem_ptr ) | get_wow_window_base();
+     }
+     RtlInitNlsTables( ansi_ptr, oem_ptr, case_ptr, &nls_info );
+     NlsAnsiCodePage     = nls_info.AnsiTableInfo.CodePage;
 diff --git a/dlls/ntdll/unix/signal_arm64.c b/dlls/ntdll/unix/signal_arm64.c
+index ad7d729e..6b4591ff 100644
 --- a/dlls/ntdll/unix/signal_arm64.c
 +++ b/dlls/ntdll/unix/signal_arm64.c
 @@ -29,6 +29,7 @@
@@ -209,7 +102,7 @@ diff --git a/dlls/ntdll/unix/signal_arm64.c b/dlls/ntdll/unix/signal_arm64.c
  #include <stdlib.h>
  #include <stdarg.h>
  #include <stdio.h>
-@@ -1091,6 +1092,29 @@
+@@ -1190,6 +1191,29 @@ static BOOL handle_syscall_fault( struct thread_data *data, ucontext_t *context,
             rec->ExceptionCode, rec->ExceptionFlags, rec->ExceptionAddress, (void *)PC_sig(context) );
      for (i = 0; i < rec->NumberParameters; i++)
          TRACE( " info[%d]=%016lx\n", i, rec->ExceptionInformation[i] );
@@ -239,78 +132,174 @@ diff --git a/dlls/ntdll/unix/signal_arm64.c b/dlls/ntdll/unix/signal_arm64.c
  
      TRACE("  x0=%016lx  x1=%016lx  x2=%016lx  x3=%016lx\n",
            (DWORD64)REGn_sig(0, context), (DWORD64)REGn_sig(1, context),
-diff --git a/dlls/ntdll/locale.c b/dlls/ntdll/locale.c
---- a/dlls/ntdll/locale.c
-+++ b/dlls/ntdll/locale.c
-@@ -95,6 +95,16 @@
- invalid:
-     NtUnmapViewOfSection( GetCurrentProcess(), data );
-     return STATUS_INVALID_PARAMETER;
-+}
-+
-+/* FineWine 32-bit: where a 32-bit program's memory is a window in the 64-bit process and not
-+ * its low 4 GB, the 64-bit side's own pointers show where the window is: a pointer written
-+ * for that side needs the same upper half. Zero everywhere else. */
-+static ULONG64 get_wow_window_base( void )
-+{
-+    TEB64 *teb64 = NtCurrentTeb64();
-+
-+    return teb64 ? (teb64->Peb & ~(ULONG64)0xffffffff) : 0;
- }
+diff --git a/dlls/ntdll/unix/virtual.c b/dlls/ntdll/unix/virtual.c
+index 5415cd43..43d5103c 100644
+--- a/dlls/ntdll/unix/virtual.c
++++ b/dlls/ntdll/unix/virtual.c
+@@ -191,6 +191,18 @@ static ULONG_PTR top_down_wow_offset;  /* offset for top-down randomization in w
+ static struct file_view *arm64ec_view;
  
- static PEB64 *get_peb64( void )
-@@ -366,18 +376,18 @@
- 
-     NtGetNlsSectionPtr( 10, 0, NULL, &case_ptr, &size );
-     NtCurrentTeb()->Peb->UnicodeCaseTableData = case_ptr;
--    if (peb64) peb64->UnicodeCaseTableData = PtrToUlong( case_ptr );
-+    if (peb64) peb64->UnicodeCaseTableData = PtrToUlong( case_ptr ) | get_wow_window_base();
-     if (ansi_cp != CP_UTF8)
-     {
-         NtGetNlsSectionPtr( 11, ansi_cp, NULL, &ansi_ptr, &size );
-         NtCurrentTeb()->Peb->AnsiCodePageData = ansi_ptr;
--        if (peb64) peb64->AnsiCodePageData = PtrToUlong( ansi_ptr );
-+        if (peb64) peb64->AnsiCodePageData = PtrToUlong( ansi_ptr ) | get_wow_window_base();
-     }
-     if (oem_cp != CP_UTF8)
-     {
-         NtGetNlsSectionPtr( 11, oem_cp, NULL, &oem_ptr, &size );
-         NtCurrentTeb()->Peb->OemCodePageData = oem_ptr;
--        if (peb64) peb64->OemCodePageData = PtrToUlong( oem_ptr );
-+        if (peb64) peb64->OemCodePageData = PtrToUlong( oem_ptr ) | get_wow_window_base();
-     }
-     RtlInitNlsTables( ansi_ptr, oem_ptr, case_ptr, &nls_info );
-     NlsAnsiCodePage     = nls_info.AnsiTableInfo.CodePage;
-diff --git a/dlls/wow64/wow64_private.h b/dlls/wow64/wow64_private.h
---- a/dlls/wow64/wow64_private.h
-+++ b/dlls/wow64/wow64_private.h
-@@ -23,6 +23,22 @@
- 
- #include "../ntdll/ntsyscalls.h"
- #include "struct32.h"
+ ULONG_PTR user_space_wow_limit = 0;
 +
-+/* FineWine 32-bit: a 32-bit program's memory is the 4 GB window at WOW_WINDOW_BASE
-+ * (see dlls/ntdll/unix/virtual.c). A pointer it passes is an offset into the window; small
-+ * values (NULL, atoms, ordinals) and the top 64K (-1 and friends) are not addresses. */
-+#ifdef __aarch64__
-+#define WOW_WINDOW_BASE 0x10000000000ull
-+static inline void *wow_window_ptr( ULONG ul )
-+{
-+    if (ul < 0x10000 || ul >= 0xffff0000) return (void *)(ULONG_PTR)ul;
-+    return (void *)((ULONG_PTR)ul | WOW_WINDOW_BASE);
-+}
-+#undef ULongToPtr
-+#undef UlongToPtr
-+#define ULongToPtr(ul) wow_window_ptr( ul )
-+#define UlongToPtr(ul) wow_window_ptr( ul )
++/* FineWine 32-bit: macOS gives an arm64 process no memory below 4 GB, so a 32-bit
++ * program's 4 GB are a window at wow_base instead. wow_base is a multiple of 4 GB: an address
++ * in the window, cut to 32 bits, is the address the 32-bit program sees, and the other way
++ * round is adding wow_base. Zero when the window could not be reserved. */
++#define WOW_WINDOW_BASE 0x10000000000ull   /* 1 TB: above the shared region (6 GB to 63 GB) and the guard after it (to 448 GB) */
++ULONG_PTR wow_base = 0;
++/* Whether this process is a 32-bit one and so lives in the window. Nothing about memory
++ * changes in any other process: the window stays reserved and unused there. */
++static BOOL wow_window_active;
++/* The same, for the Unix libraries: set once the process is known to be a 32-bit one. */
++DECLSPEC_EXPORT unsigned __int64 __wine_wow_window_base = 0;
+ /* FineWine: Windows has this page at 0x7ffe0000, but macOS gives an ARM64 process no memory
+  * below 4 GB, so Wine keeps it at the same offset in the next 4 GB instead. */
+ struct _KUSER_SHARED_DATA *user_shared_data = (void *)0x17ffe0000;
+@@ -2090,6 +2102,12 @@ static void *alloc_reserved_area( void *limit_low, void *limit_high, size_t size
+     void *ret;
+     unsigned int area;
+ 
++#if defined(__APPLE__) && defined(__aarch64__)
++    /* FineWine 32-bit: the window is a reserved area of its own, outside the low and high
++     * ranges below (Wine 12), so a request confined to it is served from it directly. */
++    if (wow_window_active && (ULONG_PTR)limit_low >= wow_base && (ULONG_PTR)limit_high <= wow_base + limit_4g)
++        return map_reserved_area( limit_low, limit_high, size, top_down, unix_prot, align_mask );
 +#endif
+     if (size >= reserve_size) return NULL;
  
- #define SYSCALL_ENTRY(id,name,_args) extern NTSTATUS WINAPI wow64_ ## name( UINT *args );
- ALL_SYSCALLS32
+     if (top_down) for (;;)
+@@ -2253,6 +2271,11 @@ static NTSTATUS map_view( struct file_view **view_ret, void *base, size_t size,
+         return STATUS_SUCCESS;
+     }
+ 
++    if (wow_window_active && limit_high && limit_high <= limit_4g)
++    {
++        limit_low = wow_base + max( limit_low, (ULONG_PTR)0x10000 );
++        limit_high += wow_base;
++    }
+     if (limit_high && limit_low >= limit_high) return STATUS_INVALID_PARAMETER;
+ 
+     if (use_kernel_writewatch && vprot & VPROT_WRITEWATCH)
+@@ -3585,6 +3608,15 @@ static NTSTATUS map_image_view( struct file_view **view_ret, struct pe_image_inf
+     client_ptr_t base;
+     NTSTATUS status;
+ 
++    /* FineWine 32-bit: a 32-bit image always goes in the window, also when it is loaded by
++     * name with no limit given (a built-in program started while the prefix is being made). */
++    if (wow_base && !wow_window_active && !main_image_info.Machine && image_info->machine == IMAGE_FILE_MACHINE_I386)
++    {
++        /* the first 32-bit image mapped before the main image is known is the main image */
++        wow_window_active = TRUE;
++        __wine_wow_window_base = wow_base;
++    }
++    if (wow_window_active && !limit_high && image_info->machine == IMAGE_FILE_MACHINE_I386) limit_high = limit_2g - 1;
+     limit_low = max( limit_low, (ULONG_PTR)address_space_start );  /* make sure the DOS area remains free */
+     if (!limit_high) limit_high = (ULONG_PTR)user_space_limit;
+ 
+@@ -3617,8 +3649,11 @@ static NTSTATUS map_image_view( struct file_view **view_ret, struct pe_image_inf
+     }
+     if (base && (ULONG_PTR)base == base)
+     {
+-        status = map_view( view_ret, wine_server_get_ptr( base ), size,
+-                           alloc_type, vprot, limit_low, limit_high, 0 );
++        void *ptr = wine_server_get_ptr( base );
++
++        if (wow_window_active && base < limit_4g && limit_high && limit_high <= limit_4g)
++            ptr = (char *)ptr + wow_base;
++        status = map_view( view_ret, ptr, size, alloc_type, vprot, limit_low, limit_high, 0 );
+         if (!status) return status;
+     }
+ 
+@@ -3913,6 +3948,19 @@ void virtual_init(void)
+     {
+         reserve_area( low_range.start, low_range.end );
+         if (!is_win64) reserve_area( high_range.start, high_range.end );
++#if defined(__APPLE__) && defined(__aarch64__)
++        if (is_win64)
++        {
++            mach_vm_address_t addr = WOW_WINDOW_BASE;
++            if (!mach_vm_map( mach_task_self(), &addr, limit_4g, 0, VM_FLAGS_FIXED, MEMORY_OBJECT_NULL, 0, 0,
++                              PROT_NONE, VM_PROT_ALL, VM_INHERIT_COPY ))
++            {
++                set_mem_area_state( (void *)WOW_WINDOW_BASE, limit_4g, AREA_RESERVED );
++                wow_base = WOW_WINDOW_BASE;
++            }
++            else ERR( "the 32-bit window at %p could not be reserved: 32-bit programs will not run\n", (void *)WOW_WINDOW_BASE );
++        }
++#endif
+     }
+ 
+     if (high_range.start > host_addr_space_limit)
+@@ -4275,7 +4323,8 @@ static void set_large_address_space(void)
+         char *end, *start = address_space_start;  /* low 64K */
+         address_space_start = (void *)0x110000;
+         end = min( address_space_start, main_module );
+-        if (end > start) map_fixed_area( start, end - start, PROT_READ | PROT_WRITE );
++        if (wow_window_active) address_space_start = (void *)0x10000;
++        else if (end > start) map_fixed_area( start, end - start, PROT_READ | PROT_WRITE );
+     }
+ 
+     if (is_win64)
+@@ -4284,12 +4333,12 @@ static void set_large_address_space(void)
+         {
+             user_space_wow_limit = limit_4g - 1;
+             /* block a bit of top memory: some apps break if the entire high 2G is available */
+-            set_mem_area_state( (void *)0xfffe0000, 0x20000, AREA_BLOCKED );
++            set_mem_area_state( (char *)(wow_window_active ? wow_base : 0) + 0xfffe0000, 0x20000, AREA_BLOCKED );
+         }
+         else
+         {
+             user_space_wow_limit = limit_2g - 1;
+-            set_mem_area_state( (void *)0x7fff0000, 0x10000, AREA_BLOCKED );
++            set_mem_area_state( (char *)(wow_window_active ? wow_base : 0) + 0x7fff0000, 0x10000, AREA_BLOCKED );
+         }
+     }
+     else if (!(main_image_info.ImageCharacteristics & IMAGE_FILE_LARGE_ADDRESS_AWARE))
+@@ -4818,6 +4867,14 @@ void virtual_map_user_shared_data(void)
+         ERR( "failed to remap the process USD: %d\n", res );
+         exit(1);
+     }
++    /* in every process: this runs before the main image is known, and the page costs nothing */
++    if (wow_base)
++    {
++        void *alias = (char *)wow_base + 0x7ffe0000;
++        if (alias != mmap( alias, page_size, PROT_READ, MAP_SHARED|MAP_FIXED, fd, 0 ))
++            ERR( "failed to map the USD for 32-bit code at %p\n", alias );
++        else set_mem_area_state( alias, 0x10000, AREA_BLOCKED );
++    }
+     if (needs_close) close( fd );
+     NtClose( section );
+ }
+diff --git a/dlls/winemac.drv/unixlib.h b/dlls/winemac.drv/unixlib.h
+index efc64b5d..0c22eea1 100644
+--- a/dlls/winemac.drv/unixlib.h
++++ b/dlls/winemac.drv/unixlib.h
+@@ -84,5 +84,5 @@
+ 
+ static inline void *param_ptr(UINT64 param)
+ {
+-    return (void *)(UINT_PTR)param;
++    return WINE_WOW_WINDOW_PTR64(param);
+ }
+diff --git a/dlls/wow64/process.c b/dlls/wow64/process.c
+index 16ea0980..6354fe22 100644
+--- a/dlls/wow64/process.c
++++ b/dlls/wow64/process.c
+@@ -153,6 +153,9 @@ static PS_ATTRIBUTE_LIST *ps_attributes_32to64( PS_ATTRIBUTE_LIST **attr, const
+         ret->Attributes[i].Attribute    = attr32->Attributes[i].Attribute;
+         ret->Attributes[i].Size         = attr32->Attributes[i].Size;
+         ret->Attributes[i].Value        = attr32->Attributes[i].Value;
++        /* FineWine 32-bit: an attribute too large for the value itself holds a pointer to it */
++        if (attr32->Attributes[i].Size > sizeof(ULONG))
++            ret->Attributes[i].ValuePtr = ULongToPtr( attr32->Attributes[i].Value );
+         ret->Attributes[i].ReturnLength = NULL;
+         switch (ret->Attributes[i].Attribute)
+         {
 diff --git a/dlls/wow64/virtual.c b/dlls/wow64/virtual.c
+index 605abe18..ec3c1c46 100644
 --- a/dlls/wow64/virtual.c
 +++ b/dlls/wow64/virtual.c
-@@ -124,7 +124,7 @@
+@@ -124,7 +124,7 @@ static NTSTATUS mem_extended_parameters_32to64( MEM_EXTENDED_PARAMETER **ret_par
      else if (set_limit)
      {
          req->LowestStartingAddress = NULL;
@@ -319,7 +308,7 @@ diff --git a/dlls/wow64/virtual.c b/dlls/wow64/virtual.c
          req->Alignment             = 0;
  
          params[i].Type = MemExtendedParameterAddressRequirements;
-@@ -597,7 +597,7 @@
+@@ -597,7 +597,7 @@ NTSTATUS WINAPI wow64_NtQueryVirtualMemory( UINT *args )
      case MemoryBasicInformation:  /* MEMORY_BASIC_INFORMATION */
          if (len < sizeof(MEMORY_BASIC_INFORMATION32))
              status = STATUS_INFO_LENGTH_MISMATCH;
@@ -328,7 +317,7 @@ diff --git a/dlls/wow64/virtual.c b/dlls/wow64/virtual.c
              status = STATUS_INVALID_PARAMETER;
          else
          {
-@@ -613,8 +613,8 @@
+@@ -613,8 +613,8 @@ NTSTATUS WINAPI wow64_NtQueryVirtualMemory( UINT *args )
                  info32->State = info.State;
                  info32->Protect = info.Protect;
                  info32->Type = info.Type;
@@ -339,7 +328,7 @@ diff --git a/dlls/wow64/virtual.c b/dlls/wow64/virtual.c
              }
          }
          res_len = sizeof(MEMORY_BASIC_INFORMATION32);
-@@ -642,7 +642,7 @@
+@@ -642,7 +642,7 @@ NTSTATUS WINAPI wow64_NtQueryVirtualMemory( UINT *args )
      {
          if (len < sizeof(MEMORY_REGION_INFORMATION32))
              status = STATUS_INFO_LENGTH_MISMATCH;
@@ -348,7 +337,7 @@ diff --git a/dlls/wow64/virtual.c b/dlls/wow64/virtual.c
              status = STATUS_INVALID_PARAMETER;
          else
          {
-@@ -658,8 +658,8 @@
+@@ -658,8 +658,8 @@ NTSTATUS WINAPI wow64_NtQueryVirtualMemory( UINT *args )
                  info32->CommitSize = info.CommitSize;
                  info32->PartitionId = info.PartitionId;
                  info32->NodePreference = info.NodePreference;
@@ -359,7 +348,7 @@ diff --git a/dlls/wow64/virtual.c b/dlls/wow64/virtual.c
              }
          }
          res_len = sizeof(MEMORY_REGION_INFORMATION32);
-@@ -689,7 +689,7 @@
+@@ -689,7 +689,7 @@ NTSTATUS WINAPI wow64_NtQueryVirtualMemory( UINT *args )
      {
          if (len < sizeof(MEMORY_IMAGE_INFORMATION32)) return STATUS_INFO_LENGTH_MISMATCH;
  
@@ -368,25 +357,13 @@ diff --git a/dlls/wow64/virtual.c b/dlls/wow64/virtual.c
          else
          {
              MEMORY_IMAGE_INFORMATION info;
-diff --git a/dlls/wow64/process.c b/dlls/wow64/process.c
---- a/dlls/wow64/process.c
-+++ b/dlls/wow64/process.c
-@@ -153,6 +153,9 @@
-         ret->Attributes[i].Attribute    = attr32->Attributes[i].Attribute;
-         ret->Attributes[i].Size         = attr32->Attributes[i].Size;
-         ret->Attributes[i].Value        = attr32->Attributes[i].Value;
-+        /* FineWine 32-bit: an attribute too large for the value itself holds a pointer to it */
-+        if (attr32->Attributes[i].Size > sizeof(ULONG))
-+            ret->Attributes[i].ValuePtr = ULongToPtr( attr32->Attributes[i].Value );
-         ret->Attributes[i].ReturnLength = NULL;
-         switch (ret->Attributes[i].Attribute)
-         {
-diff --git a/dlls/wow64win/wow64win_private.h b/dlls/wow64win/wow64win_private.h
---- a/dlls/wow64win/wow64win_private.h
-+++ b/dlls/wow64win/wow64win_private.h
+diff --git a/dlls/wow64/wow64_private.h b/dlls/wow64/wow64_private.h
+index e7c17fc9..30542b89 100644
+--- a/dlls/wow64/wow64_private.h
++++ b/dlls/wow64/wow64_private.h
 @@ -24,6 +24,22 @@
- #include "../win32u/win32syscalls.h"
- #include "ntuser.h"
+ #include "../ntdll/ntsyscalls.h"
+ #include "struct32.h"
  
 +/* FineWine 32-bit: a 32-bit program's memory is the 4 GB window at WOW_WINDOW_BASE
 + * (see dlls/ntdll/unix/virtual.c). A pointer it passes is an offset into the window; small
@@ -408,9 +385,10 @@ diff --git a/dlls/wow64win/wow64win_private.h b/dlls/wow64win/wow64win_private.h
  ALL_SYSCALLS32
  #undef SYSCALL_ENTRY
 diff --git a/dlls/wow64win/user.c b/dlls/wow64win/user.c
+index 0d549da8..dbf81313 100644
 --- a/dlls/wow64win/user.c
 +++ b/dlls/wow64win/user.c
-@@ -1753,6 +1753,18 @@
+@@ -1753,6 +1753,18 @@ NTSTATUS WINAPI wow64_NtUserCallHwndParam( UINT *args )
              return NtUserCallHwndParam( hwnd, (UINT_PTR)&params, code );
          }
  
@@ -429,7 +407,7 @@ diff --git a/dlls/wow64win/user.c b/dlls/wow64win/user.c
      default:
          return NtUserCallHwndParam( hwnd, param, code );
      }
-@@ -1792,6 +1804,16 @@
+@@ -1792,6 +1804,16 @@ NTSTATUS WINAPI wow64_NtUserCallOneParam( UINT *args )
      ULONG_PTR arg = get_ulong( &args );
      ULONG code = get_ulong( &args );
  
@@ -446,7 +424,7 @@ diff --git a/dlls/wow64win/user.c b/dlls/wow64win/user.c
      return NtUserCallOneParam( arg, code );
  }
  
-@@ -1825,6 +1847,16 @@
+@@ -1825,6 +1847,16 @@ NTSTATUS WINAPI wow64_NtUserCallTwoParam( UINT *args )
              return TRUE;
          }
  
@@ -463,7 +441,7 @@ diff --git a/dlls/wow64win/user.c b/dlls/wow64win/user.c
      default:
          return NtUserCallTwoParam( arg1, arg2, code );
      }
-@@ -3526,18 +3558,117 @@
+@@ -3526,18 +3558,117 @@ NTSTATUS WINAPI wow64_NtUserMessageBeep( UINT *args )
      return NtUserMessageBeep( type );
  }
  
@@ -582,7 +560,7 @@ diff --git a/dlls/wow64win/user.c b/dlls/wow64win/user.c
              CREATESTRUCTW cs;
  
              createstruct_32to64( cs32, &cs );
-@@ -3558,7 +3689,7 @@
+@@ -3558,7 +3689,7 @@ static LRESULT message_call_32to64( HWND hwnd, UINT msg, WPARAM wparam, LPARAM l
  
      case WM_MDICREATE:
          {
@@ -591,7 +569,7 @@ diff --git a/dlls/wow64win/user.c b/dlls/wow64win/user.c
              MDICREATESTRUCTW cs;
  
              cs.szClass = UlongToPtr( cs32->szClass );
-@@ -3577,7 +3708,7 @@
+@@ -3577,7 +3708,7 @@ static LRESULT message_call_32to64( HWND hwnd, UINT msg, WPARAM wparam, LPARAM l
      case WM_WINDOWPOSCHANGING:
      case WM_WINDOWPOSCHANGED:
          {
@@ -600,7 +578,7 @@ diff --git a/dlls/wow64win/user.c b/dlls/wow64win/user.c
              WINDOWPOS winpos;
  
              winpos_32to64( &winpos, winpos32 );
-@@ -3589,7 +3720,7 @@
+@@ -3589,7 +3720,7 @@ static LRESULT message_call_32to64( HWND hwnd, UINT msg, WPARAM wparam, LPARAM l
      case WM_NCCALCSIZE:
          if (wparam)
          {
@@ -609,7 +587,7 @@ diff --git a/dlls/wow64win/user.c b/dlls/wow64win/user.c
              NCCALCSIZE_PARAMS params;
              WINDOWPOS winpos;
  
-@@ -3609,7 +3740,7 @@
+@@ -3609,7 +3740,7 @@ static LRESULT message_call_32to64( HWND hwnd, UINT msg, WPARAM wparam, LPARAM l
  
      case WM_COMPAREITEM:
          {
@@ -618,7 +596,7 @@ diff --git a/dlls/wow64win/user.c b/dlls/wow64win/user.c
              COMPAREITEMSTRUCT cis;
  
              cis.CtlType    = cis32->CtlType;
-@@ -3625,7 +3756,7 @@
+@@ -3625,7 +3756,7 @@ static LRESULT message_call_32to64( HWND hwnd, UINT msg, WPARAM wparam, LPARAM l
  
      case WM_DELETEITEM:
          {
@@ -627,7 +605,7 @@ diff --git a/dlls/wow64win/user.c b/dlls/wow64win/user.c
              DELETEITEMSTRUCT dis;
  
              dis.CtlType  = dis32->CtlType;
-@@ -3638,7 +3769,7 @@
+@@ -3638,7 +3769,7 @@ static LRESULT message_call_32to64( HWND hwnd, UINT msg, WPARAM wparam, LPARAM l
  
      case WM_MEASUREITEM:
          {
@@ -636,7 +614,7 @@ diff --git a/dlls/wow64win/user.c b/dlls/wow64win/user.c
              MEASUREITEMSTRUCT mis;
  
              mis.CtlType    = mis32->CtlType;
-@@ -3659,7 +3790,7 @@
+@@ -3659,7 +3790,7 @@ static LRESULT message_call_32to64( HWND hwnd, UINT msg, WPARAM wparam, LPARAM l
  
      case WM_DRAWITEM:
          {
@@ -645,7 +623,7 @@ diff --git a/dlls/wow64win/user.c b/dlls/wow64win/user.c
              DRAWITEMSTRUCT dis;
  
              dis.CtlType       = dis32->CtlType;
-@@ -3679,7 +3810,7 @@
+@@ -3679,7 +3810,7 @@ static LRESULT message_call_32to64( HWND hwnd, UINT msg, WPARAM wparam, LPARAM l
  
      case WM_COPYDATA:
          {
@@ -654,7 +632,7 @@ diff --git a/dlls/wow64win/user.c b/dlls/wow64win/user.c
              COPYDATASTRUCT cds;
  
              cds.dwData = cds32->dwData;
-@@ -3690,7 +3821,7 @@
+@@ -3690,7 +3821,7 @@ static LRESULT message_call_32to64( HWND hwnd, UINT msg, WPARAM wparam, LPARAM l
  
      case WM_HELP:
          {
@@ -663,7 +641,7 @@ diff --git a/dlls/wow64win/user.c b/dlls/wow64win/user.c
              HELPINFO hi64;
  
              hi64.cbSize       = sizeof(hi64);
-@@ -3705,7 +3836,7 @@
+@@ -3705,7 +3836,7 @@ static LRESULT message_call_32to64( HWND hwnd, UINT msg, WPARAM wparam, LPARAM l
      case WM_GETDLGCODE:
          if (lparam)
          {
@@ -672,7 +650,7 @@ diff --git a/dlls/wow64win/user.c b/dlls/wow64win/user.c
              MSG msg64;
  
              return NtUserMessageCall( hwnd, msg, wparam, (LPARAM)msg_32to64( &msg64, msg32 ),
-@@ -3715,7 +3846,7 @@
+@@ -3715,7 +3846,7 @@ static LRESULT message_call_32to64( HWND hwnd, UINT msg, WPARAM wparam, LPARAM l
  
      case WM_NEXTMENU:
          {
@@ -681,7 +659,7 @@ diff --git a/dlls/wow64win/user.c b/dlls/wow64win/user.c
              MDINEXTMENU next;
  
              next.hmenuIn   = LongToHandle( next32->hmenuIn );
-@@ -3732,13 +3863,13 @@
+@@ -3732,13 +3863,13 @@ static LRESULT message_call_32to64( HWND hwnd, UINT msg, WPARAM wparam, LPARAM l
          {
              PAINTSTRUCT ps;
  
@@ -697,13 +675,67 @@ diff --git a/dlls/wow64win/user.c b/dlls/wow64win/user.c
              COMBOBOXINFO ci;
  
              ci.cbSize      = ci32->cbSize;
-diff --git a/dlls/winemac.drv/unixlib.h b/dlls/winemac.drv/unixlib.h
---- a/dlls/winemac.drv/unixlib.h
-+++ b/dlls/winemac.drv/unixlib.h
-@@ -84,5 +84,5 @@
+diff --git a/dlls/wow64win/wow64win_private.h b/dlls/wow64win/wow64win_private.h
+index 956e3863..b072c45e 100644
+--- a/dlls/wow64win/wow64win_private.h
++++ b/dlls/wow64win/wow64win_private.h
+@@ -24,6 +24,22 @@
+ #include "../win32u/win32syscalls.h"
+ #include "ntuser.h"
  
- static inline void *param_ptr(UINT64 param)
- {
--    return (void *)(UINT_PTR)param;
-+    return WINE_WOW_WINDOW_PTR64(param);
- }
++/* FineWine 32-bit: a 32-bit program's memory is the 4 GB window at WOW_WINDOW_BASE
++ * (see dlls/ntdll/unix/virtual.c). A pointer it passes is an offset into the window; small
++ * values (NULL, atoms, ordinals) and the top 64K (-1 and friends) are not addresses. */
++#ifdef __aarch64__
++#define WOW_WINDOW_BASE 0x10000000000ull
++static inline void *wow_window_ptr( ULONG ul )
++{
++    if (ul < 0x10000 || ul >= 0xffff0000) return (void *)(ULONG_PTR)ul;
++    return (void *)((ULONG_PTR)ul | WOW_WINDOW_BASE);
++}
++#undef ULongToPtr
++#undef UlongToPtr
++#define ULongToPtr(ul) wow_window_ptr( ul )
++#define UlongToPtr(ul) wow_window_ptr( ul )
++#endif
++
+ #define SYSCALL_ENTRY(id,name,_args) extern NTSTATUS WINAPI wow64_ ## name( UINT *args );
+ ALL_SYSCALLS32
+ #undef SYSCALL_ENTRY
+diff --git a/include/basetsd.h b/include/basetsd.h
+index ddd079ca..7dc9479c 100644
+--- a/include/basetsd.h
++++ b/include/basetsd.h
+@@ -289,6 +289,32 @@ typedef unsigned short UHALF_PTR, *PUHALF_PTR;
+ #define UintToPtr(ui)           UIntToPtr(ui)
+ #define UlongToPtr(ul)          ULongToPtr(ul)
+ 
++/* FineWine 32-bit: on macOS/arm64 a 32-bit program's memory is a 4 GB window at a base that
++ * is a multiple of 4 GB (dlls/ntdll/unix/virtual.c). In the Unix libraries of such a process,
++ * a 32-bit value that is a pointer gets the base; NULL, atoms and ordinals (below 64K) and
++ * the top 64K (-1 and friends) are not addresses. The base is 0 in every other process. */
++#if defined(WINE_UNIX_LIB) && defined(__APPLE__) && defined(__aarch64__) && defined(_WIN64)
++extern unsigned __int64 __wine_wow_window_base;
++static inline void *__wine_wow_window_ptr( ULONG32 ul )
++{
++    if (ul < 0x10000 || ul >= 0xffff0000) return (void *)(ULONG_PTR)ul;
++    return (void *)((ULONG_PTR)ul | __wine_wow_window_base);
++}
++/* The same for a pointer a 32-bit program stored in a 64-bit field, where it has no base. */
++static inline void *__wine_wow_window_ptr64( unsigned __int64 value )
++{
++    if (value >= 0x10000 && value < 0xffff0000) value |= __wine_wow_window_base;
++    return (void *)(ULONG_PTR)value;
++}
++#undef ULongToPtr
++#undef UlongToPtr
++#define ULongToPtr(ul) __wine_wow_window_ptr( ul )
++#define UlongToPtr(ul) __wine_wow_window_ptr( ul )
++#define WINE_WOW_WINDOW_PTR64(value) __wine_wow_window_ptr64( value )
++#else
++#define WINE_WOW_WINDOW_PTR64(value) ((void *)(ULONG_PTR)(value))
++#endif
++
+ typedef LONG_PTR SHANDLE_PTR;
+ typedef ULONG_PTR HANDLE_PTR;
+ typedef LONG_PTR SSIZE_T, *PSSIZE_T;

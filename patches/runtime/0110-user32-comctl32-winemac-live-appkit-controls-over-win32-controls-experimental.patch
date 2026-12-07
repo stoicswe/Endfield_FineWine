@@ -1,5 +1,5 @@
 diff --git a/dlls/comctl32/progress.c b/dlls/comctl32/progress.c
-index ae25187..9ddcff3 100644
+index ae25187e..9ddcff3e 100644
 --- a/dlls/comctl32/progress.c
 +++ b/dlls/comctl32/progress.c
 @@ -439,6 +439,20 @@ static LRESULT PROGRESS_Draw (PROGRESS_INFO *infoPtr, HDC hdc)
@@ -24,7 +24,7 @@ index ae25187..9ddcff3 100644
      pdi.hdc = hdc;
  
 diff --git a/dlls/comctl32/trackbar.c b/dlls/comctl32/trackbar.c
-index 097ee77..35ffcc4 100644
+index 097ee77d..35ffcc4a 100644
 --- a/dlls/comctl32/trackbar.c
 +++ b/dlls/comctl32/trackbar.c
 @@ -35,6 +35,8 @@
@@ -78,7 +78,7 @@ index 097ee77..35ffcc4 100644
      RECT rcClient;
      HDC hdc;
 diff --git a/dlls/comctl32_v6/button.c b/dlls/comctl32_v6/button.c
-index efeb731..a7af2ba 100644
+index efeb7310..a7af2ba0 100644
 --- a/dlls/comctl32_v6/button.c
 +++ b/dlls/comctl32_v6/button.c
 @@ -55,6 +55,8 @@
@@ -173,7 +173,7 @@ index efeb731..a7af2ba 100644
              int drawState = get_draw_state(infoPtr);
              UINT dtflags = BUTTON_BStoDT(style, GetWindowLongW(hWnd, GWL_EXSTYLE));
 diff --git a/dlls/user32/button.c b/dlls/user32/button.c
-index 7dc25c9..6439f1e 100644
+index 7dc25c9b..6439f1e6 100644
 --- a/dlls/user32/button.c
 +++ b/dlls/user32/button.c
 @@ -146,13 +146,15 @@ static UINT get_button_type( LONG window_style )
@@ -257,18 +257,18 @@ index 7dc25c9..6439f1e 100644
              int nOldMode = SetBkMode( hdc, OPAQUE );
              (btnPaintFunc[btn_type])( hWnd, hdc, ODA_DRAWENTIRE );
 diff --git a/dlls/winemac.drv/Makefile.in b/dlls/winemac.drv/Makefile.in
-index e038612..0da9d85 100644
+index 18543384..7a973875 100644
 --- a/dlls/winemac.drv/Makefile.in
 +++ b/dlls/winemac.drv/Makefile.in
-@@ -24,6 +24,7 @@ SOURCES = \
- 	cocoa_display.m \
+@@ -28,6 +28,7 @@ SOURCES = \
  	cocoa_event.m \
  	cocoa_filepanel.m \
+ 	cocoa_gcmouse.m \
 +	cocoa_livecontrols.m \
  	cocoa_maclook.m \
  	cocoa_nativemenu.m \
  	cocoa_main.m \
-@@ -39,6 +40,7 @@ SOURCES = \
+@@ -43,6 +44,7 @@ SOURCES = \
  	image.c \
  	ime.c \
  	keyboard.c \
@@ -278,7 +278,7 @@ index e038612..0da9d85 100644
  	nativemenu.c \
 diff --git a/dlls/winemac.drv/cocoa_livecontrols.m b/dlls/winemac.drv/cocoa_livecontrols.m
 new file mode 100644
-index 0000000..4cbf17d
+index 00000000..4cbf17d0
 --- /dev/null
 +++ b/dlls/winemac.drv/cocoa_livecontrols.m
 @@ -0,0 +1,317 @@
@@ -601,7 +601,7 @@ index 0000000..4cbf17d
 +}
 diff --git a/dlls/winemac.drv/livecontrols.c b/dlls/winemac.drv/livecontrols.c
 new file mode 100644
-index 0000000..e493b62
+index 00000000..e493b624
 --- /dev/null
 +++ b/dlls/winemac.drv/livecontrols.c
 @@ -0,0 +1,235 @@
@@ -841,10 +841,10 @@ index 0000000..e493b62
 +    pthread_mutex_unlock( &live_mutex );
 +}
 diff --git a/dlls/winemac.drv/macdrv.h b/dlls/winemac.drv/macdrv.h
-index 8df6b55..55152de 100644
+index f5fa96fd..dbbe4f7e 100644
 --- a/dlls/winemac.drv/macdrv.h
 +++ b/dlls/winemac.drv/macdrv.h
-@@ -219,6 +219,10 @@ extern INT macdrv_ToUnicodeEx(UINT virtKey, UINT scanCode, const BYTE *lpKeyStat
+@@ -221,6 +221,10 @@ extern INT macdrv_ToUnicodeEx(UINT virtKey, UINT scanCode, const BYTE *lpKeyStat
  extern void macdrv_NotifyIMEStatus(HWND hwnd, UINT status);
  extern BOOL macdrv_SetIMECompositionRect(HWND hwnd, RECT rect);
  extern LRESULT macdrv_NativeMenu(UINT op, void *arg);
@@ -856,10 +856,10 @@ index 8df6b55..55152de 100644
  extern void macdrv_menu_closed(HWND hwnd);
  extern void macdrv_menu_command(HWND hwnd, const macdrv_event *event);
 diff --git a/dlls/winemac.drv/macdrv_cocoa.h b/dlls/winemac.drv/macdrv_cocoa.h
-index 39b1c7c..b820681 100644
+index a088e23a..ce7ba96c 100644
 --- a/dlls/winemac.drv/macdrv_cocoa.h
 +++ b/dlls/winemac.drv/macdrv_cocoa.h
-@@ -566,6 +566,13 @@ extern unsigned long long macdrv_native_menu_begin(const struct macdrv_menu *men
+@@ -535,6 +535,13 @@ extern unsigned long long macdrv_native_menu_begin(const struct macdrv_menu *men
  extern int macdrv_native_menu_poll(unsigned long long handle, const void **chosen, const void **highlighted);
  extern void macdrv_native_menu_end(unsigned long long handle);
  
@@ -874,10 +874,10 @@ index 39b1c7c..b820681 100644
  extern void macdrv_set_dock_progress(unsigned int state, unsigned int value);
  extern void macdrv_set_dock_overlay(const void *bits, unsigned int width, unsigned int height);
 diff --git a/dlls/winemac.drv/macdrv_main.c b/dlls/winemac.drv/macdrv_main.c
-index dfc5128..88c4e74 100644
+index 4aee799a..5df1bde5 100644
 --- a/dlls/winemac.drv/macdrv_main.c
 +++ b/dlls/winemac.drv/macdrv_main.c
-@@ -894,6 +894,13 @@ static NTSTATUS macdrv_unix_alert_poll(void *arg)
+@@ -895,6 +895,13 @@ static NTSTATUS macdrv_unix_alert_poll(void *arg)
  }
  
  C_ASSERT( unix_picker_begin == MACDRV_UNIX_PICKER_BEGIN );
@@ -891,7 +891,7 @@ index dfc5128..88c4e74 100644
  
  static NTSTATUS macdrv_unix_picker_begin(void *arg)
  {
-@@ -966,6 +973,7 @@ const unixlib_entry_t __wine_unix_call_funcs[] =
+@@ -967,6 +974,7 @@ const unixlib_entry_t __wine_unix_call_funcs[] =
      macdrv_unix_dock_progress,
      macdrv_unix_dock_overlay,
      macdrv_unix_picker_begin,
@@ -899,7 +899,7 @@ index dfc5128..88c4e74 100644
  };
  
  C_ASSERT( ARRAYSIZE(__wine_unix_call_funcs) == unix_funcs_count );
-@@ -1002,6 +1010,7 @@ const unixlib_entry_t __wine_unix_call_wow64_funcs[] =
+@@ -1003,6 +1011,7 @@ const unixlib_entry_t __wine_unix_call_wow64_funcs[] =
      macdrv_unix_dock_progress,
      macdrv_unix_dock_overlay,
      macdrv_unix_picker_begin,
@@ -908,7 +908,7 @@ index dfc5128..88c4e74 100644
  
  C_ASSERT( ARRAYSIZE(__wine_unix_call_wow64_funcs) == unix_funcs_count );
 diff --git a/dlls/winemac.drv/maclook.h b/dlls/winemac.drv/maclook.h
-index 89cc7d2..73dc9f9 100644
+index 89cc7d2f..73dc9f91 100644
 --- a/dlls/winemac.drv/maclook.h
 +++ b/dlls/winemac.drv/maclook.h
 @@ -38,6 +38,7 @@
@@ -953,7 +953,7 @@ index 89cc7d2..73dc9f9 100644
 +
  #endif /* __WINE_MACDRV_MACLOOK_H */
 diff --git a/dlls/winemac.drv/maclook_client.h b/dlls/winemac.drv/maclook_client.h
-index 3637e56..cb25eb3 100644
+index 3637e568..cb25eb3f 100644
 --- a/dlls/winemac.drv/maclook_client.h
 +++ b/dlls/winemac.drv/maclook_client.h
 @@ -437,4 +437,67 @@ static inline BOOL maclook_run_picker( const struct macdrv_picker_request *reque
@@ -1025,7 +1025,7 @@ index 3637e56..cb25eb3 100644
 +
  #endif /* __WINE_MACDRV_MACLOOK_CLIENT_H */
 diff --git a/dlls/winemac.drv/unixlib.h b/dlls/winemac.drv/unixlib.h
-index 2072b05..fa27e06 100644
+index 2072b055..fa27e060 100644
 --- a/dlls/winemac.drv/unixlib.h
 +++ b/dlls/winemac.drv/unixlib.h
 @@ -33,6 +33,7 @@
@@ -1037,10 +1037,10 @@ index 2072b05..fa27e06 100644
  };
  
 diff --git a/dlls/winemac.drv/window.c b/dlls/winemac.drv/window.c
-index ba3eb4c..60af554 100644
+index d37d00fe..c369da72 100644
 --- a/dlls/winemac.drv/window.c
 +++ b/dlls/winemac.drv/window.c
-@@ -1405,6 +1405,9 @@ void macdrv_DestroyWindow(HWND hwnd)
+@@ -1417,6 +1417,9 @@ void macdrv_DestroyWindow(HWND hwnd)
  
      TRACE("%p\n", hwnd);
  
@@ -1050,7 +1050,7 @@ index ba3eb4c..60af554 100644
      if (!(data = get_win_data(hwnd))) return;
  
      if (data->drag_event) NtSetEvent(data->drag_event, NULL);
-@@ -1783,7 +1786,12 @@ void macdrv_WindowPosChanged(HWND hwnd, HWND insert_after, HWND owner_hint, UINT
+@@ -1798,7 +1801,12 @@ void macdrv_WindowPosChanged(HWND hwnd, HWND insert_after, HWND owner_hint, UINT
      unsigned int new_style = NtUserGetWindowLongW(hwnd, GWL_STYLE);
      struct window_rects old_rects;
  
@@ -1064,7 +1064,7 @@ index ba3eb4c..60af554 100644
  
      thread_data = macdrv_thread_data();
  
-@@ -1843,6 +1851,8 @@ void macdrv_WindowPosChanged(HWND hwnd, HWND insert_after, HWND owner_hint, UINT
+@@ -1858,6 +1866,8 @@ void macdrv_WindowPosChanged(HWND hwnd, HWND insert_after, HWND owner_hint, UINT
  done:
      release_win_data(data);
      if (need_menu_bar) macdrv_menu_bar_changed(hwnd);

@@ -19,10 +19,10 @@ LGPL-2.1-or-later), including this project's fixes to it, and moved to Wine 11.2
 It is off unless WINEMSYNC=1 is set, for the server and for every process using it.
 ---
 diff --git a/dlls/ntdll/Makefile.in b/dlls/ntdll/Makefile.in
-index 4c43b77..c23d33c 100644
+index 74ccea86..fe71cabe 100644
 --- a/dlls/ntdll/Makefile.in
 +++ b/dlls/ntdll/Makefile.in
-@@ -53,6 +53,7 @@ SOURCES = \
+@@ -51,6 +51,7 @@ SOURCES = \
  	unix/debug.c \
  	unix/env.c \
  	unix/file.c \
@@ -31,7 +31,7 @@ index 4c43b77..c23d33c 100644
  	unix/loadorder.c \
  	unix/process.c \
 diff --git a/dlls/ntdll/unix/loader.c b/dlls/ntdll/unix/loader.c
-index dde4b58..42b6987 100644
+index b981480e..e60d30df 100644
 --- a/dlls/ntdll/unix/loader.c
 +++ b/dlls/ntdll/unix/loader.c
 @@ -86,6 +86,7 @@
@@ -42,7 +42,7 @@ index dde4b58..42b6987 100644
  #include "wine/list.h"
  #include "wine/debug.h"
  
-@@ -1830,6 +1831,7 @@ static void start_main_thread(void)
+@@ -1845,6 +1846,7 @@ static void start_main_thread(void)
      struct thread_data *data = virtual_alloc_first_thread_data();
  
      server_init_process( data );
@@ -52,7 +52,7 @@ index dde4b58..42b6987 100644
      init_files();
 diff --git a/dlls/ntdll/unix/msync.c b/dlls/ntdll/unix/msync.c
 new file mode 100644
-index 0000000..bf80179
+index 00000000..bf80179b
 --- /dev/null
 +++ b/dlls/ntdll/unix/msync.c
 @@ -0,0 +1,1165 @@
@@ -1223,7 +1223,7 @@ index 0000000..bf80179
 +#endif /* __APPLE__ */
 diff --git a/dlls/ntdll/unix/msync.h b/dlls/ntdll/unix/msync.h
 new file mode 100644
-index 0000000..43af926
+index 00000000..43af926c
 --- /dev/null
 +++ b/dlls/ntdll/unix/msync.h
 @@ -0,0 +1,49 @@
@@ -1277,10 +1277,10 @@ index 0000000..43af926
 +
 +#endif /* __APPLE__ */
 diff --git a/dlls/ntdll/unix/sync.c b/dlls/ntdll/unix/sync.c
-index f4f4808..abb8fe6 100644
+index 269990c9..18101821 100644
 --- a/dlls/ntdll/unix/sync.c
 +++ b/dlls/ntdll/unix/sync.c
-@@ -71,6 +71,7 @@
+@@ -72,6 +72,7 @@
  #include "wine/server.h"
  #include "wine/debug.h"
  #include "unix_private.h"
@@ -1288,7 +1288,7 @@ index f4f4808..abb8fe6 100644
  
  WINE_DEFAULT_DEBUG_CHANNEL(sync);
  
-@@ -449,6 +450,54 @@ static NTSTATUS linux_wait_objs( int device, DWORD count, const int *objs, WAIT_
+@@ -450,6 +451,54 @@ static NTSTATUS linux_wait_objs( int device, DWORD count, const int *objs, WAIT_
      return errno_to_status( errno );
  }
  
@@ -1343,7 +1343,7 @@ index f4f4808..abb8fe6 100644
  #else /* NTSYNC_IOC_EVENT_READ */
  
  static NTSTATUS linux_release_semaphore_obj( int obj, ULONG count, ULONG *prev_count )
-@@ -634,7 +683,13 @@ static void release_inproc_sync( struct inproc_sync *sync )
+@@ -635,7 +684,13 @@ static void release_inproc_sync( struct inproc_sync *sync )
      LONG ref = InterlockedDecrement( &sync->refcount );
  
      assert( ref >= 0 );
@@ -1358,7 +1358,7 @@ index f4f4808..abb8fe6 100644
  }
  
  static struct inproc_sync *get_cached_inproc_sync( HANDLE handle )
-@@ -675,8 +730,15 @@ static NTSTATUS get_server_inproc_sync( HANDLE handle, struct inproc_sync *sync
+@@ -676,8 +731,15 @@ static NTSTATUS get_server_inproc_sync( HANDLE handle, struct inproc_sync *sync
          {
              obj_handle_t fd_handle;
              sync->refcount = 1;
@@ -1376,7 +1376,7 @@ index f4f4808..abb8fe6 100644
              sync->access = reply->access;
              sync->type = reply->type;
              sync->closed = 0;
-@@ -884,8 +946,15 @@ static int get_inproc_alert_fd(void)
+@@ -885,8 +947,15 @@ static int get_inproc_alert_fd(void)
          {
              if (!server_call_unlocked( req ))
              {
@@ -1395,7 +1395,7 @@ index f4f4808..abb8fe6 100644
          }
          SERVER_END_REQ;
 diff --git a/dlls/ntdll/unix/thread.c b/dlls/ntdll/unix/thread.c
-index 070effd..5d6c0d5 100644
+index 23e2263e..cf192335 100644
 --- a/dlls/ntdll/unix/thread.c
 +++ b/dlls/ntdll/unix/thread.c
 @@ -76,6 +76,7 @@
@@ -1406,7 +1406,7 @@ index 070effd..5d6c0d5 100644
  
  WINE_DEFAULT_DEBUG_CHANNEL(thread);
  WINE_DECLARE_DEBUG_CHANNEL(seh);
-@@ -1116,7 +1117,8 @@ static void contexts_from_server( CONTEXT *context, struct context_data server_c
+@@ -1140,7 +1141,8 @@ static void contexts_from_server( CONTEXT *context, struct context_data server_c
  static DECLSPEC_NORETURN void pthread_exit_wrapper( int status )
  {
      struct thread_data *data = get_thread_data();
@@ -1417,7 +1417,7 @@ index 070effd..5d6c0d5 100644
      close( data->wait_fd[1] );
      close( data->reply_fd );
 diff --git a/server/Makefile.in b/server/Makefile.in
-index 0dd5395..8fe7334 100644
+index 0dd53951..8fe73344 100644
 --- a/server/Makefile.in
 +++ b/server/Makefile.in
 @@ -16,6 +16,7 @@ SOURCES = \
@@ -1429,7 +1429,7 @@ index 0dd5395..8fe7334 100644
  	hook.c \
  	inproc_sync.c \
 diff --git a/server/inproc_sync.c b/server/inproc_sync.c
-index 522d9a4..d3dfab4 100644
+index 522d9a4e..d3dfab42 100644
 --- a/server/inproc_sync.c
 +++ b/server/inproc_sync.c
 @@ -32,6 +32,7 @@
@@ -1632,7 +1632,7 @@ index 522d9a4..d3dfab4 100644
      release_object( obj );
  }
 diff --git a/server/main.c b/server/main.c
-index 46419a0..19127ce 100644
+index 46419a09..19127cea 100644
 --- a/server/main.c
 +++ b/server/main.c
 @@ -40,6 +40,7 @@
@@ -1655,7 +1655,7 @@ index 46419a0..19127ce 100644
      set_current_time();
 diff --git a/server/msync.c b/server/msync.c
 new file mode 100644
-index 0000000..440a865
+index 00000000..440a8650
 --- /dev/null
 +++ b/server/msync.c
 @@ -0,0 +1,837 @@
@@ -2498,7 +2498,7 @@ index 0000000..440a865
 +#endif /* __APPLE__ */
 diff --git a/server/msync.h b/server/msync.h
 new file mode 100644
-index 0000000..4d834c4
+index 00000000..4d834c47
 --- /dev/null
 +++ b/server/msync.h
 @@ -0,0 +1,51 @@
@@ -2554,10 +2554,10 @@ index 0000000..4d834c4
 +
 +#endif /* __APPLE__ */
 diff --git a/server/protocol.def b/server/protocol.def
-index c5901e2..25527d1 100644
+index 69e348b5..60f2acfb 100644
 --- a/server/protocol.def
 +++ b/server/protocol.def
-@@ -4241,6 +4241,7 @@ enum inproc_sync_type
+@@ -4218,6 +4218,7 @@ enum inproc_sync_type
  @REPLY
      int           type;         /* inproc sync type */
      unsigned int access;        /* handle access rights */
@@ -2566,10 +2566,10 @@ index c5901e2..25527d1 100644
  
  
 diff --git a/server/thread.c b/server/thread.c
-index bb9728f..88d264f 100644
+index 83ce8dc4..27f16c28 100644
 --- a/server/thread.c
 +++ b/server/thread.c
-@@ -59,6 +59,7 @@
+@@ -57,6 +57,7 @@
  #include "request.h"
  #include "user.h"
  #include "security.h"
@@ -2577,7 +2577,7 @@ index bb9728f..88d264f 100644
  
  
  /* thread queues */
-@@ -2397,6 +2398,12 @@ DECL_HANDLER(get_inproc_alert_fd)
+@@ -2398,6 +2399,12 @@ DECL_HANDLER(get_inproc_alert_fd)
      if ((fd = get_inproc_sync_fd( current->alert_sync )) < 0) set_error( STATUS_INVALID_PARAMETER );
      else
      {

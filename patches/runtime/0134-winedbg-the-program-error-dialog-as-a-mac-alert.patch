@@ -1,0 +1,86 @@
+winedbg: the program error dialog as a Mac alert
+
+"Program Error: the program X has encountered a serious problem" becomes a critical NSAlert
+with Close and Show Details; Show Details opens winedbg's classic details window (the backtrace
+log with Save As stays Win32: it is a text view, not a dialog). FINEWINE_NATIVE_MESSAGE_BOXES=0 keeps
+the classic dialog; FINEWINE_ALERT_ANSWER answers it in tests.
+
+Generated-by: LLM
+
+diff --git a/programs/winedbg/crashdlg.c b/programs/winedbg/crashdlg.c
+index f3ea0e7b..a421d589 100644
+--- a/programs/winedbg/crashdlg.c
++++ b/programs/winedbg/crashdlg.c
+@@ -27,6 +27,8 @@
+ #include "psapi.h"
+ 
+ #include "resource.h"
++#include "winternl.h"
++#include "../../dlls/winemac.drv/maclook_client.h"
+ 
+ #define MAX_PROGRAM_NAME_LENGTH 80
+ 
+@@ -356,6 +358,52 @@ static INT_PTR WINAPI details_dlg_proc( HWND hwnd, UINT msg, WPARAM wparam, LPAR
+     return FALSE;
+ }
+ 
++/* FineWine (runtime patch 0134): on a Mac, a critical alert with the dialog's words and its
++ * Close and Show Details buttons. The details stay Wine's window, for the log and Save As.
++ * FINEWINE_NATIVE_MESSAGE_BOXES=0 shows the dialog. -1 when no alert was shown. */
++static int crash_alert(void)
++{
++    static const int ids[] = { IDOK, ID_DETAILS };
++    WCHAR texts[ARRAY_SIZE(ids)][64], *format, *title, *text;
++    struct maclook_alert alert = { 0 };
++    struct maclook_alert_result result;
++    HINSTANCE instance = GetModuleHandleW(NULL);
++    const WCHAR *name = MAKEINTRESOURCEW(IDD_CRASH_DLG);
++    int len;
++
++    if (maclook_env_off(L"FINEWINE_NATIVE_MESSAGE_BOXES") || !maclook_driver(TRUE)) return -1;
++    if (!maclook_dialog_texts(instance, name, ids, ARRAY_SIZE(ids), texts)) return -1;
++    if (!(format = maclook_dialog_text(instance, name, IDC_STATIC_TXT1))) return -1;
++    if (!(text = maclook_dialog_text(instance, name, IDC_STATIC_TXT2)))
++    {
++        HeapFree(GetProcessHeap(), 0, format);
++        return -1;
++    }
++    maclook_strip_links(text);
++    len = lstrlenW(format) + lstrlenW(g_ProgramName) + 1;
++    if (!(title = HeapAlloc(GetProcessHeap(), 0, len * sizeof(WCHAR))))
++    {
++        HeapFree(GetProcessHeap(), 0, format);
++        HeapFree(GetProcessHeap(), 0, text);
++        return -1;
++    }
++    wsprintfW(title, format, g_ProgramName);
++
++    alert.title = title;
++    alert.text = text;
++    alert.icon = MACDRV_ALERT_ICON_STOP;
++    alert.button_count = 2;
++    alert.buttons[0] = texts[0];
++    alert.buttons[1] = texts[1];
++    alert.cancel_button = 0;
++    alert.radio_default = ~0u;
++    len = maclook_run_alert(&alert, &result) ? (result.button == 1 ? ID_DETAILS : IDOK) : -1;
++    HeapFree(GetProcessHeap(), 0, format);
++    HeapFree(GetProcessHeap(), 0, text);
++    HeapFree(GetProcessHeap(), 0, title);
++    return len;
++}
++
+ int display_crash_dialog(void)
+ {
+     static const INITCOMMONCONTROLSEX init = { sizeof(init), ICC_LINK_CLASS };
+@@ -371,6 +419,10 @@ int display_crash_dialog(void)
+     CloseHandle(hProcess);
+     if (!wcscmp( g_ProgramName, L"winedevice.exe" )) return TRUE;
+     InitCommonControlsEx( &init );
++    {
++        int ret = crash_alert();
++        if (ret != -1) return ret;
++    }
+     return DialogBoxW(GetModuleHandleW(NULL), MAKEINTRESOURCEW(IDD_CRASH_DLG), NULL, crash_dlg_proc);
+ }
+ 

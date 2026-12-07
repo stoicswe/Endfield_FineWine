@@ -47,9 +47,11 @@ Test: tests/runtime/vulkan-layered-api.c.
 Origin: FineWine. Upstream Wine (master, vk.xml 1.4.369, looked at on 2026-11-29) has the same
 generator code and no fix. LGPL 2.1 or later, as Wine.
 
+diff --git a/dlls/winevulkan/make_vulkan b/dlls/winevulkan/make_vulkan
+index 7029827e..eecc2c3b 100755
 --- a/dlls/winevulkan/make_vulkan
 +++ b/dlls/winevulkan/make_vulkan
-@@ -1437,9 +1437,12 @@
+@@ -1439,9 +1439,12 @@ class VkMember(VkVariable):
              return False
  
          if direction == Direction.INPUT:
@@ -64,7 +66,7 @@ generator code and no fix. LGPL 2.1 or later, as Wine.
              # pointer arrays always need input conversion
              if conv and self.is_dynamic_array() and self.pointer_array:
                  return True
-@@ -2430,8 +2433,10 @@
+@@ -2432,8 +2435,10 @@ class Generator(object):
          f.write("    }\n")
          f.write("}\n\n")
  
@@ -75,9 +77,11 @@ generator code and no fix. LGPL 2.1 or later, as Wine.
          f.write("static void convert_VkPhysicalDeviceProperties2_host_to_win64(const VkPhysicalDeviceProperties2 *in, VkPhysicalDeviceProperties2 *out);\n")
          f.write("#endif\n")
  
+diff --git a/dlls/winevulkan/vulkan_thunks.c b/dlls/winevulkan/vulkan_thunks.c
+index 7bb1cf1c..a1e7796f 100644
 --- a/dlls/winevulkan/vulkan_thunks.c
 +++ b/dlls/winevulkan/vulkan_thunks.c
-@@ -11140,8 +11140,10 @@
+@@ -11226,8 +11226,10 @@ static uint64_t wine_vk_unwrap_handle(uint32_t type, uint64_t handle)
      }
  }
  
@@ -88,7 +92,7 @@ generator code and no fix. LGPL 2.1 or later, as Wine.
  static void convert_VkPhysicalDeviceProperties2_host_to_win64(const VkPhysicalDeviceProperties2 *in, VkPhysicalDeviceProperties2 *out);
  #endif
  static void convert_VkAcquireNextImageInfoKHR_win32_to_unwrapped_host(const VkAcquireNextImageInfoKHR32 *in, VkAcquireNextImageInfoKHR *out)
-@@ -40382,8 +40384,10 @@
+@@ -40932,8 +40934,10 @@ static void convert_VkPhysicalDeviceLayeredApiPropertiesKHR_win64_to_host(struct
          case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_LAYERED_API_VULKAN_PROPERTIES_KHR:
          {
              VkPhysicalDeviceLayeredApiVulkanPropertiesKHR *out_ext = conversion_context_alloc(ctx, sizeof(*out_ext));
@@ -99,7 +103,7 @@ generator code and no fix. LGPL 2.1 or later, as Wine.
              out_header->pNext = (void *)out_ext;
              out_header = (void *)out_ext;
              break;
-@@ -43211,8 +43215,10 @@
+@@ -43779,8 +43783,10 @@ static void convert_VkPhysicalDeviceLayeredApiPropertiesKHR_win32_to_host(struct
          case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_LAYERED_API_VULKAN_PROPERTIES_KHR:
          {
              VkPhysicalDeviceLayeredApiVulkanPropertiesKHR *out_ext = conversion_context_alloc(ctx, sizeof(*out_ext));

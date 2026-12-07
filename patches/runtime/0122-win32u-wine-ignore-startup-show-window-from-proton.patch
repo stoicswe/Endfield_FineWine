@@ -12,10 +12,11 @@ SW_SHOWMINNOACTIVE is minimised without the switch and not with it (ARM64 and x6
 
 Generated-by: LLM
 
-diff -ru a/dlls/win32u/window.c b/dlls/win32u/window.c
+diff --git a/dlls/win32u/window.c b/dlls/win32u/window.c
+index e472406e..cedc49de 100644
 --- a/dlls/win32u/window.c
 +++ b/dlls/win32u/window.c
-@@ -71,10 +71,16 @@
+@@ -69,10 +69,16 @@ static unsigned int set_startup_info_flags( unsigned int mask, unsigned int flag
  
  void init_startup_info(void)
  {

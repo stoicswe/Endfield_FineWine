@@ -51,9 +51,10 @@ Not checked: Wine's d3dx9 conformance tests, effects with sampler arrays or shad
 inside d3dx9, and any game.
 
 diff --git a/libs/vkd3d/libs/vkd3d-shader/fx.c b/libs/vkd3d/libs/vkd3d-shader/fx.c
+index 2e8615c8..34a68598 100644
 --- a/libs/vkd3d/libs/vkd3d-shader/fx.c
 +++ b/libs/vkd3d/libs/vkd3d-shader/fx.c
-@@ -53,6 +53,7 @@
+@@ -53,6 +53,7 @@ enum state_property_component_type
      FX_VERTEXSHADER,
      FX_PIXELSHADER,
      FX_GEOMETRYSHADER,
@@ -61,11 +62,10 @@ diff --git a/libs/vkd3d/libs/vkd3d-shader/fx.c b/libs/vkd3d/libs/vkd3d-shader/fx
      FX_COMPONENT_TYPE_COUNT,
  };
  
-@@ -308,6 +309,23 @@
-     uint32_t string_count;
+@@ -309,6 +310,23 @@ struct fx_write_context
      uint32_t inline_shader_count;
      int status;
-+
+ 
 +    /* fx_2_0: object state values that are not constants (shaders compiled
 +     * in a pass, references to parameters) are written as "resources" after
 +     * the techniques, each naming the state it belongs to. */
@@ -82,10 +82,11 @@ diff --git a/libs/vkd3d/libs/vkd3d-shader/fx.c b/libs/vkd3d/libs/vkd3d-shader/fx
 +    /* Sampler states go to the unstructured section; NULL means the
 +     * structured one, as for passes. */
 +    struct vkd3d_bytecode_buffer *fx_2_state_buffer;
- 
++
      bool child_effect;
      bool include_empty_buffers;
-@@ -1078,6 +1096,8 @@
+ 
+@@ -1078,6 +1096,8 @@ static const struct fx_state fx_2_pass_states[] =
      { "MaxAnisotropy", HLSL_CLASS_PASS, HLSL_CLASS_SCALAR, FX_UINT,    1, 261, 174 },
      { "SRGBTexture",   HLSL_CLASS_PASS, HLSL_CLASS_SCALAR, FX_UINT,    1, 261, 175 },
      { "ElementIndex",  HLSL_CLASS_PASS, HLSL_CLASS_SCALAR, FX_UINT,    1, 261, 176 },
@@ -94,7 +95,7 @@ diff --git a/libs/vkd3d/libs/vkd3d-shader/fx.c b/libs/vkd3d/libs/vkd3d-shader/fx
  };
  
  static const struct fx_state fx_2_sampler_states[] =
-@@ -1095,6 +1115,7 @@
+@@ -1095,6 +1115,7 @@ static const struct fx_state fx_2_sampler_states[] =
      { "MaxAnisotropy", HLSL_CLASS_SAMPLER, HLSL_CLASS_SCALAR, FX_UINT,    1, 1, 174 },
      { "SRGBTexture",   HLSL_CLASS_SAMPLER, HLSL_CLASS_SCALAR, FX_UINT,    1, 1, 175 },
      { "ElementIndex",  HLSL_CLASS_SAMPLER, HLSL_CLASS_SCALAR, FX_UINT,    1, 1, 176 },
@@ -102,7 +103,7 @@ diff --git a/libs/vkd3d/libs/vkd3d-shader/fx.c b/libs/vkd3d/libs/vkd3d-shader/fx
  };
  
  static void write_fx_2_pass(struct hlsl_ir_var *var, struct fx_write_context *fx)
-@@ -1108,6 +1129,9 @@
+@@ -1108,6 +1129,9 @@ static void write_fx_2_pass(struct hlsl_ir_var *var, struct fx_write_context *fx
      count_offset = put_u32(buffer, 0);
  
      write_fx_2_annotations(var, annotation_count_offset, fx);
@@ -112,7 +113,7 @@ diff --git a/libs/vkd3d/libs/vkd3d-shader/fx.c b/libs/vkd3d/libs/vkd3d-shader/fx
      count = write_state_block(var, 0, fx);
      set_u32(buffer, count_offset, count);
  
-@@ -1824,6 +1848,7 @@
+@@ -1825,6 +1849,7 @@ static void write_fx_2_technique(struct hlsl_ir_var *var, struct fx_write_contex
  
      LIST_FOR_EACH_ENTRY(pass, &var->scope->vars, struct hlsl_ir_var, scope_entry)
      {
@@ -120,7 +121,7 @@ diff --git a/libs/vkd3d/libs/vkd3d-shader/fx.c b/libs/vkd3d/libs/vkd3d-shader/fx
          write_pass(pass, fx);
          ++count;
      }
-@@ -1851,7 +1876,14 @@
+@@ -1852,7 +1877,14 @@ static uint32_t write_fx_2_default_value(struct hlsl_type *value_type, struct hl
      unsigned int comp_count;
  
      if (!value)
@@ -136,12 +137,10 @@ diff --git a/libs/vkd3d/libs/vkd3d-shader/fx.c b/libs/vkd3d/libs/vkd3d-shader/fx
  
      comp_count = hlsl_type_component_count(type);
  
-@@ -1957,6 +1989,49 @@
-     vsir_program_cleanup(&program);
- 
+@@ -1960,13 +1992,55 @@ static bool compile_shader(const struct hlsl_ir_compile *compile, struct fx_writ
      return ret >= 0;
-+}
-+
+ }
+ 
 +static uint32_t write_state_block(struct hlsl_ir_var *var,
 +        unsigned int block_index, struct fx_write_context *fx);
 +
@@ -183,10 +182,11 @@ diff --git a/libs/vkd3d/libs/vkd3d-shader/fx.c b/libs/vkd3d/libs/vkd3d-shader/fx
 +    vkd3d_free(value.data);
 +
 +    return offset;
- }
- 
++}
++
  static uint32_t write_fx_2_object_initializer(const struct hlsl_ir_var *var, struct fx_write_context *fx)
-@@ -1965,7 +2040,6 @@
+ {
+     const struct hlsl_type *type = hlsl_get_multiarray_element_type(var->data_type);
      unsigned int i, elements_count = hlsl_get_multiarray_size(var->data_type);
      struct vkd3d_bytecode_buffer *buffer = &fx->objects;
      uint32_t offset = fx->unstructured.size, id, size;
@@ -194,7 +194,7 @@ diff --git a/libs/vkd3d/libs/vkd3d-shader/fx.c b/libs/vkd3d/libs/vkd3d-shader/fx
      struct vkd3d_shader_code code;
      const void *data;
  
-@@ -1973,7 +2047,9 @@
+@@ -1974,7 +2048,9 @@ static uint32_t write_fx_2_object_initializer(const struct hlsl_ir_var *var, str
      {
          if (type->class == HLSL_CLASS_SAMPLER)
          {
@@ -205,7 +205,7 @@ diff --git a/libs/vkd3d/libs/vkd3d-shader/fx.c b/libs/vkd3d/libs/vkd3d-shader/fx
          }
          else
          {
-@@ -2008,6 +2084,7 @@
+@@ -2009,6 +2085,7 @@ static uint32_t write_fx_2_object_initializer(const struct hlsl_ir_var *var, str
  
              put_u32(&fx->unstructured, id);
  
@@ -213,12 +213,10 @@ diff --git a/libs/vkd3d/libs/vkd3d-shader/fx.c b/libs/vkd3d/libs/vkd3d-shader/fx
              put_u32(buffer, id);
              put_u32(buffer, size);
              if (size)
-@@ -2187,13 +2264,90 @@
-     put_u32(buffer, 1); /* Columns */
- 
+@@ -2191,11 +2268,88 @@ static uint32_t write_fx_2_state_type(const struct hlsl_state_block_entry *entry
      return offset;
-+}
-+
+ }
+ 
 +static inline bool is_object_fx_type(enum state_property_component_type type);
 +
 +static const struct fx_state *fx_2_find_state(enum hlsl_type_class container, uint32_t id)
@@ -293,8 +291,8 @@ diff --git a/libs/vkd3d/libs/vkd3d-shader/fx.c b/libs/vkd3d/libs/vkd3d-shader/fx
 +        default:
 +            return put_u32(&fx->unstructured, fx->object_variable_count++);
 +    }
- }
- 
++}
++
  static void write_fx_2_state_assignment(const struct hlsl_ir_var *var,
          struct hlsl_state_block_entry *entry, struct fx_write_context *fx)
  {
@@ -305,7 +303,7 @@ diff --git a/libs/vkd3d/libs/vkd3d-shader/fx.c b/libs/vkd3d/libs/vkd3d-shader/fx
      uint32_t value = 0, type = 0, rhs_offset, type_offset;
      struct hlsl_ir_node *value_node = entry->args->node;
      struct hlsl_ctx *ctx = fx->ctx;
-@@ -2218,12 +2372,107 @@
+@@ -2220,12 +2374,107 @@ static void write_fx_2_state_assignment(const struct hlsl_ir_var *var,
              }
              break;
          }
@@ -413,7 +411,7 @@ diff --git a/libs/vkd3d/libs/vkd3d-shader/fx.c b/libs/vkd3d/libs/vkd3d-shader/fx
  }
  
  static void resolve_fx_2_state_block_values(struct hlsl_ir_var *var, struct hlsl_state_block_entry *entry,
-@@ -2263,11 +2512,13 @@
+@@ -2265,11 +2514,13 @@ static int hlsl_fx_2_write(struct hlsl_ctx *ctx, struct vkd3d_shader_code *out)
  
      write_fx_2_parameters(&fx);
      write_techniques(ctx->globals, &fx);
@@ -430,7 +428,7 @@ diff --git a/libs/vkd3d/libs/vkd3d-shader/fx.c b/libs/vkd3d/libs/vkd3d-shader/fx
  
      set_u32(structured, parameter_count, fx.parameter_count);
      set_u32(structured, object_count, fx.object_variable_count);
-@@ -2283,6 +2534,7 @@
+@@ -2285,6 +2536,7 @@ static int hlsl_fx_2_write(struct hlsl_ctx *ctx, struct vkd3d_shader_code *out)
      vkd3d_free(fx.unstructured.data);
      vkd3d_free(fx.structured.data);
      vkd3d_free(fx.objects.data);
@@ -438,7 +436,7 @@ diff --git a/libs/vkd3d/libs/vkd3d-shader/fx.c b/libs/vkd3d/libs/vkd3d-shader/fx
  
      if (!fx.technique_count)
          hlsl_error(ctx, &ctx->location, VKD3D_SHADER_ERROR_HLSL_MISSING_TECHNIQUE, "No techniques found.");
-@@ -2790,6 +3042,7 @@
+@@ -2792,6 +3044,7 @@ static inline bool is_object_fx_type(enum state_property_component_type type)
          case FX_VERTEXSHADER:
          case FX_PIXELSHADER:
          case FX_GEOMETRYSHADER:
@@ -446,7 +444,7 @@ diff --git a/libs/vkd3d/libs/vkd3d-shader/fx.c b/libs/vkd3d/libs/vkd3d-shader/fx
              return true;
          default:
              return false;
-@@ -2824,6 +3077,8 @@
+@@ -2826,6 +3079,8 @@ static inline enum hlsl_type_class hlsl_type_class_from_fx_type(enum state_prope
              return HLSL_CLASS_PIXEL_SHADER;
          case FX_GEOMETRYSHADER:
              return HLSL_CLASS_GEOMETRY_SHADER;
@@ -455,7 +453,7 @@ diff --git a/libs/vkd3d/libs/vkd3d-shader/fx.c b/libs/vkd3d/libs/vkd3d-shader/fx
          default:
              vkd3d_unreachable();
      }
-@@ -3232,9 +3487,26 @@
+@@ -3234,8 +3489,25 @@ static void resolve_fx_2_state_block_values(struct hlsl_ir_var *var,
  
                  break;
              }
@@ -476,10 +474,9 @@ diff --git a/libs/vkd3d/libs/vkd3d-shader/fx.c b/libs/vkd3d/libs/vkd3d-shader/fx
 +                    hlsl_error(ctx, &ctx->location, VKD3D_SHADER_ERROR_HLSL_INVALID_SYNTAX,
 +                            "Type mismatch for the %s state value", entry->name);
 +
-                 break;
++                break;
 +            }
 +            case HLSL_IR_COMPILE:
-+                break;
+                 break;
              default:
                  hlsl_fixme(ctx, &ctx->location, "Unhandled node type for object-typed field.");
-         }

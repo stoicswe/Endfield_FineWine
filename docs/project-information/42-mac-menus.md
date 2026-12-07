@@ -51,7 +51,7 @@ Two things differ:
 **win32u** (`menu.c`):
 - `NtUserTrackPopupMenuEx` runs the usual set-up, then `track_native_popup`. That function:
   1. Copies the menu tree, sending `WM_INITMENUPOPUP` to each submenu first.
-  2. Calls the new user-driver entry `pNativeMenu` with `NATIVE_MENU_POPUP_BEGIN`, `_POLL` and `_END` (types in `wine/gdi_driver.h`; driver version 111 → 112).
+  2. Calls the new user-driver entry `pNativeMenu` with `NATIVE_MENU_POPUP_BEGIN`, `_POLL` and `_END` (types in `wine/gdi_driver.h`; driver version 111 → 112 on Wine 11.21; on Wine 12.0-rc1, where patch 0061 already takes it to 112, 112 → 113).
   3. Polls every 40 ms while it dispatches messages.
   4. Carries out the chosen item the way `exec_focused_item` does.
 - `EndMenu` (`WM_CANCELMODE`) and `WM_QUIT` close the menu.

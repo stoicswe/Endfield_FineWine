@@ -80,7 +80,7 @@ Not tried by hand at the time of writing: choosing in the panel with the mouse, 
 type pop-up, and typing a name into a save panel.
 
 diff --git a/dlls/comdlg32/Makefile.in b/dlls/comdlg32/Makefile.in
-index 4de12ae..daeaab2 100644
+index 4de12ae3..daeaab2f 100644
 --- a/dlls/comdlg32/Makefile.in
 +++ b/dlls/comdlg32/Makefile.in
 @@ -18,6 +18,7 @@ SOURCES = \
@@ -92,7 +92,7 @@ index 4de12ae..daeaab2 100644
  	pd32_landscape.svg \
  	pd32_nocollate.svg \
 diff --git a/dlls/comdlg32/comdlg32.spec b/dlls/comdlg32/comdlg32.spec
-index 01c7cf6..a78f762 100644
+index 01c7cf63..a78f7627 100644
 --- a/dlls/comdlg32/comdlg32.spec
 +++ b/dlls/comdlg32/comdlg32.spec
 @@ -26,3 +26,7 @@
@@ -104,7 +104,7 @@ index 01c7cf6..a78f762 100644
 +@ stdcall __wine_mac_file_panel(ptr ptr ptr ptr)
 +@ stdcall __wine_mac_file_panel_enabled()
 diff --git a/dlls/comdlg32/filedlg.c b/dlls/comdlg32/filedlg.c
-index 286b9f4..edfd911 100644
+index 2570f5cf..c8d6c5d5 100644
 --- a/dlls/comdlg32/filedlg.c
 +++ b/dlls/comdlg32/filedlg.c
 @@ -66,6 +66,7 @@
@@ -115,7 +115,7 @@ index 286b9f4..edfd911 100644
  #include "shlwapi.h"
  
  #include "wine/debug.h"
-@@ -526,6 +527,238 @@ static void init_filedlg_infoA(OPENFILENAMEA *ofn, FileOpenDlgInfos *info)
+@@ -528,6 +529,238 @@ static void init_filedlg_infoA(OPENFILENAMEA *ofn, FileOpenDlgInfos *info)
      free(ofnW.lpstrFile);
  }
  
@@ -354,7 +354,7 @@ index 286b9f4..edfd911 100644
  /***********************************************************************
   *      GetFileDialog95
   *
-@@ -544,6 +777,8 @@ static BOOL GetFileDialog95(FileOpenDlgInfos *info, UINT dlg_type)
+@@ -546,6 +779,8 @@ static BOOL GetFileDialog95(FileOpenDlgInfos *info, UINT dlg_type)
          GetCurrentDirectoryW(MAX_PATH, current_dir);
      }
  
@@ -363,7 +363,7 @@ index 286b9f4..edfd911 100644
      switch (dlg_type)
      {
      case OPEN_DIALOG:
-@@ -557,6 +792,7 @@ static BOOL GetFileDialog95(FileOpenDlgInfos *info, UINT dlg_type)
+@@ -559,6 +794,7 @@ static BOOL GetFileDialog95(FileOpenDlgInfos *info, UINT dlg_type)
          ret = FALSE;
      }
  
@@ -372,7 +372,7 @@ index 286b9f4..edfd911 100644
      {
          SetCurrentDirectoryW(current_dir);
 diff --git a/dlls/comdlg32/itemdlg.c b/dlls/comdlg32/itemdlg.c
-index d8c64a2..31d1297 100644
+index d8c64a2d..31d1297f 100644
 --- a/dlls/comdlg32/itemdlg.c
 +++ b/dlls/comdlg32/itemdlg.c
 @@ -31,6 +31,7 @@
@@ -628,7 +628,7 @@ index d8c64a2..31d1297 100644
  }
 diff --git a/dlls/comdlg32/macpanel.c b/dlls/comdlg32/macpanel.c
 new file mode 100644
-index 0000000..c5b1165
+index 00000000..c5b11655
 --- /dev/null
 +++ b/dlls/comdlg32/macpanel.c
 @@ -0,0 +1,307 @@
@@ -941,7 +941,7 @@ index 0000000..c5b1165
 +}
 diff --git a/dlls/comdlg32/macpanel.h b/dlls/comdlg32/macpanel.h
 new file mode 100644
-index 0000000..85321d0
+index 00000000..85321d08
 --- /dev/null
 +++ b/dlls/comdlg32/macpanel.h
 @@ -0,0 +1,61 @@
@@ -1007,7 +1007,7 @@ index 0000000..85321d0
 +
 +#endif /* __WINE_COMDLG32_MACPANEL_H */
 diff --git a/dlls/shell32/brsfolder.c b/dlls/shell32/brsfolder.c
-index 36607ca..4165d5a 100644
+index 36607ca6..4165d5a1 100644
 --- a/dlls/shell32/brsfolder.c
 +++ b/dlls/shell32/brsfolder.c
 @@ -31,6 +31,7 @@
@@ -1207,10 +1207,10 @@ index 36607ca..4165d5a 100644
      info.pidlRet = NULL;
      info.lpBrowseInfo = lpbi;
 diff --git a/dlls/winemac.drv/Makefile.in b/dlls/winemac.drv/Makefile.in
-index 1eb2b9c..ca79b6a 100644
+index c015df38..8796d194 100644
 --- a/dlls/winemac.drv/Makefile.in
 +++ b/dlls/winemac.drv/Makefile.in
-@@ -12,6 +12,7 @@ UNIX_LIBS    = \
+@@ -15,6 +15,7 @@ UNIX_LIBS    = \
  	-framework OpenGL \
  	-framework QuartzCore \
  	-framework Security \
@@ -1218,17 +1218,17 @@ index 1eb2b9c..ca79b6a 100644
  
  VER_FILEDESCRIPTION_STR = "Wine Mac driver"
  
-@@ -22,6 +23,7 @@ SOURCES = \
+@@ -25,6 +26,7 @@ SOURCES = \
  	cocoa_cursorclipping.m \
  	cocoa_display.m \
  	cocoa_event.m \
 +	cocoa_filepanel.m \
+ 	cocoa_gcmouse.m \
  	cocoa_main.m \
  	cocoa_opengl.m \
- 	cocoa_status_item.m \
 diff --git a/dlls/winemac.drv/cocoa_filepanel.m b/dlls/winemac.drv/cocoa_filepanel.m
 new file mode 100644
-index 0000000..c791f3e
+index 00000000..c791f3e9
 --- /dev/null
 +++ b/dlls/winemac.drv/cocoa_filepanel.m
 @@ -0,0 +1,645 @@
@@ -1879,7 +1879,7 @@ index 0000000..c791f3e
 +}
 diff --git a/dlls/winemac.drv/filepanel.h b/dlls/winemac.drv/filepanel.h
 new file mode 100644
-index 0000000..8498034
+index 00000000..84980340
 --- /dev/null
 +++ b/dlls/winemac.drv/filepanel.h
 @@ -0,0 +1,98 @@
@@ -1982,13 +1982,13 @@ index 0000000..8498034
 +
 +#endif /* __WINE_MACDRV_FILEPANEL_H */
 diff --git a/dlls/winemac.drv/macdrv_cocoa.h b/dlls/winemac.drv/macdrv_cocoa.h
-index ba0a84b..4e15b2d 100644
+index 75ae59a1..6909c658 100644
 --- a/dlls/winemac.drv/macdrv_cocoa.h
 +++ b/dlls/winemac.drv/macdrv_cocoa.h
-@@ -488,6 +488,13 @@ extern void macdrv_order_cocoa_window(WineWindow *window, WineWindow *prev,
- extern void macdrv_set_cocoa_window_frame(WineWindow *window, const CGRect* new_frame);
- extern void macdrv_get_cocoa_window_frame(WineWindow *window, CGRect* out_frame);
+@@ -457,6 +457,13 @@ extern void macdrv_order_cocoa_window(WineWindow *window, WineWindow *prev,
  extern void macdrv_set_cocoa_parent_window(WineWindow *window, WineWindow *parent);
+ extern void macdrv_window_set_io_surface(WineWindow *window, IOSurfaceRef s, CGRect rect, CGRect dirty);
+ extern void macdrv_window_shape_changed(WineWindow *window, bool has_shape);
 +
 +/* file panels (FineWine), see cocoa_filepanel.m */
 +struct macdrv_file_panel_request;
@@ -1996,11 +1996,11 @@ index ba0a84b..4e15b2d 100644
 +extern int macdrv_file_panel_poll(unsigned long long handle, char *buffer, unsigned int size,
 +                                  unsigned int *needed, unsigned int *count, unsigned int *filter);
 +extern void macdrv_file_panel_end(unsigned long long handle);
- extern void macdrv_window_set_color_image(WineWindow *window, CGImageRef image, CGRect rect, CGRect dirty);
- extern void macdrv_window_set_shape_image(WineWindow *window, CGImageRef image);
  extern void macdrv_set_window_shape(WineWindow *window, const CGRect *rects, int count);
+ extern void macdrv_set_window_alpha(WineWindow *window, CGFloat alpha);
+ extern void macdrv_window_use_per_pixel_alpha(WineWindow *window, bool use_per_pixel_alpha);
 diff --git a/dlls/winemac.drv/macdrv_main.c b/dlls/winemac.drv/macdrv_main.c
-index 0b8ea5e..c6dae3d 100644
+index 6a975e7b..5a435a1a 100644
 --- a/dlls/winemac.drv/macdrv_main.c
 +++ b/dlls/winemac.drv/macdrv_main.c
 @@ -26,6 +26,7 @@
@@ -2011,7 +2011,7 @@ index 0b8ea5e..c6dae3d 100644
  
  #include <Security/AuthSession.h>
  #include <IOKit/pwr_mgt/IOPMLib.h>
-@@ -797,10 +798,63 @@ static NTSTATUS macdrv_quit_result(void *arg)
+@@ -798,10 +799,63 @@ static NTSTATUS macdrv_quit_result(void *arg)
  }
  
  
@@ -2075,7 +2075,7 @@ index 0b8ea5e..c6dae3d 100644
  };
  
  C_ASSERT( ARRAYSIZE(__wine_unix_call_funcs) == unix_funcs_count );
-@@ -827,6 +881,9 @@ const unixlib_entry_t __wine_unix_call_wow64_funcs[] =
+@@ -828,6 +882,9 @@ const unixlib_entry_t __wine_unix_call_wow64_funcs[] =
  {
      wow64_init,
      macdrv_quit_result,
@@ -2086,7 +2086,7 @@ index 0b8ea5e..c6dae3d 100644
  
  C_ASSERT( ARRAYSIZE(__wine_unix_call_wow64_funcs) == unix_funcs_count );
 diff --git a/dlls/winemac.drv/unixlib.h b/dlls/winemac.drv/unixlib.h
-index 0c22eea..e156802 100644
+index 0c22eea1..e1568029 100644
 --- a/dlls/winemac.drv/unixlib.h
 +++ b/dlls/winemac.drv/unixlib.h
 @@ -23,6 +23,9 @@

@@ -31,10 +31,121 @@ FindPackagesByPackageFamily and GetPointerDevice come from MacGameFix (the secon
 NotProton's creator); the enumerator name was a MacGameFix hook outside Wine and is done in
 cfgmgr32 here.
 
+diff --git a/dlls/cfgmgr32/cfgmgr32.c b/dlls/cfgmgr32/cfgmgr32.c
+index 88b53b21..6e0fdd43 100644
+--- a/dlls/cfgmgr32/cfgmgr32.c
++++ b/dlls/cfgmgr32/cfgmgr32.c
+@@ -709,6 +709,33 @@ static const struct property_desc device_properties[] =
+     { &DEVPKEY_Device_SafeRemovalRequiredOverride,  DEVPROP_TYPE_BOOLEAN },
+ };
+ 
++/* The enumerator of a device is the first component of its instance id ("ROOT" of
++ * ROOT\LEGACY_FOO\0000). Windows always knows it, while nothing writes the registry value
++ * it is read from here. EA SPORTS FC 27 takes a length of 0 for good and wipes its heap. */
++static LSTATUS return_enumerator_name( struct property *prop, const struct device *dev )
++{
++    LSTATUS err;
++    DWORD size;
++
++    if (prop->flags & PROP_FLAG_ANSI)
++    {
++        size = WideCharToMultiByte( CP_ACP, 0, dev->enumerator, -1, NULL, 0, NULL, NULL );
++        err = prop->buffer && *prop->size >= size ? ERROR_SUCCESS : ERROR_MORE_DATA;
++        if (!err) WideCharToMultiByte( CP_ACP, 0, dev->enumerator, -1, prop->buffer, size, NULL, NULL );
++    }
++    else
++    {
++        size = (wcslen( dev->enumerator ) + 1) * sizeof(WCHAR);
++        err = prop->buffer && *prop->size >= size ? ERROR_SUCCESS : ERROR_MORE_DATA;
++        if (!err) memcpy( prop->buffer, dev->enumerator, size );
++    }
++
++    *prop->size = size;
++    if (prop->type) *prop->type = DEVPROP_TYPE_STRING;
++    if (prop->reg_type) *prop->reg_type = REG_SZ;
++    return err;
++}
++
+ static LSTATUS query_device_property( HKEY hkey, const struct device *dev, struct property *prop )
+ {
+     if (!memcmp( &DEVPKEY_Device_InstanceId, &prop->key, sizeof(prop->key) ))
+@@ -717,9 +744,15 @@ static LSTATUS query_device_property( HKEY hkey, const struct device *dev, struc
+     for (UINT i = 0; i < ARRAY_SIZE(device_properties); i++)
+     {
+         const struct property_desc *desc = device_properties + i;
++        LSTATUS err;
++
+         if (memcmp( desc->key, &prop->key, sizeof(prop->key) )) continue;
+         if (!desc->name) return query_property( hkey, L"Properties\\", desc->type, prop );
+-        return query_named_property( hkey, desc->name, desc->type, prop );
++        err = query_named_property( hkey, desc->name, desc->type, prop );
++        if (err == ERROR_NOT_FOUND && *dev->enumerator &&
++            !memcmp( &DEVPKEY_Device_EnumeratorName, &prop->key, sizeof(prop->key) ))
++            return return_enumerator_name( prop, dev );
++        return err;
+     }
+ 
+     if (!memcmp( &DEVPKEY_Device_DeviceDesc, &prop->key, sizeof(prop->key.fmtid) ))
+diff --git a/dlls/cfgmgr32/tests/cfgmgr32.c b/dlls/cfgmgr32/tests/cfgmgr32.c
+index 96c4f915..411ebced 100644
+--- a/dlls/cfgmgr32/tests/cfgmgr32.c
++++ b/dlls/cfgmgr32/tests/cfgmgr32.c
+@@ -3288,9 +3288,9 @@ static void test_CM_Get_DevNode_Registry_Property(void)
+     type = 0xdeadbeef;
+     len = sizeof(buffer);
+     ret = CM_Get_DevNode_Registry_PropertyW( node, CM_DRP_ENUMERATOR_NAME, &type, buffer, &len, 0 );
+-    todo_wine ok_x4( ret, ==, CR_SUCCESS );
+-    todo_wine ok_u4( type, ==, REG_SZ );
+-    todo_wine ok_u4( len, >, 1 );
++    ok_x4( ret, ==, CR_SUCCESS );
++    ok_u4( type, ==, REG_SZ );
++    ok_u4( len, >, 1 );
+     len = sizeof(buffer);
+     ret = CM_Get_DevNode_Registry_PropertyW( node, CM_DRP_SECURITY, &type, buffer, &len, 0 );
+     ok_x4( ret, ==, CR_NO_SUCH_VALUE );
+@@ -3516,9 +3516,9 @@ static void test_CM_Get_DevNode_Property(void)
+     type = 0xdeadbeef;
+     len = sizeof(buffer);
+     ret = CM_Get_DevNode_PropertyW( node, &DEVPKEY_Device_EnumeratorName, &type, (BYTE *)buffer, &len, 0 );
+-    todo_wine ok_x4( ret, ==, CR_SUCCESS );
+-    todo_wine ok_u4( type, ==, DEVPROP_TYPE_STRING );
+-    todo_wine ok_u4( len, >, 1 );
++    ok_x4( ret, ==, CR_SUCCESS );
++    ok_u4( type, ==, DEVPROP_TYPE_STRING );
++    ok_u4( len, >, 1 );
+     len = sizeof(buffer);
+     ret = CM_Get_DevNode_PropertyW( node, &DEVPKEY_Device_Security, &type, (BYTE *)buffer, &len, 0 );
+     ok_x4( ret, ==, CR_NO_SUCH_VALUE );
+diff --git a/dlls/kernel32/kernel32.spec b/dlls/kernel32/kernel32.spec
+index 47056548..eb337e50 100644
+--- a/dlls/kernel32/kernel32.spec
++++ b/dlls/kernel32/kernel32.spec
+@@ -514,6 +514,7 @@
+ @ stdcall -import FindNextVolumeW(long ptr long)
+ @ stdcall -import FindNLSString(long long wstr long wstr long ptr)
+ @ stdcall -import FindNLSStringEx(wstr long wstr long wstr long ptr ptr ptr long)
++@ stdcall FindPackagesByPackageFamily(wstr long ptr ptr ptr ptr ptr) kernelbase.FindPackagesByPackageFamily
+ @ stdcall FindResourceA(long str str)
+ @ stdcall FindResourceExA(long str str long)
+ @ stdcall -import FindResourceExW(long wstr wstr long)
+diff --git a/dlls/kernelbase/kernelbase.spec b/dlls/kernelbase/kernelbase.spec
+index b4c1e9e0..49d69121 100644
+--- a/dlls/kernelbase/kernelbase.spec
++++ b/dlls/kernelbase/kernelbase.spec
+@@ -380,7 +380,7 @@
+ @ stdcall FindNextFileW(long ptr)
+ @ stdcall FindNextStreamW(long ptr)
+ @ stdcall FindNextVolumeW(long ptr long)
+-# @ stub FindPackagesByPackageFamily
++@ stdcall FindPackagesByPackageFamily(wstr long ptr ptr ptr ptr ptr)
+ @ stdcall FindResourceExW(long wstr wstr long)
+ @ stdcall FindResourceW(long wstr wstr)
+ @ stdcall FindStringOrdinal(long wstr long wstr long long)
 diff --git a/dlls/kernelbase/thread.c b/dlls/kernelbase/thread.c
+index 92ef0731..6e89fb0d 100644
 --- a/dlls/kernelbase/thread.c
 +++ b/dlls/kernelbase/thread.c
-@@ -573,9 +573,36 @@
+@@ -573,9 +573,36 @@ DWORD WINAPI DECLSPEC_HOTPATCH SetThreadIdealProcessor( HANDLE thread, DWORD pro
  BOOL WINAPI DECLSPEC_HOTPATCH SetThreadIdealProcessorEx( HANDLE thread, PROCESSOR_NUMBER *ideal,
                                                           PROCESSOR_NUMBER *previous )
  {
@@ -75,21 +186,13 @@ diff --git a/dlls/kernelbase/thread.c b/dlls/kernelbase/thread.c
  
  
 diff --git a/dlls/kernelbase/version.c b/dlls/kernelbase/version.c
+index 809577af..86a7eb5f 100644
 --- a/dlls/kernelbase/version.c
 +++ b/dlls/kernelbase/version.c
-@@ -1629,6 +1629,28 @@
-                                                          WCHAR *full_names, UINT32 *buffer_len, WCHAR *buffer)
- {
-     FIXME( "(%s %p %p %p %p): stub\n", debugstr_w(family_name), count, full_names, buffer_len, buffer );
-+
-+    if (!count || !buffer_len)
-+        return ERROR_INVALID_PARAMETER;
-+
-+    *count = 0;
-+    *buffer_len = 0;
-+    return ERROR_SUCCESS;
-+}
-+
+@@ -1638,6 +1638,28 @@ LONG WINAPI DECLSPEC_HOTPATCH GetPackagesByPackageFamily(const WCHAR *family_nam
+     return ERROR_SUCCESS;
+ }
+ 
 +/***********************************************************************
 + *         FindPackagesByPackageFamily   (kernelbase.@)
 + *
@@ -103,39 +206,27 @@ diff --git a/dlls/kernelbase/version.c b/dlls/kernelbase/version.c
 +{
 +    FIXME( "(%s %#x %p %p %p %p %p): stub\n", debugstr_w(family_name), filters, count, full_names,
 +           buffer_len, buffer, properties );
- 
-     if (!count || !buffer_len)
-         return ERROR_INVALID_PARAMETER;
-diff --git a/dlls/kernelbase/kernelbase.spec b/dlls/kernelbase/kernelbase.spec
---- a/dlls/kernelbase/kernelbase.spec
-+++ b/dlls/kernelbase/kernelbase.spec
-@@ -380,7 +380,7 @@
- @ stdcall FindNextFileW(long ptr)
- @ stdcall FindNextStreamW(long ptr)
- @ stdcall FindNextVolumeW(long ptr long)
--# @ stub FindPackagesByPackageFamily
-+@ stdcall FindPackagesByPackageFamily(wstr long ptr ptr ptr ptr ptr)
- @ stdcall FindResourceExW(long wstr wstr long)
- @ stdcall FindResourceW(long wstr wstr)
- @ stdcall FindStringOrdinal(long wstr long wstr long long)
-diff --git a/dlls/kernel32/kernel32.spec b/dlls/kernel32/kernel32.spec
---- a/dlls/kernel32/kernel32.spec
-+++ b/dlls/kernel32/kernel32.spec
-@@ -514,6 +514,7 @@
- @ stdcall -import FindNextVolumeW(long ptr long)
- @ stdcall -import FindNLSString(long long wstr long wstr long ptr)
- @ stdcall -import FindNLSStringEx(wstr long wstr long wstr long ptr ptr ptr long)
-+@ stdcall FindPackagesByPackageFamily(wstr long ptr ptr ptr ptr ptr) kernelbase.FindPackagesByPackageFamily
- @ stdcall FindResourceA(long str str)
- @ stdcall FindResourceExA(long str str long)
- @ stdcall -import FindResourceExW(long wstr wstr long)
++
++    if (!count || !buffer_len)
++        return ERROR_INVALID_PARAMETER;
++
++    *count = 0;
++    *buffer_len = 0;
++    return ERROR_SUCCESS;
++}
++
+ /***********************************************************************
+  *         GetPackagePathByFullName   (kernelbase.@)
+  */
 diff --git a/dlls/user32/misc.c b/dlls/user32/misc.c
+index 0fa04b85..b38e1f29 100644
 --- a/dlls/user32/misc.c
 +++ b/dlls/user32/misc.c
-@@ -468,6 +468,21 @@
+@@ -467,6 +467,21 @@ BOOL WINAPI RegisterPointerDeviceNotifications(HWND hwnd, BOOL notifyrange)
+     return TRUE;
  }
  
- /**********************************************************************
++/**********************************************************************
 + * GetPointerDevice [USER32.@]
 + *
 + * No pointer device is known: GetPointerDevices lists none. 2XKO imports this.
@@ -150,11 +241,11 @@ diff --git a/dlls/user32/misc.c b/dlls/user32/misc.c
 +    return FALSE;
 +}
 +
-+/**********************************************************************
+ /**********************************************************************
   * GetPointerDevices [USER32.@]
   */
- BOOL WINAPI GetPointerDevices(UINT32 *device_count, POINTER_DEVICE_INFO *devices)
 diff --git a/dlls/user32/user32.spec b/dlls/user32/user32.spec
+index 241b4005..69f2a69f 100644
 --- a/dlls/user32/user32.spec
 +++ b/dlls/user32/user32.spec
 @@ -625,7 +625,7 @@
@@ -166,87 +257,3 @@ diff --git a/dlls/user32/user32.spec b/dlls/user32/user32.spec
  # @ stub GetPointerDeviceCursors
  # @ stub GetPointerDeviceInputSpace
  # @ stub GetPointerDeviceOrientation
-diff --git a/dlls/cfgmgr32/cfgmgr32.c b/dlls/cfgmgr32/cfgmgr32.c
---- a/dlls/cfgmgr32/cfgmgr32.c
-+++ b/dlls/cfgmgr32/cfgmgr32.c
-@@ -706,7 +706,34 @@
-     { &DEVPKEY_Device_SafeRemovalRequired,          DEVPROP_TYPE_BOOLEAN },
-     { &DEVPKEY_Device_SafeRemovalRequiredOverride,  DEVPROP_TYPE_BOOLEAN },
- };
-+
-+/* The enumerator of a device is the first component of its instance id ("ROOT" of
-+ * ROOT\LEGACY_FOO\0000). Windows always knows it, while nothing writes the registry value
-+ * it is read from here. EA SPORTS FC 27 takes a length of 0 for good and wipes its heap. */
-+static LSTATUS return_enumerator_name( struct property *prop, const struct device *dev )
-+{
-+    LSTATUS err;
-+    DWORD size;
- 
-+    if (prop->flags & PROP_FLAG_ANSI)
-+    {
-+        size = WideCharToMultiByte( CP_ACP, 0, dev->enumerator, -1, NULL, 0, NULL, NULL );
-+        err = prop->buffer && *prop->size >= size ? ERROR_SUCCESS : ERROR_MORE_DATA;
-+        if (!err) WideCharToMultiByte( CP_ACP, 0, dev->enumerator, -1, prop->buffer, size, NULL, NULL );
-+    }
-+    else
-+    {
-+        size = (wcslen( dev->enumerator ) + 1) * sizeof(WCHAR);
-+        err = prop->buffer && *prop->size >= size ? ERROR_SUCCESS : ERROR_MORE_DATA;
-+        if (!err) memcpy( prop->buffer, dev->enumerator, size );
-+    }
-+
-+    *prop->size = size;
-+    if (prop->type) *prop->type = DEVPROP_TYPE_STRING;
-+    if (prop->reg_type) *prop->reg_type = REG_SZ;
-+    return err;
-+}
-+
- static LSTATUS query_device_property( HKEY hkey, const struct device *dev, struct property *prop )
- {
-     if (!memcmp( &DEVPKEY_Device_InstanceId, &prop->key, sizeof(prop->key) ))
-@@ -715,9 +742,15 @@
-     for (UINT i = 0; i < ARRAY_SIZE(device_properties); i++)
-     {
-         const struct property_desc *desc = device_properties + i;
-+        LSTATUS err;
-+
-         if (memcmp( desc->key, &prop->key, sizeof(prop->key) )) continue;
-         if (!desc->name) return query_property( hkey, L"Properties\\", desc->type, prop );
--        return query_named_property( hkey, desc->name, desc->type, prop );
-+        err = query_named_property( hkey, desc->name, desc->type, prop );
-+        if (err == ERROR_NOT_FOUND && *dev->enumerator &&
-+            !memcmp( &DEVPKEY_Device_EnumeratorName, &prop->key, sizeof(prop->key) ))
-+            return return_enumerator_name( prop, dev );
-+        return err;
-     }
- 
-     if (!memcmp( &DEVPKEY_Device_DeviceDesc, &prop->key, sizeof(prop->key.fmtid) ))
-diff --git a/dlls/cfgmgr32/tests/cfgmgr32.c b/dlls/cfgmgr32/tests/cfgmgr32.c
---- a/dlls/cfgmgr32/tests/cfgmgr32.c
-+++ b/dlls/cfgmgr32/tests/cfgmgr32.c
-@@ -3288,9 +3288,9 @@
-     type = 0xdeadbeef;
-     len = sizeof(buffer);
-     ret = CM_Get_DevNode_Registry_PropertyW( node, CM_DRP_ENUMERATOR_NAME, &type, buffer, &len, 0 );
--    todo_wine ok_x4( ret, ==, CR_SUCCESS );
--    todo_wine ok_u4( type, ==, REG_SZ );
--    todo_wine ok_u4( len, >, 1 );
-+    ok_x4( ret, ==, CR_SUCCESS );
-+    ok_u4( type, ==, REG_SZ );
-+    ok_u4( len, >, 1 );
-     len = sizeof(buffer);
-     ret = CM_Get_DevNode_Registry_PropertyW( node, CM_DRP_SECURITY, &type, buffer, &len, 0 );
-     ok_x4( ret, ==, CR_NO_SUCH_VALUE );
-@@ -3516,9 +3516,9 @@
-     type = 0xdeadbeef;
-     len = sizeof(buffer);
-     ret = CM_Get_DevNode_PropertyW( node, &DEVPKEY_Device_EnumeratorName, &type, (BYTE *)buffer, &len, 0 );
--    todo_wine ok_x4( ret, ==, CR_SUCCESS );
--    todo_wine ok_u4( type, ==, DEVPROP_TYPE_STRING );
--    todo_wine ok_u4( len, >, 1 );
-+    ok_x4( ret, ==, CR_SUCCESS );
-+    ok_u4( type, ==, DEVPROP_TYPE_STRING );
-+    ok_u4( len, >, 1 );
-     len = sizeof(buffer);
-     ret = CM_Get_DevNode_PropertyW( node, &DEVPKEY_Device_Security, &type, (BYTE *)buffer, &len, 0 );
-     ok_x4( ret, ==, CR_NO_SUCH_VALUE );

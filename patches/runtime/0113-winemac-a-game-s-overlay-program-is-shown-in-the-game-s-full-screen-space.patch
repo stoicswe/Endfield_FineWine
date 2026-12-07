@@ -24,10 +24,11 @@ camera housing while this process may see the whole display). Anything else, oth
 included, is unchanged. Test: tests/runtime/foreign-owner.c with fullscreen.c, checked with
 tests/runtime/onscreen.swift (FINEWINE_TEST_FULLSCREEN=1 step in the runtime test script).
 
-diff -ru a/dlls/winemac.drv/cocoa_window.h b/dlls/winemac.drv/cocoa_window.h
+diff --git a/dlls/winemac.drv/cocoa_window.h b/dlls/winemac.drv/cocoa_window.h
+index c4afbc63..f01c9549 100644
 --- a/dlls/winemac.drv/cocoa_window.h
 +++ b/dlls/winemac.drv/cocoa_window.h
-@@ -84,6 +84,7 @@
+@@ -84,6 +84,7 @@ @interface WineWindow : NSPanel <NSWindowDelegate>
      BOOL autoFullScreenSuppressed;  /* the user took it out again; leave it out until it stops covering the screen */
      BOOL autoFullScreenExitPending; /* it stopped covering the screen while it was still on its way in */
      BOOL roundedCorners;            /* FineWine: a window without a Mac title bar is given a Mac window's corners */
@@ -35,10 +36,11 @@ diff -ru a/dlls/winemac.drv/cocoa_window.h b/dlls/winemac.drv/cocoa_window.h
  
      int draggingPhase;
      NSPoint dragStartPosition;
-diff -ru a/dlls/winemac.drv/cocoa_window.m b/dlls/winemac.drv/cocoa_window.m
+diff --git a/dlls/winemac.drv/cocoa_window.m b/dlls/winemac.drv/cocoa_window.m
+index e444f0f0..66870cdc 100644
 --- a/dlls/winemac.drv/cocoa_window.m
 +++ b/dlls/winemac.drv/cocoa_window.m
-@@ -1124,10 +1124,37 @@
+@@ -1138,10 +1138,37 @@ - (void) adjustFeaturesForState
              [self setMovable:[self allowsMovingWithMaximized:maximized]];
      }
  
@@ -76,7 +78,7 @@ diff -ru a/dlls/winemac.drv/cocoa_window.m b/dlls/winemac.drv/cocoa_window.m
          if (autoFullScreen ||
              (behavior & NSWindowCollectionBehaviorParticipatesInCycle &&
              style & NSWindowStyleMaskResizable && !(style & NSWindowStyleMaskUtilityWindow) && !maximized &&
-@@ -1225,6 +1252,11 @@
+@@ -1239,6 +1266,11 @@ - (NSInteger) minimumLevelForActive:(BOOL)active
          else
              level = NSNormalWindowLevel;
  
@@ -88,7 +90,7 @@ diff -ru a/dlls/winemac.drv/cocoa_window.m b/dlls/winemac.drv/cocoa_window.m
          if (active)
          {
              BOOL captured;
-@@ -1716,7 +1748,17 @@
+@@ -1727,7 +1759,17 @@ - (void) orderBelow:(WineWindow*)prev orAbove:(WineWindow*)next activate:(BOOL)a
              WineWindow* parent;
              WineWindow* child;
  
@@ -107,7 +109,7 @@ diff -ru a/dlls/winemac.drv/cocoa_window.m b/dlls/winemac.drv/cocoa_window.m
              if ([NSApp isHidden])
              {
                  /* FineWine: unhide: also activates the app. A program that the user hid (or
-@@ -1799,6 +1841,10 @@
+@@ -1810,6 +1852,10 @@ - (void) orderBelow:(WineWindow*)prev orAbove:(WineWindow*)next activate:(BOOL)a
                  next = [controller frontWineWindow];
                  if (next && [self level] < [next level])
                      [self setLevel:[next level]];
@@ -118,7 +120,7 @@ diff -ru a/dlls/winemac.drv/cocoa_window.m b/dlls/winemac.drv/cocoa_window.m
                  [self orderFront:nil];
                  needAdjustWindowLevels = TRUE;
              }
-@@ -1961,7 +2007,7 @@
+@@ -1966,7 +2012,7 @@ - (BOOL) wine_wantsFullScreenSpace:(BOOL)covers
          static NSInteger spaceWindowNumber;
          WineWindow* other = spaceWindowNumber ? (WineWindow*)[NSApp windowWithWindowNumber:spaceWindowNumber] : nil;
  
@@ -127,13 +129,10 @@ diff -ru a/dlls/winemac.drv/cocoa_window.m b/dlls/winemac.drv/cocoa_window.m
          if ([self styleMask] & NSWindowStyleMaskFullScreen) return FALSE;
          if (enteringFullScreen || exitingFullScreen) return FALSE;
          if (![self isVisible] || [self parentWindow] || self.latentParentWindow || self.disabled) return FALSE;
-@@ -3629,6 +3675,19 @@
- {
-     OnMainThread(^{
-         [window setMacDrvParentWindow:parent];
-+    });
-+}
-+
+@@ -3684,6 +3730,19 @@ void macdrv_set_cocoa_parent_window(WineWindow *window, WineWindow *parent)
+     });
+ }
+ 
 +/***********************************************************************
 + *              macdrv_set_cocoa_window_foreign_owned
 + *
@@ -144,13 +143,17 @@ diff -ru a/dlls/winemac.drv/cocoa_window.m b/dlls/winemac.drv/cocoa_window.m
 +{
 +    OnMainThread(^{
 +        [window wine_setForeignOwned:!!foreign_owned];
-     });
- }
++    });
++}
++
  
-diff -ru a/dlls/winemac.drv/macdrv.h b/dlls/winemac.drv/macdrv.h
+ /***********************************************************************
+  *              macdrv_window_set_io_surface
+diff --git a/dlls/winemac.drv/macdrv.h b/dlls/winemac.drv/macdrv.h
+index dbbe4f7e..240a7e91 100644
 --- a/dlls/winemac.drv/macdrv.h
 +++ b/dlls/winemac.drv/macdrv.h
-@@ -256,6 +256,7 @@
+@@ -262,6 +262,7 @@ extern void macdrv_ime_set_text(HWND hwnd, CFStringRef text, bool complete,
      unsigned int        minimized : 1;          /* is window minimized? */
      unsigned int        fullscreen : 1;         /* is the window visible rect fullscreen? (unrelated to native AppKit/Cocoa fullscreen) */
      unsigned int        menu_bar_known : 1;     /* FineWine: has its Cocoa window been given its menu bar? */
@@ -158,24 +161,27 @@ diff -ru a/dlls/winemac.drv/macdrv.h b/dlls/winemac.drv/macdrv.h
      unsigned int        menu_bar_hash;          /* FineWine: of the menu bar it was given (nativemenu.c) */
  };
  
-diff -ru a/dlls/winemac.drv/macdrv_cocoa.h b/dlls/winemac.drv/macdrv_cocoa.h
+diff --git a/dlls/winemac.drv/macdrv_cocoa.h b/dlls/winemac.drv/macdrv_cocoa.h
+index ed78fe5a..0e7bcdf1 100644
 --- a/dlls/winemac.drv/macdrv_cocoa.h
 +++ b/dlls/winemac.drv/macdrv_cocoa.h
-@@ -509,6 +509,7 @@
- extern void macdrv_set_cocoa_window_frame(WineWindow *window, const CGRect* new_frame);
- extern void macdrv_get_cocoa_window_frame(WineWindow *window, CGRect* out_frame);
+@@ -478,6 +478,7 @@ extern void macdrv_order_cocoa_window(WineWindow *window, WineWindow *prev,
  extern void macdrv_set_cocoa_parent_window(WineWindow *window, WineWindow *parent);
+ extern void macdrv_window_set_io_surface(WineWindow *window, IOSurfaceRef s, CGRect rect, CGRect dirty);
+ extern void macdrv_window_shape_changed(WineWindow *window, bool has_shape);
 +extern void macdrv_set_cocoa_window_foreign_owned(WineWindow *window, int foreign_owned);
  
  /* file panels (FineWine), see cocoa_filepanel.m */
  struct macdrv_file_panel_request;
-diff -ru a/dlls/winemac.drv/window.c b/dlls/winemac.drv/window.c
+diff --git a/dlls/winemac.drv/window.c b/dlls/winemac.drv/window.c
+index c369da72..befe7359 100644
 --- a/dlls/winemac.drv/window.c
 +++ b/dlls/winemac.drv/window.c
-@@ -225,6 +225,43 @@
+@@ -224,6 +224,43 @@ WineWindow *macdrv_get_cocoa_window(HWND hwnd, bool require_on_screen)
+ }
  
  
- /***********************************************************************
++/***********************************************************************
 + *              finewine_owner_in_fullscreen_space
 + *
 + * FineWine: whether a window's owner is a window of another process that is full screen in a
@@ -212,11 +218,10 @@ diff -ru a/dlls/winemac.drv/window.c b/dlls/winemac.drv/window.c
 +}
 +
 +
-+/***********************************************************************
+ /***********************************************************************
   *              set_cocoa_window_properties
   *
-  * Set the window properties for a Cocoa window based on its Windows
-@@ -246,6 +283,16 @@
+@@ -246,6 +283,16 @@ static void set_cocoa_window_properties(struct macdrv_win_data *data)
          owner = NtUserGetAncestor(owner, GA_ROOT);
      owner_win = macdrv_get_cocoa_window(owner, TRUE);
      macdrv_set_cocoa_parent_window(data->cocoa_window, owner_win);

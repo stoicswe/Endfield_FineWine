@@ -33,14 +33,13 @@ the limit both times. Now: ended by SIGSEGV after the fault, with the line above
 report naming the library's function.
 
 diff --git a/dlls/ntdll/unix/signal_arm64.c b/dlls/ntdll/unix/signal_arm64.c
+index 6b4591ff..d9f68620 100644
 --- a/dlls/ntdll/unix/signal_arm64.c
 +++ b/dlls/ntdll/unix/signal_arm64.c
-@@ -1362,6 +1362,50 @@
-     return TRUE;
- }
+@@ -1463,6 +1463,50 @@ static BOOL fixup_teb_access( ucontext_t *sigcontext, const void *fault_addr, st
  #endif  /* __APPLE__ */
-+
-+
+ 
+ 
 +/***********************************************************************
 + *           crash_thread_without_teb
 + *
@@ -83,10 +82,12 @@ diff --git a/dlls/ntdll/unix/signal_arm64.c b/dlls/ntdll/unix/signal_arm64.c
 +    if (signal == SIGABRT || siginfo->si_code == SI_USER || siginfo->si_code == SI_QUEUE)
 +        raise( signal );
 +}
- 
- 
++
++
  /**********************************************************************
-@@ -1389,6 +1433,11 @@
+  *		segv_handler
+  *
+@@ -1488,6 +1532,11 @@ static void segv_handler( int signal, siginfo_t *siginfo, void *_sigcontext )
          if (ESR_ELx_ISS_DFSC(esr) == ESR_ELx_ISS_DFSC_ALIGN_FAULT)
          {
              rec.ExceptionCode = EXCEPTION_DATATYPE_MISALIGNMENT;
@@ -98,8 +99,8 @@ diff --git a/dlls/ntdll/unix/signal_arm64.c b/dlls/ntdll/unix/signal_arm64.c
              save_context( &context, sigcontext );
              setup_raise_exception( data, sigcontext, &rec, &context );
              return;
-@@ -1413,6 +1462,17 @@
-         fixup_teb_access( sigcontext, siginfo->si_addr, data )) return;
+@@ -1520,6 +1569,17 @@ static void segv_handler( int signal, siginfo_t *siginfo, void *_sigcontext )
+     }
  #endif
  
 +    if (!thread_has_teb( data ))
@@ -113,10 +114,10 @@ diff --git a/dlls/ntdll/unix/signal_arm64.c b/dlls/ntdll/unix/signal_arm64.c
 +        return;
 +    }
 +
-     if (!virtual_handle_fault( data, &rec, (void *)SP_sig(sigcontext) )) return;
-     if (handle_syscall_fault( data, sigcontext, &rec )) return;
- 
-@@ -1448,6 +1508,11 @@
+     if (!virtual_handle_fault( data, &rec, (void *)SP_sig(sigcontext) ))
+     {
+         leave_handler( data, sigcontext );
+@@ -1560,6 +1620,11 @@ static void ill_handler( int signal, siginfo_t *siginfo, void *_sigcontext )
          }
      }
  
@@ -128,7 +129,7 @@ diff --git a/dlls/ntdll/unix/signal_arm64.c b/dlls/ntdll/unix/signal_arm64.c
      save_context( &context, sigcontext );
      setup_raise_exception( data, sigcontext, &rec, &context );
  }
-@@ -1467,6 +1532,11 @@
+@@ -1579,6 +1644,11 @@ static void trap_handler( int signal, siginfo_t *siginfo, void *_sigcontext )
                               .ExceptionAddress = (void *)PC_sig(sigcontext) };
      DWORD64 esr = 0;
  
@@ -140,7 +141,7 @@ diff --git a/dlls/ntdll/unix/signal_arm64.c b/dlls/ntdll/unix/signal_arm64.c
      save_context( &context, sigcontext );
  
  #ifdef linux
-@@ -1576,6 +1646,11 @@
+@@ -1688,6 +1758,11 @@ static void fpe_handler( int signal, siginfo_t *siginfo, void *_sigcontext )
          rec.ExceptionCode = EXCEPTION_FLT_INVALID_OPERATION;
          break;
      }
@@ -152,7 +153,7 @@ diff --git a/dlls/ntdll/unix/signal_arm64.c b/dlls/ntdll/unix/signal_arm64.c
      save_context( &context, sigcontext );
      setup_raise_exception( data, sigcontext, &rec, &context );
  }
-@@ -1611,6 +1686,11 @@
+@@ -1728,6 +1803,11 @@ static void abrt_handler( int signal, siginfo_t *siginfo, void *_sigcontext )
                               .ExceptionFlags = EXCEPTION_NONCONTINUABLE,
                               .ExceptionAddress = (void *)PC_sig(sigcontext) };
  

@@ -37,13 +37,13 @@ GetOverlappedResult and GetOverlappedResultEx; a timer with a huge relative due 
 remaining time NtQueryTimer must report as about 2^62). Not tried with the games named above.
 
 diff --git a/dlls/kernelbase/file.c b/dlls/kernelbase/file.c
+index 7b0f0a6a..7c486b79 100644
 --- a/dlls/kernelbase/file.c
 +++ b/dlls/kernelbase/file.c
-@@ -3346,6 +3346,22 @@
-     }
+@@ -3347,6 +3347,22 @@ DWORD WINAPI DECLSPEC_HOTPATCH GetFileType( HANDLE file )
  }
  
-+
+ 
 +/* Paired with the write-release in set_async_iosb() in ntdll; see the latter
 + * for details. On aarch64 a load-acquire faults when its four bytes cross a
 + * 16-byte boundary, and an x86 program under an emulator can put its
@@ -59,10 +59,11 @@ diff --git a/dlls/kernelbase/file.c b/dlls/kernelbase/file.c
 +    return ReadAcquire( (LONG *)&overlapped->Internal );
 +#endif
 +}
- 
++
  /***********************************************************************
   *	GetOverlappedResult   (kernelbase.@)
-@@ -3358,9 +3374,7 @@
+  */
+@@ -3358,9 +3374,7 @@ BOOL WINAPI DECLSPEC_HOTPATCH GetOverlappedResult( HANDLE file, LPOVERLAPPED ove
  
      TRACE( "(%p %p %p %d)\n", file, overlapped, result, wait );
  
@@ -73,7 +74,7 @@ diff --git a/dlls/kernelbase/file.c b/dlls/kernelbase/file.c
      if (status == STATUS_PENDING)
      {
          if (!wait)
-@@ -3402,9 +3416,7 @@
+@@ -3402,9 +3416,7 @@ BOOL WINAPI DECLSPEC_HOTPATCH GetOverlappedResultEx( HANDLE file, OVERLAPPED *ov
      compat_mode = (ULONG_PTR)file & 1;
      if (compat_mode || !timeout)
      {
@@ -85,9 +86,10 @@ diff --git a/dlls/kernelbase/file.c b/dlls/kernelbase/file.c
  
      if (timeout && status == STATUS_PENDING)
 diff --git a/dlls/ntdll/unix/sync.c b/dlls/ntdll/unix/sync.c
+index 18101821..69d3df23 100644
 --- a/dlls/ntdll/unix/sync.c
 +++ b/dlls/ntdll/unix/sync.c
-@@ -2279,14 +2279,23 @@
+@@ -2280,14 +2280,23 @@ NTSTATUS WINAPI NtSetTimer( HANDLE handle, const LARGE_INTEGER *when, PTIMER_APC
                              void *arg, BOOLEAN resume, ULONG period, BOOLEAN *state )
  {
      unsigned int ret = STATUS_SUCCESS;
@@ -113,9 +115,10 @@ diff --git a/dlls/ntdll/unix/sync.c b/dlls/ntdll/unix/sync.c
          req->arg      = wine_server_client_ptr( arg );
          ret = wine_server_call( req );
 diff --git a/dlls/ntdll/unix/unix_private.h b/dlls/ntdll/unix/unix_private.h
+index 464236c4..d5fb6dc4 100644
 --- a/dlls/ntdll/unix/unix_private.h
 +++ b/dlls/ntdll/unix/unix_private.h
-@@ -560,19 +560,34 @@
+@@ -562,19 +562,34 @@ static inline void set_async_iosb( client_ptr_t iosb, NTSTATUS status, ULONG_PTR
       *                               |
       *                (paired with)  `-> ReadAcquire(Status)
       *                                   read Information
@@ -151,9 +154,10 @@ diff --git a/dlls/ntdll/unix/unix_private.h b/dlls/ntdll/unix/unix_private.h
  }
  
 diff --git a/dlls/ntdll/unix/virtual.c b/dlls/ntdll/unix/virtual.c
+index 3bd3d375..801823a1 100644
 --- a/dlls/ntdll/unix/virtual.c
 +++ b/dlls/ntdll/unix/virtual.c
-@@ -7172,11 +7172,25 @@
+@@ -7513,11 +7513,25 @@ NTSTATUS WINAPI NtFlushInstructionCache( HANDLE handle, const void *addr, SIZE_T
  NTSTATUS WINAPI NtFlushProcessWriteBuffers(void)
  {
      /* Taken from https://github.com/dotnet/runtime/blob/7be37908e5a1cbb83b1062768c1649827eeaceaa/src/coreclr/pal/src/thread/process.cpp#L2799 */
@@ -161,7 +165,7 @@ diff --git a/dlls/ntdll/unix/virtual.c b/dlls/ntdll/unix/virtual.c
      mach_msg_type_number_t count, i;
      thread_act_array_t threads;
 +    sigset_t sigset;
- 
++
 +    /* Two threads reading each other's registers at the same time can wait for
 +     * each other for good (Siliconium: two threads calling this together froze
 +     * within 12 calls), so only one thread at a time does it. Signals are
@@ -169,7 +173,7 @@ diff --git a/dlls/ntdll/unix/virtual.c b/dlls/ntdll/unix/virtual.c
 +     * enter this again from a handler. A register read waits only for its
 +     * thread to leave the CPU, which a thread waiting for the lock has done. */
 +    server_enter_uninterrupted_section( &flush_mutex, &sigset );
-+
+ 
      /* Get references to all threads of this process */
 -    if (task_threads( mach_task_self(), &threads, &count )) return STATUS_SUCCESS;
 +    if (task_threads( mach_task_self(), &threads, &count ))
@@ -180,7 +184,7 @@ diff --git a/dlls/ntdll/unix/virtual.c b/dlls/ntdll/unix/virtual.c
  
      for (i = 0; i < count; i++)
      {
-@@ -7189,6 +7203,7 @@
+@@ -7530,6 +7544,7 @@ NTSTATUS WINAPI NtFlushProcessWriteBuffers(void)
          mach_port_deallocate( mach_task_self(), threads[i] );
      }
      vm_deallocate( mach_task_self(), (vm_address_t)threads, count * sizeof(threads[0]) );
@@ -189,9 +193,10 @@ diff --git a/dlls/ntdll/unix/virtual.c b/dlls/ntdll/unix/virtual.c
  }
  
 diff --git a/dlls/ws2_32/socket.c b/dlls/ws2_32/socket.c
+index 5d16d408..a06996c3 100644
 --- a/dlls/ws2_32/socket.c
 +++ b/dlls/ws2_32/socket.c
-@@ -3967,8 +3967,15 @@
+@@ -4057,8 +4057,15 @@ BOOL WINAPI WSAGetOverlappedResult( SOCKET s, LPWSAOVERLAPPED lpOverlapped,
      }
  
      /* Paired with the write-release in set_async_iosb() in ntdll; see the

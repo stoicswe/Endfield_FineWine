@@ -15,10 +15,10 @@ With both, Wine's Direct3D runs on its Vulkan renderer in a 32-bit program
 (WINE_D3D_CONFIG=renderer=vulkan): tests/runtime/d3d9-draw.c passes as a 32-bit program.
 
 diff --git a/dlls/win32u/vulkan.c b/dlls/win32u/vulkan.c
-index 3265d74..e3216d9 100644
+index e6b67dc9..0056e175 100644
 --- a/dlls/win32u/vulkan.c
 +++ b/dlls/win32u/vulkan.c
-@@ -1196,7 +1219,14 @@ static VkResult win32u_vkMapMemory2KHR( VkDevice client_device, const VkMemoryMa
+@@ -1248,7 +1248,14 @@ static VkResult win32u_vkMapMemory2KHR( VkDevice client_device, const VkMemoryMa
      }
  
  #ifdef _WIN64
@@ -34,7 +34,7 @@ index 3265d74..e3216d9 100644
          FIXME( "returned mapping %p does not fit 32-bit pointer\n", *data );
          device->p_vkUnmapMemory( device->host.device, memory->obj.host.device_memory );
 diff --git a/dlls/winevulkan/vulkan.c b/dlls/winevulkan/vulkan.c
-index 2dac08a..617acc2 100644
+index 2dac08a3..617acc2e 100644
 --- a/dlls/winevulkan/vulkan.c
 +++ b/dlls/winevulkan/vulkan.c
 @@ -471,7 +471,7 @@ void wine_vkFreeCommandBuffers(VkDevice client_device, VkCommandPool command_poo
@@ -47,7 +47,7 @@ index 2dac08a..617acc2 100644
      struct vulkan_instance *instance = device->physical_device->instance;
      VkCommandPool host_command_pool;
 diff --git a/dlls/winevulkan/vulkan_private.h b/dlls/winevulkan/vulkan_private.h
-index bc8fe30..a3ef2be 100644
+index bc8fe305..a3ef2be2 100644
 --- a/dlls/winevulkan/vulkan_private.h
 +++ b/dlls/winevulkan/vulkan_private.h
 @@ -45,9 +45,20 @@ struct wine_cmd_pool

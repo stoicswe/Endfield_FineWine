@@ -93,6 +93,8 @@ out and nothing is passed to the runtime for it.
 | `macShell` | Progress in the Dock and notifications | `FINEWINE_MAC_SHELL` |
 | `macPickers` | Mac colour and font panels | `FINEWINE_NATIVE_PICKERS` |
 | `liveControls` | Live Mac controls (experimental) | `FINEWINE_LIVE_CONTROLS` |
+| `macProgress` | Mac progress panels | `FINEWINE_NATIVE_PROGRESS` |
+| `macSystemFont` | Mac system font for Wine's own windows | `FINEWINE_MAC_FONT` |
 | `starRailWorkarounds` | Start-up workarounds for Honkai: Star Rail | `FINEWINE_STARRAIL_WORKAROUNDS` |
 | `compatSwitches` | Known fixes for games; Hide Wine from programs | Proton's `WINE_HEAP_*`, `WINE_CPU_TOPOLOGY`, …; `FINEWINE_HIDE_WINE_EXPORTS` |
 | `rawMouse` | Raw mouse movement | `FINEWINE_RAW_MOUSE` |

@@ -1,8 +1,8 @@
 diff --git a/dlls/win32u/defwnd.c b/dlls/win32u/defwnd.c
-index a88304f..cdde9f0 100644
+index f44bd343..0c5bc260 100644
 --- a/dlls/win32u/defwnd.c
 +++ b/dlls/win32u/defwnd.c
-@@ -68,7 +68,8 @@ static BOOL has_static_outer_frame( UINT ex_style )
+@@ -67,7 +67,8 @@ static BOOL has_static_outer_frame( UINT ex_style )
  
  static BOOL has_menu( HWND hwnd, UINT style )
  {
@@ -12,7 +12,7 @@ index a88304f..cdde9f0 100644
  }
  
  void fill_rect( HDC dc, const RECT *rect, HBRUSH hbrush )
-@@ -259,6 +260,9 @@ BOOL adjust_window_rect( RECT *rect, DWORD style, BOOL menu, DWORD ex_style, UIN
+@@ -258,6 +259,9 @@ BOOL adjust_window_rect( RECT *rect, DWORD style, BOOL menu, DWORD ex_style, UIN
  
      NtUserSystemParametersInfoForDpi( SPI_GETNONCLIENTMETRICS, 0, &ncm, 0, dpi );
  
@@ -23,10 +23,10 @@ index a88304f..cdde9f0 100644
          adjust = 1; /* for the outer frame always present */
      else if ((ex_style & WS_EX_DLGMODALFRAME) || (style & (WS_THICKFRAME|WS_DLGFRAME)))
 diff --git a/dlls/win32u/driver.c b/dlls/win32u/driver.c
-index c785098..3f6cc4e 100644
+index 7a51126c..2a6e1d68 100644
 --- a/dlls/win32u/driver.c
 +++ b/dlls/win32u/driver.c
-@@ -930,6 +930,11 @@ static void nulldrv_WindowPosChanged( HWND hwnd, HWND insert_after, HWND owner_h
+@@ -934,6 +934,11 @@ static void nulldrv_WindowPosChanged( HWND hwnd, HWND insert_after, HWND owner_h
  {
  }
  
@@ -38,7 +38,7 @@ index c785098..3f6cc4e 100644
  static BOOL nulldrv_SystemParametersInfo( UINT action, UINT int_param, void *ptr_param, UINT flags )
  {
      return FALSE;
-@@ -1358,6 +1363,8 @@ static const struct user_driver_funcs lazy_load_driver =
+@@ -1363,6 +1368,8 @@ static const struct user_driver_funcs lazy_load_driver =
      loaderdrv_OpenGLInit,
      /* thread management */
      nulldrv_ThreadDetach,
@@ -47,7 +47,7 @@ index c785098..3f6cc4e 100644
  };
  
  const struct user_driver_funcs *user_driver = &lazy_load_driver;
-@@ -1454,6 +1461,7 @@ void __wine_set_user_driver( const struct user_driver_funcs *funcs, UINT version
+@@ -1460,6 +1467,7 @@ void __wine_set_user_driver( const struct user_driver_funcs *funcs, UINT version
      SET_USER_FUNC(VulkanInit);
      SET_USER_FUNC(OpenGLInit);
      SET_USER_FUNC(ThreadDetach);
@@ -56,7 +56,7 @@ index c785098..3f6cc4e 100644
  
      prev = InterlockedCompareExchangePointer( (void **)&user_driver, driver, (void *)&lazy_load_driver );
 diff --git a/dlls/win32u/menu.c b/dlls/win32u/menu.c
-index 57a097d..519b70f 100644
+index 3d3c608b..318ec922 100644
 --- a/dlls/win32u/menu.c
 +++ b/dlls/win32u/menu.c
 @@ -735,6 +735,8 @@ BOOL WINAPI NtUserSetMenu( HWND hwnd, HMENU menu )
@@ -68,7 +68,7 @@ index 57a097d..519b70f 100644
      return TRUE;
  }
  
-@@ -2245,6 +2247,13 @@ UINT get_menu_bar_height( HWND hwnd, UINT width, INT org_x, INT org_y )
+@@ -2249,6 +2251,13 @@ UINT get_menu_bar_height( HWND hwnd, UINT width, INT org_x, INT org_y )
  
      TRACE( "hwnd %p, width %d, at (%d, %d).\n", hwnd, width, org_x, org_y );
  
@@ -79,10 +79,10 @@ index 57a097d..519b70f 100644
 +        return 0;
 +    }
 +
+     if ((menu = unsafe_menu_ptr( get_menu( hwnd )))) menu->Height = 0; /* force size recalculate */
+ 
      hdc = NtUserGetDCEx( hwnd, 0, DCX_CACHE | DCX_WINDOW );
-     height = NtUserDrawMenuBarTemp( hwnd, hdc, &rect, 0, 0 );
-     NtUserReleaseDC( hwnd, hdc );
-@@ -4490,6 +4499,8 @@ void track_keyboard_menu_bar( HWND hwnd, UINT wparam, WCHAR ch )
+@@ -4496,6 +4505,8 @@ void track_keyboard_menu_bar( HWND hwnd, UINT wparam, WCHAR ch )
      if (get_window_long( hwnd, GWL_EXSTYLE ) & WS_EX_LAYOUTRTL) flags |= TPM_LAYOUTRTL;
  
      if (!is_menu( menu )) return;
@@ -91,7 +91,7 @@ index 57a097d..519b70f 100644
  
      init_tracking( hwnd, menu, FALSE, flags );
  
-@@ -4523,6 +4534,390 @@ track_menu:
+@@ -4529,6 +4540,390 @@ track_menu:
      exit_tracking( hwnd, FALSE );
  }
  
@@ -482,7 +482,7 @@ index 57a097d..519b70f 100644
  /**********************************************************************
   *           NtUserTrackPopupMenuEx   (win32u.@)
   */
-@@ -4550,6 +4945,8 @@ BOOL WINAPI NtUserTrackPopupMenuEx( HMENU handle, UINT flags, INT x, INT y, HWND
+@@ -4556,6 +4951,8 @@ BOOL WINAPI NtUserTrackPopupMenuEx( HMENU handle, UINT flags, INT x, INT y, HWND
  
      if (init_popup( hwnd, handle, flags ))
      {
@@ -491,7 +491,7 @@ index 57a097d..519b70f 100644
          init_tracking( hwnd, handle, TRUE, flags );
  
          /* Send WM_INITMENUPOPUP message only if TPM_NONOTIFY flag is not specified */
-@@ -4560,7 +4957,10 @@ BOOL WINAPI NtUserTrackPopupMenuEx( HMENU handle, UINT flags, INT x, INT y, HWND
+@@ -4566,7 +4963,10 @@ BOOL WINAPI NtUserTrackPopupMenuEx( HMENU handle, UINT flags, INT x, INT y, HWND
              init_sys_menu_popup( handle, get_window_long( hwnd, GWL_STYLE ),
                                   get_class_long( hwnd, GCL_STYLE, FALSE ));
  
@@ -504,7 +504,7 @@ index 57a097d..519b70f 100644
                                params ? &params->rcExclude : NULL );
          exit_tracking( hwnd, TRUE );
 diff --git a/dlls/win32u/win32u_private.h b/dlls/win32u/win32u_private.h
-index 16493b6..25e5e3a 100644
+index 5ae00478..d45ad3da 100644
 --- a/dlls/win32u/win32u_private.h
 +++ b/dlls/win32u/win32u_private.h
 @@ -121,6 +121,7 @@ extern UINT draw_nc_menu_bar( HDC hdc, RECT *rect, HWND hwnd );
@@ -516,18 +516,18 @@ index 16493b6..25e5e3a 100644
  extern INT get_menu_item_count( HMENU handle );
  extern UINT get_menu_state( HMENU handle, UINT item_id, UINT flags );
 diff --git a/dlls/winemac.drv/Makefile.in b/dlls/winemac.drv/Makefile.in
-index 6ed200b..09d1055 100644
+index c093df45..cb94ce46 100644
 --- a/dlls/winemac.drv/Makefile.in
 +++ b/dlls/winemac.drv/Makefile.in
-@@ -25,6 +25,7 @@ SOURCES = \
- 	cocoa_event.m \
+@@ -29,6 +29,7 @@ SOURCES = \
  	cocoa_filepanel.m \
+ 	cocoa_gcmouse.m \
  	cocoa_maclook.m \
 +	cocoa_nativemenu.m \
  	cocoa_main.m \
  	cocoa_opengl.m \
  	cocoa_shaderoverlay.m \
-@@ -39,6 +40,7 @@ SOURCES = \
+@@ -43,6 +44,7 @@ SOURCES = \
  	keyboard.c \
  	macdrv_main.c \
  	mouse.c \
@@ -536,10 +536,10 @@ index 6ed200b..09d1055 100644
  	surface.c \
  	systray.c \
 diff --git a/dlls/winemac.drv/cocoa_app.m b/dlls/winemac.drv/cocoa_app.m
-index 3d191e2..bb7d524 100644
+index dacee4fc..67f5701e 100644
 --- a/dlls/winemac.drv/cocoa_app.m
 +++ b/dlls/winemac.drv/cocoa_app.m
-@@ -911,6 +911,8 @@ - (void) transformProcessToForeground:(BOOL)activateIfTransformed
+@@ -912,6 +912,8 @@ - (void) transformProcessToForeground:(BOOL)activateIfTransformed
              [mainMenu addItem:item];
  
              [NSApp setMainMenu:mainMenu];
@@ -549,10 +549,10 @@ index 3d191e2..bb7d524 100644
              [NSApp setWindowsMenu:[[mainMenu itemAtIndex:1] submenu]];
  
 diff --git a/dlls/winemac.drv/cocoa_event.m b/dlls/winemac.drv/cocoa_event.m
-index 581449a..62a2201 100644
+index 266655f2..78550052 100644
 --- a/dlls/winemac.drv/cocoa_event.m
 +++ b/dlls/winemac.drv/cocoa_event.m
-@@ -725,6 +725,10 @@ void macdrv_release_query(macdrv_query *query)
+@@ -670,6 +670,10 @@ void macdrv_release_query(macdrv_query *query)
                  if (query->pasteboard_data.type)
                      CFRelease(query->pasteboard_data.type);
                  break;
@@ -565,7 +565,7 @@ index 581449a..62a2201 100644
          free(query);
 diff --git a/dlls/winemac.drv/cocoa_nativemenu.m b/dlls/winemac.drv/cocoa_nativemenu.m
 new file mode 100644
-index 0000000..10f13aa
+index 00000000..10f13aa2
 --- /dev/null
 +++ b/dlls/winemac.drv/cocoa_nativemenu.m
 @@ -0,0 +1,764 @@
@@ -1334,43 +1334,43 @@ index 0000000..10f13aa
 +    });
 +}
 diff --git a/dlls/winemac.drv/cocoa_window.m b/dlls/winemac.drv/cocoa_window.m
-index ce2c780..8f60799 100644
+index 045dbc12..e444f0f0 100644
 --- a/dlls/winemac.drv/cocoa_window.m
 +++ b/dlls/winemac.drv/cocoa_window.m
-@@ -3002,6 +3002,9 @@ - (void)windowDidBecomeKey:(NSNotification *)notification
+@@ -3006,6 +3006,9 @@ - (void)windowDidBecomeKey:(NSNotification *)notification
          if (event)
              [self flagsChanged:event];
  
 +        /* FineWine: this window's menus in the Mac's menu bar (cocoa_nativemenu.m) */
 +        macdrv_update_menu_bar();
 +
-         if (causing_becomeKeyWindow == self) return;
+         if (causing_becomeKeyWindow) return;
  
          [controller windowGotFocus:self];
-@@ -3111,6 +3114,9 @@ - (void)windowDidResignKey:(NSNotification *)notification
+@@ -3131,6 +3134,9 @@ - (void)windowDidResignKey:(NSNotification *)notification
      {
-         macdrv_event* event;
+         TRACE("win %p/%p\n", self.hwnd, self);
  
 +        /* FineWine: its menus leave the Mac's menu bar unless another of its windows takes over */
 +        macdrv_update_menu_bar();
 +
          if (causing_becomeKeyWindow) return;
  
-         event = macdrv_create_event(WINDOW_LOST_FOCUS, self);
+         macdrv_window_lost_focus(hwnd);
 diff --git a/dlls/winemac.drv/event.c b/dlls/winemac.drv/event.c
-index 18185a6..c769705 100644
+index 564fe5ff..51b7d20e 100644
 --- a/dlls/winemac.drv/event.c
 +++ b/dlls/winemac.drv/event.c
-@@ -44,6 +44,8 @@ static const char *dbgstr_event(int type)
+@@ -42,6 +42,8 @@ static const char *dbgstr_event(int type)
          "KEY_RELEASE",
          "KEYBOARD_CHANGED",
          "LOST_PASTEBOARD_OWNERSHIP",
 +        "MENU_CLOSED",
 +        "MENU_COMMAND",
-         "MOUSE_BUTTON",
-         "MOUSE_MOVED_RELATIVE",
-         "MOUSE_MOVED_ABSOLUTE",
-@@ -113,6 +115,8 @@ static macdrv_event_mask get_event_mask(DWORD mask)
+         "QUERY_EVENT",
+         "QUERY_EVENT_NO_PREEMPT_WAIT",
+         "REASSERT_WINDOW_POSITION",
+@@ -88,6 +90,8 @@ static macdrv_event_mask get_event_mask(DWORD mask)
          event_mask |= event_mask_for_type(APP_QUIT_REQUESTED);
          event_mask |= event_mask_for_type(DISPLAYS_CHANGED);
          event_mask |= event_mask_for_type(LOST_PASTEBOARD_OWNERSHIP);
@@ -1379,7 +1379,7 @@ index 18185a6..c769705 100644
          event_mask |= event_mask_for_type(STATUS_ITEM_MOUSE_BUTTON);
          event_mask |= event_mask_for_type(STATUS_ITEM_MOUSE_MOVE);
          event_mask |= event_mask_for_type(WINDOW_DID_UNMINIMIZE);
-@@ -291,6 +295,10 @@ static void macdrv_query_event(HWND hwnd, const macdrv_event *event)
+@@ -262,6 +266,10 @@ static void macdrv_query_event(HWND hwnd, const macdrv_event *event)
              TRACE("QUERY_MIN_MAX_INFO\n");
              success = query_min_max_info(hwnd);
              break;
@@ -1390,7 +1390,7 @@ index 18185a6..c769705 100644
          default:
              FIXME("unrecognized query type %d\n", query->type);
              break;
-@@ -364,6 +372,12 @@ void macdrv_handle_event(const macdrv_event *event)
+@@ -319,6 +327,12 @@ void macdrv_handle_event(const macdrv_event *event)
      case RELEASE_CAPTURE:
          macdrv_release_capture(hwnd, event);
          break;
@@ -1404,10 +1404,10 @@ index 18185a6..c769705 100644
          macdrv_status_item_mouse_button(event);
          break;
 diff --git a/dlls/winemac.drv/gdi.c b/dlls/winemac.drv/gdi.c
-index 998d3db..4b25b82 100644
+index c45763f0..56568581 100644
 --- a/dlls/winemac.drv/gdi.c
 +++ b/dlls/winemac.drv/gdi.c
-@@ -282,6 +282,7 @@ static const struct user_driver_funcs macdrv_funcs =
+@@ -259,6 +259,7 @@ static const struct user_driver_funcs macdrv_funcs =
      .pShowWindow = macdrv_ShowWindow,
      .pSysCommand =macdrv_SysCommand,
      .pSystemParametersInfo = macdrv_SystemParametersInfo,
@@ -1416,10 +1416,10 @@ index 998d3db..4b25b82 100644
      .pToUnicodeEx = macdrv_ToUnicodeEx,
      .pUnregisterHotKey = macdrv_UnregisterHotKey,
 diff --git a/dlls/winemac.drv/macdrv.h b/dlls/winemac.drv/macdrv.h
-index e827746..2d599a7 100644
+index db3238ac..b3ee116a 100644
 --- a/dlls/winemac.drv/macdrv.h
 +++ b/dlls/winemac.drv/macdrv.h
-@@ -218,6 +218,11 @@ extern INT macdrv_ToUnicodeEx(UINT virtKey, UINT scanCode, const BYTE *lpKeyStat
+@@ -220,6 +220,11 @@ extern INT macdrv_ToUnicodeEx(UINT virtKey, UINT scanCode, const BYTE *lpKeyStat
  extern INT macdrv_GetKeyNameText(LONG lparam, LPWSTR buffer, INT size);
  extern void macdrv_NotifyIMEStatus(HWND hwnd, UINT status);
  extern BOOL macdrv_SetIMECompositionRect(HWND hwnd, RECT rect);
@@ -1431,7 +1431,7 @@ index e827746..2d599a7 100644
  extern BOOL macdrv_SystemParametersInfo(UINT action, UINT int_param, void *ptr_param,
                                          UINT flags);
  extern BOOL macdrv_ProcessEvents(DWORD mask);
-@@ -246,6 +251,8 @@ extern void macdrv_ime_set_text(HWND hwnd, CFStringRef text, bool complete,
+@@ -252,6 +257,8 @@ extern void macdrv_ime_set_text(HWND hwnd, CFStringRef text, bool complete,
      unsigned int        composite_alpha : 1;    /* FineWine: does the window server composite its Metal alpha? */
      unsigned int        minimized : 1;          /* is window minimized? */
      unsigned int        fullscreen : 1;         /* is the window visible rect fullscreen? (unrelated to native AppKit/Cocoa fullscreen) */
@@ -1441,19 +1441,19 @@ index e827746..2d599a7 100644
  
  struct macdrv_client_surface
 diff --git a/dlls/winemac.drv/macdrv_cocoa.h b/dlls/winemac.drv/macdrv_cocoa.h
-index b55540a..083c08f 100644
+index 0e52a38f..2ecdc0fc 100644
 --- a/dlls/winemac.drv/macdrv_cocoa.h
 +++ b/dlls/winemac.drv/macdrv_cocoa.h
-@@ -271,6 +271,8 @@ static inline CGPoint cgpoint_win_from_mac(CGPoint point)
+@@ -269,6 +269,8 @@ static inline CGPoint cgpoint_win_from_mac(CGPoint point)
      KEY_RELEASE,
      KEYBOARD_CHANGED,
      LOST_PASTEBOARD_OWNERSHIP,
 +    MENU_CLOSED,
 +    MENU_COMMAND,
-     MOUSE_BUTTON,
-     MOUSE_MOVED_RELATIVE,
-     MOUSE_MOVED_ABSOLUTE,
-@@ -315,6 +317,12 @@ static inline CGPoint cgpoint_win_from_mac(CGPoint point)
+     QUERY_EVENT,
+     QUERY_EVENT_NO_PREEMPT_WAIT,
+     REASSERT_WINDOW_POSITION,
+@@ -304,6 +306,12 @@ static inline CGPoint cgpoint_win_from_mac(CGPoint point)
          struct {
              int reason;
          }                                           app_quit_requested;
@@ -1466,7 +1466,7 @@ index b55540a..083c08f 100644
          struct {
              bool activating;
          }                                           displays_changed;
-@@ -400,6 +408,7 @@ static inline CGPoint cgpoint_win_from_mac(CGPoint point)
+@@ -365,6 +373,7 @@ static inline CGPoint cgpoint_win_from_mac(CGPoint point)
      QUERY_RESIZE_SIZE,
      QUERY_RESIZE_START,
      QUERY_MIN_MAX_INFO,
@@ -1474,7 +1474,7 @@ index b55540a..083c08f 100644
      NUM_QUERY_TYPES
  };
  
-@@ -419,6 +428,10 @@ static inline CGPoint cgpoint_win_from_mac(CGPoint point)
+@@ -384,6 +393,10 @@ static inline CGPoint cgpoint_win_from_mac(CGPoint point)
          struct {
              CFStringRef type;
          }                                           pasteboard_data;
@@ -1485,7 +1485,7 @@ index b55540a..083c08f 100644
          struct {
              CGRect          rect;
              unsigned int    from_left : 1;
-@@ -500,6 +513,55 @@ extern int macdrv_file_panel_poll(unsigned long long handle, char *buffer, unsig
+@@ -469,6 +482,55 @@ extern int macdrv_file_panel_poll(unsigned long long handle, char *buffer, unsig
                                    unsigned int *needed, unsigned int *count, unsigned int *filter);
  extern void macdrv_file_panel_end(unsigned long long handle);
  
@@ -1543,7 +1543,7 @@ index b55540a..083c08f 100644
  extern unsigned long long macdrv_alert_begin(const struct macdrv_alert_request *request);
 diff --git a/dlls/winemac.drv/nativemenu.c b/dlls/winemac.drv/nativemenu.c
 new file mode 100644
-index 0000000..5d9bf00
+index 00000000..5d9bf001
 --- /dev/null
 +++ b/dlls/winemac.drv/nativemenu.c
 @@ -0,0 +1,307 @@
@@ -1855,10 +1855,10 @@ index 0000000..5d9bf00
 +    return 0;
 +}
 diff --git a/dlls/winemac.drv/window.c b/dlls/winemac.drv/window.c
-index 0104635..ba3eb4c 100644
+index 3efb1c20..d37d00fe 100644
 --- a/dlls/winemac.drv/window.c
 +++ b/dlls/winemac.drv/window.c
-@@ -1777,6 +1777,7 @@ void macdrv_WindowPosChanged(HWND hwnd, HWND insert_after, HWND owner_hint, UINT
+@@ -1792,6 +1792,7 @@ void macdrv_WindowPosChanged(HWND hwnd, HWND insert_after, HWND owner_hint, UINT
                               const struct window_rects *new_rects, struct window_surface *surface)
  {
      BOOL fullscreen = swp_flags & WINE_SWP_FULLSCREEN;
@@ -1866,7 +1866,7 @@ index 0104635..ba3eb4c 100644
      struct macdrv_thread_data *thread_data;
      struct macdrv_win_data *data;
      unsigned int new_style = NtUserGetWindowLongW(hwnd, GWL_STYLE);
-@@ -1836,8 +1837,12 @@ void macdrv_WindowPosChanged(HWND hwnd, HWND insert_after, HWND owner_hint, UINT
+@@ -1851,8 +1852,12 @@ void macdrv_WindowPosChanged(HWND hwnd, HWND insert_after, HWND owner_hint, UINT
          data->fullscreen = fullscreen;
      }
  
@@ -1880,19 +1880,19 @@ index 0104635..ba3eb4c 100644
  
  
 diff --git a/include/wine/gdi_driver.h b/include/wine/gdi_driver.h
-index c8141cb..0c56c03 100644
+index 9c194132..a31f4e4e 100644
 --- a/include/wine/gdi_driver.h
 +++ b/include/wine/gdi_driver.h
-@@ -224,7 +224,7 @@ struct gdi_dc_funcs
+@@ -225,7 +225,7 @@ struct gdi_dc_funcs
  };
  
  /* increment this when you change the DC function table */
--#define WINE_GDI_DRIVER_VERSION 111
-+#define WINE_GDI_DRIVER_VERSION 112
+-#define WINE_GDI_DRIVER_VERSION 112
++#define WINE_GDI_DRIVER_VERSION 113
  
  #define GDI_PRIORITY_NULL_DRV        0  /* null driver */
  #define GDI_PRIORITY_FONT_DRV      100  /* any font driver */
-@@ -370,6 +370,69 @@ struct gdi_device_manager
+@@ -373,6 +373,69 @@ struct gdi_device_manager
  struct vulkan_driver_funcs;
  struct opengl_driver_funcs;
  
@@ -1962,7 +1962,7 @@ index c8141cb..0c56c03 100644
  struct user_driver_funcs
  {
      struct gdi_dc_funcs dc_funcs;
-@@ -450,8 +513,17 @@ struct user_driver_funcs
+@@ -454,8 +517,17 @@ struct user_driver_funcs
      UINT    (*pOpenGLInit)(UINT,const struct opengl_funcs *,const struct opengl_driver_funcs **);
      /* thread management */
      void    (*pThreadDetach)(void);

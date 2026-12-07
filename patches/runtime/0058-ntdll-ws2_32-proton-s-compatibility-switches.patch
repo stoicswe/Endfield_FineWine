@@ -28,9 +28,10 @@ Tested by tests/runtime/compat-switches.c on ARM64, x64 and 32-bit, with the swi
 without.
 
 diff --git a/dlls/ntdll/heap.c b/dlls/ntdll/heap.c
+index feee54e0..dd4e847f 100644
 --- a/dlls/ntdll/heap.c
 +++ b/dlls/ntdll/heap.c
-@@ -968,6 +968,17 @@
+@@ -968,6 +968,17 @@ static struct block *split_block( struct heap *heap, ULONG flags, struct block *
  }
  
  
@@ -48,7 +49,7 @@ diff --git a/dlls/ntdll/heap.c b/dlls/ntdll/heap.c
  static void *allocate_region( struct heap *heap, ULONG flags, SIZE_T *region_size, SIZE_T *commit_size )
  {
      const SIZE_T align = 0x400 * sizeof(void*);  /* minimum alignment for virtual allocations */
-@@ -984,7 +995,8 @@
+@@ -984,7 +995,8 @@ static void *allocate_region( struct heap *heap, ULONG flags, SIZE_T *region_siz
      *commit_size = ROUND_SIZE( *commit_size, align - 1 );
  
      /* allocate the memory block */
@@ -58,7 +59,7 @@ diff --git a/dlls/ntdll/heap.c b/dlls/ntdll/heap.c
                                             get_protection_type( flags ) )))
      {
          WARN( "Could not allocate %#Ix bytes, status %#lx\n", *region_size, status );
-@@ -1483,8 +1495,8 @@
+@@ -1483,8 +1495,8 @@ static void heap_set_debug_flags( HANDLE handle )
          }
      }
  
@@ -69,7 +70,7 @@ diff --git a/dlls/ntdll/heap.c b/dlls/ntdll/heap.c
      {
          heap->pending_free = RtlAllocateHeap( handle, HEAP_ZERO_MEMORY,
                                                MAX_FREE_PENDING * sizeof(*heap->pending_free) );
-@@ -1508,6 +1520,8 @@
+@@ -1508,6 +1520,8 @@ HANDLE WINAPI RtlCreateHeap( ULONG flags, void *addr, SIZE_T total_size, SIZE_T
      TRACE( "flags %#lx, addr %p, total_size %#Ix, commit_size %#Ix, lock %p, params %p\n",
             flags, addr, total_size, commit_size, lock, params );
  
@@ -78,7 +79,7 @@ diff --git a/dlls/ntdll/heap.c b/dlls/ntdll/heap.c
      flags &= ~(HEAP_TAIL_CHECKING_ENABLED|HEAP_FREE_CHECKING_ENABLED);
      if (process_heap) flags |= HEAP_PRIVATE;
      if (!process_heap || !total_size || (flags & HEAP_SHARED)) flags |= HEAP_GROWABLE;
-@@ -2614,7 +2628,8 @@
+@@ -2614,7 +2628,8 @@ NTSTATUS WINAPI RtlSetHeapInformation( HANDLE handle, HEAP_INFORMATION_CLASS inf
              FIXME( "HeapCompatibilityInformation %lu not implemented!\n", compat_info );
              return STATUS_UNSUCCESSFUL;
          }
@@ -89,15 +90,13 @@ diff --git a/dlls/ntdll/heap.c b/dlls/ntdll/heap.c
          return STATUS_SUCCESS;
      }
 diff --git a/dlls/ntdll/loader.c b/dlls/ntdll/loader.c
+index 6e0b77cf..31482e4d 100644
 --- a/dlls/ntdll/loader.c
 +++ b/dlls/ntdll/loader.c
-@@ -2057,9 +2057,47 @@
-         RtlLeaveCriticalSection( &loader_section );
-     }
-     return STATUS_SUCCESS;
-+}
-+
-+
+@@ -2052,6 +2052,44 @@ NTSTATUS WINAPI LdrUnlockLoaderLock( ULONG flags, ULONG_PTR magic )
+ }
+ 
+ 
 +/* FineWine: switches that are read once, before the process heap exists. */
 +static BOOL hide_wine_exports;
 +
@@ -122,13 +121,13 @@ diff --git a/dlls/ntdll/loader.c b/dlls/ntdll/loader.c
 +     * found by name. The runtime's own parts (the x64 emulator) ask for them under the names
 +     * __finewine_get_version and __finewine_get_host_version, which stay. */
 +    hide_wine_exports = finewine_env_is_one( L"FINEWINE_HIDE_WINE_EXPORTS" );
- }
- 
++}
++
 +static BOOL is_hidden_export( const ANSI_STRING *name )
 +{
 +    static const char * const hidden[] = { "wine_get_version", "wine_get_build_id", "wine_get_host_version" };
 +    unsigned int i;
- 
++
 +    if (!hide_wine_exports || !name || !name->Buffer) return FALSE;
 +    for (i = 0; i < ARRAY_SIZE(hidden); i++)
 +        if (name->Length == strlen( hidden[i] ) && !memcmp( name->Buffer, hidden[i], name->Length )) return TRUE;
@@ -139,15 +138,23 @@ diff --git a/dlls/ntdll/loader.c b/dlls/ntdll/loader.c
  /******************************************************************
   *		LdrGetProcedureAddress  (NTDLL.@)
   */
-@@ -2080,6 +2118,7 @@
+@@ -2069,7 +2107,15 @@ NTSTATUS WINAPI LdrGetProcedureAddress(HMODULE module, const ANSI_STRING *name,
+                                                               &context.exp_size )))
      {
-         void *proc = name ? find_named_export( module, exports, exp_size, name->Buffer, -1, NULL, wm, TRUE )
-                           : find_ordinal_export( module, exports, exp_size, ord - exports->Base, NULL, wm, TRUE );
-+        if (proc && is_hidden_export( name ) && !wcsicmp( wm->ldr.BaseDllName.Buffer, L"ntdll.dll" )) proc = NULL;
-         if (proc)
-         {
-             *address = proc;
-@@ -4609,6 +4648,7 @@
+         if (name)
++        {
+             ret = find_named_export( &context, name->Buffer, -1, (FARPROC *)address );
++            /* FineWine: Proton's hidden ntdll exports (see is_hidden_export) */
++            if (!ret && is_hidden_export( name ) && !wcsicmp( context.importer->ldr.BaseDllName.Buffer, L"ntdll.dll" ))
++            {
++                *address = NULL;
++                ret = STATUS_PROCEDURE_NOT_FOUND;
++            }
++        }
+         else
+             ret = find_ordinal_export( &context, ord - context.exports->Base, (FARPROC *)address );
+ 
+@@ -4594,6 +4640,7 @@ void loader_init( CONTEXT *context, void **entry )
          peb->TlsBitmap          = &tls_bitmap;
          peb->TlsExpansionBitmap = &tls_expansion_bitmap;
          peb->LoaderLock         = &loader_section;
@@ -156,6 +163,7 @@ diff --git a/dlls/ntdll/loader.c b/dlls/ntdll/loader.c
  
          RtlInitializeBitMap( &tls_bitmap, peb->TlsBitmapBits, sizeof(peb->TlsBitmapBits) * 8 );
 diff --git a/dlls/ntdll/ntdll.spec b/dlls/ntdll/ntdll.spec
+index 14608fd3..1f4bdbfa 100644
 --- a/dlls/ntdll/ntdll.spec
 +++ b/dlls/ntdll/ntdll.spec
 @@ -1789,3 +1789,6 @@
@@ -166,9 +174,10 @@ diff --git a/dlls/ntdll/ntdll.spec b/dlls/ntdll/ntdll.spec
 +@ cdecl __finewine_get_version() wine_get_version
 +@ cdecl __finewine_get_host_version(ptr ptr) wine_get_host_version
 diff --git a/dlls/ntdll/ntdll_misc.h b/dlls/ntdll/ntdll_misc.h
+index 2bf3cfac..05658cda 100644
 --- a/dlls/ntdll/ntdll_misc.h
 +++ b/dlls/ntdll/ntdll_misc.h
-@@ -52,6 +52,12 @@
+@@ -52,6 +52,12 @@ static const USHORT current_machine = IMAGE_FILE_MACHINE_UNKNOWN;
  static const UINT_PTR page_size = 0x1000;
  
  /* exceptions */
@@ -182,9 +191,10 @@ diff --git a/dlls/ntdll/ntdll_misc.h b/dlls/ntdll/ntdll_misc.h
  extern NTSTATUS WINAPI dispatch_exception( EXCEPTION_RECORD *rec, CONTEXT *context );
  extern NTSTATUS WINAPI dispatch_user_callback( void *args, ULONG len, ULONG id );
 diff --git a/dlls/ntdll/unix/file.c b/dlls/ntdll/unix/file.c
+index d99a9a10..4391c3db 100644
 --- a/dlls/ntdll/unix/file.c
 +++ b/dlls/ntdll/unix/file.c
-@@ -1287,7 +1287,8 @@
+@@ -1288,7 +1288,8 @@ static BOOL append_entry( struct dir_data *data, const char *long_name,
      if (long_nameW[long_len - 1] == '?') --long_len;
      long_nameW[long_len] = 0;
  
@@ -195,9 +205,10 @@ diff --git a/dlls/ntdll/unix/file.c b/dlls/ntdll/unix/file.c
          short_len = ntdll_umbstowcs( short_name, strlen(short_name),
                                       short_nameW, ARRAY_SIZE( short_nameW ) - 1 );
 diff --git a/dlls/ntdll/unix/loader.c b/dlls/ntdll/unix/loader.c
+index 0703fea6..ebfcef78 100644
 --- a/dlls/ntdll/unix/loader.c
 +++ b/dlls/ntdll/unix/loader.c
-@@ -2138,9 +2138,37 @@
+@@ -2153,10 +2153,38 @@ static ULONG_PTR get_image_address(void)
  /***********************************************************************
   *           start_main_thread
   */
@@ -230,15 +241,17 @@ diff --git a/dlls/ntdll/unix/loader.c b/dlls/ntdll/unix/loader.c
  static void start_main_thread(void)
  {
      struct thread_data *data = virtual_alloc_first_thread_data();
-+
-+    finewine_compat_init();
  
++    finewine_compat_init();
++
      server_init_process( data );
      msync_init();
+     virtual_map_user_shared_data();
 diff --git a/dlls/ntdll/unix/system.c b/dlls/ntdll/unix/system.c
+index 83084b89..c4d5491c 100644
 --- a/dlls/ntdll/unix/system.c
 +++ b/dlls/ntdll/unix/system.c
-@@ -1368,6 +1368,7 @@
+@@ -1388,6 +1388,7 @@ static NTSTATUS create_logical_proc_info(void)
      size = sizeof(cores_no);
      if (sysctlbyname("hw.physicalcpu", &cores_no, &size, NULL, 0))
          cores_no = lcpu_no;
@@ -246,7 +259,7 @@ diff --git a/dlls/ntdll/unix/system.c b/dlls/ntdll/unix/system.c
  
      TRACE("%u logical CPUs from %u physical cores across %u packages\n",
              lcpu_no, cores_no, pkgs_no);
-@@ -1755,6 +1756,8 @@
+@@ -1775,6 +1776,8 @@ void init_cpu_info(void)
  #else
      FIXME("Detecting the number of processors is not supported.\n");
  #endif
@@ -255,7 +268,7 @@ diff --git a/dlls/ntdll/unix/system.c b/dlls/ntdll/unix/system.c
      init_cpu_model();
      get_random( &process_cookie, sizeof(process_cookie) );
  }
-@@ -2708,6 +2711,12 @@
+@@ -2728,6 +2731,12 @@ static void get_performance_info( SYSTEM_PERFORMANCE_INFORMATION *info )
              }
          }
  #endif
@@ -269,12 +282,13 @@ diff --git a/dlls/ntdll/unix/system.c b/dlls/ntdll/unix/system.c
  #endif
  
 diff --git a/dlls/ntdll/unix/unix_private.h b/dlls/ntdll/unix/unix_private.h
+index e3a1e39d..464236c4 100644
 --- a/dlls/ntdll/unix/unix_private.h
 +++ b/dlls/ntdll/unix/unix_private.h
-@@ -230,6 +230,10 @@
- extern SIZE_T startup_info_size;
+@@ -231,6 +231,10 @@ extern SIZE_T startup_info_size;
  extern BOOL is_prefix_bootstrap;
  extern ULONG session_id;
+ extern ULONG64 mitigation_options[2];
 +/* FineWine: Proton's compatibility switches, read once in loader.c (finewine_compat_init) */
 +extern BOOL disable_sfn;                /* WINE_DISABLE_SFN: no 8.3 short file names */
 +extern long long ram_reporting_bias;    /* WINE_RAM_REPORTING_BIAS: megabytes of memory not reported, in bytes */
@@ -283,9 +297,10 @@ diff --git a/dlls/ntdll/unix/unix_private.h b/dlls/ntdll/unix/unix_private.h
  extern char **main_argv;
  extern WCHAR **main_wargv;
 diff --git a/dlls/ntdll/unix/virtual.c b/dlls/ntdll/unix/virtual.c
+index 90953bd5..3bd3d375 100644
 --- a/dlls/ntdll/unix/virtual.c
 +++ b/dlls/ntdll/unix/virtual.c
-@@ -3776,6 +3776,7 @@
+@@ -4028,6 +4028,7 @@ void virtual_get_system_info( SYSTEM_BASIC_INFORMATION *info, BOOL wow64 )
      /* FineWine: the system counts in its own pages (16K on Apple silicon), Windows programs
       * in the 4K pages reported below. Unscaled, a 24 GB Mac was 6 GB with more free than that. */
      phys_pages = phys_pages * (LONG64)(sysconf( _SC_PAGESIZE ) / page_size);
@@ -294,9 +309,10 @@ diff --git a/dlls/ntdll/unix/virtual.c b/dlls/ntdll/unix/virtual.c
  #else
      info->MmHighestPhysicalPage = 0x7fffffff / page_size;
 diff --git a/dlls/ws2_32/protocol.c b/dlls/ws2_32/protocol.c
+index 78dc0c78..03a511ec 100644
 --- a/dlls/ws2_32/protocol.c
 +++ b/dlls/ws2_32/protocol.c
-@@ -184,6 +184,37 @@
+@@ -184,6 +184,37 @@ static int dns_only_query( const char *node, const struct addrinfo *hints, struc
      return 0;
  }
  
@@ -334,42 +350,42 @@ diff --git a/dlls/ws2_32/protocol.c b/dlls/ws2_32/protocol.c
  /***********************************************************************
   *      getaddrinfo   (ws2_32.@)
   */
-@@ -198,6 +229,12 @@
-     *info = NULL;
+@@ -203,6 +234,12 @@ int WINAPI getaddrinfo( const char *node, const char *service,
+         return WSAHOST_NOT_FOUND;
+     }
  
-     if (!node && !service)
++    if (node && should_block_host( node ))
 +    {
 +        SetLastError( WSAHOST_NOT_FOUND );
 +        return WSAHOST_NOT_FOUND;
 +    }
 +
-+    if (node && should_block_host( node ))
+     if (node)
      {
-         SetLastError( WSAHOST_NOT_FOUND );
-         return WSAHOST_NOT_FOUND;
-@@ -453,6 +490,12 @@
-         len = WideCharToMultiByte( CP_ACP, 0, local_nodenameW, -1, NULL, 0, NULL, NULL );
+         if (!node[0])
+@@ -454,6 +491,12 @@ static int getaddrinfoW( const WCHAR *nodename, const WCHAR *servname,
          if (!(nodenameA = malloc( len ))) goto end;
          WideCharToMultiByte( CP_ACP, 0, local_nodenameW, -1, nodenameA, len, NULL, NULL );
-+    }
+     }
 +    if (nodenameA && should_block_host( nodenameA ))   /* FineWine: WINE_BLOCK_HOSTS */
 +    {
 +        ret = WSAHOST_NOT_FOUND;
 +        SetLastError( ret );
 +        goto end;
-     }
++    }
      if (servname)
      {
-@@ -977,6 +1020,12 @@
-     if (!num_startup)
-     {
-         SetLastError( WSANOTINITIALISED );
-+        return NULL;
-+    }
-+
-+    if (should_block_host( name ))
-+    {
-+        SetLastError( WSAHOST_NOT_FOUND );
+         len = WideCharToMultiByte( CP_ACP, 0, servname, -1, NULL, 0, NULL, NULL );
+@@ -980,6 +1023,12 @@ struct hostent * WINAPI gethostbyname( const char *name )
          return NULL;
      }
  
++    if (should_block_host( name ))
++    {
++        SetLastError( WSAHOST_NOT_FOUND );
++        return NULL;
++    }
++
+     if ((ret = WS_CALL( gethostname, &params )))
+     {
+         SetLastError( ret );

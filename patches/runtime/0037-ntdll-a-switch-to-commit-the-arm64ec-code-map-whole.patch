@@ -4,9 +4,14 @@ FINEWINE_EAGER_CODE_MAP=1 commits the whole map when it is created, as upstream 
 FineWine did before patch 0035. It costs up to 4 GB in a program that reads through its memory,
 so it is only for finding out whether committing the map as it is read is behind a problem.
 
+On Wine 12, a view's page protection table is only allocated when the view is committed,
+so the lazily committed map allocates its table when it is reserved (about 256 KB).
+
+diff --git a/dlls/ntdll/unix/virtual.c b/dlls/ntdll/unix/virtual.c
+index ffa7e16a..5415cd43 100644
 --- a/dlls/ntdll/unix/virtual.c
 +++ b/dlls/ntdll/unix/virtual.c
-@@ -2801,8 +2801,14 @@
+@@ -3032,8 +3032,18 @@ static void alloc_arm64ec_map(void)
       * reading an untouched page gives the shared zero page. macOS has no such page: every page
       * that is read becomes real memory, and a program that reads through its committed memory
       * (anti-cheat does) pays the whole 4 GB. So it starts out reserved, and a page is committed
@@ -19,6 +24,10 @@ so it is only for finding out whether committing the map as it is read is behind
 +        const char *env = getenv( "FINEWINE_EAGER_CODE_MAP" );
 +        BOOL eager = env && atoi( env );
 +        status = map_view( &arm64ec_view, NULL, size, MEM_TOP_DOWN, eager ? VPROT_READ | VPROT_COMMITTED : VPROT_READ, 0, 0, 0 );
++        /* Since Wine 12 a view's page protection table is only allocated when it is committed;
++         * the map is committed piece by piece (commit_arm64ec_map, virtual_handle_fault), so
++         * its table is allocated now (one byte for each of its pages). */
++        if (!status && !eager && !alloc_pages_vprot( arm64ec_view->base, arm64ec_view->size )) status = STATUS_NO_MEMORY;
 +    }
  #else
      status = map_view( &arm64ec_view, NULL, size, MEM_TOP_DOWN, VPROT_READ | VPROT_COMMITTED, 0, 0, 0 );

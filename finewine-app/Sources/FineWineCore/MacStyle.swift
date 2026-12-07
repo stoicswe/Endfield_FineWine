@@ -37,8 +37,11 @@ public struct MacAppearance: Codable, Equatable, Sendable {
 ///
 /// - **Colours.** The Windows system colours are set to macOS's window, control, text and
 ///   selection colours, with the Mac's accent colour for selections and links.
-/// - **Font.** Dialogs and menus use Helvetica Neue instead of Tahoma, smoothed the way macOS
-///   smooths text.
+/// - **Font.** Text is smoothed the way macOS smooths it. The Mac's system font is no longer
+///   set here: it used to replace Tahoma and the dialog fonts for the whole prefix, which
+///   changed the fonts (and so the layout) of every program. The runtime now gives it to Wine's
+///   own dialogs and programs only (runtime patch 0137, `macSystemFont`), and these edits put
+///   back what Wine had.
 /// - **Theme.** In light mode Wine's flat built-in theme stays on. It has no dark variant, so in
 ///   dark mode it is switched off and controls are drawn from the dark system colours.
 public enum MacStyle {
@@ -50,9 +53,10 @@ public enum MacStyle {
     static let themeKey = #"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\ThemeManager"#
     static let substitutesKey = #"HKEY_LOCAL_MACHINE\Software\Microsoft\Windows NT\CurrentVersion\FontSubstitutes"#
 
-    /// The Windows dialog fonts that are redirected to `fontName`.
+    static let wineFontsKey = #"HKEY_CURRENT_USER\Software\Wine\Fonts"#
+    /// The Windows dialog fonts that FineWine once redirected to `fontName` for the whole prefix.
     static let substitutedFonts = ["MS Shell Dlg", "MS Shell Dlg 2", "Tahoma"]
-    /// The window-metric fonts (captions aside, which macOS draws) set to `fontName`.
+    /// The window-metric fonts (captions aside, which macOS draws) FineWine once set to `fontName`.
     static let metricFonts = ["MenuFont", "MessageFont", "StatusFont", "IconFont", "SmCaptionFont", "CaptionFont"]
 
     /// The Windows system colours for a Mac appearance, as `name → (r, g, b)`.
@@ -126,13 +130,7 @@ public enum MacStyle {
         for (name, rgb) in colors(for: appearance).sorted(by: { $0.key < $1.key }) {
             edits.append(.string(colorsKey, name, "\(rgb.0) \(rgb.1) \(rgb.2)"))
         }
-        let font = logFont(face: fontName)
-        for name in metricFonts {
-            edits.append(.binary(metricsKey, name, font))
-        }
-        for name in substitutedFonts {
-            edits.append(.string(substitutesKey, name, fontName))
-        }
+        edits += wineFontEdits()
         // Smooth text, greyscale rather than coloured sub-pixels, as macOS does.
         edits.append(.string(desktopKey, "FontSmoothing", "2"))
         edits.append(.dword(desktopKey, "FontSmoothingType", 1))
@@ -141,12 +139,26 @@ public enum MacStyle {
         return edits
     }
 
+    /// Wine's own fonts back, where an older FineWine set the prefix's dialog fonts to
+    /// `fontName`: the metric fonts are Wine's defaults again, "MS Shell Dlg 2" is Tahoma as
+    /// wine.inf has it, Tahoma is itself, and "MS Shell Dlg" is rewritten by Wine for the
+    /// prefix's language at its next start (forgetting the code pages it was written for makes
+    /// it do that).
+    static func wineFontEdits() -> [RegistryEdit] {
+        var edits: [RegistryEdit] = []
+        for name in metricFonts { edits.append(.delete(metricsKey, name)) }
+        edits.append(.string(substitutesKey, "MS Shell Dlg 2", "Tahoma"))
+        edits.append(.delete(substitutesKey, "Tahoma"))
+        edits.append(.delete(substitutesKey, "MS Shell Dlg"))
+        edits.append(.delete(wineFontsKey, "Codepages"))
+        return edits
+    }
+
     /// The edits that hand the prefix back to Wine's own look.
     public static func removalEdits() -> [RegistryEdit] {
         var edits: [RegistryEdit] = []
         for name in colors(for: .standard).keys.sorted() { edits.append(.delete(colorsKey, name)) }
-        for name in metricFonts { edits.append(.delete(metricsKey, name)) }
-        for name in substitutedFonts { edits.append(.delete(substitutesKey, name)) }
+        edits += wineFontEdits()
         edits.append(.string(themeKey, "ThemeActive", "1"))
         return edits
     }

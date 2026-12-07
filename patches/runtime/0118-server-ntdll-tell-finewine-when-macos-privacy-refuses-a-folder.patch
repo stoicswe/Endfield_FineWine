@@ -26,10 +26,11 @@ finewine.privacy-refused); `cmd /c type` of a file there writes the file's path.
 
 Generated-by: LLM
 
-diff -ru a/dlls/ntdll/unix/file.c b/dlls/ntdll/unix/file.c
---- a/dlls/ntdll/unix/file.c	2026-12-04 15:54:56
-+++ b/dlls/ntdll/unix/file.c	2026-12-04 15:54:56
-@@ -2667,6 +2667,37 @@
+diff --git a/dlls/ntdll/unix/file.c b/dlls/ntdll/unix/file.c
+index 4391c3db..0a8fa92b 100644
+--- a/dlls/ntdll/unix/file.c
++++ b/dlls/ntdll/unix/file.c
+@@ -2668,6 +2668,37 @@ NTSTATUS WINAPI NtQueryDirectoryFile( HANDLE handle, HANDLE event, PIO_APC_ROUTI
   * The file found is appended to unix_name at pos.
   * There must be at least MAX_DIR_ENTRY_LEN+2 chars available at pos.
   */
@@ -67,7 +68,7 @@ diff -ru a/dlls/ntdll/unix/file.c b/dlls/ntdll/unix/file.c
  static NTSTATUS find_file_in_dir( int root_fd, char *unix_name, int pos, const WCHAR *name, int length,
                                    BOOLEAN check_case )
  {
-@@ -2750,7 +2781,13 @@
+@@ -2751,7 +2782,13 @@ static NTSTATUS find_file_in_dir( int root_fd, char *unix_name, int pos, const W
      }
  #endif /* VFAT_IOCTL_READDIR_BOTH */
  
@@ -82,10 +83,11 @@ diff -ru a/dlls/ntdll/unix/file.c b/dlls/ntdll/unix/file.c
      if (!(dir = fdopendir( fd )))
      {
          close( fd );
-diff -ru a/server/fd.c b/server/fd.c
---- a/server/fd.c	2026-12-04 15:54:56
-+++ b/server/fd.c	2026-12-04 15:54:56
-@@ -1869,6 +1869,48 @@
+diff --git a/server/fd.c b/server/fd.c
+index f87de4af..05acfbd6 100644
+--- a/server/fd.c
++++ b/server/fd.c
+@@ -1892,6 +1892,48 @@ static int open_file_or_dir( const char *name, unsigned int access, int flags, m
  }
  
  /* open() wrapper that returns a struct fd with no fd user set */
@@ -132,24 +134,24 @@ diff -ru a/server/fd.c b/server/fd.c
 +#endif
 +
  struct fd *open_fd( struct fd *root, const char *name, struct unicode_str nt_name,
-                     int flags, mode_t *mode, unsigned int access,
-                     unsigned int sharing, unsigned int options )
-@@ -1914,6 +1956,7 @@
-         {
-             if (errno != EEXIST || (flags & O_EXCL))
-             {
-+                if (errno == EPERM) finewine_note_refused( name );
-                 file_set_error();
-                 goto error;
-             }
-@@ -1943,7 +1986,10 @@
-             if ((errno == ENOENT || (errno == ENOTDIR && !(options & FILE_DIRECTORY_FILE))) && name[strlen(name) - 1] == '/')
-                 set_error( STATUS_OBJECT_NAME_INVALID );
-             else
-+            {
-+                if (errno == EPERM) finewine_note_refused( name );
-                 file_set_error();
-+            }
+                     mode_t *mode, unsigned int access, unsigned int sharing,
+                     unsigned int disposition, unsigned int options )
+@@ -1936,6 +1978,7 @@ struct fd *open_fd( struct fd *root, const char *name, struct unicode_str nt_nam
+         case FILE_OPEN_IF:
+             if (mkdir( name, *mode ) != -1) break;
+             if (errno == EEXIST && disposition == FILE_OPEN_IF) break;
++            if (errno == EPERM) finewine_note_refused( name );
+             file_set_error();
              goto error;
-         }
+         case FILE_OPEN:
+@@ -1977,7 +2020,10 @@ struct fd *open_fd( struct fd *root, const char *name, struct unicode_str nt_nam
+         if ((errno == ENOENT || (errno == ENOTDIR && !(options & FILE_DIRECTORY_FILE))) && name[strlen(name) - 1] == '/')
+             set_error( STATUS_OBJECT_NAME_INVALID );
+         else
++        {
++            if (errno == EPERM) finewine_note_refused( name );
+             file_set_error();
++        }
+         goto error;
      }
+ 

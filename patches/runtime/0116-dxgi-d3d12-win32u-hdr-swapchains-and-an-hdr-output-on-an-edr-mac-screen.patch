@@ -29,10 +29,11 @@ which said SDR with no luminance at all: two different answers in the same game.
 - win32u: DISPLAYCONFIG_DEVICE_INFO_GET_SDR_WHITE_LEVEL is answered: 1250 (100 nits) on an
   HDR screen, which is where macOS shows SDR white (PQ's 100 nits = EDR 1.0), 1000 otherwise.
 
-diff -ru a/dlls/d3d12/d3d12_main.c b/dlls/d3d12/d3d12_main.c
+diff --git a/dlls/d3d12/d3d12_main.c b/dlls/d3d12/d3d12_main.c
+index 4d999fe8..8965d6b7 100644
 --- a/dlls/d3d12/d3d12_main.c
 +++ b/dlls/d3d12/d3d12_main.c
-@@ -339,11 +339,20 @@
+@@ -339,11 +339,20 @@ HRESULT WINAPI D3D12CreateDevice(IUnknown *adapter, D3D_FEATURE_LEVEL minimum_fe
      {
          VK_KHR_EXTERNAL_MEMORY_CAPABILITIES_EXTENSION_NAME,
          VK_KHR_GET_PHYSICAL_DEVICE_PROPERTIES_2_EXTENSION_NAME,
@@ -43,17 +44,17 @@ diff -ru a/dlls/d3d12/d3d12_main.c b/dlls/d3d12/d3d12_main.c
      static const char * const device_extensions[] =
      {
          VK_KHR_SWAPCHAIN_EXTENSION_NAME,
-+    };
+     };
 +    /* FineWine: HDR10 metadata for DXGI's swapchains (SetHDRMetaData). */
 +    static const char * const optional_device_extensions[] =
 +    {
 +        VK_EXT_HDR_METADATA_EXTENSION_NAME,
-     };
++    };
 +    struct vkd3d_optional_device_extensions_info optional_device_extensions_info;
      static const struct vkd3d_application_info application_info =
      {
          .type = VKD3D_STRUCTURE_TYPE_APPLICATION_INFO,
-@@ -389,8 +398,13 @@
+@@ -389,8 +398,13 @@ HRESULT WINAPI D3D12CreateDevice(IUnknown *adapter, D3D_FEATURE_LEVEL minimum_fe
          goto done;
      }
  
@@ -68,14 +69,14 @@ diff -ru a/dlls/d3d12/d3d12_main.c b/dlls/d3d12/d3d12_main.c
      device_create_info.minimum_feature_level = minimum_feature_level;
      device_create_info.instance = instance;
      device_create_info.instance_create_info = NULL;
-diff -ru a/dlls/dxgi/output.c b/dlls/dxgi/output.c
+diff --git a/dlls/dxgi/output.c b/dlls/dxgi/output.c
+index e828ed0d..479743cf 100644
 --- a/dlls/dxgi/output.c
 +++ b/dlls/dxgi/output.c
-@@ -591,6 +591,51 @@
- }
+@@ -592,6 +592,51 @@ static HRESULT STDMETHODCALLTYPE dxgi_output_DuplicateOutput1(IDXGIOutput6 *ifac
  
  /* IDXGIOutput6 methods */
-+
+ 
 +/* FineWine: whether Windows' "advanced color" (HDR) is on for the display a GDI device name
 + * (\\.\DISPLAY1) shows, as win32u answers it from the Mac driver's EDR check. */
 +static BOOL dxgi_output_hdr_enabled(const WCHAR *device_name)
@@ -120,10 +121,11 @@ diff -ru a/dlls/dxgi/output.c b/dlls/dxgi/output.c
 +    free(modes);
 +    return enabled;
 +}
- 
++
  static HRESULT STDMETHODCALLTYPE dxgi_output_GetDesc1(IDXGIOutput6 *iface,
          DXGI_OUTPUT_DESC1 *desc)
-@@ -639,6 +684,23 @@
+ {
+@@ -639,6 +684,23 @@ static HRESULT STDMETHODCALLTYPE dxgi_output_GetDesc1(IDXGIOutput6 *iface,
      /* FIXME: fill this from monitor EDID */
      desc->BitsPerColor = 0;
      desc->ColorSpace = DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709;
@@ -147,10 +149,11 @@ diff -ru a/dlls/dxgi/output.c b/dlls/dxgi/output.c
      desc->RedPrimary[0] = 0.f;
      desc->RedPrimary[1] = 0.f;
      desc->GreenPrimary[0] = 0.f;
-diff -ru a/dlls/dxgi/swapchain.c b/dlls/dxgi/swapchain.c
+diff --git a/dlls/dxgi/swapchain.c b/dlls/dxgi/swapchain.c
+index 283c18df..2740e561 100644
 --- a/dlls/dxgi/swapchain.c
 +++ b/dlls/dxgi/swapchain.c
-@@ -883,18 +883,24 @@
+@@ -885,18 +885,24 @@ static UINT STDMETHODCALLTYPE d3d11_swapchain_GetCurrentBackBufferIndex(IDXGISwa
  static HRESULT STDMETHODCALLTYPE d3d11_swapchain_CheckColorSpaceSupport(IDXGISwapChain4 *iface,
          DXGI_COLOR_SPACE_TYPE colour_space, UINT *colour_space_support)
  {
@@ -179,7 +182,7 @@ diff -ru a/dlls/dxgi/swapchain.c b/dlls/dxgi/swapchain.c
  }
  
  static HRESULT STDMETHODCALLTYPE d3d11_swapchain_ResizeBuffers1(IDXGISwapChain4 *iface,
-@@ -1163,6 +1169,7 @@
+@@ -1165,6 +1171,7 @@ struct dxgi_vk_funcs
      PFN_vkQueueWaitIdle p_vkQueueWaitIdle;
      PFN_vkResetFences p_vkResetFences;
      PFN_vkWaitForFences p_vkWaitForFences;
@@ -187,7 +190,7 @@ diff -ru a/dlls/dxgi/swapchain.c b/dlls/dxgi/swapchain.c
  
      void *vulkan_module;
  };
-@@ -1251,8 +1258,33 @@
+@@ -1253,8 +1260,33 @@ struct d3d12_swapchain
  
      uint64_t frame_number;
      uint32_t frame_latency;
@@ -221,7 +224,7 @@ diff -ru a/dlls/dxgi/swapchain.c b/dlls/dxgi/swapchain.c
  enum d3d12_swapchain_op_type
  {
      D3D12_SWAPCHAIN_OP_PRESENT,
-@@ -1378,7 +1410,7 @@
+@@ -1380,7 +1412,7 @@ static VkFormat get_swapchain_fallback_format(VkFormat vk_format)
  
  static HRESULT select_vk_format(const struct dxgi_vk_funcs *vk_funcs,
          VkPhysicalDevice vk_physical_device, VkSurfaceKHR vk_surface,
@@ -230,7 +233,7 @@ diff -ru a/dlls/dxgi/swapchain.c b/dlls/dxgi/swapchain.c
  {
      VkSurfaceFormatKHR *formats;
      uint32_t format_count;
-@@ -1410,7 +1442,7 @@
+@@ -1412,7 +1444,7 @@ static HRESULT select_vk_format(const struct dxgi_vk_funcs *vk_funcs,
  
      for (i = 0; i < format_count; ++i)
      {
@@ -239,7 +242,7 @@ diff -ru a/dlls/dxgi/swapchain.c b/dlls/dxgi/swapchain.c
              break;
      }
      if (i == format_count)
-@@ -1420,7 +1452,7 @@
+@@ -1422,7 +1454,7 @@ static HRESULT select_vk_format(const struct dxgi_vk_funcs *vk_funcs,
          WARN("Failed to find Vulkan swapchain format for %s.\n", debug_dxgi_format(swapchain_desc->Format));
          for (i = 0; i < format_count; ++i)
          {
@@ -248,7 +251,7 @@ diff -ru a/dlls/dxgi/swapchain.c b/dlls/dxgi/swapchain.c
              {
                  format = formats[i].format;
                  break;
-@@ -1897,8 +1929,19 @@
+@@ -1899,8 +1931,19 @@ static HRESULT d3d12_swapchain_create_vulkan_swapchain(struct d3d12_swapchain *s
      HRESULT hr;
  
      if (FAILED(hr = select_vk_format(vk_funcs, vk_physical_device,
@@ -270,7 +273,7 @@ diff -ru a/dlls/dxgi/swapchain.c b/dlls/dxgi/swapchain.c
  
      if ((vr = vk_funcs->p_vkGetPhysicalDeviceSurfaceCapabilitiesKHR(vk_physical_device,
              swapchain->vk_surface, &surface_caps)) < 0)
-@@ -1959,7 +2002,7 @@
+@@ -1961,7 +2004,7 @@ static HRESULT d3d12_swapchain_create_vulkan_swapchain(struct d3d12_swapchain *s
      vk_swapchain_desc.surface = swapchain->vk_surface;
      vk_swapchain_desc.minImageCount = image_count;
      vk_swapchain_desc.imageFormat = vk_swapchain_format;
@@ -279,23 +282,22 @@ diff -ru a/dlls/dxgi/swapchain.c b/dlls/dxgi/swapchain.c
      vk_swapchain_desc.imageExtent.width = width;
      vk_swapchain_desc.imageExtent.height = height;
      vk_swapchain_desc.imageArrayLayers = 1;
-@@ -1980,6 +2023,11 @@
- 
+@@ -1983,6 +2026,11 @@ static HRESULT d3d12_swapchain_create_vulkan_swapchain(struct d3d12_swapchain *s
      if (swapchain->vk_swapchain)
          vk_funcs->p_vkDestroySwapchainKHR(swapchain->vk_device, swapchain->vk_swapchain, NULL);
-+
+ 
 +    /* FineWine: a new Vulkan swapchain starts without the game's HDR10 metadata. */
 +    if (swapchain->hdr_metadata_set && vk_funcs->p_vkSetHdrMetadataEXT
 +            && swapchain->vk_colour_space != VK_COLOR_SPACE_SRGB_NONLINEAR_KHR)
 +        vk_funcs->p_vkSetHdrMetadataEXT(vk_device, 1, &vk_swapchain, &swapchain->vk_hdr_metadata);
- 
++
      if ((vr = vk_funcs->p_vkGetSwapchainImagesKHR(vk_device, vk_swapchain, &image_count, NULL)) < 0)
      {
-@@ -2326,6 +2374,33 @@
- 
+         WARN("Failed to get Vulkan swapchain images, vr %d.\n", vr);
+@@ -2329,6 +2377,33 @@ static HRESULT d3d12_swapchain_op_present_execute(struct d3d12_swapchain *swapch
      if (FAILED(hr = d3d12_swapchain_set_sync_interval(swapchain, op->present.sync_interval)))
          return hr;
-+
+ 
 +    /* FineWine: what SetColorSpace1 and SetHDRMetaData asked for. */
 +    {
 +        BOOL recreate, metadata;
@@ -322,15 +324,14 @@ diff -ru a/dlls/dxgi/swapchain.c b/dlls/dxgi/swapchain.c
 +                    &swapchain->vk_swapchain, &swapchain->vk_hdr_metadata);
 +        }
 +    }
- 
++
      vr = d3d12_swapchain_queue_present(swapchain, op->present.vk_image, op->present.frame_number);
      if (vr == VK_ERROR_OUT_OF_DATE_KHR)
-@@ -3027,21 +3102,41 @@
-     TRACE("Current back buffer index %u.\n", swapchain->current_buffer_index);
-     assert(swapchain->current_buffer_index < swapchain->desc.BufferCount);
+     {
+@@ -3031,19 +3106,39 @@ static UINT STDMETHODCALLTYPE d3d12_swapchain_GetCurrentBackBufferIndex(IDXGISwa
      return swapchain->current_buffer_index;
-+}
-+
+ }
+ 
 +/* FineWine: whether the Vulkan driver can present the back buffers' format (or the format
 + * Wine falls back to for it) in the colour space. */
 +static BOOL d3d12_swapchain_colour_space_supported(struct d3d12_swapchain *swapchain,
@@ -343,8 +344,8 @@ diff -ru a/dlls/dxgi/swapchain.c b/dlls/dxgi/swapchain.c
 +        return FALSE;
 +    return SUCCEEDED(select_vk_format(&swapchain->vk_funcs, swapchain->vk_physical_device,
 +            swapchain->vk_surface, &swapchain->desc, vk_colour_space, &format));
- }
- 
++}
++
  static HRESULT STDMETHODCALLTYPE d3d12_swapchain_CheckColorSpaceSupport(IDXGISwapChain4 *iface,
          DXGI_COLOR_SPACE_TYPE colour_space, UINT *colour_space_support)
  {
@@ -369,7 +370,7 @@ diff -ru a/dlls/dxgi/swapchain.c b/dlls/dxgi/swapchain.c
  
      *colour_space_support = support_flags;
      return S_OK;
-@@ -3050,14 +3145,24 @@
+@@ -3052,14 +3147,24 @@ static HRESULT STDMETHODCALLTYPE d3d12_swapchain_CheckColorSpaceSupport(IDXGISwa
  static HRESULT STDMETHODCALLTYPE d3d12_swapchain_SetColorSpace1(IDXGISwapChain4 *iface,
          DXGI_COLOR_SPACE_TYPE colour_space)
  {
@@ -396,7 +397,7 @@ diff -ru a/dlls/dxgi/swapchain.c b/dlls/dxgi/swapchain.c
      return S_OK;
  }
  
-@@ -3092,9 +3197,40 @@
+@@ -3094,9 +3199,40 @@ static HRESULT STDMETHODCALLTYPE d3d12_swapchain_ResizeBuffers1(IDXGISwapChain4
  static HRESULT STDMETHODCALLTYPE d3d12_swapchain_SetHDRMetaData(IDXGISwapChain4 *iface,
          DXGI_HDR_METADATA_TYPE type, UINT size, void *metadata)
  {
@@ -439,7 +440,7 @@ diff -ru a/dlls/dxgi/swapchain.c b/dlls/dxgi/swapchain.c
  }
  
  static const struct IDXGISwapChain4Vtbl d3d12_swapchain_vtbl =
-@@ -3215,6 +3351,8 @@
+@@ -3217,6 +3353,8 @@ static BOOL init_vk_funcs(struct dxgi_vk_funcs *dxgi, VkInstance vk_instance, Vk
      LOAD_DEVICE_PFN(vkQueueWaitIdle)
      LOAD_DEVICE_PFN(vkResetFences)
      LOAD_DEVICE_PFN(vkWaitForFences)
@@ -448,7 +449,7 @@ diff -ru a/dlls/dxgi/swapchain.c b/dlls/dxgi/swapchain.c
  #undef LOAD_DEVICE_PFN
  
      return TRUE;
-@@ -3281,6 +3419,8 @@
+@@ -3283,6 +3421,8 @@ static HRESULT d3d12_swapchain_init(struct d3d12_swapchain *swapchain, IWineDXGI
      swapchain->fullscreen_desc = *fullscreen_desc;
  
      swapchain->present_mode = VK_PRESENT_MODE_FIFO_KHR;
@@ -457,10 +458,11 @@ diff -ru a/dlls/dxgi/swapchain.c b/dlls/dxgi/swapchain.c
  
      switch (swapchain_desc->SwapEffect)
      {
-diff -ru a/dlls/win32u/sysparams.c b/dlls/win32u/sysparams.c
+diff --git a/dlls/win32u/sysparams.c b/dlls/win32u/sysparams.c
+index a27103fa..2dabfbe7 100644
 --- a/dlls/win32u/sysparams.c
 +++ b/dlls/win32u/sysparams.c
-@@ -8092,8 +8092,34 @@
+@@ -8126,8 +8126,34 @@ NTSTATUS WINAPI NtUserDisplayConfigGetDeviceInfo( DISPLAYCONFIG_DEVICE_INFO_HEAD
      case DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_BASE_TYPE:
      case DISPLAYCONFIG_DEVICE_INFO_GET_SUPPORT_VIRTUAL_RESOLUTION:
      case DISPLAYCONFIG_DEVICE_INFO_SET_SUPPORT_VIRTUAL_RESOLUTION:

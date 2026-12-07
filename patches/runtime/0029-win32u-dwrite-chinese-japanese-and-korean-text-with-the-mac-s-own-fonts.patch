@@ -27,7 +27,7 @@ DirectWrite (Chromium-based launchers) alike. The code pages were never the prob
 Checked by tests/runtime/cjk.c in Endfield_FineWine (scripts/test-finewine-runtime.sh).
 
 diff --git a/dlls/dwrite/analyzer.c b/dlls/dwrite/analyzer.c
-index a0bc41e..9598465 100644
+index 325d9b9d..beaf4a5b 100644
 --- a/dlls/dwrite/analyzer.c
 +++ b/dlls/dwrite/analyzer.c
 @@ -224,6 +224,10 @@ const char *debugstr_sa_script(UINT16 script)
@@ -50,16 +50,20 @@ index a0bc41e..9598465 100644
  
      { "1680-169F",              L"Noto Sans Ogham" },
  
-@@ -332,27 +336,27 @@ system_fallback_config[] =
+@@ -332,31 +336,31 @@ system_fallback_config[] =
  
      /* CJK Radicals Supplement - 2E80-2EFF */
  
 -    { "2E80-2EFF",              L"Noto Sans CJK SC", L"zh-Hans" },
 -    { "2E80-2EFF",              L"Noto Sans CJK TC", L"zh-Hant" },
+-    { "2E80-2EFF",              L"Noto Sans CJK JP", L"ja" },
 -    { "2E80-2EFF",              L"Noto Sans CJK KR", L"ko" },
+-    { "2E80-2EFF",              L"Noto Sans CJK SC, Noto Sans CJK TC, Noto Sans CJK JP, Noto Sans CJK KR" },
 +    { "2E80-2EFF",              L"Noto Sans CJK SC, Microsoft YaHei, Yu Gothic UI", L"zh-Hans" },
 +    { "2E80-2EFF",              L"Noto Sans CJK TC, Microsoft JhengHei, Microsoft YaHei", L"zh-Hant" },
++    { "2E80-2EFF",              L"Noto Sans CJK JP, Yu Gothic UI, Microsoft YaHei", L"ja" },
 +    { "2E80-2EFF",              L"Noto Sans CJK KR, Malgun Gothic, Microsoft YaHei", L"ko" },
++    { "2E80-2EFF",              L"Noto Sans CJK SC, Noto Sans CJK TC, Noto Sans CJK JP, Noto Sans CJK KR, Microsoft YaHei, Yu Gothic UI" },
  
      /* CJK Symbols and Punctuation - 3000-303F
         Hiragana                    - 3040-309F
@@ -68,39 +72,45 @@ index a0bc41e..9598465 100644
  
 -    { "3000-30FF, 31F0-31FF",   L"Noto Sans CJK SC", L"zh-Hans" },
 -    { "3000-30FF, 31F0-31FF",   L"Noto Sans CJK TC", L"zh-Hant" },
+-    { "3000-30FF, 31F0-31FF",   L"Noto Sans CJK JP", L"ja" },
 -    { "3000-30FF, 31F0-31FF",   L"Noto Sans CJK KR", L"ko" },
--    { "3000-30FF, 31F0-31FF",   L"Noto Sans CJK JP" },
+-    { "3000-30FF, 31F0-31FF",   L"Noto Sans CJK SC, Noto Sans CJK TC, Noto Sans CJK JP, Noto Sans CJK KR" },
 +    { "3000-30FF, 31F0-31FF",   L"Noto Sans CJK SC, Microsoft YaHei, Yu Gothic UI", L"zh-Hans" },
 +    { "3000-30FF, 31F0-31FF",   L"Noto Sans CJK TC, Microsoft JhengHei, Microsoft YaHei", L"zh-Hant" },
++    { "3000-30FF, 31F0-31FF",   L"Noto Sans CJK JP, Yu Gothic UI, Microsoft YaHei", L"ja" },
 +    { "3000-30FF, 31F0-31FF",   L"Noto Sans CJK KR, Malgun Gothic, Microsoft YaHei", L"ko" },
-+    { "3000-30FF, 31F0-31FF",   L"Noto Sans CJK JP, Yu Gothic UI, Microsoft YaHei" },
++    { "3000-30FF, 31F0-31FF",   L"Noto Sans CJK SC, Noto Sans CJK TC, Noto Sans CJK JP, Noto Sans CJK KR, Microsoft YaHei, Yu Gothic UI" },
  
      /* CJK Unified Ext A - 3400-4DBF
         CJK Unified       - 4E00-9FFF */
  
 -    { "3400-4DBF, 4E00-9FFF",   L"Noto Sans CJK SC", L"zh-Hans" },
 -    { "3400-4DBF, 4E00-9FFF",   L"Noto Sans CJK TC", L"zh-Hant" },
+-    { "3400-4DBF, 4E00-9FFF",   L"Noto Sans CJK JP", L"ja" },
 -    { "3400-4DBF, 4E00-9FFF",   L"Noto Sans CJK KR", L"ko" },
--    { "3400-4DBF, 4E00-9FFF",   L"Noto Sans CJK JP" },
+-    { "3400-4DBF, 4E00-9FFF",   L"Noto Sans CJK SC, Noto Sans CJK TC, Noto Sans CJK JP, Noto Sans CJK KR" },
 +    { "3400-4DBF, 4E00-9FFF",   L"Noto Sans CJK SC, Microsoft YaHei, Yu Gothic UI", L"zh-Hans" },
 +    { "3400-4DBF, 4E00-9FFF",   L"Noto Sans CJK TC, Microsoft JhengHei, Microsoft YaHei", L"zh-Hant" },
++    { "3400-4DBF, 4E00-9FFF",   L"Noto Sans CJK JP, Yu Gothic UI, Microsoft YaHei", L"ja" },
 +    { "3400-4DBF, 4E00-9FFF",   L"Noto Sans CJK KR, Malgun Gothic, Microsoft YaHei", L"ko" },
-+    { "3400-4DBF, 4E00-9FFF",   L"Noto Sans CJK JP, Yu Gothic UI, Microsoft YaHei" },
++    { "3400-4DBF, 4E00-9FFF",   L"Noto Sans CJK SC, Noto Sans CJK TC, Noto Sans CJK JP, Noto Sans CJK KR, Microsoft YaHei, Yu Gothic UI" },
  
      { "A000-A4CF",              L"Noto Sans Yi" },
      { "A4D0-A4FF",              L"Noto Sans Lisu" },
-@@ -368,30 +372,30 @@ system_fallback_config[] =
+@@ -372,33 +376,33 @@ system_fallback_config[] =
  
      /* CJK Compatibility Ideographs - F900-FAFF */
  
 -    { "F900-FAFF",              L"Noto Sans CJK SC", L"zh-Hans" },
 -    { "F900-FAFF",              L"Noto Sans CJK TC", L"zh-Hant" },
+-    { "F900-FAFF",              L"Noto Sans CJK JP", L"ja" },
 -    { "F900-FAFF",              L"Noto Sans CJK KR", L"ko" },
--    { "F900-FAFF",              L"Noto Sans CJK JP" },
+-    { "F900-FAFF",              L"Noto Sans CJK SC, Noto Sans CJK TC, Noto Sans CJK JP, Noto Sans CJK KR" },
 +    { "F900-FAFF",              L"Noto Sans CJK SC, Microsoft YaHei, Yu Gothic UI", L"zh-Hans" },
 +    { "F900-FAFF",              L"Noto Sans CJK TC, Microsoft JhengHei, Microsoft YaHei", L"zh-Hant" },
++    { "F900-FAFF",              L"Noto Sans CJK JP, Yu Gothic UI, Microsoft YaHei", L"ja" },
 +    { "F900-FAFF",              L"Noto Sans CJK KR, Malgun Gothic, Microsoft YaHei", L"ko" },
-+    { "F900-FAFF",              L"Noto Sans CJK JP, Yu Gothic UI, Microsoft YaHei" },
++    { "F900-FAFF",              L"Noto Sans CJK SC, Noto Sans CJK TC, Noto Sans CJK JP, Noto Sans CJK KR, Microsoft YaHei, Yu Gothic UI" },
  
      /* Vertical Forms - FE10-FE1F */
  
@@ -115,10 +125,12 @@ index a0bc41e..9598465 100644
         Small Form Variants     - FE50-FE6F */
  
 -    { "FE30-FE6F",              L"Noto Sans CJK SC", L"zh-Hans" },
+-    { "FE30-FE6F",              L"Noto Sans CJK TC", L"zh-Hant" },
 -    { "FE30-FE6F",              L"Noto Sans CJK KR", L"ko" },
 -    { "FE30-FE6F",              L"Noto Sans CJK JP", L"ja" },
 -    { "FE30-FE6F",              L"Noto Sans CJK TC" },
 +    { "FE30-FE6F",              L"Noto Sans CJK SC, Microsoft YaHei, Yu Gothic UI", L"zh-Hans" },
++    { "FE30-FE6F",              L"Noto Sans CJK TC, Microsoft JhengHei, Microsoft YaHei", L"zh-Hant" },
 +    { "FE30-FE6F",              L"Noto Sans CJK KR, Malgun Gothic, Microsoft YaHei", L"ko" },
 +    { "FE30-FE6F",              L"Noto Sans CJK JP, Yu Gothic UI, Microsoft YaHei", L"ja" },
 +    { "FE30-FE6F",              L"Noto Sans CJK TC, Microsoft JhengHei, Microsoft YaHei" },
@@ -126,16 +138,18 @@ index a0bc41e..9598465 100644
      /* Halfwidth and Fullwidth Forms */
 -    { "FF00-FFEF",              L"Noto Sans CJK SC", L"zh-Hans" },
 -    { "FF00-FFEF",              L"Noto Sans CJK TC", L"zh-Hant" },
+-    { "FF00-FFEF",              L"Noto Sans CJK JP", L"ja" },
 -    { "FF00-FFEF",              L"Noto Sans CJK KR", L"ko" },
--    { "FF00-FFEF",              L"Noto Sans CJK JP" },
+-    { "FF00-FFEF",              L"Noto Sans CJK SC, Noto Sans CJK TC, Noto Sans CJK JP, Noto Sans CJK KR" },
 +    { "FF00-FFEF",              L"Noto Sans CJK SC, Microsoft YaHei, Yu Gothic UI", L"zh-Hans" },
 +    { "FF00-FFEF",              L"Noto Sans CJK TC, Microsoft JhengHei, Microsoft YaHei", L"zh-Hant" },
++    { "FF00-FFEF",              L"Noto Sans CJK JP, Yu Gothic UI, Microsoft YaHei", L"ja" },
 +    { "FF00-FFEF",              L"Noto Sans CJK KR, Malgun Gothic, Microsoft YaHei", L"ko" },
-+    { "FF00-FFEF",              L"Noto Sans CJK JP, Yu Gothic UI, Microsoft YaHei" },
++    { "FF00-FFEF",              L"Noto Sans CJK SC, Noto Sans CJK TC, Noto Sans CJK JP, Noto Sans CJK KR, Microsoft YaHei, Yu Gothic UI" },
  
      { "1F800-1F8FF",            L"Noto Sans Symbols2, Noto Sans Symbols 2" },
  };
-@@ -552,6 +556,8 @@ static struct fallback_locale * font_fallback_get_locale(const struct list *loca
+@@ -559,6 +563,8 @@ static struct fallback_locale * font_fallback_get_locale(const struct list *loca
          const WCHAR *locale_name, bool use_neutral)
  {
      struct fallback_locale *locale, *neutral = NULL;
@@ -144,7 +158,7 @@ index a0bc41e..9598465 100644
  
      LIST_FOR_EACH_ENTRY(locale, locales, struct fallback_locale, entry)
      {
-@@ -559,6 +565,30 @@ static struct fallback_locale * font_fallback_get_locale(const struct list *loca
+@@ -566,6 +572,30 @@ static struct fallback_locale * font_fallback_get_locale(const struct list *loca
          if (use_neutral && !*locale->name) neutral = locale;
      }
  
@@ -176,7 +190,7 @@ index a0bc41e..9598465 100644
  }
  
 diff --git a/dlls/win32u/font.c b/dlls/win32u/font.c
-index 97936e9..9842a31 100644
+index 97936e93..9842a31f 100644
 --- a/dlls/win32u/font.c
 +++ b/dlls/win32u/font.c
 @@ -2074,6 +2074,8 @@ static void load_system_links(void)
@@ -237,7 +251,7 @@ index 97936e9..9842a31 100644
          struct gdi_font_link_entry *entry;
          LIST_FOR_EACH_ENTRY( entry, &font_link->links, struct gdi_font_link_entry, entry )
 diff --git a/loader/wine.inf.in b/loader/wine.inf.in
-index 9288b58..6a7f6e5 100644
+index 3ca8f7b6..34791703 100644
 --- a/loader/wine.inf.in
 +++ b/loader/wine.inf.in
 @@ -63,6 +63,7 @@ AddReg=\
@@ -248,7 +262,7 @@ index 9288b58..6a7f6e5 100644
      LicenseInformation,\
      MCI,\
      Misc,\
-@@ -1221,6 +1222,63 @@ HKLM,Software\Wow6432Node\Microsoft\Windows\CurrentVersion\Time Zones,"SymbolicL
+@@ -1223,6 +1224,63 @@ HKLM,Software\Wow6432Node\Microsoft\Windows\CurrentVersion\Time Zones,"SymbolicL
  HKLM,Software\Wow6432Node\Policies,"SymbolicLinkValue",0x60000,"\Registry\Machine\Software\Policies"
  HKLM,Software\Wow6432Node\Registered Applications,"SymbolicLinkValue",0x60000,"\Registry\Machine\Software\Registered Applications"
  

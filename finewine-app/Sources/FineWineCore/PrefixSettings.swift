@@ -542,6 +542,19 @@ public struct PrefixSettings: Codable, Equatable, Sendable {
     /// controls placed over the Windows ones, with the Mac's animations (runtime patch 0110).
     /// Experimental: off by default. Clicks and keys still go to the Windows controls.
     public var liveMacControls: Bool = false
+    /// Show Wine's own progress windows (wineboot's "the configuration is being updated", file
+    /// copies, the Mono and Gecko downloads) as Mac panels (runtime patches 0130-0133). On by
+    /// default.
+    public var macProgressPanels: Bool = true
+    /// Set Wine's own dialogs and programs (winecfg, the registry editor…) in the Mac's system
+    /// font at the Mac's size; other programs keep their fonts (runtime patch 0137). On by default.
+    public var macSystemFont: Bool = true
+    /// Which round of "native by default" the settings above were brought up to. Wine's own
+    /// interface uses the Mac's components by default (user decision 2026-12-07): a prefix saved
+    /// before that gets every one of them turned on once, whatever it had; after that the
+    /// troubleshooting switches are the user's again.
+    public var nativeMacUIVersion: Int = PrefixSettings.currentNativeMacUIVersion
+    public static let currentNativeMacUIVersion = 1
     /// Honkai: Star Rail's first connection is refused and its first signature-catalogue
     /// lookup answered with success, without which it does not start (runtime patch 0057).
     public var starRailWorkarounds: Bool = true
@@ -707,6 +720,18 @@ public struct PrefixSettings: Codable, Equatable, Sendable {
         macDockAndNotifications = try c.decodeIfPresent(Bool.self, forKey: .macDockAndNotifications) ?? d.macDockAndNotifications
         macColorFontPanels = try c.decodeIfPresent(Bool.self, forKey: .macColorFontPanels) ?? d.macColorFontPanels
         liveMacControls = try c.decodeIfPresent(Bool.self, forKey: .liveMacControls) ?? d.liveMacControls
+        macProgressPanels = try c.decodeIfPresent(Bool.self, forKey: .macProgressPanels) ?? d.macProgressPanels
+        macSystemFont = try c.decodeIfPresent(Bool.self, forKey: .macSystemFont) ?? d.macSystemFont
+        if (try c.decodeIfPresent(Int.self, forKey: .nativeMacUIVersion) ?? 0) < Self.currentNativeMacUIVersion {
+            macAppearance = true
+            macFileDialogs = true
+            macMessageBoxes = true
+            macMenus = true
+            macMenuBar = true
+            macDockAndNotifications = true
+            macColorFontPanels = true
+        }
+        nativeMacUIVersion = Self.currentNativeMacUIVersion
         starRailWorkarounds = try c.decodeIfPresent(Bool.self, forKey: .starRailWorkarounds) ?? d.starRailWorkarounds
         gameFixes = try c.decodeIfPresent(Bool.self, forKey: .gameFixes) ?? d.gameFixes
         startWineAhead = try c.decodeIfPresent(Bool.self, forKey: .startWineAhead) ?? d.startWineAhead
@@ -908,6 +933,8 @@ public struct PrefixSettings: Codable, Equatable, Sendable {
         }
         if has(.macShell), !macDockAndNotifications { out.append(("FINEWINE_MAC_SHELL", "0")) }
         if has(.macPickers), !macColorFontPanels { out.append(("FINEWINE_NATIVE_PICKERS", "0")) }
+        if has(.macProgress), !macProgressPanels { out.append(("FINEWINE_NATIVE_PROGRESS", "0")) }
+        if has(.macSystemFont), !macSystemFont { out.append(("FINEWINE_MAC_FONT", "0")) }
         // Live controls draw over the controls that "Match macOS" draws, so they need it on.
         if has(.liveControls), liveMacControls, macAppearance { out.append(("FINEWINE_LIVE_CONTROLS", "1")) }
         if has(.starRailWorkarounds), !starRailWorkarounds { out.append(("FINEWINE_STARRAIL_WORKAROUNDS", "0")) }

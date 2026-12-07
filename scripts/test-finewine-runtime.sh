@@ -2021,6 +2021,43 @@ else
   echo "  - live control check skipped: needs the Mac look check's programs (6f)"
 fi
 
+# Wine's own dialogs as Mac panels and alerts, and the Mac system font for Wine's own UI only
+# (runtime patches 0130-0138, docs/project-information/55-native-mac-ui-by-default.md). Alerts
+# are answered from outside (FINEWINE_ALERT_ANSWER); a progress panel shows for half a second.
+# The font check is the promise to games: a program's own dialog keeps its font, the face a DC
+# selects and its dialog units whether the Mac font is on or off, while a dialog template of
+# Wine's own (shell32) gets the Mac's system font, and gets it back with FINEWINE_MAC_FONT=0.
+if [ ! -x "$FDM/x86_64-w64-mingw32-clang" ]; then
+  echo "  - native Wine UI checks skipped: no llvm-mingw in build/ (scripts/build-fex.sh toolchain)"
+else
+  nw_ok=1
+  for pair in "x86_64:x64" "aarch64:arm64" "i686:32"; do
+    "$FDM/${pair%%:*}-w64-mingw32-clang" -O1 -municode -o "$WORK/nw-${pair##*:}.exe" "$REPO/tests/runtime/native-wine-ui.c" \
+      -lole32 -luuid -lshell32 -lgdi32 -luser32 >>"$WORK/nw-build.log" 2>&1 || nw_ok=0
+  done
+  if [ "$nw_ok" = 1 ]; then
+    nwrun(){ "$RT/bin/wine" "$WORK/$1.exe" "${@:2}" </dev/null 2>/dev/null | tr -d '\r' | tail -n 1; }
+    for arch in x64 arm64 32; do
+      [ -f "$RT/lib/wine/i386-windows/ntdll.dll" ] || [ "$arch" != 32 ] || continue
+      bad=""
+      [ "$(nwrun nw-$arch progress)" = "panel" ] || bad="$bad progress-panel"
+      [ "$(FINEWINE_NATIVE_PROGRESS=0 nwrun nw-$arch progress)" = "dialog" ] || bad="$bad progress-switch"
+      [ "$(FINEWINE_ALERT_ANSWER=0 nwrun nw-$arch confirm)" = "deleted" ] || bad="$bad confirm-yes"
+      [ "$(FINEWINE_ALERT_ANSWER=1 nwrun nw-$arch confirm)" = "kept" ] || bad="$bad confirm-no"
+      [ "$(FINEWINE_ALERT_ANSWER=0 nwrun nw-$arch about)" = "about returned" ] || bad="$bad about"
+      own_on="$(nwrun nw-$arch ownfont)"; own_off="$(FINEWINE_MAC_FONT=0 nwrun nw-$arch ownfont)"
+      case "$own_on" in "face MS Shell Dlg height "*" units "*) ;; *) bad="$bad own-font($own_on)" ;; esac
+      [ "$own_on" = "$own_off" ] || bad="$bad own-font-changed($own_on|$own_off)"
+      [ "$(nwrun nw-$arch winefont)" = "face System Font" ] || bad="$bad wine-font"
+      [ "$(FINEWINE_MAC_FONT=0 nwrun nw-$arch winefont)" != "face System Font" ] || bad="$bad wine-font-switch"
+      if [ -z "$bad" ]; then pass "Wine's progress, confirmations and About as Mac panels; Mac font for Wine's dialogs only, $arch"
+      else fail "native Wine UI, $arch, wrong in:$bad"; fi
+    done
+  else
+    fail "could not build tests/runtime/native-wine-ui.c"; tail -n 3 "$WORK/nw-build.log"
+  fi
+fi
+
 # KosmicKrisp, the runtime's second Vulkan driver (runtime patch 0095; macOS 26 and later), and
 # vkd3d-proton, the second Direct3D 12, which needs it (runtime patches 0096 and 0097,
 # docs/project-information/37-kosmickrisp-and-vkd3d-proton.md). A prefix uses one Vulkan driver

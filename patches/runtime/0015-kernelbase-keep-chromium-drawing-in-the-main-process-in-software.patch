@@ -10,7 +10,7 @@ when a program is started hits every program in the folder (a launcher's 7z.exe 
 them). FINEWINE_CHROMIUM_FLAGS names other switches, or "none".
 
 diff --git a/dlls/kernelbase/kernelbase.h b/dlls/kernelbase/kernelbase.h
-index e46ca0f..c501ba5 100644
+index e46ca0f6..c501ba5e 100644
 --- a/dlls/kernelbase/kernelbase.h
 +++ b/dlls/kernelbase/kernelbase.h
 @@ -35,6 +35,7 @@ extern WCHAR *file_name_AtoW( LPCSTR name, BOOL alloc );
@@ -22,7 +22,7 @@ index e46ca0f..c501ba5 100644
  extern void init_console(void);
  extern BOOL is_console_handle( HANDLE );
 diff --git a/dlls/kernelbase/loader.c b/dlls/kernelbase/loader.c
-index 6c6f1f3..4956d66 100644
+index 6c6f1f31..4956d66c 100644
 --- a/dlls/kernelbase/loader.c
 +++ b/dlls/kernelbase/loader.c
 @@ -180,6 +180,7 @@ static HMODULE load_library( const UNICODE_STRING *libname, DWORD flags )
@@ -34,7 +34,7 @@ index 6c6f1f3..4956d66 100644
      return module;
  }
 diff --git a/dlls/kernelbase/main.c b/dlls/kernelbase/main.c
-index 8c37e5d..ec3187b 100644
+index 8c37e5da..ec3187bd 100644
 --- a/dlls/kernelbase/main.c
 +++ b/dlls/kernelbase/main.c
 @@ -48,6 +48,7 @@ BOOL WINAPI DllMain( HINSTANCE hinst, DWORD reason, LPVOID reserved )
@@ -46,10 +46,10 @@ index 8c37e5d..ec3187b 100644
      }
      return TRUE;
 diff --git a/dlls/kernelbase/process.c b/dlls/kernelbase/process.c
-index c58e977..a32198c 100644
+index 22ca5bac..1ac6d50e 100644
 --- a/dlls/kernelbase/process.c
 +++ b/dlls/kernelbase/process.c
-@@ -1329,6 +1329,67 @@ void init_startup_info( RTL_USER_PROCESS_PARAMETERS *params )
+@@ -1339,6 +1339,67 @@ void init_startup_info( RTL_USER_PROCESS_PARAMETERS *params )
  }
  
  

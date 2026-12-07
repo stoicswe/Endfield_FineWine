@@ -26,35 +26,36 @@ Mouse look (runtime 0070) keeps its own position handling; the sizes are the sam
 Test: tests/runtime/wheel.c with tests/runtime/wheel-events.swift (wheel check in the runtime
 test script, needs the Accessibility permission). Not yet tried in Arknights.
 
-diff -ru a/dlls/winemac.drv/cocoa_app.m b/dlls/winemac.drv/cocoa_app.m
+diff --git a/dlls/winemac.drv/cocoa_app.m b/dlls/winemac.drv/cocoa_app.m
+index 67f5701e..95d60315 100644
 --- a/dlls/winemac.drv/cocoa_app.m
 +++ b/dlls/winemac.drv/cocoa_app.m
-@@ -2754,6 +2754,10 @@
-         if (!mouseLook)
+@@ -2731,6 +2731,10 @@ - (void) handleMouseButton:(NSEvent*)theEvent
              forceNextMouseMoveAbsolute = TRUE;
      }
-+
+ 
 +    /* FineWine: Windows' WHEEL_DELTA, and the finger travel on a trackpad that makes one. */
 +#define WHEEL_STEP 120
 +#define POINTS_PER_WHEEL_STEP 48.0
- 
++
      - (void) handleScrollWheel:(NSEvent*)theEvent
      {
-@@ -2782,6 +2786,13 @@
-                 NSRect contentRect = [window contentRectForFrameRect:[window frame]];
+         int x_scroll = 0, y_scroll = 0;
+@@ -2761,6 +2765,13 @@ - (void) handleScrollWheel:(NSEvent*)theEvent
                  process = NSMouseInRect(nspoint, contentRect, NO);
              }
-+
+ 
 +            /* FineWine: macOS keeps a trackpad or Magic Mouse scrolling after the fingers lift
 +             * (momentum). Windows programs that read the wheel get no such tail from a mouse,
 +             * and games add it up into a scroll that runs on long after the gesture ended. It is
 +             * dropped unless the ScrollMomentum Mac driver setting is on. */
 +            if (process && !scroll_momentum && [theEvent momentumPhase] != NSEventPhaseNone)
 +                process = FALSE;
- 
++
              if (process)
              {
-@@ -2807,21 +2818,22 @@
+                 double x, y;
+@@ -2779,21 +2790,22 @@ - (void) handleScrollWheel:(NSEvent*)theEvent
                      /* Axis 1 is vertical, axis 2 is horizontal. */
                      x = CGEventGetDoubleValueField(cgevent, kCGScrollWheelEventPointDeltaAxis2);
                      y = CGEventGetDoubleValueField(cgevent, kCGScrollWheelEventPointDeltaAxis1);
@@ -89,7 +90,7 @@ diff -ru a/dlls/winemac.drv/cocoa_app.m b/dlls/winemac.drv/cocoa_app.m
                  }
  
                  /* Mac: negative is right or down, positive is left or up.
-@@ -2829,72 +2841,62 @@
+@@ -2801,72 +2813,62 @@ - (void) handleScrollWheel:(NSEvent*)theEvent
                     So, negate the X scroll value to translate. */
                  x = -x;
  
@@ -102,8 +103,8 @@ diff -ru a/dlls/winemac.drv/cocoa_app.m b/dlls/winemac.drv/cocoa_app.m
 -                if (use_precise_scrolling)
 +                if (!continuous)
                  {
--                    event->mouse_scroll.x_scroll = x;
--                    event->mouse_scroll.y_scroll = y;
+-                    x_scroll = x;
+-                    y_scroll = y;
 -
 -                    if (!continuous)
 -                    {
@@ -113,18 +114,18 @@ diff -ru a/dlls/winemac.drv/cocoa_app.m b/dlls/winemac.drv/cocoa_app.m
 -                           scroll distance, the user is sure to get some action out of each click.
 -                           For example, this is important for rotating though weapons in a
 -                           first-person shooter. */
--                        if (0 < event->mouse_scroll.x_scroll && event->mouse_scroll.x_scroll < 120)
--                            event->mouse_scroll.x_scroll = 120;
--                        else if (-120 < event->mouse_scroll.x_scroll && event->mouse_scroll.x_scroll < 0)
--                            event->mouse_scroll.x_scroll = -120;
+-                        if (0 < x_scroll && x_scroll < 120)
+-                            x_scroll = 120;
+-                        else if (-120 < x_scroll && x_scroll < 0)
+-                            x_scroll = -120;
 -
--                        if (0 < event->mouse_scroll.y_scroll && event->mouse_scroll.y_scroll < 120)
--                            event->mouse_scroll.y_scroll = 120;
--                        else if (-120 < event->mouse_scroll.y_scroll && event->mouse_scroll.y_scroll < 0)
--                            event->mouse_scroll.y_scroll = -120;
+-                        if (0 < y_scroll && y_scroll < 120)
+-                            y_scroll = 120;
+-                        else if (-120 < y_scroll && y_scroll < 0)
+-                            y_scroll = -120;
 -                    }
-+                    event->mouse_scroll.x_scroll = x > 0 ? WHEEL_STEP : x < 0 ? -WHEEL_STEP : 0;
-+                    event->mouse_scroll.y_scroll = y > 0 ? WHEEL_STEP : y < 0 ? -WHEEL_STEP : 0;
++                    x_scroll = x > 0 ? WHEEL_STEP : x < 0 ? -WHEEL_STEP : 0;
++                    y_scroll = y > 0 ? WHEEL_STEP : y < 0 ? -WHEEL_STEP : 0;
                  }
                  else
                  {
@@ -132,7 +133,6 @@ diff -ru a/dlls/winemac.drv/cocoa_app.m b/dlls/winemac.drv/cocoa_app.m
 -                       reversed direction, reset the accumulated scroll value. */
 -                    if ([theEvent timestamp] - lastScrollTime > 1)
 -                        accumScrollX = accumScrollY = 0;
--                    else
 +                    /* The x,y values so far are in points. Win32 expects to receive some
 +                       fraction of WHEEL_DELTA == 120. FineWine: one WHEEL_DELTA scrolls three
 +                       lines on Windows, about 48 pixels, so 48 points of finger travel make one
@@ -141,6 +141,11 @@ diff -ru a/dlls/winemac.drv/cocoa_app.m b/dlls/winemac.drv/cocoa_app.m
 +                    y *= WHEEL_STEP / POINTS_PER_WHEEL_STEP;
 +
 +                    if (use_precise_scrolling)
++                    {
++                        x_scroll = x;
++                        y_scroll = y;
++                    }
+                     else
                      {
 -                        /* The accumulated scroll value is in the opposite direction/sign of the last
 -                           scroll.  That's because it's the "debt" resulting from over-scrolling in
@@ -153,24 +158,6 @@ diff -ru a/dlls/winemac.drv/cocoa_app.m b/dlls/winemac.drv/cocoa_app.m
 -                            accumScrollX = 0;
 -                        if ((accumScrollY < 0 && y < 0) || (accumScrollY > 0 && y > 0))
 -                            accumScrollY = 0;
-+                        event->mouse_scroll.x_scroll = x;
-+                        event->mouse_scroll.y_scroll = y;
-                     }
--                    lastScrollTime = [theEvent timestamp];
--
--                    accumScrollX += x;
--                    accumScrollY += y;
--
--                    if (accumScrollX > 0 && x > 0)
--                        event->mouse_scroll.x_scroll = 120 * ceil(accumScrollX / 120);
--                    if (accumScrollX < 0 && x < 0)
--                        event->mouse_scroll.x_scroll = 120 * -ceil(-accumScrollX / 120);
--                    if (accumScrollY > 0 && y > 0)
--                        event->mouse_scroll.y_scroll = 120 * ceil(accumScrollY / 120);
--                    if (accumScrollY < 0 && y < 0)
--                        event->mouse_scroll.y_scroll = 120 * -ceil(-accumScrollY / 120);
-+                    else
-+                    {
 +                        /* If it's been a while since the last scroll event or if the scrolling has
 +                           reversed direction, reset the accumulated scroll value. */
 +                        if ([theEvent timestamp] - lastScrollTime > 1)
@@ -190,31 +177,46 @@ diff -ru a/dlls/winemac.drv/cocoa_app.m b/dlls/winemac.drv/cocoa_app.m
 +                                accumScrollY = 0;
 +                        }
 +                        lastScrollTime = [theEvent timestamp];
- 
--                    accumScrollX -= event->mouse_scroll.x_scroll;
--                    accumScrollY -= event->mouse_scroll.y_scroll;
++
 +                        accumScrollX += x;
 +                        accumScrollY += y;
 +
 +                        if (accumScrollX > 0 && x > 0)
-+                            event->mouse_scroll.x_scroll = 120 * ceil(accumScrollX / 120);
++                            x_scroll = 120 * ceil(accumScrollX / 120);
 +                        if (accumScrollX < 0 && x < 0)
-+                            event->mouse_scroll.x_scroll = 120 * -ceil(-accumScrollX / 120);
++                            x_scroll = 120 * -ceil(-accumScrollX / 120);
 +                        if (accumScrollY > 0 && y > 0)
-+                            event->mouse_scroll.y_scroll = 120 * ceil(accumScrollY / 120);
++                            y_scroll = 120 * ceil(accumScrollY / 120);
 +                        if (accumScrollY < 0 && y < 0)
-+                            event->mouse_scroll.y_scroll = 120 * -ceil(-accumScrollY / 120);
++                            y_scroll = 120 * -ceil(-accumScrollY / 120);
 +
-+                        accumScrollX -= event->mouse_scroll.x_scroll;
-+                        accumScrollY -= event->mouse_scroll.y_scroll;
-+                    }
++                        accumScrollX -= x_scroll;
++                        accumScrollY -= y_scroll;
+                     }
+-                    lastScrollTime = [theEvent timestamp];
+-
+-                    accumScrollX += x;
+-                    accumScrollY += y;
+-
+-                    if (accumScrollX > 0 && x > 0)
+-                        x_scroll = 120 * ceil(accumScrollX / 120);
+-                    if (accumScrollX < 0 && x < 0)
+-                        x_scroll = 120 * -ceil(-accumScrollX / 120);
+-                    if (accumScrollY > 0 && y > 0)
+-                        y_scroll = 120 * ceil(accumScrollY / 120);
+-                    if (accumScrollY < 0 && y < 0)
+-                        y_scroll = 120 * -ceil(-accumScrollY / 120);
+-
+-                    accumScrollX -= x_scroll;
+-                    accumScrollY -= y_scroll;
                  }
  
-                 if (event->mouse_scroll.x_scroll || event->mouse_scroll.y_scroll)
-diff -ru a/dlls/winemac.drv/macdrv_cocoa.h b/dlls/winemac.drv/macdrv_cocoa.h
+                 /* FineWine: mouse look, the detached cursor's position is not Wine's */
+diff --git a/dlls/winemac.drv/macdrv_cocoa.h b/dlls/winemac.drv/macdrv_cocoa.h
+index 9391d395..aa53f681 100644
 --- a/dlls/winemac.drv/macdrv_cocoa.h
 +++ b/dlls/winemac.drv/macdrv_cocoa.h
-@@ -111,6 +111,7 @@
+@@ -114,6 +114,7 @@
  extern bool use_confinement_cursor_clipping;
  extern bool cursor_clipping_locks_windows;
  extern bool use_precise_scrolling;
@@ -222,10 +224,11 @@ diff -ru a/dlls/winemac.drv/macdrv_cocoa.h b/dlls/winemac.drv/macdrv_cocoa.h
  extern int gl_surface_mode;
  extern CFDictionaryRef localized_strings;
  extern bool retina_enabled;  /* Whether Retina mode is enabled via registry setting. */
-diff -ru a/dlls/winemac.drv/macdrv_main.c b/dlls/winemac.drv/macdrv_main.c
+diff --git a/dlls/winemac.drv/macdrv_main.c b/dlls/winemac.drv/macdrv_main.c
+index 5df1bde5..da307903 100644
 --- a/dlls/winemac.drv/macdrv_main.c
 +++ b/dlls/winemac.drv/macdrv_main.c
-@@ -51,7 +51,11 @@
+@@ -51,7 +51,11 @@ bool allow_software_rendering = false;
  bool allow_immovable_windows = true;
  bool use_confinement_cursor_clipping = true;
  bool cursor_clipping_locks_windows = true;
@@ -238,13 +241,13 @@ diff -ru a/dlls/winemac.drv/macdrv_main.c b/dlls/winemac.drv/macdrv_main.c
  int gl_surface_mode = GL_SURFACE_IN_FRONT_OPAQUE;
  bool retina_enabled = false;
  bool enable_app_nap = false;
-@@ -349,6 +353,9 @@
- 
+@@ -350,6 +354,9 @@ static void setup_options(void)
      if (!get_config_key(hkey, appkey, "UsePreciseScrolling", buffer, sizeof(buffer)))
          use_precise_scrolling = IS_OPTION_TRUE(buffer[0]);
-+
+ 
 +    if (!get_config_key(hkey, appkey, "ScrollMomentum", buffer, sizeof(buffer)))
 +        scroll_momentum = IS_OPTION_TRUE(buffer[0]);
- 
++
      if (!get_config_key(hkey, appkey, "OpenGLSurfaceMode", buffer, sizeof(buffer)))
      {
+         static const WCHAR transparentW[] = {'t','r','a','n','s','p','a','r','e','n','t',0};

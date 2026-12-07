@@ -298,7 +298,7 @@
 "config.appearance_card" = "外観";
 "config.appearance_footnote" = "標準の Windows コントロールを使用する要素（Wine ツール等）に適用されます。ゲーム独自の UI には影響しません。";
 "config.mac_appearance_title" = "macOS に合わせる";
-"config.mac_appearance_desc" = "Windows コントロールに Mac のライト/ダークカラー、アクセントカラー、システムフォントを適用し、ボタン、チェックボックス、プログレスバー、スクロールバーを Mac と同じ方法で描画します。";
+"config.mac_appearance_desc" = "Windows コントロールに Mac のライト/ダークカラーとアクセントカラーを適用し、ボタン、チェックボックス、プログレスバー、スクロールバーを Mac と同じ方法で描画します。";
 "config.mac_icons_title" = "Mac スタイルのアプリアイコン";
 "config.mac_icons_desc" = "プログラムは Dock で、持っている最大サイズのアイコンを Mac アプリと同じ角丸の四角形に載せて表示されます。今後作成するショートカットアプリも同じになります。";
 "config.mac_file_dialogs_title" = "Mac の開く／保存パネル";
@@ -309,6 +309,12 @@
 "config.mac_menus_desc" = "プログラムの右クリックメニュー、トレイアイコンのメニュー、ドロップダウンリストを Mac のメニューとして表示します。プログラムが自分で描画するメニューやリストは Windows のままです。";
 "config.mac_menu_bar_title" = "メニューを Mac のメニューバーに表示";
 "config.mac_menu_bar_desc" = "ウインドウが最前面にあるとき、そのメニューバーをウインドウ内ではなく Mac のメニューバーに表示します。";
+"config.native_troubleshooting_title" = "トラブルシューティング：Mac のコンポーネント";
+"config.native_troubleshooting_desc" = "Wine 自身のウインドウ、ダイアログ、コントロールは常に Mac のコンポーネントを使います。プログラムの動作に問題がある場合にのみオフにしてください。";
+"config.mac_font_title" = "Wine のウインドウに Mac のシステムフォント";
+"config.mac_font_desc" = "Wine 自身のダイアログとツールに Mac のシステムフォントを Mac と同じサイズで使います。プログラム自身のフォントは変わりません。";
+"config.mac_progress_title" = "Mac の進行状況パネル";
+"config.mac_progress_desc" = "Wine 自身の進行状況ウインドウ（プレフィックスの更新、ファイルのコピー、Wine Mono や Gecko のインストール）を Mac のパネルで表示します。";
 "config.mac_pickers_title" = "Mac のカラー／フォントパネル";
 "config.mac_pickers_desc" = "プログラムが色やフォントを尋ねるとき、Mac のパネルを表示します。プログラムが独自に変更したダイアログは Windows のままです。";
 "config.mac_shell_title" = "Dock の進行状況と通知";

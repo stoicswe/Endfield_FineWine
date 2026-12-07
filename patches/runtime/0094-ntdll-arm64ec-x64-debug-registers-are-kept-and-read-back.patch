@@ -26,39 +26,38 @@ With WINEDEBUG=+seh, each NtGetContextThread and NtSetContextThread from x64 cod
 its flags and debug registers, to see whether a program uses them at all.
 
 
+diff --git a/dlls/ntdll/signal_arm64ec.c b/dlls/ntdll/signal_arm64ec.c
+index 05d7244d..4e0da769 100644
 --- a/dlls/ntdll/signal_arm64ec.c
 +++ b/dlls/ntdll/signal_arm64ec.c
-@@ -663,11 +663,15 @@
-     leave_syscall_callback();
+@@ -676,11 +676,15 @@ NTSTATUS SYSCALL_API NtAllocateVirtualMemoryEx( HANDLE process, PVOID *ret, SIZE
      return status;
  }
-+
-+static void x64_dr_store_current( const CONTEXT *context );
  
++static void x64_dr_store_current( const CONTEXT *context );
++
  NTSTATUS SYSCALL_API NtContinue( CONTEXT *context, BOOLEAN alertable )
  {
      ARM64_NT_CONTEXT arm_ctx;
+     NTSTATUS status;
  
 +    /* an exception handler may have changed the debug registers in the context */
 +    x64_dr_store_current( context );
-     context_x64_to_arm( &arm_ctx, (ARM64EC_NT_CONTEXT *)context );
+     if ((status = context_x64_to_arm( &arm_ctx, (ARM64EC_NT_CONTEXT *)context ))) return status;
      return syscall_NtContinue( &arm_ctx, alertable );
  }
-@@ -676,6 +680,7 @@
- {
+@@ -690,6 +694,7 @@ NTSTATUS SYSCALL_API NtContinueEx( CONTEXT *context, KCONTINUE_ARGUMENT *args )
      ARM64_NT_CONTEXT arm_ctx;
+     NTSTATUS status;
  
 +    x64_dr_store_current( context );
-     context_x64_to_arm( &arm_ctx, (ARM64EC_NT_CONTEXT *)context );
+     if ((status = context_x64_to_arm( &arm_ctx, (ARM64EC_NT_CONTEXT *)context ))) return status;
      return syscall_NtContinueEx( &arm_ctx, args );
  }
-@@ -714,15 +719,149 @@
-     else if (pNotifyMemoryFree) pNotifyMemoryFree( *addr_ptr, *size_ptr, type, TRUE, status );
+@@ -731,8 +736,130 @@ NTSTATUS SYSCALL_API NtFreeVirtualMemory( HANDLE process, PVOID *addr_ptr, SIZE_
+     return status;
+ }
  
-     leave_syscall_callback();
-+    return status;
-+}
-+
 +/* The x64 debug registers of this process's threads.
 + *
 + * Neither the ARM64 side of Wine nor the emulator keeps them: a write through SetThreadContext
@@ -102,7 +101,7 @@ its flags and debug registers, to see whether a program uses them at all.
 +        status = NtQueryInformationThread( dup, ThreadBasicInformation, info, sizeof(*info), NULL );
 +        NtClose( dup );
 +    }
-     return status;
++    return status;
 +}
 +
 +/* the TEB and id of a live thread of this process, or NULL */
@@ -139,8 +138,8 @@ its flags and debug registers, to see whether a program uses them at all.
 +    memcpy( x64_dr_slot( teb ), dr, sizeof(old) );
 +    /* the thread exited meanwhile and its TEB went to a new one: give that one its own back */
 +    if (HandleToULong( teb->ClientId.UniqueThread ) != tid) memcpy( x64_dr_slot( teb ), old, sizeof(old) );
- }
- 
++}
++
 +static void x64_dr_store( TEB *teb, ULONG tid, const CONTEXT *context )
 +{
 +    DWORD64 dr[6];
@@ -184,12 +183,18 @@ its flags and debug registers, to see whether a program uses them at all.
  {
 +    ULONG flags = context->ContextFlags;
      ARM64_NT_CONTEXT arm_ctx = { .ContextFlags = ctx_flags_x64_to_arm( context->ContextFlags ) };
-     NTSTATUS status = syscall_NtGetContextThread( handle, &arm_ctx );
+     NTSTATUS status;
  
--    if (!status) context_arm_to_x64( (ARM64EC_NT_CONTEXT *)context, &arm_ctx );
+@@ -751,8 +878,20 @@ NTSTATUS SYSCALL_API NtGetContextThread( HANDLE handle, CONTEXT *context )
+     }
+ 
+     status = syscall_NtGetContextThread( handle, &arm_ctx );
+-    if (!status) context_arm_to_x64( (ARM64EC_NT_CONTEXT *)context, &arm_ctx,
+-                                     ctx_flags_arm_to_x64( arm_ctx.ContextFlags ) | (context->ContextFlags & CONTEXT_AMD64_XSTATE));
 +    if (!status)
 +    {
-+        context_arm_to_x64( (ARM64EC_NT_CONTEXT *)context, &arm_ctx );
++        context_arm_to_x64( (ARM64EC_NT_CONTEXT *)context, &arm_ctx,
++                            ctx_flags_arm_to_x64( arm_ctx.ContextFlags ) | (context->ContextFlags & CONTEXT_AMD64_XSTATE));
 +        if ((flags & CONTEXT_AMD64_DEBUG_REGISTERS) == CONTEXT_AMD64_DEBUG_REGISTERS)
 +        {
 +            ULONG tid = 0;
@@ -203,15 +208,16 @@ its flags and debug registers, to see whether a program uses them at all.
      return status;
  }
  
-@@ -834,9 +973,26 @@
- NTSTATUS SYSCALL_API NtSetContextThread( HANDLE handle, const CONTEXT *context )
+@@ -866,9 +1005,25 @@ NTSTATUS SYSCALL_API NtSetContextThread( HANDLE handle, const CONTEXT *context )
  {
      ARM64_NT_CONTEXT arm_ctx;
-+    NTSTATUS status;
+     NTSTATUS status;
 +    DWORD64 old[6];
 +    TEB *teb = NULL;
 +    ULONG tid = 0;
  
+-    if ((status = context_x64_to_arm( &arm_ctx, (ARM64EC_NT_CONTEXT *)context ))) return status;
+-    return syscall_NtSetContextThread( handle, &arm_ctx );
 +    if ((context->ContextFlags & CONTEXT_AMD64_DEBUG_REGISTERS) == CONTEXT_AMD64_DEBUG_REGISTERS &&
 +        (teb = x64_dr_thread_teb( handle, &tid )))
 +    {
@@ -220,25 +226,24 @@ its flags and debug registers, to see whether a program uses them at all.
 +        memcpy( old, x64_dr_slot( teb ), sizeof(old) );
 +        x64_dr_store( teb, tid, context );
 +    }
-     context_x64_to_arm( &arm_ctx, (ARM64EC_NT_CONTEXT *)context );
--    return syscall_NtSetContextThread( handle, &arm_ctx );
 +    TRACE( "handle %p flags %#lx Dr0 %#llx Dr1 %#llx Dr2 %#llx Dr3 %#llx Dr6 %#llx Dr7 %#llx rip %#llx\n", handle,
 +           context->ContextFlags, (ULONGLONG)context->Dr0, (ULONGLONG)context->Dr1, (ULONGLONG)context->Dr2,
 +           (ULONGLONG)context->Dr3, (ULONGLONG)context->Dr6, (ULONGLONG)context->Dr7, (ULONGLONG)context->Rip );
-+    status = syscall_NtSetContextThread( handle, &arm_ctx );
++    if (!(status = context_x64_to_arm( &arm_ctx, (ARM64EC_NT_CONTEXT *)context )))
++        status = syscall_NtSetContextThread( handle, &arm_ctx );
 +    if (status && teb) x64_dr_write( teb, tid, old );
 +    return status;
  }
  
  NTSTATUS SYSCALL_API NtTerminateProcess( HANDLE handle, LONG exit_code )
-@@ -1299,6 +1455,10 @@
+@@ -1352,6 +1507,10 @@ static void * __attribute__((used)) prepare_exception_arm64ec( EXCEPTION_RECORD
      if (rec->ExceptionCode == STATUS_EMULATION_SYSCALL) dispatch_syscall( arm_ctx );
-     context_arm_to_x64( context, arm_ctx );
-     if (pResetToConsistentState) pResetToConsistentState( rec, &context->AMD64_Context, arm_ctx );
+     init_xcontext( context, arm_ctx );
+     if (pResetToConsistentState) pResetToConsistentState( rec, &context->c.AMD64_Context, arm_ctx );
 +    /* as on Windows (and Wine's x86_64 build), a handler gets the segments and the thread's
 +     * debug registers too */
-+    context->ContextFlags |= CONTEXT_AMD64_SEGMENTS;
-+    x64_dr_load( NtCurrentTeb(), HandleToULong( NtCurrentTeb()->ClientId.UniqueThread ), &context->AMD64_Context );
++    context->c.ContextFlags |= CONTEXT_AMD64_SEGMENTS;
++    x64_dr_load( NtCurrentTeb(), HandleToULong( NtCurrentTeb()->ClientId.UniqueThread ), &context->c.AMD64_Context );
      /* call x64 dispatcher if the thunk or the function pointer was modified */
      if (pWow64PrepareForException || memcmp( KiUserExceptionDispatcher_thunk, KiUserExceptionDispatcher_orig,
                                               sizeof(KiUserExceptionDispatcher_orig) ))

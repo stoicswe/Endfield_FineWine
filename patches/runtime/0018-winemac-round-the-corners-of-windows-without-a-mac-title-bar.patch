@@ -9,9 +9,10 @@ Also the window's half of the application menu's commands (previous patch): each
 Windows program, as its own title bar buttons would, so they work without a Mac title bar.
 
 diff --git a/dlls/winemac.drv/cocoa_window.h b/dlls/winemac.drv/cocoa_window.h
+index 009492d9..bfe6ca85 100644
 --- a/dlls/winemac.drv/cocoa_window.h
 +++ b/dlls/winemac.drv/cocoa_window.h
-@@ -83,6 +83,7 @@
+@@ -83,6 +83,7 @@ @interface WineWindow : NSPanel <NSWindowDelegate>
      BOOL autoFullScreen;            /* we put this window in a full-screen Space ourselves */
      BOOL autoFullScreenSuppressed;  /* the user took it out again; leave it out until it stops covering the screen */
      BOOL autoFullScreenExitPending; /* it stopped covering the screen while it was still on its way in */
@@ -19,7 +20,7 @@ diff --git a/dlls/winemac.drv/cocoa_window.h b/dlls/winemac.drv/cocoa_window.h
  
      int draggingPhase;
      NSPoint dragStartPosition;
-@@ -125,4 +126,9 @@
+@@ -123,4 +124,9 @@ - (void) updateForCursorClipping;
  
      - (void) setRetinaMode:(BOOL)mode;
  
@@ -30,9 +31,10 @@ diff --git a/dlls/winemac.drv/cocoa_window.h b/dlls/winemac.drv/cocoa_window.h
 +
  @end
 diff --git a/dlls/winemac.drv/cocoa_window.m b/dlls/winemac.drv/cocoa_window.m
+index 216c66b8..0db2cf86 100644
 --- a/dlls/winemac.drv/cocoa_window.m
 +++ b/dlls/winemac.drv/cocoa_window.m
-@@ -290,6 +290,7 @@
+@@ -310,6 +310,7 @@ @interface WineWindow ()
  
  @property (nonatomic) BOOL shapeChangedSinceLastDraw;
  @property (readonly, nonatomic) BOOL needsTransparency;
@@ -40,22 +42,19 @@ diff --git a/dlls/winemac.drv/cocoa_window.m b/dlls/winemac.drv/cocoa_window.m
  
  @property (nonatomic) BOOL usePerPixelAlpha;
  
-@@ -999,6 +1000,8 @@
-     - (void) adjustFeaturesForState
+@@ -1014,6 +1015,8 @@ - (void) adjustFeaturesForState
      {
          NSUInteger style = [self styleMask];
-+
-+        [self wine_updateRoundedCorners];
  
++        [self wine_updateRoundedCorners];
++
          if (style & NSWindowStyleMaskClosable)
              [[self standardWindowButton:NSWindowCloseButton] setEnabled:!self.disabled];
-@@ -1993,13 +1996,58 @@
-         {
-             disabled = newValue;
-             [self adjustFeaturesForState];
-+        }
-+    }
-+
+         if (style & NSWindowStyleMaskMiniaturizable)
+@@ -2001,10 +2004,55 @@ - (void) setDisabled:(BOOL)newValue
+         }
+     }
+ 
 +    /* FineWine: Windows programs that draw their own title bar (launchers, most games' windows)
 +     * get a borderless Mac window, which has square corners where every Mac window's are round.
 +     * Such a window is given round corners, unless it is not really an app window:
@@ -76,14 +75,14 @@ diff --git a/dlls/winemac.drv/cocoa_window.m b/dlls/winemac.drv/cocoa_window.m
 +        {
 +            const char* setting = getenv("FINEWINE_ROUNDED_WINDOWS");
 +            enabled = !(setting && setting[0] == '0');
-         }
++        }
 +        if (!enabled) return NO;
 +        if ([self styleMask] & (NSWindowStyleMaskTitled | NSWindowStyleMaskFullScreen)) return NO;
 +        if (fullscreen || autoFullScreen) return NO;
 +        if (NSWidth(frame) < 280 || NSHeight(frame) < 180) return NO;
 +        if (screen && NSWidth(frame) >= NSWidth(screen.frame) && NSHeight(frame) >= NSHeight(screen.frame) - 40) return NO;
 +        if ([self level] > NSFloatingWindowLevel) return NO;
-+        if (view.layer.mask || [view hasShapeImage] || self.usePerPixelAlpha) return NO;
++        if (view.layer.mask || [view hasShape] || self.usePerPixelAlpha) return NO;
 +        return YES;
 +    }
 +
@@ -99,17 +98,17 @@ diff --git a/dlls/winemac.drv/cocoa_window.m b/dlls/winemac.drv/cocoa_window.m
 +        layer.masksToBounds = want;
 +        [self checkTransparency];
 +        [self invalidateShadow];
-     }
- 
++    }
++
      - (BOOL) needsTransparency
      {
          WineContentView *view = self.contentView;
--        return self.contentView.layer.mask || [view hasShapeImage] || self.usePerPixelAlpha ||
-+        return roundedCorners || self.contentView.layer.mask || [view hasShapeImage] || self.usePerPixelAlpha ||
+-        return self.contentView.layer.mask || [view hasShape] || self.usePerPixelAlpha ||
++        return roundedCorners || self.contentView.layer.mask || [view hasShape] || self.usePerPixelAlpha ||
                  (gl_surface_mode == GL_SURFACE_BEHIND && [view hasGLDescendant]);
      }
  
-@@ -2040,6 +2088,7 @@
+@@ -2045,6 +2093,7 @@ - (void) setShape:(CGPathRef)newShape
          mask.path = newShape;
          self.shapeChangedSinceLastDraw = TRUE;
  
@@ -117,7 +116,7 @@ diff --git a/dlls/winemac.drv/cocoa_window.m b/dlls/winemac.drv/cocoa_window.m
          [self checkTransparency];
          [self checkEmptyShaped];
      }
-@@ -2878,6 +2927,7 @@
+@@ -2896,6 +2945,7 @@ - (void)windowDidResignKey:(NSNotification *)notification
  
      - (void)windowDidResize:(NSNotification *)notification skipSizeMove:(BOOL)skipSizeMove
      {
@@ -125,7 +124,7 @@ diff --git a/dlls/winemac.drv/cocoa_window.m b/dlls/winemac.drv/cocoa_window.m
          NSRect frame = self.wine_fractionalFrame;
  
          if ([self inLiveResize])
-@@ -2919,6 +2969,25 @@
+@@ -2941,6 +2991,31 @@ - (BOOL)windowShouldClose:(id)sender
          return NO;
      }
  
@@ -143,15 +142,21 @@ diff --git a/dlls/winemac.drv/cocoa_window.m b/dlls/winemac.drv/cocoa_window.m
 +
 +        if ([self isMiniaturized]) [self deminiaturize:self];
 +        if (maximize == maximized) return;
-+        event = macdrv_create_event(maximize ? WINDOW_MAXIMIZE_REQUESTED : WINDOW_RESTORE_REQUESTED, self);
++        if (maximize)
++        {
++            /* Wine 12 asks the Windows side directly, as the zoom button does */
++            macdrv_window_maximize_requested(self.hwnd);
++            return;
++        }
++        event = macdrv_create_event(WINDOW_RESTORE_REQUESTED, self);
 +        [queue postEvent:event];
 +        macdrv_release_event(event);
 +    }
 +
      - (BOOL) windowShouldZoom:(NSWindow*)window toFrame:(NSRect)newFrame
      {
-         if (maximized)
-@@ -3464,6 +3533,7 @@
+         TRACE("win %p/%p frame %s\n", self.hwnd, self, wine_dbgstr_cgrect(NSRectToCGRect(newFrame)));
+@@ -3508,6 +3583,7 @@ void macdrv_window_use_per_pixel_alpha(WineWindow *window, bool use_per_pixel_al
  {
      OnMainThread(^{
          window.usePerPixelAlpha = use_per_pixel_alpha;

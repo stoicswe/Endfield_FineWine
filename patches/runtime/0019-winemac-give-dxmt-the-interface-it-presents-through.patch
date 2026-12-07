@@ -8,13 +8,13 @@ window. macdrv_functions is now exported; a window asked for through it gets a c
 as a Vulkan window does, whose view DXMT draws in. tests/runtime/d3d11-window.c checks it.
 
 diff --git a/dlls/winemac.drv/window.c b/dlls/winemac.drv/window.c
+index 5fc52975..92d0da8d 100644
 --- a/dlls/winemac.drv/window.c
 +++ b/dlls/winemac.drv/window.c
-@@ -2207,4 +2207,160 @@
-     pthread_mutexattr_settype(&attr, PTHREAD_MUTEX_RECURSIVE);
+@@ -2183,3 +2183,159 @@ void init_win_context(void)
      pthread_mutex_init(&win_data_mutex, &attr);
      pthread_mutexattr_destroy(&attr);
-+}
+ }
 +
 +
 +/***********************************************************************
@@ -104,7 +104,7 @@ diff --git a/dlls/winemac.drv/window.c b/dlls/winemac.drv/window.c
 +    pthread_mutex_unlock(&finewine_dxmt_mutex);
 +    if (unused) client_surface_release(unused);
 +    free(data);
- }
++}
 +
 +static WineMetalView *finewine_dxmt_create_metal_view(WineContentView *view, MTLDevice_id device)
 +{

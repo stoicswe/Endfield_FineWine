@@ -15,9 +15,10 @@ Checked with tests/runtime/suite32.c (a library with a missing import, loaded 30
 Portal started through the Steam bridge.
 
 diff --git a/dlls/ntdll/loader.c b/dlls/ntdll/loader.c
+index c681d843..6e0b77cf 100644
 --- a/dlls/ntdll/loader.c
 +++ b/dlls/ntdll/loader.c
-@@ -2273,7 +2273,7 @@
+@@ -2258,7 +2258,7 @@ done:
   */
  static BOOL steam_bridge_redirect( WINE_MODREF *wm, const IMAGE_NT_HEADERS *nt, LPCWSTR load_path )
  {
@@ -26,7 +27,7 @@ diff --git a/dlls/ntdll/loader.c b/dlls/ntdll/loader.c
      static const WCHAR bridgeW[] = L"lsteamclient.dll";
      UNICODE_STRING env_name = RTL_CONSTANT_STRING( L"FINEWINE_STEAM_BRIDGE" );
      UNICODE_STRING bridge_name = RTL_CONSTANT_STRING( bridgeW );
-@@ -2290,8 +2290,14 @@
+@@ -2275,8 +2275,14 @@ static BOOL steam_bridge_redirect( WINE_MODREF *wm, const IMAGE_NT_HEADERS *nt,
      unsigned int i, j, count = 0;
      NTSTATUS status;
  
@@ -41,7 +42,7 @@ diff --git a/dlls/ntdll/loader.c b/dlls/ntdll/loader.c
  
      env_value.Buffer = env_buffer;
      env_value.Length = 0;
-@@ -2339,17 +2345,29 @@
+@@ -2324,17 +2330,29 @@ static BOOL steam_bridge_redirect( WINE_MODREF *wm, const IMAGE_NT_HEADERS *nt,
              if (!strcmp( name, (const char *)bridge + bridge_names[j] )) break;
          if (j == bridge_exports->NumberOfNames) continue;
  
@@ -71,7 +72,7 @@ diff --git a/dlls/ntdll/loader.c b/dlls/ntdll/loader.c
          memcpy( module + nt->OptionalHeader.AddressOfEntryPoint, ret_true, sizeof(ret_true) );
      }
      NtFlushInstructionCache( NtCurrentProcess(), module, nt->OptionalHeader.SizeOfImage );
-@@ -2427,6 +2445,18 @@
+@@ -2412,6 +2430,18 @@ static NTSTATUS build_module( LPCWSTR load_path, const UNICODE_STRING *nt_name,
               * around with no problems, so we don't care.
               * As these might reference our wm, we don't free it.
               */

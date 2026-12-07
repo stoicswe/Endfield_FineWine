@@ -44,13 +44,13 @@ vkd3d. Not verified with a game. The behaviour Windows has for an unknown callba
 not checked on Windows. tests/runtime/d3d12-guards.c checks the four answers without a window.
 
 diff --git a/dlls/dxgi/adapter.c b/dlls/dxgi/adapter.c
+index 975481d4..75abe330 100644
 --- a/dlls/dxgi/adapter.c
 +++ b/dlls/dxgi/adapter.c
-@@ -306,6 +306,14 @@
- 
+@@ -307,6 +307,14 @@ static HRESULT STDMETHODCALLTYPE dxgi_adapter_QueryVideoMemoryInfo(IWineDXGIAdap
      TRACE("iface %p, node_index %u, segment_group %#x, info %p.\n",
              iface, node_index, segment_group, info);
-+
+ 
 +    /* FineWine: Wine has no linked adapters, so node 0 is the only node. Past the last node
 +     * Windows fails the call, and Unreal's D3D12 renderer walks the nodes until it does. */
 +    if (node_index)
@@ -58,72 +58,15 @@ diff --git a/dlls/dxgi/adapter.c b/dlls/dxgi/adapter.c
 +        WARN("Invalid node index %u.\n", node_index);
 +        return E_INVALIDARG;
 +    }
- 
++
      if (SUCCEEDED(hr = wined3d_adapter_get_video_memory_info(adapter->wined3d_adapter, node_index,
              (enum wined3d_memory_segment_group)segment_group, &wined3d_info)))
-diff --git a/libs/vkd3d/libs/vkd3d/vkd3d_main.c b/libs/vkd3d/libs/vkd3d/vkd3d_main.c
---- a/libs/vkd3d/libs/vkd3d/vkd3d_main.c
-+++ b/libs/vkd3d/libs/vkd3d/vkd3d_main.c
-@@ -45,7 +45,10 @@
-         return E_INVALIDARG;
-     }
- 
--    if (create_info->minimum_feature_level < D3D_FEATURE_LEVEL_11_0
-+    /* FineWine: D3D_FEATURE_LEVEL_1_0_CORE asks for a compute-only device at the least. Windows
-+     * gives a full device for it on a full GPU, and DirectML callers ask for exactly that. */
-+    if ((create_info->minimum_feature_level < D3D_FEATURE_LEVEL_11_0
-+            && create_info->minimum_feature_level != D3D_FEATURE_LEVEL_1_0_CORE)
-             || !is_valid_feature_level(create_info->minimum_feature_level))
      {
-         WARN("Invalid feature level %#x.\n", create_info->minimum_feature_level);
-diff --git a/libs/vkd3d/libs/vkd3d/vkd3d_private.h b/libs/vkd3d/libs/vkd3d/vkd3d_private.h
---- a/libs/vkd3d/libs/vkd3d/vkd3d_private.h
-+++ b/libs/vkd3d/libs/vkd3d/vkd3d_private.h
-@@ -357,7 +357,32 @@
- HRESULT vkd3d_set_private_data(struct vkd3d_private_store *store,
-         const GUID *tag, unsigned int data_size, const void *data);
- HRESULT vkd3d_set_private_data_interface(struct vkd3d_private_store *store, const GUID *tag, const IUnknown *object);
-+
-+/* FineWine: ID3DDestructionNotifier. It has no reference count of its own: QueryInterface,
-+ * AddRef and Release go to the object it belongs to. */
-+struct vkd3d_destruction_callback
-+{
-+    PFN_DESTRUCTION_CALLBACK callback;
-+    void *data;
-+    unsigned int id;
-+};
-+
-+struct vkd3d_destruction_notifier
-+{
-+    ID3DDestructionNotifier ID3DDestructionNotifier_iface;
-+    IUnknown *parent;
-+
-+    struct vkd3d_mutex mutex;
-+    struct vkd3d_destruction_callback *callbacks;
-+    size_t callbacks_size;
-+    size_t callback_count;
-+    unsigned int next_id;
-+};
- 
-+void vkd3d_destruction_notifier_init(struct vkd3d_destruction_notifier *notifier, IUnknown *parent);
-+void vkd3d_destruction_notifier_notify(struct vkd3d_destruction_notifier *notifier);
-+void vkd3d_destruction_notifier_cleanup(struct vkd3d_destruction_notifier *notifier);
-+
- struct vkd3d_null_event
- {
-     struct vkd3d_mutex mutex;
-@@ -520,6 +545,7 @@
-     struct d3d12_resource_tile_info tiles;
- 
-     struct vkd3d_private_store private_store;
-+    struct vkd3d_destruction_notifier destruction_notifier;
- };
- 
- static inline struct d3d12_resource *impl_from_ID3D12Resource(ID3D12Resource *iface)
 diff --git a/libs/vkd3d/libs/vkd3d/resource.c b/libs/vkd3d/libs/vkd3d/resource.c
+index 6d726fc5..0a46765c 100644
 --- a/libs/vkd3d/libs/vkd3d/resource.c
 +++ b/libs/vkd3d/libs/vkd3d/resource.c
-@@ -1019,7 +1019,9 @@
+@@ -1019,7 +1019,9 @@ static ULONG d3d12_resource_decref(struct d3d12_resource *resource)
  
      if (!refcount)
      {
@@ -133,17 +76,16 @@ diff --git a/libs/vkd3d/libs/vkd3d/resource.c b/libs/vkd3d/libs/vkd3d/resource.c
          d3d12_resource_destroy(resource, resource->device);
          vkd3d_free(resource);
      }
-@@ -1276,7 +1278,18 @@
-         *object = iface;
+@@ -1277,6 +1279,17 @@ static HRESULT STDMETHODCALLTYPE d3d12_resource_QueryInterface(ID3D12Resource2 *
          return S_OK;
      }
-+
+ 
 +    /* FineWine: Unreal's Electra video decoders ask every D3D12 texture for this and use the
 +     * answer without checking it. */
 +    if (IsEqualGUID(riid, &IID_ID3DDestructionNotifier))
 +    {
 +        struct d3d12_resource *resource = impl_from_ID3D12Resource2(iface);
- 
++
 +        ID3D12Resource2_AddRef(iface);
 +        *object = &resource->destruction_notifier.ID3DDestructionNotifier_iface;
 +        return S_OK;
@@ -152,7 +94,7 @@ diff --git a/libs/vkd3d/libs/vkd3d/resource.c b/libs/vkd3d/libs/vkd3d/resource.c
      WARN("%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid(riid));
  
      *object = NULL;
-@@ -2081,6 +2094,8 @@
+@@ -2081,6 +2094,8 @@ static HRESULT d3d12_resource_init(struct d3d12_resource *resource, struct d3d12
          d3d12_resource_destroy(resource, device);
          return hr;
      }
@@ -161,7 +103,7 @@ diff --git a/libs/vkd3d/libs/vkd3d/resource.c b/libs/vkd3d/libs/vkd3d/resource.c
  
      d3d12_device_add_ref(resource->device = device);
  
-@@ -2321,6 +2336,8 @@
+@@ -2321,6 +2336,8 @@ HRESULT vkd3d_create_image_resource(ID3D12Device *device,
          vkd3d_free(object);
          return hr;
      }
@@ -171,14 +113,13 @@ diff --git a/libs/vkd3d/libs/vkd3d/resource.c b/libs/vkd3d/libs/vkd3d/resource.c
      d3d12_device_add_ref(object->device = d3d12_device);
  
 diff --git a/libs/vkd3d/libs/vkd3d/utils.c b/libs/vkd3d/libs/vkd3d/utils.c
+index d5654712..df47ad4a 100644
 --- a/libs/vkd3d/libs/vkd3d/utils.c
 +++ b/libs/vkd3d/libs/vkd3d/utils.c
-@@ -1064,8 +1064,153 @@
- 
-     vkd3d_mutex_unlock(&store->mutex);
+@@ -1349,6 +1349,151 @@ HRESULT vkd3d_set_private_data_interface(struct vkd3d_private_store *store,
      return hr;
-+}
-+
+ }
+ 
 +/* ID3DDestructionNotifier */
 +static inline struct vkd3d_destruction_notifier *impl_from_ID3DDestructionNotifier(ID3DDestructionNotifier *iface)
 +{
@@ -243,8 +184,8 @@ diff --git a/libs/vkd3d/libs/vkd3d/utils.c b/libs/vkd3d/libs/vkd3d/utils.c
 +    vkd3d_mutex_unlock(&notifier->mutex);
 +
 +    return S_OK;
- }
- 
++}
++
 +static HRESULT STDMETHODCALLTYPE vkd3d_destruction_notifier_UnregisterDestructionCallback(
 +        ID3DDestructionNotifier *iface, UINT callback_id)
 +{
@@ -327,3 +268,63 @@ diff --git a/libs/vkd3d/libs/vkd3d/utils.c b/libs/vkd3d/libs/vkd3d/utils.c
  VkResult vkd3d_set_vk_object_name_utf8(struct d3d12_device *device, uint64_t vk_object,
          VkDebugReportObjectTypeEXT vk_object_type, const char *name)
  {
+diff --git a/libs/vkd3d/libs/vkd3d/vkd3d_main.c b/libs/vkd3d/libs/vkd3d/vkd3d_main.c
+index 4c58f0a1..55c62d5b 100644
+--- a/libs/vkd3d/libs/vkd3d/vkd3d_main.c
++++ b/libs/vkd3d/libs/vkd3d/vkd3d_main.c
+@@ -45,7 +45,10 @@ HRESULT vkd3d_create_device(const struct vkd3d_device_create_info *create_info,
+         return E_INVALIDARG;
+     }
+ 
+-    if (create_info->minimum_feature_level < D3D_FEATURE_LEVEL_11_0
++    /* FineWine: D3D_FEATURE_LEVEL_1_0_CORE asks for a compute-only device at the least. Windows
++     * gives a full device for it on a full GPU, and DirectML callers ask for exactly that. */
++    if ((create_info->minimum_feature_level < D3D_FEATURE_LEVEL_11_0
++            && create_info->minimum_feature_level != D3D_FEATURE_LEVEL_1_0_CORE)
+             || !is_valid_feature_level(create_info->minimum_feature_level))
+     {
+         WARN("Invalid feature level %#x.\n", create_info->minimum_feature_level);
+diff --git a/libs/vkd3d/libs/vkd3d/vkd3d_private.h b/libs/vkd3d/libs/vkd3d/vkd3d_private.h
+index eac4791a..7e65e529 100644
+--- a/libs/vkd3d/libs/vkd3d/vkd3d_private.h
++++ b/libs/vkd3d/libs/vkd3d/vkd3d_private.h
+@@ -360,6 +360,31 @@ HRESULT vkd3d_set_private_data(struct vkd3d_private_store *store,
+         const GUID *tag, unsigned int data_size, const void *data);
+ HRESULT vkd3d_set_private_data_interface(struct vkd3d_private_store *store, const GUID *tag, const IUnknown *object);
+ 
++/* FineWine: ID3DDestructionNotifier. It has no reference count of its own: QueryInterface,
++ * AddRef and Release go to the object it belongs to. */
++struct vkd3d_destruction_callback
++{
++    PFN_DESTRUCTION_CALLBACK callback;
++    void *data;
++    unsigned int id;
++};
++
++struct vkd3d_destruction_notifier
++{
++    ID3DDestructionNotifier ID3DDestructionNotifier_iface;
++    IUnknown *parent;
++
++    struct vkd3d_mutex mutex;
++    struct vkd3d_destruction_callback *callbacks;
++    size_t callbacks_size;
++    size_t callback_count;
++    unsigned int next_id;
++};
++
++void vkd3d_destruction_notifier_init(struct vkd3d_destruction_notifier *notifier, IUnknown *parent);
++void vkd3d_destruction_notifier_notify(struct vkd3d_destruction_notifier *notifier);
++void vkd3d_destruction_notifier_cleanup(struct vkd3d_destruction_notifier *notifier);
++
+ struct vkd3d_null_event
+ {
+     struct vkd3d_mutex mutex;
+@@ -525,6 +550,7 @@ struct d3d12_resource
+     struct d3d12_resource_tile_info tiles;
+ 
+     struct vkd3d_private_store private_store;
++    struct vkd3d_destruction_notifier destruction_notifier;
+ };
+ 
+ static inline struct d3d12_resource *impl_from_ID3D12Resource(ID3D12Resource *iface)

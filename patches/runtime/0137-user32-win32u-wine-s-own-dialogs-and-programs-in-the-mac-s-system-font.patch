@@ -1,0 +1,199 @@
+user32, win32u: Wine's own dialogs and programs in the Mac's system font
+
+Wine's own windows use Tahoma at Windows sizes. In Wine's own programs only (a builtin main
+image named winecfg, regedit, notepad, control, uninstaller, explorer, winefile, taskmgr,
+wordpad, winemine, progman, oleview, wineboot, winedbg or winver), win32u substitutes MS Shell
+Dlg, MS Shell Dlg 2, Tahoma and MS Sans Serif with "System Font" (macOS's SF, which FreeType
+already lists under that name), with CJK links per code page. In every process, a dialog whose
+template comes from a Wine builtin module (comdlg32, shell32 and the like) uses the system font
+at the Mac's 13 pt for the template's 8 pt.
+
+A program's own dialogs, and the fonts any program asks for by name, are unchanged: checked by
+tests/runtime/mac-system-font.c (a DS_SETFONT "MS Shell Dlg" 8 pt dialog keeps its font and
+MapDialogRect units). FINEWINE_MAC_FONT=0 turns it off (capability macSystemFont).
+
+Generated-by: LLM
+
+diff --git a/dlls/user32/dialog.c b/dlls/user32/dialog.c
+index a54119f1..284d13f2 100644
+--- a/dlls/user32/dialog.c
++++ b/dlls/user32/dialog.c
+@@ -440,6 +440,51 @@ static LPCSTR DIALOG_ParseTemplate32( LPCSTR template, DLG_TEMPLATE * result )
+  *       (it's more compatible to do it here, as under Windows the owner
+  *       is never disabled if the dialog fails because of an invalid template)
+  */
++static int CALLBACK mac_font_enum_proc( const LOGFONTW *lf, const TEXTMETRICW *tm, DWORD type, LPARAM lp )
++{
++    return 0;   /* found */
++}
++
++/* FineWine (runtime patch 0137): a dialog of Wine's own (its template is in one of Wine's
++ * builtin modules: comdlg32, shell32, winecfg...) is set in the Mac's system font at the Mac's
++ * size, 13 pixels at 96 DPI where Windows has 8 points. A program's own dialogs keep their
++ * font. FINEWINE_MAC_FONT=0 turns it off. */
++static BOOL mac_font_available(void)
++{
++    static int available = -1;
++    WCHAR value[2];
++    LOGFONTW lf = { 0 };
++    HDC dc;
++
++    if (available != -1) return available;
++    available = 0;
++    if (GetEnvironmentVariableW( L"FINEWINE_MAC_FONT", value, ARRAY_SIZE(value) ) == 1 && value[0] == '0')
++        return FALSE;
++    /* the Mac's system font is only there on a Mac */
++    if (!GetModuleHandleW( L"winemac.drv" ) && (GetDesktopWindow(), !GetModuleHandleW( L"winemac.drv" )))
++        return FALSE;
++    lstrcpyW( lf.lfFaceName, L"System Font" );
++    lf.lfCharSet = DEFAULT_CHARSET;
++    if ((dc = NtUserGetDC( 0 )))
++    {
++        available = !EnumFontFamiliesExW( dc, &lf, (FONTENUMPROCW)mac_font_enum_proc, 0, 0 );
++        NtUserReleaseDC( 0, dc );
++    }
++    return available;
++}
++
++static BOOL is_wine_module( HINSTANCE instance )
++{
++    MEMORY_BASIC_INFORMATION info;
++    const IMAGE_DOS_HEADER *dos;
++
++    if (!instance) instance = GetModuleHandleW( NULL );
++    dos = (const IMAGE_DOS_HEADER *)((ULONG_PTR)instance & ~(ULONG_PTR)3);
++    if (!VirtualQuery( dos, &info, sizeof(info) ) || info.Type != MEM_IMAGE || info.AllocationBase != dos)
++        return FALSE;
++    return dos->e_magic == IMAGE_DOS_SIGNATURE && !memcmp( dos + 1, "Wine builtin DLL", 16 );
++}
++
+ static HWND DIALOG_CreateIndirect( HINSTANCE hInst, LPCVOID dlgTemplate,
+                                    HWND owner, DLGPROC dlgProc, LPARAM param,
+                                    BOOL unicode, HWND *modal_owner )
+@@ -490,10 +535,17 @@ static HWND DIALOG_CreateIndirect( HINSTANCE hInst, LPCVOID dlgTemplate,
+             /* We convert the size to pixels and then make it -ve.  This works
+              * for both +ve and -ve template.pointSize */
+             int pixels = MulDiv(template.pointSize, GetDeviceCaps(dc , LOGPIXELSY), 72);
++            const WCHAR *face = template.faceName;
++
++            if (template.pointSize > 0 && is_wine_module( hInst ) && mac_font_available())
++            {
++                pixels = MulDiv( template.pointSize * 13, GetDeviceCaps( dc, LOGPIXELSY ), 8 * 96 );
++                face = L"System Font";
++            }
+             hUserFont = CreateFontW( -pixels, 0, 0, 0, template.weight,
+                                               template.italic, FALSE, FALSE, DEFAULT_CHARSET, 0, 0,
+                                               PROOF_QUALITY, FF_DONTCARE,
+-                                              template.faceName );
++                                              face );
+         }
+ 
+         if (hUserFont)
+diff --git a/dlls/win32u/font.c b/dlls/win32u/font.c
+index 9842a31f..f7f2c148 100644
+--- a/dlls/win32u/font.c
++++ b/dlls/win32u/font.c
+@@ -731,6 +731,53 @@ static BOOL add_gdi_font_subst( const WCHAR *from_name, int from_charset, const
+     return TRUE;
+ }
+ 
++/* FineWine (runtime patch 0137): Wine's own programs (winecfg, regedit, notepad, the control
++ * panel...) draw their text in the Mac's system font, which macOS's SFNS.ttf names "System
++ * Font", where they would use Windows' dialog fonts. Only in those programs: the fonts other
++ * programs get are not changed. FINEWINE_MAC_FONT=0 turns it off. */
++static const WCHAR *const finewine_ui_programs[] =
++{
++    L"winecfg.exe", L"regedit.exe", L"notepad.exe", L"control.exe", L"uninstaller.exe",
++    L"explorer.exe", L"winefile.exe", L"taskmgr.exe", L"wordpad.exe", L"winemine.exe",
++    L"progman.exe", L"oleview.exe", L"wineboot.exe", L"winedbg.exe", L"winver.exe",
++};
++
++static struct gdi_font_family *find_family_from_any_name( const WCHAR *name );
++
++static BOOL finewine_is_wine_ui_process(void)
++{
++    static int result = -1;
++    const IMAGE_DOS_HEADER *dos;
++    const UNICODE_STRING *path;
++    const WCHAR *name;
++    unsigned int i;
++    const char *env;
++
++    if (result != -1) return result;
++    result = 0;
++    if ((env = getenv( "FINEWINE_MAC_FONT" )) && !strcmp( env, "0" )) return FALSE;
++    /* the program must be one of Wine's own (a builtin), not a native one of the same name */
++    dos = (const IMAGE_DOS_HEADER *)NtCurrentTeb()->Peb->ImageBaseAddress;
++    if (!dos || dos->e_magic != IMAGE_DOS_SIGNATURE || memcmp( dos + 1, "Wine builtin DLL", 16 )) return FALSE;
++    path = &NtCurrentTeb()->Peb->ProcessParameters->ImagePathName;
++    if (!path->Buffer) return FALSE;
++    for (name = path->Buffer + path->Length / sizeof(WCHAR); name > path->Buffer; name--)
++        if (name[-1] == '\\' || name[-1] == '/') break;
++    for (i = 0; i < ARRAY_SIZE(finewine_ui_programs); i++)
++        if (!wcsicmp( name, finewine_ui_programs[i] )) result = 1;
++    return result;
++}
++
++static void finewine_wine_ui_font_subst(void)
++{
++    static const WCHAR *const dialog_fonts[] = { L"MS Shell Dlg", L"MS Shell Dlg 2", L"Tahoma", L"MS Sans Serif" };
++    unsigned int i;
++
++    if (!finewine_is_wine_ui_process() || !find_family_from_any_name( L"System Font" )) return;
++    for (i = 0; i < ARRAY_SIZE(dialog_fonts); i++) add_gdi_font_subst( dialog_fonts[i], -1, L"System Font", -1 );
++    TRACE( "Wine's own program: its dialog fonts are the Mac's system font\n" );
++}
++
+ static void load_gdi_font_subst(void)
+ {
+     char buffer[512];
+@@ -2133,6 +2180,21 @@ static void load_system_links(void)
+         LIST_FOR_EACH_ENTRY( entry, &font_link->links, struct gdi_font_link_entry, entry )
+             add_gdi_font_link_entry( system_font_link, entry->family_name, entry->fs );
+     }
++
++    /* FineWine (runtime patch 0137): Wine's own dialogs ask for the Mac's system font by name;
++     * it falls back to the same fonts as MS Shell Dlg for characters it lacks (CJK). */
++    if (!find_gdi_font_link( L"System Font" ) && find_family_from_any_name( L"System Font" ))
++    {
++        switch (ansi_cp.CodePage)
++        {
++        case 932: i = 1; break;
++        case 936: i = 2; break;
++        case 949: i = 3; break;
++        case 950: i = 4; break;
++        default:  i = 0; break;
++        }
++        populate_system_links( L"System Font", font_links_defaults_list[i].substitutes );
++    }
+ }
+ 
+ /* see TranslateCharsetInfo */
+@@ -6808,6 +6870,7 @@ UINT font_init(void)
+     }
+ 
+     reorder_font_list();
++    finewine_wine_ui_font_subst();
+     load_gdi_font_subst();
+     load_gdi_font_replacements();
+     load_system_links();
+diff --git a/dlls/win32u/freetype.c b/dlls/win32u/freetype.c
+index 332ed015..93984d07 100644
+--- a/dlls/win32u/freetype.c
++++ b/dlls/win32u/freetype.c
+@@ -1414,6 +1414,15 @@ static void load_mac_fonts(void)
+         CFRelease(path);
+     }
+ 
++    /* FineWine (runtime patch 0137): CoreText does not list the Mac's system font, which Wine's
++     * own dialogs and programs are set in ("System Font"), so it is added by its path. */
++    {
++        static const char sfns[] = "/System/Library/Fonts/SFNS.ttf";
++        CFStringRef path = CFStringCreateWithCString(NULL, sfns, kCFStringEncodingUTF8);
++        if (path && !CFSetContainsValue(seen, path) && !access(sfns, R_OK)) load_mac_font(sfns);
++        if (path) CFRelease(path);
++    }
++
+     CFRelease(seen);
+     CFRelease(urls);
+ }

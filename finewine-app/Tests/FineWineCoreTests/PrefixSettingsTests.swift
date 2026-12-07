@@ -577,6 +577,34 @@ final class PrefixSettingsTests: XCTestCase {
         XCTAssertFalse(try JSONDecoder().decode(PrefixSettings.self, from: Data("{}".utf8)).liveMacControls)
     }
 
+    func testProgressPanelsAndSystemFontSwitches() {
+        var settings = PrefixSettings()
+        XCTAssertTrue(settings.macProgressPanels && settings.macSystemFont, "on by default")
+        XCTAssertFalse(settings.environmentVariables().contains { ["FINEWINE_NATIVE_PROGRESS", "FINEWINE_MAC_FONT"].contains($0.0) })
+        settings.macProgressPanels = false
+        settings.macSystemFont = false
+        let env = settings.environmentVariables()
+        XCTAssertTrue(env.contains { $0.0 == "FINEWINE_NATIVE_PROGRESS" && $0.1 == "0" })
+        XCTAssertTrue(env.contains { $0.0 == "FINEWINE_MAC_FONT" && $0.1 == "0" })
+        XCTAssertFalse(settings.environmentVariables(supporting: [.msync]).contains { $0.0 == "FINEWINE_MAC_FONT" })
+    }
+
+    /// Wine's own interface is native by default (user decision 2026-12-07): a prefix saved
+    /// before that gets every Mac component on once; one saved after keeps its choices.
+    func testNativeMacUIIsTurnedOnOnceForOlderPrefixes() throws {
+        let off = #"{"macAppearance":false,"macFileDialogs":false,"macMessageBoxes":false,"macMenus":false,"#
+            + #""macMenuBar":false,"macDockAndNotifications":false,"macColorFontPanels":false}"#
+        let old = try JSONDecoder().decode(PrefixSettings.self, from: Data(off.utf8))
+        XCTAssertTrue(old.macAppearance && old.macFileDialogs && old.macMessageBoxes && old.macMenus
+                      && old.macMenuBar && old.macDockAndNotifications && old.macColorFontPanels)
+        XCTAssertEqual(old.nativeMacUIVersion, PrefixSettings.currentNativeMacUIVersion)
+
+        var chosen = PrefixSettings()
+        chosen.macMessageBoxes = false
+        let again = try JSONDecoder().decode(PrefixSettings.self, from: JSONEncoder().encode(chosen))
+        XCTAssertFalse(again.macMessageBoxes, "a troubleshooting switch turned off after the change stays off")
+    }
+
     func testMacControlsFollowMatchMacOS() {
         var settings = PrefixSettings()
         XCTAssertFalse(settings.environmentVariables().contains { $0.0 == "FINEWINE_MAC_CONTROLS" })

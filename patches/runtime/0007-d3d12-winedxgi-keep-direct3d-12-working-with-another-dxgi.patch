@@ -22,10 +22,10 @@ With no other DXGI selected nothing changes in behaviour: winedxgi.dll and dxgi.
 the same code.
 ---
 diff --git a/configure b/configure
-index d1f2653..4f3d993 100755
+index 5ef15ea1..19d3a87e 100755
 --- a/configure
 +++ b/configure
-@@ -1175,6 +1175,7 @@ enable_dx8vb
+@@ -1178,6 +1178,7 @@ enable_dx8vb
  enable_dxcore
  enable_dxdiagn
  enable_dxgi
@@ -33,7 +33,7 @@ index d1f2653..4f3d993 100755
  enable_dxtrans
  enable_dxva2
  enable_esent
-@@ -22188,6 +22189,7 @@ wine_fn_config_makefile dlls/dxcore/tests enable_tests
+@@ -22257,6 +22258,7 @@ wine_fn_config_makefile dlls/dxcore/tests enable_tests
  wine_fn_config_makefile dlls/dxdiagn enable_dxdiagn
  wine_fn_config_makefile dlls/dxdiagn/tests enable_tests
  wine_fn_config_makefile dlls/dxgi enable_dxgi
@@ -42,10 +42,10 @@ index d1f2653..4f3d993 100755
  wine_fn_config_makefile dlls/dxtrans enable_dxtrans
  wine_fn_config_makefile dlls/dxva2 enable_dxva2
 diff --git a/configure.ac b/configure.ac
-index 64f3919..bbc198b 100644
+index a268d7ba..874a8fb5 100644
 --- a/configure.ac
 +++ b/configure.ac
-@@ -2685,6 +2685,7 @@ WINE_CONFIG_MAKEFILE(dlls/dxcore/tests)
+@@ -2691,6 +2691,7 @@ WINE_CONFIG_MAKEFILE(dlls/dxcore/tests)
  WINE_CONFIG_MAKEFILE(dlls/dxdiagn)
  WINE_CONFIG_MAKEFILE(dlls/dxdiagn/tests)
  WINE_CONFIG_MAKEFILE(dlls/dxgi)
@@ -54,7 +54,7 @@ index 64f3919..bbc198b 100644
  WINE_CONFIG_MAKEFILE(dlls/dxtrans)
  WINE_CONFIG_MAKEFILE(dlls/dxva2)
 diff --git a/dlls/d3d12/d3d12_main.c b/dlls/d3d12/d3d12_main.c
-index 50632fa..4d999fe 100644
+index 50632fa6..4d999fe8 100644
 --- a/dlls/d3d12/d3d12_main.c
 +++ b/dlls/d3d12/d3d12_main.c
 @@ -89,6 +89,26 @@ static HRESULT d3d12_signal_event(HANDLE event)
@@ -121,7 +121,7 @@ index 50632fa..4d999fe 100644
      if (dxgi_adapter)
 diff --git a/dlls/winedxgi/Makefile.in b/dlls/winedxgi/Makefile.in
 new file mode 100644
-index 0000000..336d1ff
+index 00000000..336d1ff2
 --- /dev/null
 +++ b/dlls/winedxgi/Makefile.in
 @@ -0,0 +1,19 @@
@@ -146,7 +146,7 @@ index 0000000..336d1ff
 +	utils.c
 diff --git a/dlls/winedxgi/winedxgi.spec b/dlls/winedxgi/winedxgi.spec
 new file mode 100644
-index 0000000..67a345d
+index 00000000..67a345dc
 --- /dev/null
 +++ b/dlls/winedxgi/winedxgi.spec
 @@ -0,0 +1,6 @@

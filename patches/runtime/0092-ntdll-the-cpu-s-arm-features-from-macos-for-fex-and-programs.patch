@@ -35,15 +35,13 @@ precision, and 64-bit programs get AVX2 and FMA with correct results (32-bit pro
 from FEX, as before). Not yet tried with the game.
 
 diff --git a/dlls/ntdll/unix/system.c b/dlls/ntdll/unix/system.c
+index c4d5491c..6f1517ab 100644
 --- a/dlls/ntdll/unix/system.c
 +++ b/dlls/ntdll/unix/system.c
-@@ -2101,6 +2101,108 @@
+@@ -2124,6 +2124,108 @@ static DWORD get_core_id_regs_arm64( struct smbios_wine_id_reg_value_arm64 *regs
+     return regidx;
+ }
  
- #undef READ_ID_REG
- #undef STR
-+    return regidx;
-+}
-+
 +#elif defined(__APPLE__)
 +
 +/* macOS does not let a program read the ID registers (an mrs of them is an undefined
@@ -143,6 +141,9 @@ diff --git a/dlls/ntdll/unix/system.c b/dlls/ntdll/unix/system.c
 +    regs[regidx++] = (struct smbios_wine_id_reg_value_arm64){ 0x4038, mmfr0 }; /* ID_AA64MMFR0_EL1 */
 +    regs[regidx++] = (struct smbios_wine_id_reg_value_arm64){ 0x4039, mmfr1 }; /* ID_AA64MMFR1_EL1 */
 +    regs[regidx++] = (struct smbios_wine_id_reg_value_arm64){ 0x403a, mmfr2 }; /* ID_AA64MMFR2_EL1 */
-     return regidx;
- }
++    return regidx;
++}
++
+ #else
  
+ static DWORD get_core_id_regs_arm64( struct smbios_wine_id_reg_value_arm64 *regs,

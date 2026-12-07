@@ -43,11 +43,19 @@ final class MacStyleTests: XCTestCase {
         XCTAssertEqual(action(MacStyle.registryEdits(for: dark), MacStyle.themeKey, "ThemeActive"), .setString("0"))
     }
 
-    func testDialogFontsAreRedirected() {
+    /// The prefix-wide font redirection changed every program's fonts: styling now puts back
+    /// what Wine had, and the runtime gives the Mac's font to Wine's own interface only.
+    func testStylingLeavesProgramsFontsToWine() {
         let edits = MacStyle.registryEdits(for: light)
-        for name in ["MS Shell Dlg", "MS Shell Dlg 2", "Tahoma"] {
-            XCTAssertEqual(action(edits, MacStyle.substitutesKey, name), .setString("Helvetica Neue"))
+        XCTAssertEqual(action(edits, MacStyle.substitutesKey, "MS Shell Dlg 2"), .setString("Tahoma"))
+        XCTAssertEqual(action(edits, MacStyle.substitutesKey, "Tahoma"), .deleteValue)
+        XCTAssertEqual(action(edits, MacStyle.substitutesKey, "MS Shell Dlg"), .deleteValue)
+        XCTAssertEqual(action(edits, MacStyle.wineFontsKey, "Codepages"), .deleteValue,
+                       "Wine writes MS Shell Dlg for the prefix's language again")
+        for name in ["MenuFont", "MessageFont", "StatusFont", "IconFont", "SmCaptionFont", "CaptionFont"] {
+            XCTAssertEqual(action(edits, MacStyle.metricsKey, name), .deleteValue, name)
         }
+        XCTAssertFalse(RegistryFile.render(edits).contains("Helvetica"))
         XCTAssertEqual(action(edits, MacStyle.desktopKey, "FontSmoothing"), .setString("2"))
         XCTAssertEqual(action(edits, MacStyle.desktopKey, "FontSmoothingType"), .setDWord(1))
     }
@@ -68,16 +76,9 @@ final class MacStyleTests: XCTestCase {
         XCTAssertEqual(Array(font[90..<92]), [0, 0])
     }
 
-    func testMetricFontsAreWrittenAsBinary() {
-        let edits = MacStyle.registryEdits(for: light)
-        guard case .setBinary(let bytes)? = action(edits, MacStyle.metricsKey, "MessageFont") else { return XCTFail("no font") }
-        XCTAssertEqual(bytes.count, 92)
-        XCTAssertTrue(RegistryFile.render(edits).contains("\"MessageFont\"=hex:f4,ff,ff,ff,00,"))
-    }
-
     func testRemovalDeletesEverythingStylingSets() {
         let set = MacStyle.registryEdits(for: dark), removed = MacStyle.removalEdits()
-        for edit in set where edit.key != MacStyle.desktopKey && edit.key != MacStyle.themeKey {
+        for edit in set where edit.key == MacStyle.colorsKey {
             XCTAssertEqual(action(removed, edit.key, edit.name!), .deleteValue, "\(edit.key) \(edit.name!)")
         }
         XCTAssertEqual(action(removed, MacStyle.themeKey, "ThemeActive"), .setString("1"))

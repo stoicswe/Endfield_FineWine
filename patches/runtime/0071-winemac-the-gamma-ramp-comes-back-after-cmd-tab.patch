@@ -17,9 +17,10 @@ put the Mac's own gamma back, and nothing is applied while the program is inacti
 On by default. FINEWINE_RESTORE_GAMMA=0 (read once when the driver starts) turns it off.
 
 diff --git a/dlls/winemac.drv/cocoa_app.m b/dlls/winemac.drv/cocoa_app.m
+index 53375bbf..f38a4f01 100644
 --- a/dlls/winemac.drv/cocoa_app.m
 +++ b/dlls/winemac.drv/cocoa_app.m
-@@ -1363,7 +1363,12 @@
+@@ -1341,7 +1341,12 @@ - (void) updateFullscreenWindows
              if (anyFullscreen)
              {
                  if ([self areDisplaysCaptured] || CGCaptureAllDisplays() == CGDisplayNoErr)
@@ -32,7 +33,7 @@ diff --git a/dlls/winemac.drv/cocoa_app.m b/dlls/winemac.drv/cocoa_app.m
              }
              else if (displaysCapturedForFullscreen)
              {
-@@ -3069,6 +3074,9 @@
+@@ -3095,6 +3100,9 @@ - (void)applicationDidBecomeActive:(NSNotification *)notification
          // movement deltas are invalidated.  Make sure the next mouse move event
          // starts over from an absolute baseline.
          forceNextMouseMoveAbsolute = TRUE;
@@ -43,14 +44,13 @@ diff --git a/dlls/winemac.drv/cocoa_app.m b/dlls/winemac.drv/cocoa_app.m
  
      - (void)applicationDidResignActive:(NSNotification *)notification
 diff --git a/dlls/winemac.drv/display.c b/dlls/winemac.drv/display.c
+index a9e09efc..8b6e80ac 100644
 --- a/dlls/winemac.drv/display.c
 +++ b/dlls/winemac.drv/display.c
-@@ -991,6 +991,35 @@
- done:
-     free(red);
+@@ -993,6 +993,35 @@ done:
      return ret;
-+}
-+
+ }
+ 
 +/* FineWine: the ramp the program set last is applied again when it becomes active, unless
 +   FINEWINE_RESTORE_GAMMA=0 (restore_gamma). Releasing the captured displays (Command-Tab
 +   away from a full-screen program) puts the Mac's own gamma back, but the program does not
@@ -78,10 +78,12 @@ diff --git a/dlls/winemac.drv/display.c b/dlls/winemac.drv/display.c
 +            WARN("failed to set display gamma table again: %d\n", err);
 +    }
 +    pthread_mutex_unlock(&saved_gamma_lock);
- }
- 
++}
++
  /***********************************************************************
-@@ -1029,6 +1058,15 @@
+  *              SetDeviceGammaRamp (MACDRV.@)
+  */
+@@ -1029,6 +1058,15 @@ UINT macdrv_SetDeviceGammaRamp(PHYSDEV dev, LPVOID ramp)
      err = CGSetDisplayTransferByTable(CGMainDisplayID(), win_entries, red, green, blue);
      if (err != kCGErrorSuccess)
          WARN("failed to set display gamma table: %d\n", err);
@@ -98,9 +100,10 @@ diff --git a/dlls/winemac.drv/display.c b/dlls/winemac.drv/display.c
  done:
      free(red);
 diff --git a/dlls/winemac.drv/macdrv_cocoa.h b/dlls/winemac.drv/macdrv_cocoa.h
+index fdf9abc2..80c076ff 100644
 --- a/dlls/winemac.drv/macdrv_cocoa.h
 +++ b/dlls/winemac.drv/macdrv_cocoa.h
-@@ -117,6 +117,8 @@
+@@ -120,6 +120,8 @@
  extern bool retina_on;       /* Whether Retina mode is currently active (enabled and display is in default mode). */
  extern bool enable_app_nap;
  extern bool raw_mouse;
@@ -110,9 +113,10 @@ diff --git a/dlls/winemac.drv/macdrv_cocoa.h b/dlls/winemac.drv/macdrv_cocoa.h
  static inline CGRect cgrect_mac_from_win(CGRect rect)
  {
 diff --git a/dlls/winemac.drv/macdrv_main.c b/dlls/winemac.drv/macdrv_main.c
+index 9f344e8e..03692e47 100644
 --- a/dlls/winemac.drv/macdrv_main.c
 +++ b/dlls/winemac.drv/macdrv_main.c
-@@ -55,6 +55,7 @@
+@@ -55,6 +55,7 @@ int gl_surface_mode = GL_SURFACE_IN_FRONT_OPAQUE;
  bool retina_enabled = false;
  bool enable_app_nap = false;
  bool raw_mouse = false;
@@ -120,17 +124,17 @@ diff --git a/dlls/winemac.drv/macdrv_main.c b/dlls/winemac.drv/macdrv_main.c
  
  pthread_key_t macdrv_thread_data_key = 0;
  UINT64 app_icon_callback = 0;
-@@ -375,6 +376,13 @@
-     {
-         const char *value = getenv("FINEWINE_RAW_MOUSE");
+@@ -377,6 +378,13 @@ static void setup_options(void)
          raw_mouse = value && !strcmp(value, "1");
-+    }
-+
+     }
+ 
 +    /* FineWine: FINEWINE_RESTORE_GAMMA=0 turns off putting the program's gamma ramp back
 +       when it becomes active again. See macdrv_reapply_gamma in display.c. */
 +    {
 +        const char *value = getenv("FINEWINE_RESTORE_GAMMA");
 +        restore_gamma = !(value && !strcmp(value, "0"));
-     }
- 
++    }
++
      if (appkey) NtClose(appkey);
+     if (hkey) NtClose(hkey);
+ }

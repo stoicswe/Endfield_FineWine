@@ -23,15 +23,80 @@ attempt changed the reported height alone; windows were then placed 33 points to
 clicks were off by as much. The other full-screen modes report the whole display.
 FINEWINE_KEEP_CAMERA_ROWS=1 turns this off.
 
-diff --git a/dlls/winemac.drv/cocoa_display.m b/dlls/winemac.drv/cocoa_display.m
---- a/dlls/winemac.drv/cocoa_display.m
-+++ b/dlls/winemac.drv/cocoa_display.m
-@@ -862,8 +862,89 @@
+diff --git a/dlls/winemac.drv/cocoa_app.h b/dlls/winemac.drv/cocoa_app.h
+index ef01b204..6c56a33e 100644
+--- a/dlls/winemac.drv/cocoa_app.h
++++ b/dlls/winemac.drv/cocoa_app.h
+@@ -154,3 +154,30 @@ @interface WineApplication : NSApplication
  
-     data = CFDataCreate(NULL, edid, 128);
-     return data;
+ 
+ void OnMainThreadAsync(dispatch_block_t block);
++
++/* FineWine: Windows' screen coordinates start below the primary display's camera housing
++ * when full-screen windows get a Space of their own (macdrv_finewine_display_top_inset in
++ * cocoa_display.m). Quartz measures from the very top, so every position that passes
++ * between the two is moved by that much, here, in one place. */
++static inline CGPoint finewine_CGEventGetLocation(CGEventRef event)
++{
++    CGPoint point = CGEventGetLocation(event);
++    point.y -= macdrv_finewine_primary_top_inset();
++    return point;
 +}
 +
++static inline void finewine_CGEventSetLocation(CGEventRef event, CGPoint point)
++{
++    point.y += macdrv_finewine_primary_top_inset();
++    CGEventSetLocation(event, point);
++}
++
++static inline CGError finewine_CGWarpMouseCursorPosition(CGPoint point)
++{
++    point.y += macdrv_finewine_primary_top_inset();
++    return CGWarpMouseCursorPosition(point);
++}
++
++#define CGEventGetLocation finewine_CGEventGetLocation
++#define CGEventSetLocation finewine_CGEventSetLocation
++#define CGWarpMouseCursorPosition finewine_CGWarpMouseCursorPosition
+diff --git a/dlls/winemac.drv/cocoa_app.m b/dlls/winemac.drv/cocoa_app.m
+index 656e7e5f..46848ccc 100644
+--- a/dlls/winemac.drv/cocoa_app.m
++++ b/dlls/winemac.drv/cocoa_app.m
+@@ -571,7 +571,8 @@ - (CGFloat) primaryScreenHeight
+                 CGRect* rect;
+                 NSScreen* screen;
+ 
+-                primaryScreenHeight = NSHeight([screens[0] frame]);
++                /* FineWine: less the rows Windows' coordinates leave out at the top */
++                primaryScreenHeight = NSHeight([screens[0] frame]) - macdrv_finewine_primary_top_inset();
+                 primaryScreenHeightValid = TRUE;
+ 
+                 size = count * sizeof(CGRect);
+@@ -609,7 +610,7 @@ - (void) flipRect:(NSRect*)rect
+         // We don't use -primaryScreenHeight here so there's no chance of having
+         // out-of-date cached info.  This method is called infrequently enough
+         // that getting the screen height each time is not prohibitively expensive.
+-        rect->origin.y = NSMaxY([[NSScreen screens][0] frame]) - NSMaxY(*rect);
++        rect->origin.y = NSMaxY([[NSScreen screens][0] frame]) - macdrv_finewine_primary_top_inset() - NSMaxY(*rect);
+     }
+ 
+     - (WineWindow*) frontWineWindow
+@@ -2425,6 +2426,7 @@ - (void)cgDisplay:(CGDirectDisplayID)display wasReconfiguredWithFlags:(CGDisplay
+ 
+         TRACE("display %u flags %x\n", display, flags);
+ 
++        macdrv_finewine_displays_changed();
+         primaryScreenHeightValid = FALSE;
+         [self sendDisplaysChanged:FALSE];
+         [self adjustWindowLevels];
+diff --git a/dlls/winemac.drv/cocoa_display.m b/dlls/winemac.drv/cocoa_display.m
+index 512e700a..a456c0cd 100644
+--- a/dlls/winemac.drv/cocoa_display.m
++++ b/dlls/winemac.drv/cocoa_display.m
+@@ -864,6 +864,87 @@ static CFDataRef generate_edid(CGDirectDisplayID display_id, uint32_t vendor_num
+     return data;
+ }
+ 
 +/***********************************************************************
 + *              macdrv_finewine_display_top_inset
 + *
@@ -84,10 +149,10 @@ diff --git a/dlls/winemac.drv/cocoa_display.m b/dlls/winemac.drv/cocoa_display.m
 +        inset = finewine_screen_top_inset(screen);
 +        break;
 +    }
- }
++}
 +    return inset;
 +}
- 
++
 +/* The same for the primary display, which is where Windows' screen coordinates start: they
 + * begin this many points below the top of the Mac's. Asked for with every mouse event, so
 + * the answer is kept until the displays change. */
@@ -116,7 +181,7 @@ diff --git a/dlls/winemac.drv/cocoa_display.m b/dlls/winemac.drv/cocoa_display.m
  /***********************************************************************
   *              macdrv_get_monitors
   *
-@@ -937,8 +1018,17 @@
+@@ -934,8 +1015,17 @@ int macdrv_get_monitors(CGDirectDisplayID adapter_id, struct macdrv_monitor** ne
                      primary_index = monitor_count;
  
                  monitors[monitor_count].id = display_ids[i];
@@ -134,25 +199,30 @@ diff --git a/dlls/winemac.drv/cocoa_display.m b/dlls/winemac.drv/cocoa_display.m
 +                    monitors[monitor_count].rc_work = cgrect_win_from_mac(convert_display_rect(visible, primary));
 +                }
  
-                 vendor_number = CGDisplayVendorNumber(monitors[monitor_count].id);
-                 model_number = CGDisplayModelNumber(monitors[monitor_count].id);
-diff --git a/dlls/winemac.drv/macdrv_cocoa.h b/dlls/winemac.drv/macdrv_cocoa.h
---- a/dlls/winemac.drv/macdrv_cocoa.h
-+++ b/dlls/winemac.drv/macdrv_cocoa.h
-@@ -192,6 +192,9 @@
- extern void macdrv_beep(void);
- extern void macdrv_set_application_icon(CFArrayRef images);
- extern void macdrv_set_application_name(CFStringRef name);
-+extern int macdrv_finewine_display_top_inset(CGDirectDisplayID display_id);
-+extern int macdrv_finewine_primary_top_inset(void);
-+extern void macdrv_finewine_displays_changed(void);
- extern void macdrv_quit_reply(int reply);
- extern bool macdrv_using_input_method(void);
- extern void macdrv_set_mouse_capture_window(WineWindow *window);
+                 monitors[monitor_count].hdr_enabled = (screen.maximumPotentialExtendedDynamicRangeColorComponentValue > 1.0) ? true : false;
+                 monitor_count++;
+diff --git a/dlls/winemac.drv/cocoa_window.m b/dlls/winemac.drv/cocoa_window.m
+index a2cb4aa4..a6594b38 100644
+--- a/dlls/winemac.drv/cocoa_window.m
++++ b/dlls/winemac.drv/cocoa_window.m
+@@ -116,7 +116,11 @@ static BOOL frame_intersects_screens(NSRect frame, NSArray* screens)
+ {
+     for (NSScreen* screen in screens)
+     {
+-        if (NSContainsRect(rect, [screen frame]))
++        /* FineWine: less the rows of a camera housing, when those are not part of what
++         * Windows programs are shown (macdrv_finewine_display_top_inset). */
++        NSRect frame = [screen frame];
++        frame.size.height -= macdrv_finewine_display_top_inset([[screen deviceDescription][@"NSScreenNumber"] unsignedIntValue]);
++        if (NSContainsRect(rect, frame))
+             return screen;
+     }
+     return nil;
 diff --git a/dlls/winemac.drv/display.c b/dlls/winemac.drv/display.c
+index 00855b7e..a9e09efc 100644
 --- a/dlls/winemac.drv/display.c
 +++ b/dlls/winemac.drv/display.c
-@@ -91,6 +91,22 @@
+@@ -91,6 +91,22 @@ static BOOL display_mode_is_supported(CGDisplayModeRef display_mode)
  }
  
  
@@ -175,7 +245,7 @@ diff --git a/dlls/winemac.drv/display.c b/dlls/winemac.drv/display.c
  static void display_mode_to_devmode_fields(CGDirectDisplayID display_id, CGDisplayModeRef display_mode, DEVMODEW *devmode)
  {
      uint32_t io_flags;
-@@ -112,7 +128,7 @@
+@@ -112,7 +128,7 @@ static void display_mode_to_devmode_fields(CGDirectDisplayID display_id, CGDispl
          devmode->dmFields |= DM_BITSPERPEL;
  
      devmode->dmPelsWidth = CGDisplayModeGetWidth(display_mode);
@@ -184,7 +254,7 @@ diff --git a/dlls/winemac.drv/display.c b/dlls/winemac.drv/display.c
      devmode->dmFields |= DM_PELSWIDTH | DM_PELSHEIGHT;
  
      devmode->dmDisplayFlags = 0;
-@@ -681,7 +697,7 @@
+@@ -681,7 +697,7 @@ static BOOL is_detached_mode(const DEVMODEW *mode)
             mode->dmPelsHeight == 0;
  }
  
@@ -193,7 +263,7 @@ diff --git a/dlls/winemac.drv/display.c b/dlls/winemac.drv/display.c
  {
      CFIndex count, i, best;
      CGDisplayModeRef best_display_mode;
-@@ -696,7 +712,8 @@
+@@ -696,7 +712,8 @@ static CGDisplayModeRef find_best_display_mode(DEVMODEW *devmode, CFArrayRef dis
          uint32_t io_flags = CGDisplayModeGetIOFlags(display_mode);
          int mode_bpp = display_mode_bits_per_pixel(display_mode);
          size_t width = CGDisplayModeGetWidth(display_mode);
@@ -203,7 +273,7 @@ diff --git a/dlls/winemac.drv/display.c b/dlls/winemac.drv/display.c
          double refresh_rate = CGDisplayModeGetRefreshRate(display_mode);
          if (!refresh_rate)
              refresh_rate = 60;
-@@ -782,7 +799,7 @@
+@@ -782,7 +799,7 @@ LONG macdrv_ChangeDisplaySettings(LPDEVMODEW displays, LPCWSTR primary_name, HWN
          TRACE(" %sinterlaced", mode->dmDisplayFlags & DM_INTERLACED ? "" : "non-");
          TRACE("\n");
  
@@ -212,90 +282,11 @@ diff --git a/dlls/winemac.drv/display.c b/dlls/winemac.drv/display.c
          {
              ERR("No matching mode found %ux%ux%d @%u!\n", mode->dmPelsWidth, mode->dmPelsHeight,
                  bpp, mode->dmDisplayFrequency);
-diff --git a/dlls/winemac.drv/cocoa_app.h b/dlls/winemac.drv/cocoa_app.h
---- a/dlls/winemac.drv/cocoa_app.h
-+++ b/dlls/winemac.drv/cocoa_app.h
-@@ -154,3 +154,30 @@
- 
- 
- void OnMainThreadAsync(dispatch_block_t block);
-+
-+/* FineWine: Windows' screen coordinates start below the primary display's camera housing
-+ * when full-screen windows get a Space of their own (macdrv_finewine_display_top_inset in
-+ * cocoa_display.m). Quartz measures from the very top, so every position that passes
-+ * between the two is moved by that much, here, in one place. */
-+static inline CGPoint finewine_CGEventGetLocation(CGEventRef event)
-+{
-+    CGPoint point = CGEventGetLocation(event);
-+    point.y -= macdrv_finewine_primary_top_inset();
-+    return point;
-+}
-+
-+static inline void finewine_CGEventSetLocation(CGEventRef event, CGPoint point)
-+{
-+    point.y += macdrv_finewine_primary_top_inset();
-+    CGEventSetLocation(event, point);
-+}
-+
-+static inline CGError finewine_CGWarpMouseCursorPosition(CGPoint point)
-+{
-+    point.y += macdrv_finewine_primary_top_inset();
-+    return CGWarpMouseCursorPosition(point);
-+}
-+
-+#define CGEventGetLocation finewine_CGEventGetLocation
-+#define CGEventSetLocation finewine_CGEventSetLocation
-+#define CGWarpMouseCursorPosition finewine_CGWarpMouseCursorPosition
-diff --git a/dlls/winemac.drv/cocoa_app.m b/dlls/winemac.drv/cocoa_app.m
---- a/dlls/winemac.drv/cocoa_app.m
-+++ b/dlls/winemac.drv/cocoa_app.m
-@@ -593,7 +593,8 @@
-                 CGRect* rect;
-                 NSScreen* screen;
- 
--                primaryScreenHeight = NSHeight([screens[0] frame]);
-+                /* FineWine: less the rows Windows' coordinates leave out at the top */
-+                primaryScreenHeight = NSHeight([screens[0] frame]) - macdrv_finewine_primary_top_inset();
-                 primaryScreenHeightValid = TRUE;
- 
-                 size = count * sizeof(CGRect);
-@@ -631,7 +632,7 @@
-         // We don't use -primaryScreenHeight here so there's no chance of having
-         // out-of-date cached info.  This method is called infrequently enough
-         // that getting the screen height each time is not prohibitively expensive.
--        rect->origin.y = NSMaxY([[NSScreen screens][0] frame]) - NSMaxY(*rect);
-+        rect->origin.y = NSMaxY([[NSScreen screens][0] frame]) - macdrv_finewine_primary_top_inset() - NSMaxY(*rect);
-     }
- 
-     - (WineWindow*) frontWineWindow
-@@ -2439,6 +2440,7 @@
-     {
-         NSDictionary *userInfo;
- 
-+        macdrv_finewine_displays_changed();
-         primaryScreenHeightValid = FALSE;
-         [self sendDisplaysChanged:FALSE];
-         [self adjustWindowLevels];
-diff --git a/dlls/winemac.drv/cocoa_window.m b/dlls/winemac.drv/cocoa_window.m
---- a/dlls/winemac.drv/cocoa_window.m
-+++ b/dlls/winemac.drv/cocoa_window.m
-@@ -114,7 +114,11 @@
- {
-     for (NSScreen* screen in screens)
-     {
--        if (NSContainsRect(rect, [screen frame]))
-+        /* FineWine: less the rows of a camera housing, when those are not part of what
-+         * Windows programs are shown (macdrv_finewine_display_top_inset). */
-+        NSRect frame = [screen frame];
-+        frame.size.height -= macdrv_finewine_display_top_inset([[screen deviceDescription][@"NSScreenNumber"] unsignedIntValue]);
-+        if (NSContainsRect(rect, frame))
-             return screen;
-     }
-     return nil;
 diff --git a/dlls/winemac.drv/gdi.c b/dlls/winemac.drv/gdi.c
+index b0d4fa33..f23a6d89 100644
 --- a/dlls/winemac.drv/gdi.c
 +++ b/dlls/winemac.drv/gdi.c
-@@ -69,7 +69,15 @@
+@@ -69,7 +69,15 @@ static void compute_desktop_rect(void)
      }
  
      for (i = 0; i < count; i++)
@@ -312,3 +303,17 @@ diff --git a/dlls/winemac.drv/gdi.c b/dlls/winemac.drv/gdi.c
      desktop_rect = cgrect_win_from_mac(desktop_rect);
  }
  
+diff --git a/dlls/winemac.drv/macdrv_cocoa.h b/dlls/winemac.drv/macdrv_cocoa.h
+index 528a7030..e6161319 100644
+--- a/dlls/winemac.drv/macdrv_cocoa.h
++++ b/dlls/winemac.drv/macdrv_cocoa.h
+@@ -194,6 +194,9 @@ static inline CGPoint cgpoint_win_from_mac(CGPoint point)
+ extern void macdrv_beep(void);
+ extern void macdrv_set_application_icon(CFArrayRef images);
+ extern void macdrv_set_application_name(CFStringRef name);
++extern int macdrv_finewine_display_top_inset(CGDirectDisplayID display_id);
++extern int macdrv_finewine_primary_top_inset(void);
++extern void macdrv_finewine_displays_changed(void);
+ extern void macdrv_quit_reply(int reply);
+ extern bool macdrv_using_input_method(void);
+ extern void macdrv_set_mouse_capture_window(WineWindow *window);

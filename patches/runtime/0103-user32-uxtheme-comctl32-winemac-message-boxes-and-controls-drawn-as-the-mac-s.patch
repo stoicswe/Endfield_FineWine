@@ -1,5 +1,5 @@
 diff --git a/dlls/comctl32/progress.c b/dlls/comctl32/progress.c
-index 539dacf..ae25187 100644
+index 539dacf8..ae25187e 100644
 --- a/dlls/comctl32/progress.c
 +++ b/dlls/comctl32/progress.c
 @@ -36,6 +36,8 @@
@@ -103,7 +103,7 @@ index 539dacf..ae25187 100644
      if (GetWindowTheme(hwnd))
          return &drawProcThemed[proc_idx];
 diff --git a/dlls/user32/button.c b/dlls/user32/button.c
-index b6a6aff..7dc25c9 100644
+index b6a6aff9..7dc25c9b 100644
 --- a/dlls/user32/button.c
 +++ b/dlls/user32/button.c
 @@ -40,6 +40,7 @@
@@ -199,7 +199,7 @@ index b6a6aff..7dc25c9 100644
  
      if (dtFlags == (UINT)-1L) /* Noting to draw */
 diff --git a/dlls/user32/msgbox.c b/dlls/user32/msgbox.c
-index 009f385..8f30e7a 100644
+index 009f3858..8f30e7a7 100644
 --- a/dlls/user32/msgbox.c
 +++ b/dlls/user32/msgbox.c
 @@ -30,6 +30,7 @@
@@ -418,7 +418,7 @@ index 009f385..8f30e7a 100644
      if ((msgbox->dwStyle & MB_TASKMODAL) && (msgbox->hwndOwner==NULL))
      {
 diff --git a/dlls/uxtheme/Makefile.in b/dlls/uxtheme/Makefile.in
-index 9dee82f..7586343 100644
+index 9dee82f7..75863431 100644
 --- a/dlls/uxtheme/Makefile.in
 +++ b/dlls/uxtheme/Makefile.in
 @@ -10,6 +10,7 @@ SOURCES = \
@@ -430,7 +430,7 @@ index 9dee82f..7586343 100644
  	metric.c \
  	msstyles.c \
 diff --git a/dlls/uxtheme/draw.c b/dlls/uxtheme/draw.c
-index 2a1f023..6dbcbd3 100644
+index 2a1f023e..6dbcbd35 100644
 --- a/dlls/uxtheme/draw.c
 +++ b/dlls/uxtheme/draw.c
 @@ -1097,13 +1097,29 @@ HRESULT WINAPI DrawThemeBackgroundEx(HTHEME hTheme, HDC hdc, int iPartId,
@@ -477,7 +477,7 @@ index 2a1f023..6dbcbd3 100644
      if (bgtype != BT_IMAGEFILE) return FALSE;
 diff --git a/dlls/uxtheme/macdraw.c b/dlls/uxtheme/macdraw.c
 new file mode 100644
-index 0000000..5f0448b
+index 00000000..5f0448bd
 --- /dev/null
 +++ b/dlls/uxtheme/macdraw.c
 @@ -0,0 +1,385 @@
@@ -867,7 +867,7 @@ index 0000000..5f0448b
 +    return TRUE;
 +}
 diff --git a/dlls/uxtheme/property.c b/dlls/uxtheme/property.c
-index 188f138..152312e 100644
+index 188f1383..152312e8 100644
 --- a/dlls/uxtheme/property.c
 +++ b/dlls/uxtheme/property.c
 @@ -29,6 +29,7 @@
@@ -888,7 +888,7 @@ index 188f138..152312e 100644
          return E_PROP_ID_UNSUPPORTED;
      return MSSTYLES_GetPropertyColor(tp, pColor);
 diff --git a/dlls/uxtheme/scrollbar.c b/dlls/uxtheme/scrollbar.c
-index d5735c5..0dd016d 100644
+index d5735c52..0dd016d6 100644
 --- a/dlls/uxtheme/scrollbar.c
 +++ b/dlls/uxtheme/scrollbar.c
 @@ -69,6 +69,8 @@ void WINAPI UXTHEME_ScrollBarDraw(HWND hwnd, HDC dc, INT bar, enum SCROLL_HITTES
@@ -937,7 +937,7 @@ index d5735c5..0dd016d 100644
                  else
                      DrawThemeBackground(theme, dc, SBP_LOWERTRACKHORZ, lowertrackstate, &partrect, NULL);
 diff --git a/dlls/uxtheme/system.c b/dlls/uxtheme/system.c
-index b5f659d..cf4c0f6 100644
+index b5f659d0..cf4c0f67 100644
 --- a/dlls/uxtheme/system.c
 +++ b/dlls/uxtheme/system.c
 @@ -167,6 +167,21 @@ static void UXTHEME_LoadTheme(void)
@@ -972,7 +972,7 @@ index b5f659d..cf4c0f6 100644
      }
      if(IsWindow(hwnd))
 diff --git a/dlls/uxtheme/uxthemedll.h b/dlls/uxtheme/uxthemedll.h
-index aa073cb..432c453 100644
+index aa073cbb..432c4538 100644
 --- a/dlls/uxtheme/uxthemedll.h
 +++ b/dlls/uxtheme/uxthemedll.h
 @@ -123,4 +123,12 @@ LRESULT WINAPI UXTHEME_ScrollbarWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPAR
@@ -989,20 +989,20 @@ index aa073cb..432c453 100644
 +
  #endif /* __WINE_UXTHEMEDLL_H */
 diff --git a/dlls/winemac.drv/Makefile.in b/dlls/winemac.drv/Makefile.in
-index 04b5a35..6ed200b 100644
+index f7ee0d75..c093df45 100644
 --- a/dlls/winemac.drv/Makefile.in
 +++ b/dlls/winemac.drv/Makefile.in
-@@ -24,6 +24,7 @@ SOURCES = \
- 	cocoa_display.m \
+@@ -28,6 +28,7 @@ SOURCES = \
  	cocoa_event.m \
  	cocoa_filepanel.m \
+ 	cocoa_gcmouse.m \
 +	cocoa_maclook.m \
  	cocoa_main.m \
  	cocoa_opengl.m \
  	cocoa_shaderoverlay.m \
 diff --git a/dlls/winemac.drv/cocoa_maclook.m b/dlls/winemac.drv/cocoa_maclook.m
 new file mode 100644
-index 0000000..f1a6ef2
+index 00000000..f1a6ef2e
 --- /dev/null
 +++ b/dlls/winemac.drv/cocoa_maclook.m
 @@ -0,0 +1,686 @@
@@ -1693,10 +1693,10 @@ index 0000000..f1a6ef2
 +
 +#endif /* MACLOOK_STANDALONE */
 diff --git a/dlls/winemac.drv/macdrv_cocoa.h b/dlls/winemac.drv/macdrv_cocoa.h
-index 4fb7142..b55540a 100644
+index c5a2e181..0e52a38f 100644
 --- a/dlls/winemac.drv/macdrv_cocoa.h
 +++ b/dlls/winemac.drv/macdrv_cocoa.h
-@@ -499,6 +499,14 @@ extern void macdrv_order_cocoa_window(WineWindow *window, WineWindow *prev,
+@@ -468,6 +468,14 @@ extern void macdrv_order_cocoa_window(WineWindow *window, WineWindow *prev,
  extern int macdrv_file_panel_poll(unsigned long long handle, char *buffer, unsigned int size,
                                    unsigned int *needed, unsigned int *count, unsigned int *filter);
  extern void macdrv_file_panel_end(unsigned long long handle);
@@ -1708,11 +1708,11 @@ index 4fb7142..b55540a 100644
 +extern void macdrv_alert_end(unsigned long long handle);
 +extern int macdrv_draw_control(unsigned int kind, unsigned int state, unsigned int width, unsigned int height,
 +                               unsigned int scale, void *bits);
- extern void macdrv_window_set_color_image(WineWindow *window, CGImageRef image, CGRect rect, CGRect dirty);
- extern void macdrv_window_set_shape_image(WineWindow *window, CGImageRef image);
  extern void macdrv_set_window_shape(WineWindow *window, const CGRect *rects, int count);
+ extern void macdrv_set_window_alpha(WineWindow *window, CGFloat alpha);
+ extern void macdrv_window_use_per_pixel_alpha(WineWindow *window, bool use_per_pixel_alpha);
 diff --git a/dlls/winemac.drv/macdrv_main.c b/dlls/winemac.drv/macdrv_main.c
-index 5c6e1e4..a238467 100644
+index 03692e47..1088c3ee 100644
 --- a/dlls/winemac.drv/macdrv_main.c
 +++ b/dlls/winemac.drv/macdrv_main.c
 @@ -27,6 +27,7 @@
@@ -1723,7 +1723,7 @@ index 5c6e1e4..a238467 100644
  
  #include <Security/AuthSession.h>
  #include <IOKit/pwr_mgt/IOPMLib.h>
-@@ -864,6 +865,54 @@ static NTSTATUS macdrv_unix_file_panel_end(void *arg)
+@@ -865,6 +866,54 @@ static NTSTATUS macdrv_unix_file_panel_end(void *arg)
  }
  
  
@@ -1778,7 +1778,7 @@ index 5c6e1e4..a238467 100644
  const unixlib_entry_t __wine_unix_call_funcs[] =
  {
      macdrv_init,
-@@ -871,6 +920,10 @@ const unixlib_entry_t __wine_unix_call_funcs[] =
+@@ -872,6 +921,10 @@ const unixlib_entry_t __wine_unix_call_funcs[] =
      macdrv_unix_file_panel_begin,
      macdrv_unix_file_panel_poll,
      macdrv_unix_file_panel_end,
@@ -1789,7 +1789,7 @@ index 5c6e1e4..a238467 100644
  };
  
  C_ASSERT( ARRAYSIZE(__wine_unix_call_funcs) == unix_funcs_count );
-@@ -900,6 +953,10 @@ const unixlib_entry_t __wine_unix_call_wow64_funcs[] =
+@@ -901,6 +954,10 @@ const unixlib_entry_t __wine_unix_call_wow64_funcs[] =
      macdrv_unix_file_panel_begin,
      macdrv_unix_file_panel_poll,
      macdrv_unix_file_panel_end,
@@ -1802,7 +1802,7 @@ index 5c6e1e4..a238467 100644
  C_ASSERT( ARRAYSIZE(__wine_unix_call_wow64_funcs) == unix_funcs_count );
 diff --git a/dlls/winemac.drv/maclook.h b/dlls/winemac.drv/maclook.h
 new file mode 100644
-index 0000000..d7096d4
+index 00000000..d7096d4a
 --- /dev/null
 +++ b/dlls/winemac.drv/maclook.h
 @@ -0,0 +1,140 @@
@@ -1948,7 +1948,7 @@ index 0000000..d7096d4
 +#endif /* __WINE_MACDRV_MACLOOK_H */
 diff --git a/dlls/winemac.drv/maclook_client.h b/dlls/winemac.drv/maclook_client.h
 new file mode 100644
-index 0000000..345c4ae
+index 00000000..345c4ae1
 --- /dev/null
 +++ b/dlls/winemac.drv/maclook_client.h
 @@ -0,0 +1,200 @@
@@ -2153,7 +2153,7 @@ index 0000000..345c4ae
 +
 +#endif /* __WINE_MACDRV_MACLOOK_CLIENT_H */
 diff --git a/dlls/winemac.drv/unixlib.h b/dlls/winemac.drv/unixlib.h
-index e156802..0f8761e 100644
+index e1568029..0f8761ef 100644
 --- a/dlls/winemac.drv/unixlib.h
 +++ b/dlls/winemac.drv/unixlib.h
 @@ -26,6 +26,10 @@

@@ -437,57 +437,71 @@ struct ConfigurationTab: View {
 
             Card(title: l10n.tr("config.appearance_card"), symbol: "paintbrush",
                  footnote: l10n.tr("config.appearance_footnote")) {
-                Toggle(isOn: $draft.macAppearance) {
-                    Text(l10n.tr("config.mac_appearance_title"))
-                    Text(l10n.tr("config.mac_appearance_desc"))
-                }
-                Divider()
                 Toggle(isOn: $draft.macStyleIcons) {
                     Text(l10n.tr("config.mac_icons_title"))
                     Text(l10n.tr("config.mac_icons_desc"))
                 }
                 .disabled(lacks(.macIcons))
                 Divider()
-                Toggle(isOn: $draft.macFileDialogs) {
-                    Text(l10n.tr("config.mac_file_dialogs_title"))
-                    Text(l10n.tr("config.mac_file_dialogs_desc"))
+                // Wine's own interface uses the Mac's components, always on by default (user
+                // decision 2026-12-07). These switches are only for a program that misbehaves
+                // with one of them, so they are tucked away.
+                DisclosureGroup(l10n.tr("config.native_troubleshooting_title")) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text(l10n.tr("config.native_troubleshooting_desc"))
+                            .font(.callout).foregroundStyle(.secondary)
+                        Toggle(isOn: $draft.macAppearance) {
+                            Text(l10n.tr("config.mac_appearance_title"))
+                            Text(l10n.tr("config.mac_appearance_desc"))
+                        }
+                        Toggle(isOn: $draft.macSystemFont) {
+                            Text(l10n.tr("config.mac_font_title"))
+                            Text(l10n.tr("config.mac_font_desc"))
+                        }
+                        .disabled(lacks(.macSystemFont))
+                        Toggle(isOn: $draft.macFileDialogs) {
+                            Text(l10n.tr("config.mac_file_dialogs_title"))
+                            Text(l10n.tr("config.mac_file_dialogs_desc"))
+                        }
+                        .disabled(lacks(.macFileDialogs))
+                        Toggle(isOn: $draft.macMessageBoxes) {
+                            Text(l10n.tr("config.mac_message_boxes_title"))
+                            Text(l10n.tr("config.mac_message_boxes_desc"))
+                        }
+                        .disabled(lacks(.macMessageBoxes))
+                        Toggle(isOn: $draft.macProgressPanels) {
+                            Text(l10n.tr("config.mac_progress_title"))
+                            Text(l10n.tr("config.mac_progress_desc"))
+                        }
+                        .disabled(lacks(.macProgress))
+                        Toggle(isOn: $draft.macMenus) {
+                            Text(l10n.tr("config.mac_menus_title"))
+                            Text(l10n.tr("config.mac_menus_desc"))
+                        }
+                        .disabled(lacks(.macMenus))
+                        Toggle(isOn: $draft.macMenuBar) {
+                            Text(l10n.tr("config.mac_menu_bar_title"))
+                            Text(l10n.tr("config.mac_menu_bar_desc"))
+                        }
+                        .disabled(lacks(.macMenus) || !draft.macMenus)
+                        Toggle(isOn: $draft.macColorFontPanels) {
+                            Text(l10n.tr("config.mac_pickers_title"))
+                            Text(l10n.tr("config.mac_pickers_desc"))
+                        }
+                        .disabled(lacks(.macPickers))
+                        Toggle(isOn: $draft.macDockAndNotifications) {
+                            Text(l10n.tr("config.mac_shell_title"))
+                            Text(l10n.tr("config.mac_shell_desc"))
+                        }
+                        .disabled(lacks(.macShell))
+                        Toggle(isOn: $draft.liveMacControls) {
+                            Text(l10n.tr("config.live_controls_title"))
+                            Text(l10n.tr("config.live_controls_desc"))
+                        }
+                        .disabled(lacks(.liveControls) || !draft.macAppearance)
+                    }
+                    .padding(.top, 6)
                 }
-                .disabled(lacks(.macFileDialogs))
-                Divider()
-                Toggle(isOn: $draft.macMessageBoxes) {
-                    Text(l10n.tr("config.mac_message_boxes_title"))
-                    Text(l10n.tr("config.mac_message_boxes_desc"))
-                }
-                .disabled(lacks(.macMessageBoxes))
-                Divider()
-                Toggle(isOn: $draft.macMenus) {
-                    Text(l10n.tr("config.mac_menus_title"))
-                    Text(l10n.tr("config.mac_menus_desc"))
-                }
-                .disabled(lacks(.macMenus))
-                Toggle(isOn: $draft.macMenuBar) {
-                    Text(l10n.tr("config.mac_menu_bar_title"))
-                    Text(l10n.tr("config.mac_menu_bar_desc"))
-                }
-                .disabled(lacks(.macMenus) || !draft.macMenus)
-                Divider()
-                Toggle(isOn: $draft.macColorFontPanels) {
-                    Text(l10n.tr("config.mac_pickers_title"))
-                    Text(l10n.tr("config.mac_pickers_desc"))
-                }
-                .disabled(lacks(.macPickers))
-                Divider()
-                Toggle(isOn: $draft.macDockAndNotifications) {
-                    Text(l10n.tr("config.mac_shell_title"))
-                    Text(l10n.tr("config.mac_shell_desc"))
-                }
-                .disabled(lacks(.macShell))
-                Divider()
-                Toggle(isOn: $draft.liveMacControls) {
-                    Text(l10n.tr("config.live_controls_title"))
-                    Text(l10n.tr("config.live_controls_desc"))
-                }
-                .disabled(lacks(.liveControls) || !draft.macAppearance)
             }
 
             Card(title: l10n.tr("config.folders_card"), symbol: "folder", footnote: l10n.tr("config.folders_footnote")) {
