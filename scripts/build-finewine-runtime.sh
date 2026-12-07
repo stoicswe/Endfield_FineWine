@@ -42,7 +42,8 @@
 # artifacts contain only the stripped runtime; `archive` refuses to run otherwise.
 #
 # Env: BUILD_DIR (default ./build), JOBS (default: all cores), WINE_TAG, RUNTIME_VERSION
-#      (default 1; part of the runtime's id), WINE_SRC_DIR (use an existing Wine checkout
+#      (default 1; part of the runtime's id and, unless 1, of its name: CI sets the release
+#      version, so runtimes of different releases can be installed side by side), WINE_SRC_DIR (use an existing Wine checkout
 #      instead of cloning; it is copied, never modified), KOSMICKRISP=0 (package without
 #      KosmicKrisp and vkd3d-proton even when they are built).
 set -euo pipefail
@@ -372,16 +373,23 @@ cmd_package(){
   # Wine asks for the Vulkan loader by name; on macOS MoltenVK provides the same entry points.
   [ -f "$OUT/lib/libMoltenVK.dylib" ] && ln -sf libMoltenVK.dylib "$OUT/lib/libvulkan.1.dylib"
 
-  local wine_version id
+  local wine_version id name
   wine_version="$(sed 's/^Wine version //' "$SRC/VERSION")"
   id="finewine-$wine_version-$RUNTIME_VERSION"
+  # A release build's RUNTIME_VERSION is the release it ships with (3.4.0, support-1.x-…), and
+  # the app lists runtimes of several releases side by side: the name says which is which.
+  name="FineWine $wine_version"
+  [ "$RUNTIME_VERSION" = 1 ] || name="$name ($RUNTIME_VERSION)"
+  # "built" tells the app which of two FineWine runtimes is the newer one, so it can offer to
+  # move a prefix from an older runtime to the one in the app (docs/finewine-runtime-format.md).
   cat > "$OUT/runtime.json" <<JSON
 {
   "id": "$id",
-  "name": "FineWine $wine_version",
+  "name": "$name",
   "version": "$RUNTIME_VERSION",
   "wineVersion": "$wine_version",
   "architecture": "arm64",
+  "built": "$(date -u +%Y-%m-%dT%H:%M:%SZ)",
   "graphics": {}
 }
 JSON
