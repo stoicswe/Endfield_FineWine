@@ -7,6 +7,8 @@ are untested (none installed here).** Pieces:
 | Piece | Where |
 |---|---|
 | Transient buffer aliasing kept off without tiled resources tier 2 | `patches/vkd3d-proton/0013-vkd3d-re-engine-keeps-transient-buffer-aliasing-off-without-tiled-resources.patch` |
+| Pipelines Metal cannot build with indirect command buffer support are built without it | `patches/kosmickrisp/0048-kk-render-pipelines-metal-cannot-build-for-icbs-are-built-without.patch` (any game) |
+| Shader translation without x18 traps (`-femulated-tls`) | `scripts/build-vkd3d-proton.sh` (any D3D12 game) |
 | Reserved resources as committed ones without tiled resources (buffers, 3D and 2D) | `patches/vkd3d-proton/0014-vkd3d-without-tiled-resources-every-reserved-resource-is-a-committed-one.patch` (checked with a test program, `build/pragmata-fix/reserved.c`; no game with reserved resources tried) |
 
 ## The crash
@@ -65,9 +67,16 @@ nothing changed"). With a match it logs `RE Engine without tiled resources tier 
 buffer aliasing kept off (<address>)`. `FW_VKD3D_RE_ENGINE_ALIASING_FIX=0` turns it off.
 
 The game creates its D3D12 device before the engine reads the setting, so device creation is
-early enough (checked: the log line comes before the first frame, and the game runs). The
-change is in the game's own render code. PRAGMATA is protected by Denuvo; it did not object in
-any test run.
+early enough (checked: the log line comes before the first frame, and the game runs).
+
+**The byte goes back at the first Present** (log: `RE Engine renderer set up; its code is as it
+was again`). PRAGMATA is protected against changes to its code: with the byte left changed, it
+called a corrupted function pointer about five minutes in, while compiling shaders (exit code
+29 = 0xc000001d, an illegal instruction; the target was each time a different address inside a
+`lea rax,[rip+…]; mov [rcx+…],rax` function-table setup sequence, landing exactly on a
+`0f 0b` (ud2) byte pair: a tamper response, not a translation bug). The jump only matters while
+the renderer device is set up, which is over by the first frame. If a game ever sets up its
+renderer device again later in a session, the aliasing crash could come back; not seen.
 
 ## How it was found (techniques worth keeping)
 
@@ -86,6 +95,29 @@ any test run.
   ids did not change anything.
 - Wine's crash dialog: turn it off during test runs
   (`HKCU\Software\Wine\WineDbg` `ShowCrashDialog`=0) and remove the value afterwards.
+
+## First-time shader compilation (2026-12-07)
+
+A fresh prefix runs RE Engine's shader step on first start; earlier tests had skipped it with a
+filled cache. Two problems showed there, both general:
+
+- **Slow:** a 5 s `sample` showed the five pipeline-creating threads ~90% in `_sigtramp`, called
+  from dxil-spirv's `allocate_in_thread`/`free_in_thread`. That's the thread_local-through-x18
+  trap already measured with Death Stranding 2 (macOS zeroes x18, Wine emulates each read).
+  The emulated-TLS build had stayed a test build; `build-vkd3d-proton.sh` now builds with it
+  and refuses a d3d12core.dll with more than 8 x18 reads (56 before, 4 now, all in libc++abi's
+  exception path). After it, those threads no longer trap at all. One thread in Denuvo's code
+  still faults all the time (~130k faults/s for the process); that is the game's own.
+- **"Fatal D3D error (6, E_OUTOFMEMORY, 0x8007000e)":** not memory. Metal's compiler failed
+  twelve fragment shaders (~160 samples each) with "AGX: second-level indirections not handled
+  in EI uniform ABI" / "Internal error during function compilation", but only because KosmicKrisp
+  builds every render pipeline with indirect command buffer support (patch 0031, for
+  ExecuteIndirect). Reproduced offline with MTL4Compiler on a recorded library
+  (`.finewine-shader-recipes/libs/<hash>.msl.z`: a JSON line, then zlib; strip a trailing NUL):
+  fails with the support on, builds with it off. KK patch 0048 builds such a pipeline again
+  without the support and sends that shader's generated draws down the direct path.
+  macOS's crash report after the dialog (libdispatch "Invalid workloop owner") is the
+  process tearing down, not a separate bug.
 
 ## Reserved resources without tiled resources (patch 0014)
 
