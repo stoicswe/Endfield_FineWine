@@ -20,7 +20,7 @@
 set -euo pipefail
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 . "$REPO/scripts/lib/sources-lock.sh"; lock_load
-MACOS_MIN="15.0"
+MACOS_MIN="26.0"
 export MACOSX_DEPLOYMENT_TARGET="$MACOS_MIN"
 BUILD_DIR="${BUILD_DIR:-$REPO/build}"
 JOBS="${JOBS:-$(sysctl -n hw.ncpu)}"

@@ -153,9 +153,9 @@ PY
               lib/steam-bridge/wine/aarch64-unix/lsteamclient.so; do
     [ -e "$REPO/build/finewine-runtime/$part" ] || { echo "ERROR: the runtime is missing $part" >&2; exit 1; }
   done
-  # Everything that ships, now that FEX and DXMT are in: the runtime runs on macOS 15 and later,
-  # but for the KosmicKrisp driver (macOS 26), which nothing else may be linked to.
-  "$REPO/scripts/lib/check-runtime-compat.sh" "$REPO/build/finewine-runtime" 15.0
+  # Everything that ships, now that FEX and DXMT are in: the runtime runs on macOS 26 and later,
+  # like FineWine.app; nothing may be linked to the KosmicKrisp driver.
+  "$REPO/scripts/lib/check-runtime-compat.sh" "$REPO/build/finewine-runtime" 26.0
   if [ "${SKIP_TESTS:-0}" != "1" ]; then
     log "6/8 Runtime checks"
     "$REPO/scripts/test-finewine-runtime.sh"

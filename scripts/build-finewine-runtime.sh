@@ -53,7 +53,7 @@ REPO="$(cd "$(dirname "$0")/.." && pwd)"
 # (scripts/lib/macos-gated-apis.txt, enforced by scripts/lib/check-runtime-compat.sh in
 # `package`). One part has a newer minimum of its own, macOS 26: the KosmicKrisp driver in
 # lib/kosmickrisp, which that check treats separately.
-MACOS_MIN="15.0"
+MACOS_MIN="26.0"
 export MACOSX_DEPLOYMENT_TARGET="$MACOS_MIN"
 BUILD_DIR="${BUILD_DIR:-$REPO/build}"
 JOBS="${JOBS:-$(sysctl -n hw.ncpu)}"

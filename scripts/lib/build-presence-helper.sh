@@ -6,7 +6,7 @@
 set -euo pipefail
 REPO="$(cd "$(dirname "$0")/../.." && pwd)"
 OUT="${1:?usage: build-presence-helper.sh <runtime folder> [minimum macOS]}"
-MIN="${2:-15.0}"
+MIN="${2:-26.0}"
 DEST="$OUT/lib/wine/aarch64-unix/finewine-presence"
 /usr/bin/clang -arch arm64 -mmacosx-version-min="$MIN" -O2 -fobjc-arc -Wall \
   -o "$DEST" "$REPO/runtime-extras/presence-helper/presence.m" -framework AppKit

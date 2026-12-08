@@ -18,7 +18,7 @@
 # (tested 2026-11-28). patches/mtld3d/0001 gives them the base. The build needs only Rust
 # (Homebrew's rustc and cargo, at least MTLD3D_RUSTC_MIN) and the crates unix/Cargo.lock pins,
 # which cargo fetches from crates.io; no MSVC and no xwin. It is built for an ARM64 Wine that
-# runs x64 code through FEX, the same kind of Wine as FineWine's, and for macOS 15 and later.
+# runs x64 code through FEX, the same kind of Wine as FineWine's, and for macOS 26 and later.
 #
 # Installed into the runtime as
 #     lib/mtld3d/aarch64-windows/d3d9.dll   for 64-bit programs (an ARM64X image)
@@ -143,8 +143,10 @@ cmd_build(){
   done
   echo "applied $n patches"
   # mtld3d's `unix-arm64` make target, without rustup's `+stable`: the toolchain on PATH.
-  # unix/.cargo/config.toml sets MACOSX_DEPLOYMENT_TARGET=15.0, the release's minimum.
-  ( cd "$SRC/unix" && CFLAGS=-DNDEBUG CXXFLAGS=-DNDEBUG \
+  # The deployment target is set here, not left to unix/.cargo/config.toml (15.0 in the
+  # release), which a runner's own MACOSX_DEPLOYMENT_TARGET overrides: FineWine's runtime runs
+  # on macOS 26 and later, and check-runtime-compat.sh holds every file to that.
+  ( cd "$SRC/unix" && MACOSX_DEPLOYMENT_TARGET=26.0 CFLAGS=-DNDEBUG CXXFLAGS=-DNDEBUG \
       cargo rustc --locked --profile "$CARGO_PROFILE" --target "$UNIX_TARGET" \
         -p mtld3d-unix --crate-type cdylib -- -C link-arg=-Wl,-install_name,@rpath/mtld3d.so ) \
     > "$BUILD_DIR/mtld3d-build.log" 2>&1 || die "cargo build failed, see $BUILD_DIR/mtld3d-build.log"

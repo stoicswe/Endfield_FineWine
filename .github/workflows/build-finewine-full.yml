@@ -198,7 +198,7 @@ jobs:
           xcrun metal --version >/dev/null 2>&1 || xcodebuild -downloadComponent MetalToolchain
           xcrun metal --version
 
-      # The libraries the runtime bundles (GnuTLS, Nettle, GMP, FreeType), built for macOS 15 by
+      # The libraries the runtime bundles (GnuTLS, Nettle, GMP, FreeType), built for macOS 26 by
       # scripts/build-finewine-deps.sh from CrossOver's source archive and GNU's Nettle release,
       # both pinned in finewine-sources.lock. Cached as built; the archives as downloaded.
       - name: Cache source archives for the bundled libraries

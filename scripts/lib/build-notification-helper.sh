@@ -8,7 +8,7 @@
 set -euo pipefail
 REPO="$(cd "$(dirname "$0")/../.." && pwd)"
 OUT="${1:?usage: build-notification-helper.sh <runtime folder> [minimum macOS]}"
-MIN="${2:-15.0}"
+MIN="${2:-26.0}"
 APP="$OUT/lib/wine/aarch64-unix/FineWine Notifications.app"
 
 rm -rf "$APP"

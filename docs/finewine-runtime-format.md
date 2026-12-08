@@ -183,8 +183,7 @@ that choice greyed out, and a prefix set to it uses the default: MoltenVK, and W
   `libvulkan_kosmickrisp.dylib` in that folder; `scripts/build-kosmickrisp.sh`). The folder
   holds a Mac library, not Wine DLLs, and is never put on `WINEDLLPATH`: the entry has the
   shape of the others so that one reader serves them all. The library is built for macOS 26,
-  while the rest of the runtime runs on macOS 15, so the app offers KosmicKrisp only on macOS 26
-  or later and only when the entry and the library are both there. With "KosmicKrisp" chosen,
+  like the rest of the runtime, and the app offers KosmicKrisp only when the entry and the library are both there. With "KosmicKrisp" chosen,
   every process of the prefix gets `FINEWINE_VULKAN_DRIVER=kosmickrisp`, and Wine opens
   `<runtime>/lib/kosmickrisp/libvulkan_kosmickrisp.dylib` in place of MoltenVK (runtime patch
   0095; where the library cannot be loaded, Wine says so in one line and uses MoltenVK). The

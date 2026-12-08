@@ -26,7 +26,7 @@ set -euo pipefail
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 . "$REPO/scripts/lib/sources-lock.sh"; lock_load   # CROSSOVER_SOURCES_*, NETTLE_*, SDL2_*, FFMPEG_*, LIBOGG_*, LIBVORBIS_*, LIBTHEORA_*
 BUILD_DIR="${BUILD_DIR:-$REPO/build}"
-MACOS_MIN="15.0"
+MACOS_MIN="26.0"
 export MACOSX_DEPLOYMENT_TARGET="$MACOS_MIN"
 PREFIX="$BUILD_DIR/finewine-deps"
 SRC="$BUILD_DIR/finewine-deps-src"
