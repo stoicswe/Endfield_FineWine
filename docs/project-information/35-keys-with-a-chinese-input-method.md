@@ -138,3 +138,38 @@ child job before ending any of them. `tests/runtime/job-terminate.c` (part of
 every run with `MallocScribble=1`; the fixed one passes. Note for the test: wineserver's kill
 timer holds an ended process for up to about a second, so the test waits 2 s before ending the
 job, or the bug would not show.
+
+## Games switch to the English layout on their own (runtime patch 0142)
+
+The reporter's Mac is in Simplified Chinese and normally uses Pinyin. They switch to ABC to play
+and back afterwards, and sometimes forget. With ABC selected, Wine gives programs an English
+layout (`0x0409`, whatever the system language), so 0061, 0114 and 0140 never come into play.
+With Pinyin left on, W, A, S and D go to Pinyin, as on Windows.
+
+Patch 0142 makes the switch automatic, with nothing for the player to do:
+
+| Situation | What FineWine does |
+|---|---|
+| A game window comes to the front, Mac on an input method (Pinyin, either mode; any other input method) | Switches to the English layout the user used last (normally ABC). Every Wine thread is told at once, so the game's next key is already plain English |
+| Already on ABC (or any keyboard layout) | Nothing |
+| The game leaves the front (Command-Tab, another window, quits) | Switches back to the input method the user had |
+| The user picks Pinyin themselves in the game (chat) | Their choice stands while the game is in front. Keys go through Pinyin as on Windows, and 0140 keeps that from freezing the game |
+| …then back to ABC by hand, then leaves the game | Their original Pinyin comes back |
+| …or leaves the game while still on their own pick | Left as it is |
+| The game is force-quit while switched | The next FineWine program to become active switches back, if the English layout is still selected |
+| Launchers, installers, other windows without GPU drawing | Keep the user's input method, so typing Chinese there works as usual |
+
+A "game window" is one that a game draws into with the GPU: a Metal view made for DXMT, MoltenVK or
+KosmicKrisp, or an OpenGL context. In the 2026-12-08 logs the Metal HUD (which appears with a
+process's first Metal layer) showed up only in Genshin's process, never in the launcher's.
+`FINEWINE_GAME_INPUT_SOURCE=0` turns this off. The restore record is
+`$TMPDIR/org.finewine.game-input-source.plist`.
+
+0142 also stops Wine threads from waiting on the macOS main thread (`dispatch_sync`, no time limit)
+every time the input source changes. The new state comes with the `KEYBOARD_CHANGED` event
+instead, worked out on the main thread.
+
+Checked: `tests/winemac/run-game-input-source.sh` builds the switching code from the patched tree
+against a fake input-source system (20 checks, AddressSanitizer). Not checked: a real switch
+with Pinyin selected, which this development Mac must not do programmatically; a game;
+Command-Tab and full-screen Space transitions on screen.
