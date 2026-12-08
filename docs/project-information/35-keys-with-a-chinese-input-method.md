@@ -119,3 +119,22 @@ well, and the input method's text arrives with the next key.
 - Third-party Chinese input methods (Sogou, WeType, Rime).
 - Pinyin's Shift toggle between Chinese and English: Wine does not pass a lone Shift press to
   the input method, so the toggle may still have to be done from the menu bar or with Caps Lock.
+
+## The launcher after a force-quit (runtime patch 0141)
+
+The same report said the HoYoverse launcher disappeared when the game started, and that after
+the game was closed its menu-bar icon stayed but did nothing. The launcher hides to the system
+tray by its own setting ("keep the launcher open" avoids it), and the tray is the menu-bar icon.
+The dead icon came from the force-quit of the frozen game. The game runs in the launcher's
+job, and ending that job made wineserver stop on
+`Assertion failed: (process->job == job), function terminate_job, file process.c, line 336`,
+which took every program in the prefix with it.
+
+The cause is upstream Wine's `terminate_job`. Ending one process closes its handles, and when
+one of them was the last reference to an ended process further down the job's list, that process
+was freed while the list was being walked. Patch 0141 takes a reference to every process and
+child job before ending any of them. `tests/runtime/job-terminate.c` (part of
+`scripts/test-finewine-runtime.sh`) reproduces it. The old wineserver hit the exact assertion on
+every run with `MallocScribble=1`; the fixed one passes. Note for the test: wineserver's kill
+timer holds an ended process for up to about a second, so the test waits 2 s before ending the
+job, or the bug would not show.

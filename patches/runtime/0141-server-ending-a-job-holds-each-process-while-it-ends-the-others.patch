@@ -1,0 +1,95 @@
+server: ending a job holds each process while it ends the others
+
+terminate_job walked the job's process list (and its child jobs) with the "safe" list
+iteration, which only protects the current entry. Ending a process closes the handles it held.
+When one of those was the last reference to an ended process further down the same job's list,
+that process was destroyed and taken out of the list, and the iteration went on into freed
+memory. wineserver then stopped on
+
+    Assertion failed: (process->job == job), function terminate_job, file process.c, line 336.
+
+and every program in the prefix went with it. It happened when a game started by the HoYoverse
+launcher, which runs its games in a job, was force-quit (report of 2026-12-08): the launcher's
+menu-bar icon stayed but did nothing, as its process had lost wineserver. The bug is upstream
+Wine's (still there in 12.0-rc1).
+
+terminate_job now takes a reference to every child job and every process in the job before it
+ends any of them, and ends each one that is still in the job. If that list cannot be allocated
+it falls back to the old walk.
+
+tests/runtime/job-terminate.c reproduces it: a kill-on-close job, a process in it holding the
+only handle to an ended process further down the list, then the job's last handle closed. Before
+this patch wineserver stopped on the assertion every time (with MallocScribble=1); now the
+holder ends and wineserver goes on.
+
+Generated-by: LLM
+
+--- a/server/process.c
++++ b/server/process.c
+@@ -316,12 +316,36 @@
+     }
+ }
+ 
++/* FineWine: ending a process closes the handles it held, and that can free other objects in
++ * the lists terminate_job walks: an ended process in the same job whose last reference that
++ * was (it leaves the list when it is destroyed), or a child job. The list's "safe" iteration
++ * only protects the current entry, not the next one, so wineserver read freed memory and
++ * stopped on "assert( process->job == job )", which ended every program in the prefix. It
++ * happened when a game started by the HoYoverse launcher (which puts its games in a job) was
++ * force-quit. Each entry is now held by a reference, taken before any of them is ended. */
+ static void terminate_job( struct job *job, int exit_code )
+ {
+-    struct process *process, *next_process;
+-    struct job *j, *next_job;
++    struct process *process, *next_process, **processes;
++    struct job *j, *next_job, **jobs;
++    unsigned int i, count;
+ 
+-    LIST_FOR_EACH_ENTRY_SAFE( j, next_job, &job->child_job_list, struct job, parent_job_entry )
++    count = list_count( &job->child_job_list );
++    if (count && (jobs = malloc( count * sizeof(*jobs) )))
++    {
++        i = 0;
++        LIST_FOR_EACH_ENTRY( j, &job->child_job_list, struct job, parent_job_entry )
++        {
++            assert( j->parent == job );
++            jobs[i++] = (struct job *)grab_object( j );
++        }
++        for (i = 0; i < count; i++)
++        {
++            terminate_job( jobs[i], exit_code );
++            release_object( jobs[i] );
++        }
++        free( jobs );
++    }
++    else LIST_FOR_EACH_ENTRY_SAFE( j, next_job, &job->child_job_list, struct job, parent_job_entry )
+     {
+         assert( j->parent == job );
+ 
+@@ -331,7 +355,25 @@
+     }
+ 
+     job->terminating = 1;
+-    LIST_FOR_EACH_ENTRY_SAFE( process, next_process, &job->process_list, struct process, job_entry )
++    count = list_count( &job->process_list );
++    if (count && (processes = malloc( count * sizeof(*processes) )))
++    {
++        i = 0;
++        LIST_FOR_EACH_ENTRY( process, &job->process_list, struct process, job_entry )
++        {
++            assert( process->job == job );
++            processes[i++] = (struct process *)grab_object( process );
++        }
++        for (i = 0; i < count; i++)
++        {
++            process = processes[i];
++            if (process->job == job && process->running_threads)
++                terminate_process( process, NULL, exit_code );
++            release_object( process );
++        }
++        free( processes );
++    }
++    else LIST_FOR_EACH_ENTRY_SAFE( process, next_process, &job->process_list, struct process, job_entry )
+     {
+         assert( process->job == job );
+         if (process->running_threads) terminate_process( process, NULL, exit_code );

@@ -29,7 +29,10 @@ static int holder(void)
     if (!CreateProcessW(NULL, cmd, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi)) return 2;
     CloseHandle(pi.hThread);
     WaitForSingleObject(pi.hProcess, INFINITE);
-    /* keep pi.hProcess open: it is now the only reference to the ended quick process */
+    /* keep pi.hProcess open. After wineserver's kill timer for the ended quick process has
+     * run out (it holds a reference for up to about a second), that handle is the only
+     * reference left to it. */
+    Sleep(2000);
 
     ready = OpenEventW(EVENT_MODIFY_STATE, FALSE, READY_EVENT);
     if (!ready) return 3;
