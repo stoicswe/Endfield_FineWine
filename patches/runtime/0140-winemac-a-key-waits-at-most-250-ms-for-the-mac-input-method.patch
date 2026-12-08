@@ -1,0 +1,251 @@
+winemac: a key waits at most 250 ms for the Mac input method
+
+Runtime patches 0061 and 0114 hand every key a program receives (while a Mac input method such
+as Pinyin is selected and the program's input method is open) to macOS's input method on the
+main thread, and the program's thread waits for the answer. The wait had no limit. Genshin
+Impact on a Mac in Chinese still froze for good on a key press in the game world with both
+patches in place (report of 2026-12-08); its audio threads went on, so the game's thread was
+stuck, and a wait for the main thread is the one place in the key path where that can happen.
+
+Both key paths (macdrv_ime_process_key for ImeProcessKey, macdrv_send_keydown_to_input_source
+for ImeToAsciiEx) now go through OnMainThreadTimed, a version of OnMainThread that answers
+query events while it waits, as OnMainThread does, but gives up after a time limit. The state
+it shares with the block is on the heap and reference-counted, because the block can still run
+after the caller has returned. After a time-out the key goes to the program as it is (not taken
+by the input method), an error line is logged even with debug channels off, and later keys skip
+the input method until the late call has finished, so they are not queued behind it one 250 ms
+wait at a time.
+
+If the error line shows in a frozen game's log, the input method's answer was the hang; if the
+game freezes without it, the cause is elsewhere.
+
+Generated-by: LLM
+
+--- a/dlls/winemac.drv/cocoa_event.h
++++ b/dlls/winemac.drv/cocoa_event.h
+@@ -61,6 +61,7 @@
+ @end
+ 
+ void OnMainThread(dispatch_block_t block);
++BOOL OnMainThreadTimed(int (^block)(void), NSTimeInterval timeout, int *result);
+ 
+ macdrv_event* macdrv_create_event(int type, WineWindow* window);
+ macdrv_event* macdrv_retain_event(macdrv_event *event);
+--- a/dlls/winemac.drv/cocoa_event.m
++++ b/dlls/winemac.drv/cocoa_event.m
+@@ -24,6 +24,9 @@
+ #include <sys/types.h>
+ #include <sys/event.h>
+ #include <sys/time.h>
++#include <stdatomic.h>
++#include <stdlib.h>
++#include <time.h>
+ 
+ #import "cocoa_event.h"
+ #import "cocoa_app.h"
+@@ -492,9 +495,111 @@
+     }
+ }
+ }
++
++
++/* FineWine: what OnMainThreadTimed shares with its block. Both hold a reference, because the
++ * block can run after the caller has given up and returned. */
++struct timed_call
++{
++    atomic_int refs;
++    atomic_int finished;
++    int result;
++};
+ 
++static void timed_call_release(struct timed_call *call)
++{
++    if (atomic_fetch_sub(&call->refs, 1) == 1) free(call);
++}
+ 
+ /***********************************************************************
++ *              OnMainThreadTimed
++ *
++ * FineWine: like OnMainThread, but waits at most timeout seconds. Returns TRUE, and the
++ * block's result in *result, if the block finished in time. On FALSE the block is still queued
++ * or running on the main thread and finishes later on its own; its result is dropped, so it
++ * must not write to the caller's stack. Query events are answered while waiting, as in
++ * OnMainThread.
++ */
++BOOL OnMainThreadTimed(int (^block)(void), NSTimeInterval timeout, int *result)
++{
++@autoreleasepool
++{
++    NSMutableDictionary* threadDict = [[NSThread currentThread] threadDictionary];
++    WineEventQueue* queue = threadDict[WineEventQueueThreadDictionaryKey];
++    dispatch_semaphore_t semaphore = NULL;
++    struct timed_call *call;
++    uint64_t deadline;
++    BOOL done;
++
++    if (!(call = calloc(1, sizeof(*call))))
++    {
++        __block int ret = 0;
++        OnMainThread(^{ ret = block(); });
++        if (result) *result = ret;
++        return TRUE;
++    }
++    atomic_init(&call->refs, 2);
++    atomic_init(&call->finished, 0);
++
++    if (!queue)
++    {
++        semaphore = dispatch_semaphore_create(0);
++        dispatch_retain(semaphore);
++    }
++
++    deadline = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) + (uint64_t)(timeout * NSEC_PER_SEC);
++    OnMainThreadAsync(^{
++        call->result = block();
++        atomic_store(&call->finished, 1);
++        if (queue)
++            [queue signalEventAvailable];
++        else
++        {
++            dispatch_semaphore_signal(semaphore);
++            dispatch_release(semaphore);
++        }
++        timed_call_release(call);
++    });
++
++    if (queue)
++    {
++        while (!atomic_load(&call->finished))
++        {
++            @autoreleasepool
++            {
++                MacDrvEvent* macDrvEvent;
++                struct kevent kev;
++                struct timespec wait;
++                uint64_t now;
++
++                while (!atomic_load(&call->finished) &&
++                       (macDrvEvent = [queue getEventMatchingMask:event_mask_for_type(QUERY_EVENT)]))
++                {
++                    queue->event_handler(macDrvEvent->event);
++                }
++
++                if (atomic_load(&call->finished)) break;
++                now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
++                if (now >= deadline) break;
++                wait.tv_sec = (deadline - now) / NSEC_PER_SEC;
++                wait.tv_nsec = (deadline - now) % NSEC_PER_SEC;
++                kevent(queue->kq, NULL, 0, &kev, 1, &wait);
++            }
++        }
++    }
++    else
++        dispatch_semaphore_wait(semaphore, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(timeout * NSEC_PER_SEC)));
++
++    done = atomic_load(&call->finished) != 0;
++    if (done && result) *result = call->result;
++    if (semaphore) dispatch_release(semaphore);
++    timed_call_release(call);
++    return done;
++}
++}
++
++
++/***********************************************************************
+  *              macdrv_create_event_queue
+  *
+  * Register this thread with the application on the main thread, and set
+--- a/dlls/winemac.drv/cocoa_window.m
++++ b/dlls/winemac.drv/cocoa_window.m
+@@ -26,6 +26,7 @@
+ #import <Metal/Metal.h>
+ #import <QuartzCore/QuartzCore.h>
+ #include <dlfcn.h>
++#include <stdatomic.h>
+ 
+ #import "cocoa_window.h"
+ 
+@@ -4408,7 +4409,35 @@
+ 
+     return result;
+ }
++
++/* FineWine: how long a Wine thread waits for macOS's input method to say whether it takes a
++ * key (runtime patch 0140). Normally it answers in a few milliseconds. When it does not, the
++ * key goes to the program as it is, rather than the program's thread (often a game's only
++ * thread) waiting for good, and keys skip the input method until that answer has come. */
++static const NSTimeInterval ime_answer_timeout = 0.25;
++static atomic_int ime_calls_in_flight;
++
++static int ime_key_call(int (^block)(void), const char *what, int keyc)
++{
++    int ret = 0;
++
++    /* an earlier key is still with the input method: do not queue another behind it */
++    if (atomic_load(&ime_calls_in_flight) > 0) return 0;
+ 
++    atomic_fetch_add(&ime_calls_in_flight, 1);
++    if (!OnMainThreadTimed(^{
++            int r = block();
++            atomic_fetch_sub(&ime_calls_in_flight, 1);
++            return r;
++        }, ime_answer_timeout, &ret))
++    {
++        ERR("FineWine: the Mac input method did not answer within %.0f ms (%s, key %#x); "
++            "keys go to the program directly until it does\n", ime_answer_timeout * 1000, what, keyc);
++        ret = 0;
++    }
++    return ret;
++}
++
+ /***********************************************************************
+  *              macdrv_ime_process_key
+  *
+@@ -4425,9 +4454,8 @@
+  */
+ int macdrv_ime_process_key(int keyc, unsigned int flags, int repeat)
+ {
+-    __block int ret = 0;
+-
+-    OnMainThread(^{
++    return ime_key_call(^int{
++        int ret = 0;
+         WineWindow* window = (WineWindow*)[NSApp keyWindow];
+         if (![window isKindOfClass:[WineWindow class]])
+         {
+@@ -4467,9 +4495,8 @@
+             [finewine_inserted_text release];
+             finewine_inserted_text = nil;
+         }
+-    });
+-
+-    return ret;
++        return ret;
++    }, "process key", keyc);
+ }
+ 
+ /***********************************************************************
+@@ -4481,9 +4508,8 @@
+  */
+ bool macdrv_send_keydown_to_input_source(int keyc, unsigned int flags, int repeat)
+ {
+-    __block bool ret;
+-
+-    OnMainThread(^{
++    return ime_key_call(^int{
++        bool ret;
+         WineWindow* window = (WineWindow*)[NSApp keyWindow];
+         if (![window isKindOfClass:[WineWindow class]])
+         {
+@@ -4514,9 +4540,8 @@
+         }
+         else
+             ret = false;
+-    });
+-
+-    return ret;
++        return (int)ret;
++    }, "key down", keyc) != 0;
+ }
+ 
+ void macdrv_clear_ime_text(void)

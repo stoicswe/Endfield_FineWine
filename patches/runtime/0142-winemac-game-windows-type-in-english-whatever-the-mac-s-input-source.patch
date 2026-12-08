@@ -1,0 +1,505 @@
+winemac: game windows type in English, whatever the Mac's input source
+
+On a Mac whose input source is an input method (Pinyin and the other Chinese input methods,
+Japanese, Korean...), Wine gives programs an input-method keyboard layout, and a game's W, A, S
+and D go to the input method, as on Windows. Players on Chinese Macs switch to ABC before
+playing and back afterwards, and forgetting to means keys that do nothing or, before runtime
+patch 0140, a game that froze.
+
+FineWine now does that switch itself. While a window that a game draws into with the GPU (a
+Metal view made for DXMT, MoltenVK or KosmicKrisp, or an OpenGL context) is the key window of
+the active app, and the Mac's input source is an input method, the Mac is switched to the
+user's English layout: the ASCII-capable layout they used last, normally ABC. Every Wine thread
+is told at once, so the game gets the English keyboard layout and no key goes near the input
+method. When that window stops being key, or the game leaves the front or quits, the input
+method comes back if the user is still on (or back on) the English layout. A source the user
+picks themselves while the game is in front (an input method, to type in chat) is never
+switched back while the game stays in front; its keys go through the input method as on
+Windows, and runtime patch 0140 keeps that from freezing the game. If the game leaves the front
+while they are on a source of their own choosing, it is left as it is. With ABC
+already selected nothing happens. Launchers and other windows without GPU drawing keep the
+user's input method.
+
+If the game's process ends without restoring (Force Quit), a record in the user's temporary
+folder (org.finewine.game-input-source.plist: the source to restore, the one selected, the
+process) lets the next FineWine program that becomes active restore it, provided the selected
+layout is still the current one.
+
+It is the same for every language. Any input method that composes text counts: the Chinese
+ones (Pinyin, Shuangpin, Wubi, Zhuyin, Cangjie, Cantonese, and third-party ones such as Sogou,
+WeType or Rime), Japanese, Korean, Vietnamese, Indic and the rest. An input method's own Roman
+mode types as it is and is left alone, and so are plain keyboard layouts of any language
+(Russian, Greek, Arabic, Hebrew, AZERTY, QWERTZ...): games get those as on Windows. The layout
+a game gets is the ASCII-capable one the user used last (ABC, U.S., AZERTY, QWERTZ, Dvorak...),
+provided it is enabled; else the layout the input method types with; else any enabled
+ASCII-capable layout; else an input method's Roman mode (Japanese has one). With none of those
+enabled nothing is switched. Restoring looks an input source up among the enabled ones, then
+among all installed ones, as an input method's mode can be missing from the first list.
+
+FINEWINE_GAME_INPUT_SOURCE=0 turns this off.
+
+Also: a KEYBOARD_CHANGED event now carries whether the new input source is an open input
+method, worked out on the main thread when the event is made. Each Wine thread used to ask the
+main thread with dispatch_sync on every input-source change, a wait with no time limit that
+does not answer the main thread's queries; with the switch above, input-source changes are
+routine.
+
+tests/winemac/game-input-source.m checks the switching logic, compiled from this file, against
+a fake input-source system (77 checks): fourteen input methods of several languages, fourteen
+plain layouts, Roman mode, the user's own English layout (AZERTY, QWERTZ), the fallbacks, a
+mode listed only among installed sources, the user switching by hand while in a game, ABC
+already selected, a launcher window, and restoring after a process that ended.
+
+Generated-by: LLM
+
+--- a/dlls/winemac.drv/cocoa_app.h
++++ b/dlls/winemac.drv/cocoa_app.h
+@@ -112,6 +112,7 @@
+ @property (nonatomic) NSTimeInterval lastSetCursorPositionTime;
+ 
+     + (WineApplicationController*) sharedController;
++    - (void) keyboardSelectionDidChange:(BOOL)force;
+ 
+     - (void) transformProcessToForeground:(BOOL)activateIfTransformed;
+     - (void) tryToActivateIgnoringOtherApps:(BOOL)ignore;
+@@ -169,6 +170,7 @@
+ 
+ 
+ void OnMainThreadAsync(dispatch_block_t block);
++void macdrv_finewine_game_window_state_changed(void);
+ 
+ /* FineWine: the overlay shown while a program compiles Metal shaders (cocoa_shaderoverlay.m).
+  * Called once on the main thread when Cocoa has finished launching. */
+--- a/dlls/winemac.drv/cocoa_app.m
++++ b/dlls/winemac.drv/cocoa_app.m
+@@ -49,7 +49,274 @@
+ static NSString* const WineActivatingAppPrefixKey = @"ActivatingAppPrefix";
+ static NSString* const WineActivatingAppConfigDirKey = @"ActivatingAppConfigDir";
+ 
++static bool macdrv_input_source_is_open_ime(TISInputSourceRef input_source);
+ 
++
++/***********************************************************************
++ * FineWine: game windows type in English (runtime patch 0142)
++ *
++ * On a Mac whose input source is an input method (Pinyin, Shuangpin, Wubi, Japanese, Korean
++ * and so on), Wine gives programs an input-method keyboard layout, and a game's W, A, S and D
++ * go to the input method, as on Windows. Players switch to ABC before playing and back after.
++ * FineWine does that for them: while a window a game draws into with the GPU (Metal, through
++ * DXMT, MoltenVK or KosmicKrisp, or OpenGL) is the key window of the active app, the Mac's
++ * input source is a layout that types ASCII letters: the one the user used last (ABC, U.S.,
++ * AZERTY, QWERTZ, Dvorak...), with fallbacks (finewine_copy_game_source). This holds for any
++ * language's input method; plain keyboard layouts of any language are left alone. When that
++ * window stops being key, or the game leaves the front or quits, the input method they had
++ * comes back if the layout chosen for the game is still selected.
++ * If the user switches to an input method while the game is in front (to type in chat), that
++ * choice stands while the game is in front; see finewine_game_input_source_changed.
++ *
++ * A record in the user's temporary folder names the input source to restore and the process
++ * that switched. If that process ends without restoring it (Force Quit), the next FineWine
++ * program that becomes active restores it.
++ *
++ * FINEWINE_GAME_INPUT_SOURCE=0 turns this off. Main thread only.
++ */
++static BOOL finewine_game_input_engaged;
++static CFStringRef finewine_game_saved_source;     /* ID of the user's input method */
++static CFStringRef finewine_game_selected_source;  /* ID of the layout selected for the game */
++
++static BOOL finewine_game_input_enabled(void)
++{
++    static int enabled = -1;
++    if (enabled < 0)
++    {
++        const char *value = getenv("FINEWINE_GAME_INPUT_SOURCE");
++        enabled = !(value && value[0] == '0');
++    }
++    return enabled;
++}
++
++static NSString* finewine_game_input_record_path(void)
++{
++    return [NSTemporaryDirectory() stringByAppendingPathComponent:@"org.finewine.game-input-source.plist"];
++}
++
++static CFStringRef finewine_copy_source_id(TISInputSourceRef source)
++{
++    CFStringRef sourceID = source ? TISGetInputSourceProperty(source, kTISPropertyInputSourceID) : NULL;
++    return sourceID ? CFRetain(sourceID) : NULL;
++}
++
++static BOOL finewine_current_source_is(CFStringRef sourceID)
++{
++    TISInputSourceRef current = TISCopyCurrentKeyboardInputSource();
++    CFStringRef currentID = current ? TISGetInputSourceProperty(current, kTISPropertyInputSourceID) : NULL;
++    BOOL ret = currentID && sourceID && CFEqual(currentID, sourceID);
++    if (current) CFRelease(current);
++    return ret;
++}
++
++static BOOL finewine_select_source_with_id(CFStringRef sourceID)
++{
++    NSDictionary* properties;
++    CFArrayRef sources;
++    BOOL ret = NO;
++    int all;
++
++    if (!sourceID) return NO;
++    properties = @{ (NSString*)kTISPropertyInputSourceID : (NSString*)sourceID };
++    /* enabled sources first; an input method's mode can be missing from that list while its
++     * input method is enabled, so then all installed ones */
++    for (all = 0; all < 2 && !ret; all++)
++    {
++        if ((sources = TISCreateInputSourceList((CFDictionaryRef)properties, all)))
++        {
++            if (CFArrayGetCount(sources))
++                ret = TISSelectInputSource((TISInputSourceRef)CFArrayGetValueAtIndex(sources, 0)) == noErr;
++            CFRelease(sources);
++        }
++    }
++    return ret;
++}
++
++static BOOL finewine_property_is_true(TISInputSourceRef source, CFStringRef key)
++{
++    CFBooleanRef value = TISGetInputSourceProperty(source, key);
++    return value && CFGetTypeID(value) == CFBooleanGetTypeID() && CFBooleanGetValue(value);
++}
++
++/* An enabled, selectable keyboard layout that types ASCII letters: ABC, U.S., British,
++ * AZERTY, QWERTZ, Dvorak, Colemak and so on. */
++static BOOL finewine_is_usable_ascii_layout(TISInputSourceRef source)
++{
++    CFStringRef type = source ? TISGetInputSourceProperty(source, kTISPropertyInputSourceType) : NULL;
++    return type && CFEqual(type, kTISTypeKeyboardLayout) &&
++           finewine_property_is_true(source, kTISPropertyInputSourceIsASCIICapable) &&
++           finewine_property_is_true(source, kTISPropertyInputSourceIsEnabled) &&
++           finewine_property_is_true(source, kTISPropertyInputSourceIsSelectCapable);
++}
++
++/* What a game window gets, whatever the language: the ASCII-capable layout the user used last;
++ * else the layout the current input method types with; else any enabled ASCII-capable layout;
++ * else an input method's own Roman mode (Japanese has one). NULL when the Mac has none of these
++ * enabled: then nothing is switched. */
++static TISInputSourceRef finewine_copy_game_source(void)
++{
++    TISInputSourceRef source;
++    CFArrayRef list;
++    CFIndex i;
++
++    if ((source = TISCopyCurrentASCIICapableKeyboardLayoutInputSource()))
++    {
++        if (finewine_is_usable_ascii_layout(source)) return source;
++        CFRelease(source);
++    }
++    if ((source = TISCopyCurrentKeyboardLayoutInputSource()))
++    {
++        if (finewine_is_usable_ascii_layout(source)) return source;
++        CFRelease(source);
++    }
++    if ((list = TISCreateASCIICapableInputSourceList()))
++    {
++        for (i = 0, source = NULL; i < CFArrayGetCount(list) && !source; i++)
++        {
++            TISInputSourceRef candidate = (TISInputSourceRef)CFArrayGetValueAtIndex(list, i);
++            if (finewine_is_usable_ascii_layout(candidate)) source = (TISInputSourceRef)CFRetain(candidate);
++        }
++        CFRelease(list);
++        if (source) return source;
++    }
++    {
++        NSDictionary* roman = @{ (NSString*)kTISPropertyInputModeID : @"com.apple.inputmethod.Roman" };
++        if ((list = TISCreateInputSourceList((CFDictionaryRef)roman, false)))
++        {
++            for (i = 0, source = NULL; i < CFArrayGetCount(list) && !source; i++)
++            {
++                TISInputSourceRef candidate = (TISInputSourceRef)CFArrayGetValueAtIndex(list, i);
++                if (finewine_property_is_true(candidate, kTISPropertyInputSourceIsSelectCapable))
++                    source = (TISInputSourceRef)CFRetain(candidate);
++            }
++            CFRelease(list);
++            if (source) return source;
++        }
++    }
++    return NULL;
++}
++
++static void finewine_game_input_forget(void)
++{
++    if (finewine_game_saved_source) CFRelease(finewine_game_saved_source);
++    if (finewine_game_selected_source) CFRelease(finewine_game_selected_source);
++    finewine_game_saved_source = finewine_game_selected_source = NULL;
++    finewine_game_input_engaged = NO;
++    [[NSFileManager defaultManager] removeItemAtPath:finewine_game_input_record_path() error:NULL];
++}
++
++/* Restores the input method of a FineWine process that ended while its game was in front. */
++static void finewine_game_input_restore_orphaned(void)
++{
++    NSString* path = finewine_game_input_record_path();
++    NSDictionary* record = [NSDictionary dictionaryWithContentsOfFile:path];
++    NSString *saved, *selected;
++    pid_t pid;
++
++    if (!record) return;
++    pid = [record[@"pid"] intValue];
++    if (pid == getpid()) return;
++    if (pid > 0 && (kill(pid, 0) == 0 || errno == EPERM)) return;  /* its game is still running */
++
++    saved = record[@"saved"];
++    selected = record[@"selected"];
++    if ([saved isKindOfClass:[NSString class]] && [selected isKindOfClass:[NSString class]] &&
++        finewine_current_source_is((CFStringRef)selected))
++    {
++        TRACE("restoring %s, left selected by ended process %d\n", [saved UTF8String], pid);
++        finewine_select_source_with_id((CFStringRef)saved);
++    }
++    [[NSFileManager defaultManager] removeItemAtPath:path error:NULL];
++}
++
++static void macdrv_finewine_update_game_input_source(void)
++{
++    NSWindow* key = [NSApp keyWindow];
++    BOOL want = finewine_game_input_enabled() && [NSApp isActive] &&
++                [key isKindOfClass:[WineWindow class]] && [(WineWindow*)key finewineDrawsWithGPU];
++
++    if (want && !finewine_game_input_engaged)
++    {
++        TISInputSourceRef current = TISCopyCurrentKeyboardInputSource(), english;
++
++        /* Any input method that composes text: Chinese (Pinyin, Shuangpin, Wubi, Zhuyin,
++         * Cangjie, Sogou, WeType, Rime...), Japanese, Korean, Vietnamese, Indic and the rest.
++         * Plain keyboard layouts (Russian, Greek, Arabic, Hebrew, AZERTY...) are left as they
++         * are: games get them as on Windows, and an input method's Roman mode types as it is. */
++        if (current && macdrv_input_source_is_open_ime(current) && (english = finewine_copy_game_source()))
++        {
++            if (TISSelectInputSource(english) == noErr)
++            {
++                finewine_game_saved_source = finewine_copy_source_id(current);
++                finewine_game_selected_source = finewine_copy_source_id(english);
++                finewine_game_input_engaged = YES;
++                if (finewine_game_saved_source && finewine_game_selected_source)
++                {
++                    [@{ @"saved" : (NSString*)finewine_game_saved_source,
++                        @"selected" : (NSString*)finewine_game_selected_source,
++                        @"pid" : @(getpid()) } writeToFile:finewine_game_input_record_path() atomically:YES];
++                }
++                TRACE("game window in front: %s -> %s\n",
++                      [(NSString*)finewine_game_saved_source UTF8String],
++                      [(NSString*)finewine_game_selected_source UTF8String]);
++                /* tell every Wine thread now (KEYBOARD_CHANGED): the game's keyboard layout
++                 * becomes the English one before its next key, not when macOS gets round to
++                 * its own notification */
++                [[WineApplicationController sharedController] keyboardSelectionDidChange:YES];
++            }
++            else
++                WARN("could not select the English layout for a game window\n");
++            CFRelease(english);
++        }
++        if (current) CFRelease(current);
++    }
++    else if (!want && finewine_game_input_engaged)
++    {
++        /* the user may have picked another input source meanwhile: then theirs stands */
++        if (finewine_current_source_is(finewine_game_selected_source))
++        {
++            TRACE("game window left the front: back to %s\n", [(NSString*)finewine_game_saved_source UTF8String]);
++            finewine_select_source_with_id(finewine_game_saved_source);
++        }
++        finewine_game_input_forget();
++    }
++
++    if (!finewine_game_input_engaged && [NSApp isActive])
++        finewine_game_input_restore_orphaned();
++}
++
++/* The input source changed while a game is in front. A source the user picks themselves (an
++ * input method, to type in the game's chat) is theirs: FineWine does not switch it back while
++ * the game stays in front. Their input method keys go through the input method as on Windows,
++ * and runtime patch 0140 keeps that from freezing the game. Nothing is forgotten either: when
++ * the game leaves the front, the input method they had before the game comes back if they are
++ * on the English layout again, and whatever else they picked is left as it is
++ * (macdrv_finewine_update_game_input_source). */
++static void finewine_game_input_source_changed(void)
++{
++    if (finewine_game_input_engaged && !finewine_current_source_is(finewine_game_selected_source))
++        TRACE("input source picked by the user while a game is in front; it stands\n");
++}
++
++/* Called when the key window, the active app, or a window's GPU drawing may have changed. The
++ * update runs once on the main queue's next turn, so that focus moving between two windows (one
++ * resigns key before the other becomes key) does not switch the input source back and forth. */
++void macdrv_finewine_game_window_state_changed(void)
++{
++    static BOOL pending;
++
++    if (!finewine_game_input_enabled()) return;
++    dispatch_async(dispatch_get_main_queue(), ^{
++        if (pending) return;
++        pending = YES;
++        dispatch_async(dispatch_get_main_queue(), ^{
++            pending = NO;
++            macdrv_finewine_update_game_input_source();
++        });
++    });
++}
++
++
+ #if !defined(MAC_OS_VERSION_14_0) || MAC_OS_X_VERSION_MAX_ALLOWED < MAC_OS_VERSION_14_0
+ @interface NSApplication (CooperativeActivationSelectorsForOldSDKs)
+ 
+@@ -1028,6 +1295,8 @@
+     {
+         TISInputSourceRef inputSource, inputSourceLayout;
+ 
++        finewine_game_input_source_changed();
++
+         if (!force)
+         {
+             NSTextInputContext* context = [NSTextInputContext currentInputContext];
+@@ -1067,6 +1336,10 @@
+                 event->keyboard_changed.iso_keyboard = (KBGetLayoutType(self.keyboardType) == kKeyboardISO);
+                 event->keyboard_changed.uchr = CFDataCreateCopy(NULL, uchr);
+                 event->keyboard_changed.input_source = (TISInputSourceRef)CFRetain(inputSource);
++                /* FineWine: worked out here, on the main thread. Each Wine thread used to ask the
++                 * main thread for it with dispatch_sync, which has no time limit and does not
++                 * answer the main thread's own queries, every time the input source changed. */
++                event->keyboard_changed.ime_open = inputSource && macdrv_input_source_is_open_ime(inputSource);
+ 
+                 if (event->keyboard_changed.uchr)
+                 {
+@@ -3358,6 +3631,7 @@
+         NSDictionary* modesToRealize = [latentDisplayModes autorelease];
+ 
+         TRACE("\n");
++        macdrv_finewine_game_window_state_changed();  /* FineWine: runtime patch 0142 */
+ 
+         latentDisplayModes = [[NSMutableDictionary alloc] init];
+         for (displayID in modesToRealize)
+@@ -3406,6 +3680,7 @@
+         WineWindow* window;
+ 
+         TRACE("\n");
++        macdrv_finewine_game_window_state_changed();  /* FineWine: runtime patch 0142 */
+ 
+         NtUserClipCursor(NULL);
+ 
+@@ -3900,16 +4175,24 @@
+     return ret;
+ }
+ 
++/* FineWine: whether an input source is an input method that is open (not a plain keyboard
++ * layout, and not an input method's Roman mode). Main thread only. */
++static bool macdrv_input_source_is_open_ime(TISInputSourceRef input_source)
++{
++    CFStringRef type = TISGetInputSourceProperty(input_source, kTISPropertyInputSourceType);
++    CFStringRef mode = TISGetInputSourceProperty(input_source, kTISPropertyInputModeID);
++
++    return type && !CFEqual(type, kTISTypeKeyboardLayout) &&
++           (!mode || !CFEqual(mode, CFSTR("com.apple.inputmethod.Roman")));
++}
++
+ bool macdrv_get_ime_open_status(TISInputSourceRef input_source)
+ {
+     __block bool ret;
+ 
++    if ([NSThread isMainThread]) return macdrv_input_source_is_open_ime(input_source);
+     dispatch_sync(dispatch_get_main_queue(), ^{
+-        CFStringRef type = TISGetInputSourceProperty(input_source, kTISPropertyInputSourceType);
+-        CFStringRef mode = TISGetInputSourceProperty(input_source, kTISPropertyInputModeID);
+-
+-        ret = !CFEqual(type, kTISTypeKeyboardLayout) &&
+-              (!mode || !CFEqual(mode, CFSTR("com.apple.inputmethod.Roman")));
++        ret = macdrv_input_source_is_open_ime(input_source);
+     });
+ 
+     return ret;
+--- a/dlls/winemac.drv/cocoa_window.h
++++ b/dlls/winemac.drv/cocoa_window.h
+@@ -134,5 +134,6 @@
+     - (void) finewineRequestClose;
+     - (void) finewineRequestMinimize;
+     - (void) finewineRequestMaximize:(BOOL)maximize;
++    - (BOOL) finewineDrawsWithGPU;
+ 
+ @end
+--- a/dlls/winemac.drv/cocoa_window.m
++++ b/dlls/winemac.drv/cocoa_window.m
+@@ -519,6 +519,8 @@
+     - (void) addGLContext:(WineOpenGLContext*)context
+     {
+         BOOL hadContext = _everHadGLContext;
++
++        macdrv_finewine_game_window_state_changed();  /* FineWine: runtime patch 0142 */
+         if (!glContexts)
+             glContexts = [[NSMutableArray alloc] init];
+         if (!pendingGlContexts)
+@@ -644,6 +646,7 @@
+         [self setAutoresizesSubviews:YES];
+         [self addSubview:view positioned:NSWindowBelow relativeTo:nil];
+         _metalView = view;
++        macdrv_finewine_game_window_state_changed();  /* FineWine: runtime patch 0142 */
+         if (((WineWindow*)self.window).compositesAlpha)
+         {
+             [view updateCompositesAlpha];
+@@ -1006,6 +1009,16 @@
+ 
+ 
+ @implementation WineWindow
++
++    /* FineWine: a game draws into this window with the GPU (a Metal view made for DXMT,
++     * MoltenVK or KosmicKrisp, or an OpenGL context). Its keys then go to the game as typed on
++     * the English layout (runtime patch 0142, cocoa_app.m). */
++    - (BOOL) finewineDrawsWithGPU
++    {
++        WineContentView* view = [self contentView];
++        return [view isKindOfClass:[WineContentView class]] &&
++               ([view hasMetalDescendant] || view.everHadGLContext);
++    }
+ 
+     static WineWindow* causing_becomeKeyWindow;
+ 
+@@ -3058,6 +3071,7 @@
+ 
+     - (void)windowDidBecomeKey:(NSNotification *)notification
+     {
++        macdrv_finewine_game_window_state_changed();  /* FineWine: runtime patch 0142 */
+         WineApplicationController* controller = [WineApplicationController sharedController];
+         NSEvent* event = [controller lastFlagsChanged];
+ 
+@@ -3192,6 +3206,7 @@
+ 
+     - (void)windowDidResignKey:(NSNotification *)notification
+     {
++        macdrv_finewine_game_window_state_changed();  /* FineWine: runtime patch 0142 */
+         TRACE("win %p/%p\n", self.hwnd, self);
+ 
+         /* FineWine: its menus leave the Mac's menu bar unless another of its windows takes over */
+@@ -4153,6 +4168,7 @@
+     OnMainThread(^{
+         [view removeFromSuperview];
+         [view release];
++        macdrv_finewine_game_window_state_changed();  /* FineWine: runtime patch 0142 */
+     });
+ }
+ 
+--- a/dlls/winemac.drv/keyboard.c
++++ b/dlls/winemac.drv/keyboard.c
+@@ -1037,7 +1037,7 @@
+     thread_data->keyboard_type = event->keyboard_changed.keyboard_type;
+     thread_data->iso_keyboard = event->keyboard_changed.iso_keyboard;
+     thread_data->active_keyboard_layout = macdrv_get_hkl_from_source(event->keyboard_changed.input_source);
+-    thread_data->ime_open = macdrv_get_ime_open_status(event->keyboard_changed.input_source);
++    thread_data->ime_open = event->keyboard_changed.ime_open;
+     thread_data->dead_key_state = 0;
+ 
+     macdrv_compute_keyboard_layout(thread_data);
+--- a/dlls/winemac.drv/macdrv_cocoa.h
++++ b/dlls/winemac.drv/macdrv_cocoa.h
+@@ -343,6 +343,7 @@
+             CGEventSourceKeyboardType   keyboard_type;
+             bool                        iso_keyboard;
+             TISInputSourceRef           input_source;
++            bool                        ime_open;   /* FineWine: see macdrv_input_source_is_open_ime */
+         }                                           keyboard_changed;
+         struct {
+             struct macdrv_query *query;

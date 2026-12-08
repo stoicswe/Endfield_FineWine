@@ -1,7 +1,8 @@
 # Game keys with a Chinese input method
 
-Status on 2026-12-04: **fixed (runtime patches 0061 and 0114), checked by a test program; not tried
-with a game or with Pinyin selected.**
+Status on 2026-12-08: **Genshin still froze with 0061 and 0114. Runtime patch 0140 caps the wait for
+the Mac input method at 250 ms (built, uncommitted, not tried with a game).** Earlier fixes (0061,
+0114) were checked by a test program only.
 
 ## What was reported
 
@@ -80,6 +81,35 @@ Petit Planet's symptom fits Pinyin's Chinese mode taking W/A/S/D for its own typ
 how Windows and CrossOver behave too: switch to English mode (or ABC) while playing. Not
 confirmed either.
 
+## Second follow-up: still frozen with 0114 (runtime patch 0140)
+
+A log bundle of 2026-12-08 (nightly-8861a18, which has 0061 and 0114; same Mac) showed the freeze
+again, and showed that the reading above was wrong. The `IMKCFRunLoopWakeUpReliable` line does
+not mark a key press. It also appears in launcher processes that never froze, Genshin kept
+loading for 28 s after it, and macOS rebuilt the app's menu 35 ms later. It marks the app
+becoming active. The real hang came after the game entered its world (23:55:14): the game's
+input library loaded its keyboard maps at 23:55:16.9, the game's log stops at 23:55:18.9, and its
+voice library's audio threads kept logging until at least 23:55:51. So the process was alive and
+the game's thread was stuck.
+
+In the key path, the one place a game thread can wait without limit is the hand-over to the
+Mac input method. 0061 runs it on the macOS main thread and waits for the answer, and 0114 did
+not change that wait. Patch 0140 gives that wait a limit (`OnMainThreadTimed`, 250 ms) in both
+key paths. When it runs out, the key goes to the game as it is, and later keys skip the input
+method until the late answer has come, so they are not queued behind it. It also logs:
+
+    FineWine: the Mac input method did not answer within 250 ms (process key, key 0xd); keys go to the program directly until it does
+
+That line is logged even with debug logging off. If a frozen game's log has it, the input method
+was the hang; if the game still freezes and the line is missing, the cause is elsewhere. One
+possibility is the game detaching the window from the input method, in which case the key never
+reaches this path. The timed wait's ownership rules (a late answer must not touch freed memory)
+were checked by a standalone program under AddressSanitizer: a fast answer, a 1.5 s stall, a key
+during the stall and a key afterwards.
+
+Side effect: if the input method answers late but does take the key, the game gets the key as
+well, and the input method's text arrives with the next key.
+
 ## Not checked
 
 - A game. None of this was tried in Genshin, Zenless Zone Zero or Palworld.
@@ -89,3 +119,88 @@ confirmed either.
 - Third-party Chinese input methods (Sogou, WeType, Rime).
 - Pinyin's Shift toggle between Chinese and English: Wine does not pass a lone Shift press to
   the input method, so the toggle may still have to be done from the menu bar or with Caps Lock.
+
+## The launcher after a force-quit (runtime patch 0141)
+
+The same report said the HoYoverse launcher disappeared when the game started, and that after
+the game was closed its menu-bar icon stayed but did nothing. The launcher hides to the system
+tray by its own setting ("keep the launcher open" avoids it), and the tray is the menu-bar icon.
+The dead icon came from the force-quit of the frozen game. The game runs in the launcher's
+job, and ending that job made wineserver stop on
+`Assertion failed: (process->job == job), function terminate_job, file process.c, line 336`,
+which took every program in the prefix with it.
+
+The cause is upstream Wine's `terminate_job`. Ending one process closes its handles, and when
+one of them was the last reference to an ended process further down the job's list, that process
+was freed while the list was being walked. Patch 0141 takes a reference to every process and
+child job before ending any of them. `tests/runtime/job-terminate.c` (part of
+`scripts/test-finewine-runtime.sh`) reproduces it. The old wineserver hit the exact assertion on
+every run with `MallocScribble=1`; the fixed one passes. Note for the test: wineserver's kill
+timer holds an ended process for up to about a second, so the test waits 2 s before ending the
+job, or the bug would not show.
+
+## Games switch to the English layout on their own (runtime patch 0142)
+
+The reporter's Mac is in Simplified Chinese and normally uses Pinyin. They switch to ABC to play
+and back afterwards, and sometimes forget. With ABC selected, Wine gives programs an English
+layout (`0x0409`, whatever the system language), so 0061, 0114 and 0140 never come into play.
+With Pinyin left on, W, A, S and D go to Pinyin, as on Windows.
+
+Patch 0142 makes the switch automatic, with nothing for the player to do:
+
+| Situation | What FineWine does |
+|---|---|
+| A game window comes to the front, Mac on an input method (Pinyin, either mode; any other input method) | Switches to the English layout the user used last (normally ABC). Every Wine thread is told at once, so the game's next key is already plain English |
+| Already on ABC (or any keyboard layout) | Nothing |
+| The game leaves the front (Command-Tab, another window, quits) | Switches back to the input method the user had |
+| The user picks Pinyin themselves in the game (chat) | Their choice stands while the game is in front. Keys go through Pinyin as on Windows, and 0140 keeps that from freezing the game |
+| …then back to ABC by hand, then leaves the game | Their original Pinyin comes back |
+| …or leaves the game while still on their own pick | Left as it is |
+| The game is force-quit while switched | The next FineWine program to become active switches back, if the English layout is still selected |
+| Launchers, installers, other windows without GPU drawing | Keep the user's input method, so typing Chinese there works as usual |
+
+### Every language, not only Pinyin
+
+The switch is not tied to Chinese. It happens for any input method that composes text:
+
+- the Chinese ones: Pinyin, Shuangpin, Wubi, Zhuyin, Cangjie, Cantonese, and third-party ones
+  such as Sogou, WeType and Rime;
+- Japanese, Korean, Vietnamese (Telex, VNI), and Indic transliteration;
+- any other input method.
+
+What is never switched:
+
+- An input method's own Roman mode (Japanese has one), which types letters as they are.
+- Plain keyboard layouts of any language: U.S., British, AZERTY, QWERTZ, Dvorak, Russian, Greek,
+  Arabic, Hebrew, Thai, Persian and so on. Games get those as on Windows, and W/A/S/D still go
+  by key position.
+
+The game gets the English layout the user actually uses, so a French player gets AZERTY and a
+German player QWERTZ. That is the ASCII-capable layout they used last, if it is enabled. If it
+is not, FineWine tries the layout the input method types with, then any enabled ASCII-capable
+layout, then an input method's Roman mode. When none of those is enabled (say, only Russian and
+Korean), nothing is switched. Restoring also finds an input mode that is missing from the
+enabled list.
+
+Runtime patch 0143 fixes a related upstream Wine behaviour. A plain keyboard layout of a
+language Windows has input methods for (Vietnamese, Hindi/Devanagari, Bengali, Tamil, Amharic…)
+was given that language's input-method keyboard layout, so every game key went through the
+input-method path. It now gets an ordinary layout of its own, as on Windows.
+
+`tests/winemac/run-game-input-source.sh` runs 77 checks over all of the above. A copy with the
+second restore lookup removed fails, so the check catches that regression.
+
+A "game window" is one that a game draws into with the GPU: a Metal view made for DXMT, MoltenVK or
+KosmicKrisp, or an OpenGL context. In the 2026-12-08 logs the Metal HUD (which appears with a
+process's first Metal layer) showed up only in Genshin's process, never in the launcher's.
+`FINEWINE_GAME_INPUT_SOURCE=0` turns this off. The restore record is
+`$TMPDIR/org.finewine.game-input-source.plist`.
+
+0142 also stops Wine threads from waiting on the macOS main thread (`dispatch_sync`, no time limit)
+every time the input source changes. The new state comes with the `KEYBOARD_CHANGED` event
+instead, worked out on the main thread.
+
+Checked: `tests/winemac/run-game-input-source.sh` builds the switching code from the patched tree
+against a fake input-source system (77 checks, AddressSanitizer). Not checked: a real switch
+with Pinyin selected, which this development Mac must not do programmatically; a game;
+Command-Tab and full-screen Space transitions on screen.

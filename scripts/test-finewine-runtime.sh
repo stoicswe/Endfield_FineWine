@@ -615,6 +615,25 @@ else
   else
     fail "could not build tests/runtime/ime-keys.c"; tail -n 3 "$WORK/ime-keys-build.log"
   fi
+  # Ending a kill-on-close job in which a process holds the only handle to an ended process
+  # further down the job's list (runtime patch 0141): wineserver used to read freed memory and
+  # stop on an assertion, ending every program in the prefix (a force-quit game started by the
+  # HoYoverse launcher). In a prefix of its own, with freed memory scribbled so the old bug
+  # always shows; built for ARM64 so it does not need FEX.
+  if "${MINGW%x86_64-w64-mingw32-clang}aarch64-w64-mingw32-clang" -O1 -municode -o "$WORK/job-terminate.exe" \
+       "$REPO/tests/runtime/job-terminate.c" >"$WORK/job-terminate-build.log" 2>&1; then
+    ( export WINEPREFIX="$WORK/job-prefix" MallocScribble=1
+      "$RT/bin/wine" wineboot -i </dev/null >/dev/null 2>&1
+      "$RT/bin/wine" reg add 'HKCU\Software\Wine\Drivers' /v Graphics /d null /f </dev/null >/dev/null 2>&1
+      "$RT/bin/wineserver" -w
+      "$RT/bin/wine" "$WORK/job-terminate.exe" </dev/null 2>&1 | tr -d '\r' | grep -a 'job-terminate\|Assertion'
+      "$RT/bin/wineserver" -k ) > "$WORK/job-terminate.txt" 2>&1
+    if grep -q '^job-terminate: ok$' "$WORK/job-terminate.txt" && ! grep -q 'Assertion' "$WORK/job-terminate.txt"; then
+      pass "ending a job keeps wineserver running when its processes hold the last handles to each other"
+    else fail "ending a job:"; head -n 4 "$WORK/job-terminate.txt"; fi
+  else
+    fail "could not build tests/runtime/job-terminate.c"; tail -n 3 "$WORK/job-terminate-build.log"
+  fi
   # Concurrent FlushProcessWriteBuffers, an OVERLAPPED whose status crosses 16 bytes, and a
   # timer set as far ahead as it goes (runtime patch 0062), as x64 and 32-bit programs.
   if "$MINGW" -O1 -o "$WORK/flush-buffers-x64.exe" "$REPO/tests/runtime/flush-buffers.c" >"$WORK/flush-buffers-build.log" 2>&1 \
