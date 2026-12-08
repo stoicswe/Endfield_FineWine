@@ -1,7 +1,8 @@
 # Game keys with a Chinese input method
 
-Status on 2026-12-04: **fixed (runtime patches 0061 and 0114), checked by a test program; not tried
-with a game or with Pinyin selected.**
+Status on 2026-12-08: **Genshin still froze with 0061 and 0114. Runtime patch 0140 caps the wait for
+the Mac input method at 250 ms (built, uncommitted, not tried with a game).** Earlier fixes (0061,
+0114) were checked by a test program only.
 
 ## What was reported
 
@@ -79,6 +80,35 @@ freeze cannot happen any more, but this was not confirmed with the reporter's se
 Petit Planet's symptom fits Pinyin's Chinese mode taking W/A/S/D for its own typing, which is
 how Windows and CrossOver behave too: switch to English mode (or ABC) while playing. Not
 confirmed either.
+
+## Second follow-up: still frozen with 0114 (runtime patch 0140)
+
+A log bundle of 2026-12-08 (nightly-8861a18, which has 0061 and 0114; same Mac) showed the freeze
+again, and showed that the reading above was wrong. The `IMKCFRunLoopWakeUpReliable` line does
+not mark a key press. It also appears in launcher processes that never froze, Genshin kept
+loading for 28 s after it, and macOS rebuilt the app's menu 35 ms later. It marks the app
+becoming active. The real hang came after the game entered its world (23:55:14): the game's
+input library loaded its keyboard maps at 23:55:16.9, the game's log stops at 23:55:18.9, and its
+voice library's audio threads kept logging until at least 23:55:51. So the process was alive and
+the game's thread was stuck.
+
+In the key path, the one place a game thread can wait without limit is the hand-over to the
+Mac input method. 0061 runs it on the macOS main thread and waits for the answer, and 0114 did
+not change that wait. Patch 0140 gives that wait a limit (`OnMainThreadTimed`, 250 ms) in both
+key paths. When it runs out, the key goes to the game as it is, and later keys skip the input
+method until the late answer has come, so they are not queued behind it. It also logs:
+
+    FineWine: the Mac input method did not answer within 250 ms (process key, key 0xd); keys go to the program directly until it does
+
+That line is logged even with debug logging off. If a frozen game's log has it, the input method
+was the hang; if the game still freezes and the line is missing, the cause is elsewhere. One
+possibility is the game detaching the window from the input method, in which case the key never
+reaches this path. The timed wait's ownership rules (a late answer must not touch freed memory)
+were checked by a standalone program under AddressSanitizer: a fast answer, a 1.5 s stall, a key
+during the stall and a key afterwards.
+
+Side effect: if the input method answers late but does take the key, the game gets the key as
+well, and the input method's text arrives with the next key.
 
 ## Not checked
 
