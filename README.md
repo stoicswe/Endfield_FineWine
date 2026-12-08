@@ -18,7 +18,7 @@ Project website: **[endfield-finewine.web.app](https://endfield-finewine.web.app
 | | FineWine (standalone) | FineWine Patcher |
 |---|---|---|
 | What it is | Its own app and Wine runtime | Patches for a CrossOver you own |
-| Games | Many; tested: Arknights: Endfield, Control Resonant, Zenless Zone Zero, Genshin Impact, Cities: Skylines II and more | Arknights: Endfield only |
+| Games | Many; tested: Arknights: Endfield, Control Resonant, Zenless Zone Zero, Genshin Impact, Cities: Skylines II, Minecraft, Roblox and more | Arknights: Endfield only |
 | Needs CrossOver | No | Yes, 26.3 (or the ARM preview), licensed |
 | Needs Rosetta 2 | No (x64 code runs through FEX) | Yes for the x64 variant |
 | macOS | 26 or newer | 15 or newer |
