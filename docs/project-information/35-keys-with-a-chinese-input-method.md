@@ -159,6 +159,37 @@ Patch 0142 makes the switch automatic, with nothing for the player to do:
 | The game is force-quit while switched | The next FineWine program to become active switches back, if the English layout is still selected |
 | Launchers, installers, other windows without GPU drawing | Keep the user's input method, so typing Chinese there works as usual |
 
+### Every language, not only Pinyin
+
+The switch is not tied to Chinese. It happens for any input method that composes text:
+
+- the Chinese ones: Pinyin, Shuangpin, Wubi, Zhuyin, Cangjie, Cantonese, and third-party ones
+  such as Sogou, WeType and Rime;
+- Japanese, Korean, Vietnamese (Telex, VNI), and Indic transliteration;
+- any other input method.
+
+What is never switched:
+
+- An input method's own Roman mode (Japanese has one), which types letters as they are.
+- Plain keyboard layouts of any language: U.S., British, AZERTY, QWERTZ, Dvorak, Russian, Greek,
+  Arabic, Hebrew, Thai, Persian and so on. Games get those as on Windows, and W/A/S/D still go
+  by key position.
+
+The game gets the English layout the user actually uses, so a French player gets AZERTY and a
+German player QWERTZ. That is the ASCII-capable layout they used last, if it is enabled. If it
+is not, FineWine tries the layout the input method types with, then any enabled ASCII-capable
+layout, then an input method's Roman mode. When none of those is enabled (say, only Russian and
+Korean), nothing is switched. Restoring also finds an input mode that is missing from the
+enabled list.
+
+Runtime patch 0143 fixes a related upstream Wine behaviour. A plain keyboard layout of a
+language Windows has input methods for (Vietnamese, Hindi/Devanagari, Bengali, Tamil, Amharic…)
+was given that language's input-method keyboard layout, so every game key went through the
+input-method path. It now gets an ordinary layout of its own, as on Windows.
+
+`tests/winemac/run-game-input-source.sh` runs 77 checks over all of the above. A copy with the
+second restore lookup removed fails, so the check catches that regression.
+
 A "game window" is one that a game draws into with the GPU: a Metal view made for DXMT, MoltenVK or
 KosmicKrisp, or an OpenGL context. In the 2026-12-08 logs the Metal HUD (which appears with a
 process's first Metal layer) showed up only in Genshin's process, never in the launcher's.
@@ -170,6 +201,6 @@ every time the input source changes. The new state comes with the `KEYBOARD_CHAN
 instead, worked out on the main thread.
 
 Checked: `tests/winemac/run-game-input-source.sh` builds the switching code from the patched tree
-against a fake input-source system (20 checks, AddressSanitizer). Not checked: a real switch
+against a fake input-source system (77 checks, AddressSanitizer). Not checked: a real switch
 with Pinyin selected, which this development Mac must not do programmatically; a game;
 Command-Tab and full-screen Space transitions on screen.
