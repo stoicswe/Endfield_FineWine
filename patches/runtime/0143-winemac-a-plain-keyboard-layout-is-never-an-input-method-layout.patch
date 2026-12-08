@@ -1,0 +1,35 @@
+winemac: a plain keyboard layout is never an input-method layout
+
+Wine gives the first Mac input source of a language the language's own HKL (0x042a042a for
+Vietnamese, 0x04390439 for Hindi...). For the languages Windows has input methods for
+(Chinese, Japanese, Korean, Vietnamese, the Indic languages, Amharic, Tigrinya, Yi), that HKL
+means "this language's input method", so Wine's built-in input method took part in every key.
+That is right for an input method (Pinyin, Kotoeri, Korean 2-Set, Telex), but a plain keyboard
+layout of the same language (Vietnamese, Devanagari, Bengali, Tamil...) got it too, and every
+key a program received went through the input-method path, to the macOS main thread and back
+(runtime patches 0061, 0114, 0140). On Windows such a layout is an ordinary layout.
+
+A Mac keyboard layout of one of those languages now gets a layout HKL of its own (0xf0xx high
+word, as Wine already gives a language's second layout), which is not an input-method HKL. Input
+methods are unchanged.
+
+Generated-by: LLM
+
+--- a/dlls/winemac.drv/keyboard.c
++++ b/dlls/winemac.drv/keyboard.c
+@@ -510,7 +510,14 @@
+             layout = calloc(1, sizeof(*layout));
+             layout->input_source = (TISInputSourceRef)CFRetain(input);
+             layout->lang = lang;
+-            if (is_ime_hkl(lang_hkl) && !index) layout->layout_id = 0; /* HKL has a builtin IME */
++            /* FineWine: a plain keyboard layout is never an input method, whatever its language.
++             * A Vietnamese, Hindi, Bengali, Tamil, Amharic... layout used to get its language's
++             * HKL, which Windows reserves for that language's input method, so every key a
++             * program got went through the input-method path (runtime patch 0143). It gets a
++             * layout HKL of its own instead, as a second layout of a language does. */
++            if (CFEqual(type, kTISTypeKeyboardLayout) && is_ime_hkl(lang_hkl))
++                layout->layout_id = 0xf000 | next_layout_id++;
++            else if (is_ime_hkl(lang_hkl) && !index) layout->layout_id = 0; /* HKL has a builtin IME */
+             else if (!CFEqual(type, kTISTypeKeyboardLayout)) layout->layout_id = 0xe000 | next_layout_id++;
+             else if (index) layout->layout_id = 0xf000 | next_layout_id++;
+ 
