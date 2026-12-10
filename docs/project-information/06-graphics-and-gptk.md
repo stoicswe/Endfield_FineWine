@@ -1,5 +1,10 @@
 # 06 — Graphics: GPTK4 / D3DMetal / DXMT / DXVK, and Endfield's renderers
 
+The macOS graphics backends (D3DMetal/GPTK, DXMT, DXVK + MoltenVK) and how they map onto Endfield's renderers and CrossOver's per-bottle settings.
+
+> [!NOTE]
+> **Status (2026-12-10): research (2026-07) with 2026-09 updates.** For current user-facing advice see [graphics-performance.md](../graphics-performance.md). The GPTK4 open question is answered there ("Installing GPTK4"), and the patcher's handling of GPTK 4.0b3+ is in [18](18-d3dmetal-glue-mismatch.md).
+
 > Source area: `gptk-graphics` (research + adversarial verify). Overall reliability: **high**.
 >
 > **Scope note:** Graphics is a **downstream** concern. The anti-cheat is the launch blocker; graphics only matters *after* the game gets past ACE. Nothing in this doc unblocks the launch. It exists so the future implementer knows the backend landscape when tuning a game that already boots.
@@ -14,12 +19,12 @@
 
 - **Unity 2021.3.34f5, IL2CPP** — NOT Unreal Engine 5. `[confidence: high — CONFIRMED at runtime]` Verified directly: the game loads `unityplayer.dll` + `GameAssembly.dll` and its own `Player.log` reports `Initialize engine version: 2021.3.34f5`. (The earlier "UE5 CONFIRMED" claim here was wrong — it came from pre-runtime web sources.)
 - ⚠️ Hypergryph **heavily customized** Unity: base structure/editor/tools are stock, but they replaced the **graphics rendering system with their own multi-platform shading tech** (to carry 80k–100k-poly characters). So hair/foliage are **bespoke shaders** — no generic "Unity fix" from the Wine/Proton/DXVK ecosystem matches them.
-- Renderers offered: **Vulkan (default)**, **DirectX 12**, **DirectX 11**. **DX11 works** (→ D3DMetal → Metal) and DX12 (→ vkd3d, missing DXIL) white-screens. `[confidence: high — observed on this machine]` **Vulkan** (→ MoltenVK) renders, but CrossOver's bundled MoltenVK goes black after a swapchain recreation; MoltenVK 1.4.2 fixes that, and `patches/x64/moltenvk` targets the remaining issues. See [graphics-performance.md](graphics-performance.md#the-vulkan-renderer).
+- Renderers offered: **Vulkan (default)**, **DirectX 12**, **DirectX 11**. **DX11 works** (→ D3DMetal → Metal) and DX12 (→ vkd3d, missing DXIL) white-screens. `[confidence: high — observed on this machine]` **Vulkan** (→ MoltenVK) renders, but CrossOver's bundled MoltenVK goes black after a swapchain recreation; MoltenVK 1.4.2 fixes that, and `patches/x64/moltenvk` targets the remaining issues. See [graphics-performance.md](../graphics-performance.md#the-vulkan-renderer).
 
 **Consequence for the Metal stack:** Endfield defaults to **Vulkan**, but the mature macOS translation paths are DirectX→Metal. So the practical question (once ACE is satisfied) is whether to:
 - force **DirectX 11** and use **DXMT** or **DXVK**, or
 - force/allow **DirectX 12** and use **D3DMetal**, or
-- keep **Vulkan** and run it via **MoltenVK** (see [graphics-performance.md](graphics-performance.md#the-vulkan-renderer)).
+- keep **Vulkan** and run it via **MoltenVK** (see [graphics-performance.md](../graphics-performance.md#the-vulkan-renderer)).
 
 There is a community guide "disable Vulkan, force DirectX 11" for Endfield — likely the pragmatic macOS choice, but **unverified downstream of the anti-cheat fix**.
 
@@ -48,7 +53,7 @@ The research's "D3DMetal is the only D3D12-capable path" was **REFUTED**. `vkd3d
 CrossOver 26's Advanced Settings expose **five per-bottle backends**: `Auto | DXMT | D3DMetal | DXVK | Wine (wined3d)`. `[confidence: high — CONFIRMED]`
 - Enabling D3DMetal or DXVK applies to **all apps in the bottle**.
 - Extra toggles: **DLSS-powered-by-MetalFX** (D3DMetal + DXMT only), **MSync** (Mach-semaphore sync), **High Resolution Mode** (192 DPI, disables pixel doubling).
-- **The `cxbottle.conf` keys (verified 2026-09 against CrossOver 26.3.0).** The GUI stores all of these in the bottle's `[EnvironmentVariables]` section (`~/Library/Application Support/CrossOver/Bottles/<bottle>/cxbottle.conf`), and [`scripts/create-bottle.sh`](../scripts/create-bottle.sh) writes them for you:
+- **The `cxbottle.conf` keys (verified 2026-09 against CrossOver 26.3.0).** The GUI stores all of these in the bottle's `[EnvironmentVariables]` section (`~/Library/Application Support/CrossOver/Bottles/<bottle>/cxbottle.conf`), and [`scripts/create-bottle.sh`](../../scripts/create-bottle.sh) writes them for you:
 
   | GUI setting | Key | Values |
   |---|---|---|
@@ -60,7 +65,7 @@ CrossOver 26's Advanced Settings expose **five per-bottle backends**: `Auto | DX
   Sources: the GUI's settings code (`lib/python/bottlewrapper.pyc`) and `lib/wine/x86_64-unix/cxcompatdb.so`, which applies the backend per process and logs `set_graphics_backend using <backend> as the graphics backend` (visible with `--debugmsg +process`). The older `WINED3DMETAL=1` / `WINEDXVK=1` / `WINEESYNC=1` keys are legacy: the bottle templates' `upgrade_graphics_settings()` (`share/crossover/bottle_templates/*/CXBT_*.pm`) migrates them to `CX_GRAPHICS_BACKEND` / `WINEMSYNC`. `ROSETTA_ADVERTISE_AVX` needs no key — CrossOver's `bin/wine` wrapper sets it to `1` unless you set it to `0`.
 
 ## CrossOver 26 graphics stack (for reference)
-```
+```text
 Wine 11.0 · Wine Mono 10.4.1 · vkd3d 1.18 (D3D12→Vulkan) · DXMT v0.72 · D3DMetal 3.0
 ```
 

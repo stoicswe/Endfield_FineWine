@@ -2,6 +2,12 @@
 
 **Built 2026-12-01.** Two runtime patches, applied after 0107:
 
+> [!NOTE]
+> **Status (2026-12-10):** committed in `c1ad4c4` (2026-12-01, PR #138), patches 0108 and 0109.
+> Since [doc 55](55-native-mac-ui-by-default.md) the settings named here are on by default and
+> live in the **Troubleshooting: Mac components** group; patches 0130-0136 (doc 55) reuse the
+> alert and panel machinery from this doc for more of Wine's own dialogs.
+
 - `0108-explorerframe-winemac-taskbar-progress-on-the-dock-icon-and-balloons-as-notifications.patch`
 - `0109-user32-comctl32-shlwapi-comdlg32-winemac-task-dialogs-colour-and-font-panels-as-the-mac-s.patch`
 

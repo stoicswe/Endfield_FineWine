@@ -7,6 +7,33 @@ fixes included) and vkd3d-proton; the full suite passes (109 checks, 12 of them 
 and vkd3d-proton). Next: Control Resonant again, to see whether the grey world is gone.** This page records why, what was decided, what was measured and the phased
 plan. It was written when work stopped for the day, so the next session can start from it.
 
+> [!NOTE]
+> **Status (2026-12-10):** a work log; everything in it is committed. Today the repo has
+> `patches/kosmickrisp` 0001–0048 and `patches/vkd3d-proton` 0001–0014, Mesa is pinned at
+> 8212596 and vkd3d-proton at 91320c7 (`finewine-sources.lock`; see
+> [51-kosmickrisp-mesa-update-2026-12.md](51-kosmickrisp-mesa-update-2026-12.md)). KosmicKrisp is
+> the default for new prefixes on macOS 26 and later. "Where to pick up" is from 2026-11-29 and
+> was done; `FINEWINE_STEAM_OVERLAY` now exists in the Steam bridge source. Phase 7 (ray tracing on
+> KosmicKrisp) is not built.
+
+**Contents:** [Why](#why) · [Decisions](#decisions-user-2026-11-29) ·
+[What has been done](#what-has-been-done) · [Phase 1](#phase-1-result-2026-11-29-passed) ·
+[Phases 2 and 3](#phase-2-and-3-results-2026-11-29) · [Phase 4](#phase-4-results-2026-11-29) ·
+[The plan](#the-plan) · [Phase 6 packaging](#phase-6-packaging-and-suite-2026-11-29) ·
+[Rendering fixes and phase 8](#rendering-fixes-and-phase-8-2026-11-30) ·
+[Device generated commands](#device-generated-commands-and-review-fixes-2026-11-30-release-build) ·
+[KosmicKrisp default, debug logging](#kosmickrisp-the-default-for-new-prefixes-and-debug-logging-2026-11-30) ·
+[Patches 0026–0029](#patches-0026-0029-logging-atomics-workaround-geometry-heap-hang-diagnostics-2026-11-30) ·
+[Patch 0031](#patch-0031-generated-commands-through-metal-indirect-command-buffers-2026-11-30) ·
+[Patch 0033](#patch-0033-preprocessed-generated-draws-run-inside-the-render-pass-2026-11-30) ·
+[Patch 0034](#patch-0034-generated-commands-sized-by-what-their-calls-used-2026-11-30) ·
+[vkd3d-proton 0010](#controls-vertex-cost-and-vkd3d-proton-patch-0010-2026-12-01) ·
+[CI](#ci-kosmickrisp-required-in-release-builds-2026-11-30) ·
+[Open questions decided](#decisions-on-the-plans-open-questions-user-2026-11-29) ·
+[Risks](#risks) · [Where to pick up](#where-to-pick-up) ·
+[Infinite Warfare leftovers](#also-unfinished-from-the-night-before-call-of-duty-infinite-warfare) ·
+[Streamline DLSS](#streamline-dlss-the-let-streamline-load-finewines-dlss-prefix-setting-2026-11-30)
+
 ## Why
 
 Control Resonant refuses to start: "Your GPU does not support all the required features:
@@ -291,7 +318,7 @@ Nothing in this plan was built or run beyond the spike. Statements about what vk
 - Decide from phase 1 results whether DXVK D3D9 and Wine's vkd3d are allowed with KosmicKrisp or greyed out.
 - Swift tests (PrefixSettingsTests, RuntimeTests, LaunchPlanTests), docs/finewine-runtime-format.md, docs/technical.md, build-all.sh/build-local.sh, CI workflow step.
 
-**Files:** finewine-app/Sources/FineWineCore/PrefixSettings.swift, Runtime.swift, LaunchPlan.swift, GameFixes.swift, ShaderCaches.swift, `finewine-app/Sources/FineWine/ConfigurationTab.swift`, finewine-app/Sources/FineWine/Resources/*.lproj/Localizable.strings (six languages), `finewine-app/Tests/FineWineCoreTests/`, scripts/build-finewine-runtime.sh, scripts/lib/check-macos-compat.sh, scripts/build-all.sh, scripts/build-local.sh, patches/kosmickrisp/ (GPU ids patch), docs/finewine-runtime-format.md, docs/technical.md, .github/workflows/build-finewine-full.yml
+**Files:** finewine-app/Sources/FineWineCore/PrefixSettings.swift, Runtime.swift, LaunchPlan.swift, GameFixes.swift, ShaderCaches.swift, `finewine-app/Sources/FineWine/ConfigurationTab.swift`, finewine-app/Sources/FineWineCore/Resources/*.lproj/Localizable.strings (six languages), `finewine-app/Tests/FineWineCoreTests/`, scripts/build-finewine-runtime.sh, scripts/lib/check-macos-compat.sh, scripts/build-all.sh, scripts/build-local.sh, patches/kosmickrisp/ (GPU ids patch), docs/finewine-runtime-format.md, docs/technical.md, .github/workflows/build-finewine-full.yml
 
 **Done when:** GO: a packaged trial runtime passes the full suite and the macOS 15 compat check; Swift tests pass; a prefix switched to KosmicKrisp + vkd3d-proton in the app starts Control Resonant; a default prefix and Endfield behave exactly as before; on a runtime without the keys the option is disabled with a reason. Behaviour on a real macOS 15 Mac (dyld refuses the dylib, win32u falls back) can only be confirmed on such a machine.
 
@@ -327,7 +354,7 @@ Nothing in this plan was built or run beyond the spike. Statements about what vk
 - App: lift the phase 6 notes and re-enable FINEWINE_DLSS under KosmicKrisp.
 - Frame generation presentation depends on the phase 4 swap chain; the Streamline route stays blocked on the existing open decision about NVIDIA's signature check, which this plan does not change.
 
-**Files:** patches/kosmickrisp/ (WSI upscale, MetalFX command, bridge/mtl_metalfx), patches/vkd3d-proton/ (present-blit hook), patches/dxmt/0015-nvngx-vkd3d-proton-interop.patch (new), finewine-app/Sources/FineWineCore/PrefixSettings.swift, ConfigurationTab.swift, tests/runtime/vulkan-upscale.c, tests/runtime/dlss-d3d12.c
+**Files:** patches/kosmickrisp/ (WSI upscale, MetalFX command, bridge/mtl_metalfx), patches/vkd3d-proton/ (present-blit hook), patches/dxmt/0015-nvngx-nvapi-dlss-for-direct3d-12-on-vkd3d-proton.patch (new), finewine-app/Sources/FineWineCore/PrefixSettings.swift, ConfigurationTab.swift, tests/runtime/vulkan-upscale.c, tests/runtime/dlss-d3d12.c
 
 **Done when:** Checkpoint A: vulkan-upscale.c passes on KosmicKrisp with the live switch. Checkpoint B: the NGX-level Vulkan test and dlss-d3d12.c pass in the vkd3d-proton mode. Checkpoint C: upscaling visibly active in Control Resonant.
 

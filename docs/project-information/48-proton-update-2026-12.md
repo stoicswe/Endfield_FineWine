@@ -1,7 +1,21 @@
-# Proton's fixes, brought up to December 2026
+# 48 — Proton's fixes, brought up to December 2026
 
-Status on 2026-12-04: **built and checked with the runtime's own tests; not tried with the
+A comparison of Valve's Proton/Wine branches (to 2026-12-03) against FineWine's first Proton
+port, and the fixes taken over: runtime 0119-0125 and three GameFixes entries.
+
+> [!NOTE]
+> **Status (2026-12-10):** committed in `f2cd055` (2026-12-04, PR #148). Runtime **0125 was
+> dropped** in the Wine 12.0-rc1 rebase because upstream has it (80bac988,
+> [doc 54](54-wine-12-rebase.md)); 0119-0124 and the three GameFixes entries are in the tree.
+> Still not tried with the games. "FineWine's Wine 11.21" below means the runtime of the time;
+> the runtime is now Wine 12.0-rc1.
+
+Original status on 2026-12-04: **built and checked with the runtime's own tests; not tried with the
 games.** Runtime patches 0119 to 0125 and three GameFixes entries, all uncommitted.
+
+Contents: [DEATH STRANDING 2](#death-stranding-2) · [Taken over](#taken-over) ·
+[Checks](#checks) · [Already in FineWine's Wine 11.21](#already-in-finewines-wine-1121) ·
+[Left out, with reasons](#left-out-with-reasons) · [Notes for the next update](#notes-for-the-next-update)
 
 Update 2026-12-07: the Steam bridge's lsteamclient and Valve's changes after 2026-12-03 are
 in [52-proton-11.0-3-update.md](52-proton-11.0-3-update.md).

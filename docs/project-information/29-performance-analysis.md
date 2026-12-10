@@ -4,6 +4,11 @@ Measurements only. No fixes are made until both games below have been analysed.
 Machine: MacBook Pro, Apple M3 (4 performance + 4 efficiency cores), 24 GB, built-in display
 3024x1964 at 120 Hz, on AC power, no thermal limit reported.
 
+> [!NOTE]
+> **Status (2026-12-10):** analysis of 2026-11-18. Fixes that followed are in the repo: runtime 0033
+> (display re-scan), 0034 (memory log), 0035 (code map), FEX 0005 (lookup tables), and the
+> rpmalloc "next fix" as FEX 0006 ([30-emulator-memory-on-macos.md](30-emulator-memory-on-macos.md)).
+
 ## Genshin Impact 7.2, Direct3D 11 through DXMT (2026-11-18)
 
 Started from the HoYoPlay entry, in a full-screen Space, in the open world. Game resolution

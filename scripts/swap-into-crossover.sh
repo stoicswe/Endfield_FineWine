@@ -32,7 +32,7 @@
 # [System] proxy_d3d11 at the backend d3d11.dll inside the patched app, so 3DMigoto hands off to
 # CrossOver's D3D11→Metal backend instead of Wine's wined3d (the default chain ends at wined3d).
 #
-# See docs/13-working-solution.md.
+# See docs/project-information/13-working-solution.md.
 
 set -uo pipefail
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
@@ -771,7 +771,7 @@ Next:
   2. Start the game from the launcher with the dropdown next to Start → "Launch with DirectX 11".
      DX12 does NOT work for this game (white screen); Vulkan is also supported, see
      docs/graphics-performance.md.
-  3. See docs/13-working-solution.md for troubleshooting.
+  3. See docs/project-information/13-working-solution.md for troubleshooting.
 
 Optional — mods (XXMI / EFMI): install XXMI Launcher + EFMI inside the bottle, then run
   scripts/swap-into-crossover.sh --mod-chain --skip-app-patch --bottle "Arknights Endfield"

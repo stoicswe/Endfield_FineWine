@@ -6,6 +6,13 @@ the first level loads. On the default path (WineD3D on Apple's OpenGL) Portal 2 
 This page records what was built, what was found on the way, and where the work stopped, so
 that it can be picked up again.
 
+> [!NOTE]
+> **Status (2026-12-10):** unchanged since this was written. "DXVK (Vulkan)" is still an
+> off-by-default choice of "Direct3D 9 and older" (`direct3D9Backend`, WineD3D by default), the
+> Portal 2 device loss is not recorded as solved, and `d3d9-shadow.c` and `d3d9-churn.c` are still
+> not in `scripts/test-finewine-runtime.sh`. mtld3d became the third choice later
+> ([36](36-fixes-from-siliconium-and-macgamefix.md#direct3d-9-straight-to-metal-mtld3d)).
+
 ## Why it was tried
 
 Direct3D 9 and older reach Metal through three layers by default: WineD3D turns Direct3D into

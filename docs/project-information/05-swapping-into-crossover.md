@@ -1,5 +1,10 @@
 # 05 — Getting a custom Wine into CrossOver.app (CXPatcher, code-signing, SIP, quarantine)
 
+How to get custom Wine modules into a copy of `CrossOver.app`: SIP, code signing, quarantine, bundle identifiers, and what CXPatcher does and does not do.
+
+> [!NOTE]
+> **Status (2026-12-10): current for the x64 patcher.** The verified recipe below is implemented by [`scripts/swap-into-crossover.sh`](../../scripts/swap-into-crossover.sh) and the FineWine Patcher app (`patcher-app/`); the default output is `/Applications/CrossOver_Endfield_Patch.app`.
+
 > Source area: `swapping-wine` (research + adversarial verify). Overall reliability: **high**.
 
 ## The headline
@@ -18,7 +23,7 @@
 - Outputs **`CrossOver_patched.app`**, leaving the original untouched.
 
 Relevant constants (verified verbatim in `Config.swift`):
-```
+```text
 SUPPORTED_CROSSOVER_VERSION = "23.7"
 DEFAULT_CX_BOTTLES_PATH     = /Users/${USER}/CXPBottles
 EXTERNAL_RESOURCES_ROOT     = /lib64/apple_gpt        # the GPTK / D3DMetal payload
@@ -65,7 +70,7 @@ xattr -drs com.apple.quarantine CrossOver_patched.app  # remove quarantine (or: 
 
 (A) **fails** once the copy carries a `com.apple.provenance` xattr. macOS attaches it to files created by apps that were Gatekeeper-checked after download — observed here with a shell spawned by an AI coding agent; terminals such as iTerm2 or VS Code's should behave the same, while Terminal.app (an Apple app) isn't provenance-tracked, which is likely why (A) worked originally — and a provenance-tagged bundle has its signature checked at first exec. With the seal stripped, **every binary inside is SIGKILLed** (`wineserver --version` exits 137, even unmodified ones) and a *"CrossOver_Endfield_Patch" is damaged and can't be opened* dialog appears on every attempt. After that first failure macOS also tags the bundle with `com.apple.macl` and blocks further edits inside it (moving the whole bundle to the Trash still works).
 
-(B) with `--deep` (untested here) would re-sign **every** nested binary ad-hoc, throwing away CodeWeavers' signatures (and, without `--preserve-metadata`, their entitlements). What works cleanly — and what [`scripts/swap-into-crossover.sh`](../scripts/swap-into-crossover.sh) now does — is re-sealing **only the outer bundle**:
+(B) with `--deep` (untested here) would re-sign **every** nested binary ad-hoc, throwing away CodeWeavers' signatures (and, without `--preserve-metadata`, their entitlements). What works cleanly — and what [`scripts/swap-into-crossover.sh`](../../scripts/swap-into-crossover.sh) now does — is re-sealing **only the outer bundle**:
 
 ```bash
 # on a fresh copy that has never been launched (the script stages it in $TMPDIR, then mv's it into place)
@@ -106,7 +111,7 @@ The `Menu Helper` binaries are replaced rather than patched. Each is now a short
 - The user-space spoofs in [07](07-rosetta-and-windows-spoofing.md) (winecfg version, `HideWineExports` registry value) are applied **per-bottle** in the `*.reg` files — you can try them with **no rebuild** (roadmap milestone 2).
 
 ## Open questions
-- ~~Whether current CrossOver (25/26) requires ad-hoc re-sign after a binary swap, or whether signature-stripping still suffices on Sequoia/Tahoe Apple Silicon.~~ **Answered (2026-09):** stripping only works while the copy has no `com.apple.provenance` xattr; re-sealing the outer bundle ad-hoc works either way — see [Verified recipe](#verified-recipe-2026-09-crossover-2620--macos-270--m4).
+- ~~Whether current CrossOver (25/26) requires ad-hoc re-sign after a binary swap, or whether signature-stripping still suffices on Sequoia/Tahoe Apple Silicon.~~ **Answered (2026-09):** stripping only works while the copy has no `com.apple.provenance` xattr; re-sealing the outer bundle ad-hoc works either way — see [Verified recipe](#verified-recipe-2026-09-crossover-2630--macos-270--m4).
 - The definitive `lib/wine` swap manifest for a full custom-Wine swap.
 - Whether a full Wine-tree swap preserves the `/lib64/apple_gpt` D3DMetal integration.
 - Whether CrossOver ships hardened runtime + library validation on current versions (affects whether unsigned swapped libs load).

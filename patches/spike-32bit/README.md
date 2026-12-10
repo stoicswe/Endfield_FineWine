@@ -2,7 +2,9 @@
 
 **Superseded** by `patches/runtime/0043` and `patches/fex/0011`, which the build scripts apply
 and which go much further (windows, the Mac-side thunks, prefix creation). Kept as the record of
-the experiment.
+the experiment. The diffs were made against the sources of that day (Wine 11.21, FEX before
+FEX-2612); the runtime has since moved to Wine 12.0-rc1 and FEX-2612, and they are not kept
+up to date.
 
 Not applied by any build script. These two diffs are the whole of a time-boxed experiment that
 got a 32-bit x86 console program to run on FineWine's ARM64 runtime, with no Rosetta. Background
@@ -51,6 +53,10 @@ because the step of prefix creation that fills it is itself a 32-bit program tha
 driver.
 
 ## Not done
+
+As of the spike. Windows, the Mac-side thunks and Direct3D for 32-bit programs were done
+afterwards in the runtime (`runtime/0043`, `0044`, `0048`, `dxmt/0008`, `mtld3d/0001`; see
+[patches/README.md](../README.md)).
 
 - Anything with a window: the Mac driver's start-up fails in a 32-bit process.
 - The Mac-side halves of 32-bit calls (`unix_call_wow64_funcs` in each library) still turn

@@ -1,6 +1,9 @@
 # 09 — Implementation roadmap (the plan of record)
 
-> ⚠️ **Historical document.** This was the plan of record during the research phase; milestones 0–1 are done ([10](10-milestone-1-results.md)) and the two-stage plan it forked into has been **completed** — see [13-working-solution.md](13-working-solution.md). Kept as the record of how the project was de-risked.
+The milestone-by-milestone plan used to de-risk the port, from inventory through the first patched build.
+
+> [!NOTE]
+> **Status (2026-12-10): historical, completed.** This was the plan of record during the research phase; milestones 0–1 are done ([10](10-milestone-1-results.md)) and the two-stage plan it forked into has been **completed** — see [13-working-solution.md](13-working-solution.md). "Unsolved" and "deferred" below describe 2026-07-14. Kept as the record of how the project was de-risked.
 
 > This is the ordered, de-risking plan. Each milestone is a **gate**: it produces evidence that decides whether the next (more expensive) milestone is worth starting.
 
@@ -9,7 +12,7 @@
 Milestones 0–1 (and 1b) are **done** ([docs/10](10-milestone-1-results.md), [docs/11](11-linux-vs-macos-comparison.md)). The failure is **two stages**, and the roadmap now reflects that:
 
 - **STAGE 1 — the `EndfieldBase.dll` `0x6CD268` protector fault (CRITICAL PATH, unsolved).** macOS-specific; not fixed by dw-proton. Investigation + experiments: **[docs/12](12-stage1-protector-fault.md)**. Everything below (milestone 4 build platform) exists to enable this.
-- **STAGE 2 — the dw-proton port (deferred).** Milestones 3/6 apply the staged patches ([patches/x64/stage2-dwproton/](../patches/)) — but only *after* stage 1 is cleared, since we never reach the ACE stage today.
+- **STAGE 2 — the dw-proton port (deferred).** Milestones 3/6 apply the staged patches ([patches/x64/stage2-dwproton/](../../patches/x64/stage2-dwproton/)) — but only *after* stage 1 is cleared, since we never reach the ACE stage today.
 
 **Immediate next actions:** Milestone 4 (build + swap a vanilla 64-bit CrossOver Wine, prove parity) → then the stage-1 experiments in [docs/12](12-stage1-protector-fault.md). Milestones 2 (free spoofs) and 3 (Linux bisect) are **lower value now**: OS-version spoof is already applied (bottle = Windows 11 Pro), and the user has no Linux box. Skip/defer them.
 
@@ -116,7 +119,7 @@ Rebuild → swap → re-sign → retest Endfield. Expect **rebase conflicts** (P
 ---
 
 ## Dependency graph (what gates what)
-```
+```text
 M0 inventory ─┐
 M1 real failure ⭐ ── (kill gate: categorical force-quit → STOP)
 M2 free spoofs ──── narrows: env-detection vs kernel-API

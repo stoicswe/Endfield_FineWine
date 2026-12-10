@@ -1,5 +1,11 @@
 # 06 — Experiment plan (documentation only — nothing here changes source code)
 
+> [!NOTE]
+> **Status (2026-12-10):** the outcomes of these experiments are not logged in this folder. What
+> the repo does record: the `proxy_d3d11` chain of [07](07-load-ordering-and-chaining.md) was
+> built into the tools ([08](08-patcher-integration-plan.md)), and [`docs/technical.md`](../technical.md) reports
+> EFMI working on DXMT (`-force-d3d11`) and D3DMetal, and failing to load on DXVK.
+
 > Every experiment below is a **runtime / configuration** change in the bottle or a
 > read-only observation. No patches to Wine, no changes to `patches/`, `scripts/` or the game.
 > Ordered cheapest-first, and each step is designed so its outcome **discriminates between
@@ -42,7 +48,7 @@ enable any override. Launch via XXMI with the game already confirmed working.
 
 Launch with `WINEDEBUG=+loaddll` and grep for how `d3d11` is resolved inside the game process:
 
-```
+```text
 …\EFMI\d3d11.dll        ← the mod's DLL actually loaded  (good)
 C:\windows\system32\d3d11.dll   ← builtin wined3d served instead  (the #51 failure)
 ```
@@ -61,7 +67,7 @@ tampering). Any regression here invalidates the mod test that follows.
 
 ### B1. `d3dcompiler_47` override (lowest risk, do first)
 
-```
+```sh
 WINEDLLOVERRIDES="d3dcompiler_47=n,b"
 ```
 (or a per-app `AppDefaults\Endfield.exe\DllOverrides` entry).
@@ -73,7 +79,7 @@ lowest-risk change in the whole plan (the game already ships a native `d3dcompil
 
 ### B2. Add `d3d11` and `dxgi` overrides
 
-```
+```sh
 WINEDLLOVERRIDES="d3d11=n,b;dxgi=n,b;d3dcompiler_47=n,b"
 ```
 

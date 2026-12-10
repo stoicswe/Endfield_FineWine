@@ -151,7 +151,7 @@ enum CrossOverVariant: String, CaseIterable, Sendable {
                 // version. Stock CrossOver ships an older wineserver, so leaving it in place makes every
                 // wine process die with "wine client error:0: version mismatch …" before any window shows.
                 // CrossOver installs the same binary at two paths; both must be replaced. This is also the
-                // module that carries the ACE-CORE token-object fix (see docs/14-ace-core-regression.md).
+                // module that carries the ACE-CORE token-object fix (see docs/project-information/14-ace-core-regression.md).
                 PayloadModule(payloadSubpath: "server/wineserver",
                               crossoverSubpath: "bin/wineserver"),
                 PayloadModule(payloadSubpath: "server/wineserver",

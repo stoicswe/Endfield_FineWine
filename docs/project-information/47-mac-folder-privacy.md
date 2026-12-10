@@ -1,7 +1,16 @@
 # 47 — macOS privacy for the Mac folders games use
 
 **Built 2026-12-04. App tests and a runtime check pass; the alerts, the macOS prompt and the
-notification have not been tried by hand.** Pieces:
+notification have not been tried by hand.**
+
+> [!NOTE]
+> **Status (2026-12-10):** committed in `f2cd055` (2026-12-04, PR #148). **Partly superseded by
+> [doc 49](49-game-files.md) (2026-12-05):** every prefix now keeps Documents inside it, with no
+> setting, so the "Keep Documents inside this prefix" choice in step 4 below is gone; the
+> "Windows folders" card only offers Downloads. The Downloads link, the alerts and runtime 0118
+> are unchanged. The `macfolder.*` texts are still English only (2026-12-10).
+
+Pieces:
 
 | Piece | Where |
 |---|---|

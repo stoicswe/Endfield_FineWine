@@ -5,6 +5,11 @@ helper: the game is started by a program called `steam.exe` that leaves what a r
 client leaves, with Steam's variables set. DWProton does this automatically for these games
 and recommends it for Genshin and Zenless Zone Zero. FineWine now does the same.
 
+> [!NOTE]
+> **Status (2026-12-10):** the stand-in (`runtime-extras/steam-helper/steam.c`) and the Star Rail
+> workarounds (runtime 0057, DXMT 0009, setting on by default) are in the repo. Neither has been
+> confirmed with a game.
+
 ## What was built
 
 - `runtime-extras/steam-helper/steam.c`: FineWine's own small `steam.exe` (x64). It creates
@@ -63,7 +68,8 @@ Star Rail", on by default; off sends `FINEWINE_STARRAIL_WORKAROUNDS=0`. `=1` tur
 any program, which is how the test asks for them.
 
 DXMT also reports the same GPU to `StarRail.exe` as to Genshin Impact and Zenless Zone Zero
-(an AMD Radeon Pro 5300M; `patches/dxmt/0009`). The game had been told "Apple M5" with vendor
+(an AMD Radeon Pro 5300M;
+`patches/dxmt/0009-config-honkai-star-rail-gets-the-gpu-identity-of-its-sister-games.patch`). The game had been told "Apple M5" with vendor
 and device id 0. Its engine got past device creation with that, so this is not known to matter.
 
 - **Tested:** `tests/runtime/starrail-start.c`, x64 and 32-bit: on for `StarRail.exe` and when

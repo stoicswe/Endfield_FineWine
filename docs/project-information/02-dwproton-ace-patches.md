@@ -1,5 +1,10 @@
 # 02 — The dw-proton ACE patches (patch-level inventory)
 
+Patch-level inventory of the dw-proton Wine patches behind Endfield's Linux fix (int3 stub, ntoskrnl em-backports, QPC `NtDelayExecution`, the removed wintrust bypass).
+
+> [!NOTE]
+> **Status (2026-12-10): historical research (2026-07); the port is done.** These patches now live in [`patches/x64/stage2-dwproton/`](../../patches/x64/stage2-dwproton/) (`em-backports/`, `misc/`, and the later `ace-core/` series from [14](14-ace-core-regression.md)). An ARM subset is in [`patches/ARM/stage2-dwproton/`](../../patches/ARM/stage2-dwproton/).
+
 > **This is the core of the port.** These are the actual Wine patches that make Endfield launch on Linux; porting them (and resolving conflicts against CrossOver's `win32on64` fork) is milestone 6.
 >
 > Source: a dedicated current-tree pass that verified every patch against dw-proton **release `11.0-7`** via GitHub mirrors sharing the same git objects (dawn.wine itself is behind an Anubis proof-of-work wall). Code below was read from live `11.0-7` sources, not just historical snapshots. `[overall confidence: high]`
@@ -8,7 +13,7 @@
 
 The GE-issue link and older writeups reference a `patches/wine/` folder in dwproton. **That folder was deleted between releases `11.0-1` and `11.0-2`.** The Wine patches were baked directly as commits into a **submodule Wine fork**:
 
-```
+```text
 Wine fork:      dawn.wine/dawn-winery/wine-dwproton.git   (branch: base)
 Release 11.0-7: wine submodule pinned at commit e75e5bd2bc5a0eb70852d0081485c4faa99bc3f6
 ```
@@ -163,7 +168,7 @@ The historical patch **`0003-dna/0018-wintrust-Prevent-checking-if-winex11-winew
 **Bottom line:** target an **x86_64 CrossOver base under Rosetta 2** — the only configuration where the load-bearing int3 dispatcher spoof exists. A native arm64 port keeps the em-backports and the QPC fix but **loses the int3 spoof**, which may be essential for ACE. This is compatible with today's DIY FOSS build ([04](04-building-crossover-wine.md)) but collides with CrossOver's native-arm64 direction (risks #2/#5 in [08](08-risks-unknowns-open-questions.md)).
 
 ## Identifiers (for grepping / porting)
-```
+```text
 Fix commit:   b816be489049a10453b470c6a12dcf552ea41773  (NelloKudo, 2026-01-26)
 Wine fork:    dawn.wine/dawn-winery/wine-dwproton.git   branch: base
 Release pin:  11.0-7 → wine submodule e75e5bd2bc5a0eb70852d0081485c4faa99bc3f6

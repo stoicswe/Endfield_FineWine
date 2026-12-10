@@ -1,7 +1,17 @@
 # 49 — Games' Documents kept in the prefix, and the Game Files tab
 
 **Built 2026-12-05. App tests pass and the app builds; the tab, the editor and the copy sheet
-have not been tried by hand in the app.** Pieces:
+have not been tried by hand in the app.**
+
+> [!NOTE]
+> **Status (2026-12-10):** committed in `3896387`, `0bf96de` and `41f3e3f` (2026-12-05).
+> **Partly superseded by [doc 57](57-main-window-redesign.md) (2026-12-07):** the Game Files
+> tab is now always shown (an empty state when a place has nothing), and is laid out like the
+> Finder: places on the left (Documents, Saved Games, AppData …, game install folders) instead of
+> a folder menu, a Name / Size / Date Modified table on the right. What is listed, the editor
+> and the always-kept Documents are as described here.
+
+Pieces:
 
 | Piece | Where |
 |---|---|

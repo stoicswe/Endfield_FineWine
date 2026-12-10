@@ -4,6 +4,12 @@ A prefix can be moved between this Mac and any drive FineWine can use (see
 [27-prefixes-on-external-drives.md](27-prefixes-on-external-drives.md)). A snapshot saves the
 whole prefix, so it can be put back later or brought back after the prefix is deleted.
 
+> [!NOTE]
+> **Status (2026-12-10):** built, unit-tested and tried on a disk image. The main window was
+> redesigned on 2026-12-07 ([57-main-window-redesign.md](57-main-window-redesign.md)) and the Move
+> To control had a hotfix on 2026-12-09 (commit 1fce10b). The screens are still not recorded as
+> checked by eye.
+
 ## Moving
 
 - **Where to find it:** the prefix's right-click menu (**Move To**) and the Details tab (**Move

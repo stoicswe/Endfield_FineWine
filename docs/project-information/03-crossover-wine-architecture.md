@@ -1,5 +1,10 @@
 # 03 — CrossOver's Wine on macOS: architecture & bundle layout
 
+How CrossOver's Wine differs from upstream and Proton (`win32on64`, Rosetta 2, MSync) and which files inside `CrossOver.app` the project edits.
+
+> [!NOTE]
+> **Status (2026-12-10): historical research (2026-07).** Still useful background for the x64 patcher. CrossOver ARM (a native ARM64 build with no Rosetta) has since shipped as a preview; that work is in [17](17-arm-logo-freeze.md) and [19](19-arm-wine-11.21.md).
+
 > Source area: `crossover-wine-arch` (research + adversarial verify). Overall reliability: **high**.
 
 ## What CrossOver is
@@ -24,7 +29,7 @@ Apple removed all 32-bit code and libraries starting with **macOS 10.15 Catalina
 
 **On Apple Silicon, CrossOver Wine is an x86_64 build.** The whole 64-bit Wine process is translated by Apple's **Rosetta 2** (x86_64 → arm64), and win32on64's 32-bit guest code is x86-emulated on top of that. `[confidence: high for the x86_64/Rosetta stack; PLAUSIBLE for the tidy layering]`
 
-```
+```text
 Windows API  →  Wine (x86_64)  →  Rosetta 2 (x86_64→arm64)  →  arm64 CPU
                      │
                      ├─ graphics:  D3DMetal / DXMT / DXVK+MoltenVK  →  Metal
@@ -54,7 +59,7 @@ This divergence is why dw-proton patches **cannot be assumed to apply cleanly** 
 
 ## Bundle layout — the files you will edit
 
-```
+```text
 /Applications/CrossOver.app/
 └── Contents/
     └── SharedSupport/
@@ -73,7 +78,7 @@ This divergence is why dw-proton patches **cannot be assumed to apply cleanly** 
 ```
 
 Runtime environment (confirmed from CodeWeavers forum output):
-```
+```text
 CX_ROOT      = /Applications/CrossOver.app/Contents/SharedSupport/CrossOver
 PATH        += .../SharedSupport/CrossOver/bin
 WINESERVER   = .../bin/wineserver

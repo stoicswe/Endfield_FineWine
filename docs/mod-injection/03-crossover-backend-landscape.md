@@ -2,7 +2,7 @@
 
 > **Sources:** direct inspection of `/Applications/CrossOver_Endfield_Patch.app` (v26.2) and
 > `/Applications/CrossOver.app` (v26.3), the bottle `~/Library/Application Support/CrossOver/Bottles/
-> Arknights Endfield`, plus the parent docs (docs/06, docs/13) for backend semantics.
+> Arknights Endfield`, plus the parent docs ([docs/06](../project-information/06-graphics-and-gptk.md), [docs/13](../project-information/13-working-solution.md)) for backend semantics.
 > Every file claim below was verified by reading the bundle, and the d3d11/dxgi hashes were compared
 > with `shasum`. `[overall confidence: high]`
 
@@ -30,7 +30,7 @@ Linux. The D3DMetal path is a **shim**, not a full implementation. `[confidence:
 `lib/wine/x86_64-unix/cxcompatdb.so` is the per-process backend selector. Strings from our patched
 app's copy:
 
-```
+```text
 CX_ACTIVE_GRAPHICS_BACKEND
 CX_GRAPHICS_BACKEND
 d3dmetal
@@ -50,7 +50,7 @@ using %s as the graphics backend
 Key facts established from this + the parent docs:
 
 - The backend is chosen **per process** from the bottle's `CX_GRAPHICS_BACKEND`, applied by
-  `cxcompatdb.so`, which our patched `ntdll.so` dlopens. (The parent docs' docs/13 records that a
+  `cxcompatdb.so`, which our patched `ntdll.so` dlopens. (The parent docs' [docs/13](../project-information/13-working-solution.md) records that a
   missing `lib64` rpath on `ntdll.so` silently breaks this and silently falls back to wined3d — our
   swap script adds that rpath, verified present.)
 - **The bottle's `system32/d3d11.dll` is NOT rewritten.** Hash comparison:
@@ -68,7 +68,7 @@ Key facts established from this + the parent docs:
 
 ## 2a. What our bottle is currently set to (verified)
 
-```
+```text
 $B/cxbottle.conf:
   "DXMT_ENABLE_NVEXT" = "1"
   "CX_GRAPHICS_BACKEND" = "d3dmetal"

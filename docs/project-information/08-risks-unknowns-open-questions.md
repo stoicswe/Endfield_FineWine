@@ -1,5 +1,10 @@
 # 08 — Risks, unknowns, and contradictions
 
+The research-phase risk register: what could kill the project, contradictions between sources, and the questions to answer before building.
+
+> [!NOTE]
+> **Status (2026-12-10): historical.** Risk 1 was downgraded by [10](10-milestone-1-results.md) and the project then succeeded ([13](13-working-solution.md)). Later risks that did materialise are covered in [14](14-ace-core-regression.md) (the ACE-CORE driver update) and [19](19-arm-wine-11.21.md) (CrossOver ARM).
+
 > Source: cross-area gap analysis (senior-engineer synthesis over all 7 verified areas). This is the register a future implementer should re-read before committing effort at each milestone.
 
 ## Risk ranking (most likely to kill the project first)

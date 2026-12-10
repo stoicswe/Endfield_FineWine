@@ -5,6 +5,12 @@ the fastest implementation that is also reliable. This is measured, not estimate
 Apple M3 with macOS 27. No game was run: these are small workloads that isolate one layer
 each. `scripts/bench-finewine-runtime.sh` reproduces the table.
 
+> [!NOTE]
+> **Status (2026-12-10):** the changes in "What was changed" are still current: MSync is the
+> default (`PrefixSettings.syncMode`), Wine's Windows side is built with `-march=armv8.4-a`, and
+> the game loader comes from `scripts/lib/make-game-loader.sh`. The loading-time fix is runtime
+> 0031. The Metal shader cache question for Endfield was left open here.
+
 ## The numbers
 
 The same work four ways: natively on the Mac, under Rosetta (for reference; FineWine does not

@@ -1,5 +1,22 @@
 # 14 — The ACE-CORE regression (Oct 2026): why the game stopped launching
 
+An October 2026 game update swapped ACE's `ACE-BASE.sys` for a new `ACE-CORE*.sys` driver that bug-checked at entry under Wine. This doc covers the diagnosis, the downstream fix ported into `patches/x64/stage2-dwproton/ace-core/`, and the later hunt for the "Tace" watchdog.
+
+> [!NOTE]
+> **Status (2026-12-10): game playable; "Tace" watchdog still open.** The entry bug check is fixed by the `ace-core` series (§11–13). The background `KeBugCheckEx 0x65636154` ("Tace") still fires and both ACE-CORE services still end `STOPPED` (exit 1067); every callback experiment (`0015`–`0019`) was negative. The last patch, `ace-core/0020` (stop echoing a driver host's own handle opens, issue #132), was committed on 2026-12-02 and has **not been tested with the game** — see the note at the end of §13.9. The 2026-10-15 status below is kept as written.
+
+**Contents**
+
+- [TL;DR](#tldr)
+- [1. What changed](#1-what-changed) · [2. The failure trace](#2-the-failure-trace-decoded) · [3. What the new driver does](#3-what-the-new-neac-driver-actually-does) · [4. What FineWine was missing](#4-what-the-current-finewine-build-is-missing)
+- [5. Prior art](#5-prior-art--what-other-projects-did-with-similar-ace-breakage) · [6. Ranked hypotheses](#6-ranked-hypotheses-for-kebugcheckex-0x65636157) · [7. Experiment plan](#7-experiment-plan-settle-h1-vs-h2) · [8. Patch plan](#8-patch-plan--the-missing-exports-necessary-plumbing-probably-not-sufficient) · [9. Where this leaves the project](#9-where-this-leaves-the-project) · [10. Sources](#10-sources)
+- [11. The downstream fix, ported](#11-the-downstream-fix--ported-into-patchesx64stage2-dwprotonace-core)
+- [12. Hardware test: bug check gone, new wall](#12-hardware-test-2026-10-15-bug-check-gone-new-security-component-wall)
+  - [12.1 Bug check fixed](#121-the-bug-check-is-fixed-confirmed) · [12.2 Token and directory objects](#122-new-fix-ported-kernel-objects-for-tokens-and-directories-confirmed) · [12.3 ACE Center 1-1812-1020](#123-the-new-wall-ace-center-1-1812-1020-confirmed) · [12.4 `ACE-Helper.exe`](#124-ace-helperexe-is-missing-and-nothing-creates-it-confirmed) · [12.5 Tooling limits](#125-tooling-limitation-filenetwork-channels-are-unavailable) · [12.6 Next steps](#126-open-questions--next-steps)
+- [13. The MDL/section-view fix: a new ACE wall](#13-the-mdlsectionview-fix-20261015-a-real-advance-to-a-new-ace-wall)
+  - [13.1 What ACE-CORE does](#131-what-acecore-actually-does-confirmed) · [13.2 The fix](#132-the-fix-confirmed) · [13.3 Effect](#133-effect-on-hardware-confirmed) · [13.4 Small pieces](#134-small-missing-pieces-ported-no-change-to-the-wall) · [13.5 Community](#135-what-the-wider-community-has-and-hasnt-solved-20261015)
+  - [13.6 Parity stubs](#136-parity-stubs-added-ace-core0012) · [13.7 em-backports aligned](#137-aligned-em-backports-to-current-upstream-ace-core0013) · [13.8 Dynamic tracing](#138-dynamic-tracing-attempt-20261015-too-invasive-to-observe-tace) · [13.9 "Tace" handshake and callback experiments](#139-runtime-tace-is-a-timed-notify-routine-handshake-new-2026-10-15)
+
 > **Status (2026-10-15): the `0x65636157` entry bug check is FIXED and hardware-verified, and the
 > game now launches and is playable.** The two `ACE-CORE*.sys` kernel drivers still raise
 > `KeBugCheckEx 0x65636154` ("Tace") from a background watchdog thread ~1 s after init, and the
@@ -125,7 +142,7 @@ reverse-engineering of a **newer-generation ACE ("Neac") kernel driver** (xia0ji
 resolved at runtime with `MmGetSystemRoutineAddress`: `[CONFIRMED: blog; HYPOTHESIS: same
 family as Endfield's CORE]`
 
-```
+```text
 KeGetProcessorNumberFromIndex, KeSetSystemGroupAffinityThread,
 KeRevertToUserGroupAffinityThread, KeGetCurrentProcessorNumberEx,
 KeIpiGenericCall, KeGenericCallDpc, KeSignalCallDpcDone, KeSignalCallDpcSynchronize,
@@ -156,7 +173,7 @@ plausible trigger for a deliberate `KeBugCheck`. `[HYPOTHESIS, high confidence]`
 > **Ethics/scope note.** This is compatibility work in the same category as before — making
 > Wine look enough like Windows for ACE's *own* init path to proceed. It is explicitly **not**
 > "disable the anti-cheat": the goal stays the repo's stated one (let ACE run uninterrupted).
-> See the [README scope note](../README.md) and the licence section.
+> See the [README scope note](../../README.md) and the licence section.
 
 ## 4. What the current FineWine build is missing
 
@@ -394,7 +411,7 @@ Captured with `CX_LOG` and `WINEDEBUG=+ntoskrnl,+module,+loaddll,+seh,+process`.
 The ACE‑CORE driver opens a kernel object for **every process token** it enumerates. Stock
 CrossOver's `wineserver` refuses this:
 
-```
+```text
 fixme:ntoskrnl:kernel_object_from_handle No constructor for type L"Token"
 fixme:ntoskrnl:alloc_kernel_object set_object_reference failed: 0xc0000008
 fixme:ntoskrnl:ObReferenceObject failed to grab 0x000000003FD10 reference
@@ -487,7 +504,7 @@ The §12.6 lead was right: the failure was an **MDL/section‑view** issue, not 
 
 The driver host (`winedevice.exe`) calls, in sequence:
 
-```
+```text
 fixme:ntoskrnl:MmProbeAndLockPages (mdl, 1, 2): stub
 fixme:ntoskrnl:MmMapLockedPagesSpecifyCache (mdl, 0, 1, NULL, 0, 32): stub   <-- returns NULL
 fixme:ntoskrnl:MmUnlockPages (mdl): stub
@@ -543,7 +560,7 @@ all four were stubs/missing here. Result: **no change** — still `KeBugCheckEx 
 
 Just before the `"Tace"` bug check, the driver host also registers a filesystem minifilter:
 
-```
+```text
 fixme:fltmgr:FltRegisterFilter ...
 fixme:fltmgr:FltStartFiltering (00000000DEADBEAF): stub
 ```

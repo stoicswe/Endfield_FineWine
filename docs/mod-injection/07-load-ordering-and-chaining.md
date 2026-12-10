@@ -125,13 +125,13 @@ for DXMT, `lib/dxvk/x86_64-windows/d3d11.dll` for DXVK — see
 
 So by default, in **every** CrossOver backend, 3DMigoto's chain terminates at:
 
-```
+```text
 mod d3d11  →  C:\Windows\system32\d3d11.dll  =  wined3d          ← WRONG for us
 ```
 
 instead of
 
-```
+```text
 mod d3d11  →  backend d3d11 (Metal shim / DXMT / DXVK)  →  Metal
 ```
 
@@ -162,7 +162,7 @@ Semantics worth knowing before touching it:
 - Full-path loads dedupe by **file identity** (Rule B), so if CrossOver has already loaded that
   same backend file, the chain will simply attach to the **already-loaded backend module** rather
   than creating a duplicate — which is exactly the layering we want:
-  ```
+  ```text
   game call → mod d3d11 (hooks) → backend d3d11 (already loaded, same file) → Metal
   ```
 

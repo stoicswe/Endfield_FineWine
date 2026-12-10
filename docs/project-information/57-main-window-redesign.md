@@ -5,9 +5,21 @@ mockup's notes: a home view that is easy to read, unlike CrossOver's and unlike 
 earlier window with its collapsible groups; where a prefix is kept shown plainly; moving and
 duplicating prefixes easy to reach.
 
+> [!NOTE]
+> **Status (2026-12-10):** committed in `0385646` ("redesign") and `59b13b0` ("design
+> refinement"), both 2026-12-07. It replaces the grouped sidebar of
+> [doc 40](40-sidebar-groups-and-tags.md) and the Game Files layout of [doc 49](49-game-files.md),
+> and moves the Appearance settings of [doc 55](55-native-mac-ui-by-default.md) into the
+> Configuration page's Appearance category. The runtime downloads list of
+> [doc 56](56-runtime-releases-and-upgrades.md) came in the same commit. The by-hand checks
+> under "Not verified" are still open as far as the repo shows.
+
+Contents: [Layout](#layout) · [Strings](#strings) · [Not verified](#not-verified) ·
+[The Mac menu bar](#the-mac-menu-bar)
+
 ## Layout
 
-```
+```text
 ┌ ● ● ●  [≡|▦] ─────┬ [🔧|＋] (🏷) [Programs|Configuration|Game Files|Details]        (🔍) ┐
 │ 🏠 Home           │ Prefix name                                                       │
 │ PREFIXES          │ (Location) (Runtime) (Steam) (Profile) (Size) (tags…)            │

@@ -4,6 +4,11 @@ Status on 2026-12-08: **Genshin still froze with 0061 and 0114. Runtime patch 01
 the Mac input method at 250 ms (built, uncommitted, not tried with a game).** Earlier fixes (0061,
 0114) were checked by a test program only.
 
+> [!NOTE]
+> **Status (2026-12-10):** all of these are committed: 0061 (2026-11-28), 0114 (2026-12-04),
+> 0140–0143 (2026-12-08), 0144–0146 (2026-12-10, commit c64b1fe). None is confirmed with a game;
+> `tests/runtime/raw-mouse.c` needs the Accessibility permission and was not run on 2026-12-10.
+
 ## What was reported
 
 Keyboard controls did not work in HoYoverse games (Genshin Impact, Zenless Zone Zero) or in
@@ -98,7 +103,9 @@ not change that wait. Patch 0140 gives that wait a limit (`OnMainThreadTimed`, 2
 key paths. When it runs out, the key goes to the game as it is, and later keys skip the input
 method until the late answer has come, so they are not queued behind it. It also logs:
 
-    FineWine: the Mac input method did not answer within 250 ms (process key, key 0xd); keys go to the program directly until it does
+```text
+FineWine: the Mac input method did not answer within 250 ms (process key, key 0xd); keys go to the program directly until it does
+```
 
 That line is logged even with debug logging off. If a frozen game's log has it, the input method
 was the hang; if the game still freezes and the line is missing, the cause is elsewhere. One

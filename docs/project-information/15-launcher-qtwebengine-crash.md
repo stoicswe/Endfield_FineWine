@@ -1,5 +1,10 @@
 # 15 — The Gryphline launcher crash (QtWebEngine renderer) — investigated, unresolved
 
+Why the Gryphline launcher's Chromium renderer dies when started from CrossOver's GUI, what was ruled out, and the `wine --cx-app` workaround.
+
+> [!NOTE]
+> **Status (2026-12-10): still unresolved.** No fix has landed in the repo since October; [troubleshooting.md](../troubleshooting.md) and [installation.md](../installation.md#5-run-the-game) still give the direct `wine --cx-app` path as the workaround.
+
 > **Status: UNRESOLVED (Oct 2026).** The **Gryphline launcher** (`Launcher.exe` →
 > `Games.exe`, a QtWebEngine / Chromium app) starts, shows its window for a second or two,
 > then closes. The launcher **runs fine through the `wine` command** (see the workaround). This is **not** ACE and
@@ -16,7 +21,7 @@
 
 The launcher's Chromium **renderer** process dies:
 
-```
+```text
 "C:\Program Files\GRYPHLINK\1.6.0\QtWebEngineProcess.exe" --type=renderer --no-sandbox ...
 ...
 wine: Unhandled exception 0xe0000008 in thread 614 at address 00006FFFFFAAD8B7, starting debugger...

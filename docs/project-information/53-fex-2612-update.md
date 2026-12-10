@@ -1,6 +1,20 @@
 # 53 — FEX moved to FEX-2612
 
 **Built and installed in `build/finewine-runtime` 2026-12-07; runtime tests pass (see Tests). Untried with games.**
+
+> [!NOTE]
+> **Status (2026-12-10):** committed in `c95ff15` (2026-12-07): `FEX_COMMIT` 76adaa0f, patches
+> 0003/0011 reworked and 0017 new, the `ctr_el0` check in `scripts/build-fex.sh`. Later the same
+> day `97d7e1b` moved llvm-mingw from `20260908` to `20261202` (`MINGW_VERSION`), so the
+> "Toolchain" row below is out of date. The runtime these tests ran on was Wine 11.21; it is now
+> Wine 12.0-rc1 ([doc 54](54-wine-12-rebase.md)). Still untried with games; the FEX disk cache
+> stays off.
+
+Contents: [What came in with FEX-2612](#what-came-in-with-fex-2612) · [The patches](#the-patches) ·
+[How existing prefixes get it](#how-existing-prefixes-get-it) ·
+[Proton 11.0-3's FEX changes: not taken](#proton-110-3s-fex-changes-not-taken-decision-2026-12-07) ·
+[Tests](#tests)
+
 FineWine's x64 and 32-bit emulator, FEX (`xtajit64.dll` / `xtajit.dll` in the runtime), moved
 from `ea43314f` (FEX-2611 + 47 commits, 2026-11-13) to the release **FEX-2612**
 (`76adaa0f69d5534cd4d6978983d3a165ae39242c`, 2026-12-04), the newest release tag on
@@ -11,7 +25,7 @@ github.com/FEX-Emu/FEX. Proton 11.0-3 ships FEX-2610, so FineWine is two release
 | Pin | `finewine-sources.lock`: `FEX_COMMIT` (comment names the tag) |
 | Patches | `patches/fex/0001`–`0017` (0003 and 0011 reworked, 0017 new) |
 | Build | `scripts/build-fex.sh` (unchanged options; new `CTR_EL0` check; atomic install) |
-| Toolchain | llvm-mingw `20260908` (unchanged; FEX-2612 builds with it, so DXMT is not affected) |
+| Toolchain | llvm-mingw `20260908` at the time (unchanged; FEX-2612 builds with it, so DXMT is not affected). Now `20261202` (`97d7e1b`) |
 
 ## What came in with FEX-2612
 

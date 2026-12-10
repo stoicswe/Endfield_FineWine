@@ -3,6 +3,12 @@
 The aim: a game runs with Metal drawing straight to the display, and macOS still behaves as
 it does around a Mac game, so that nothing reminds the user the game was not made for the Mac.
 
+> [!NOTE]
+> **Status (2026-12-10):** built and in the repo: runtime 0011, 0012, 0013, 0024, 0025, 0032, 0047
+> and 0113, DXMT 0004. Game Mode was confirmed with a test program. The "Not tested" items (menu
+> bar, swiping, notifications, the Metal HUD key in a running game, the overlay in real games) are
+> still not recorded as checked.
+
 ## Full screen
 
 A Windows game goes full screen by making a borderless window the size of the screen. Wine

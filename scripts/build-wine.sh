@@ -4,7 +4,7 @@
 #
 # WHY 64-bit only: Arknights: Endfield is a pure 64-bit game (Endfield.exe @ 0x140000000, all game
 # DLLs 64-bit). We do NOT need win32on64 / the (now-unavailable) cx-llvm patched clang. A 64-bit
-# Wine builds with the STANDARD toolchain. See docs/04-building-crossover-wine.md.
+# Wine builds with the STANDARD toolchain. See docs/project-information/04-building-crossover-wine.md.
 #
 # This produces an x86_64 Wine (runs under Rosetta 2 — the config where dw-proton's #ifdef __x86_64__
 # int3 hack compiles, and the same config where our stage-1 fault occurs).

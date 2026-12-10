@@ -1,5 +1,13 @@
 # 56 — FineWine runtimes on the releases page, kept across updates, and offered to prefixes
 
+> [!NOTE]
+> **Status (2026-12-10):** the app side, `support.yml`, the build-finewine-full.yml inputs and
+> the release.yml runtime asset are on `main`, committed in `0385646` ("redesign", 2026-12-07)
+> together with [doc 57](57-main-window-redesign.md); `958b15f` (2026-12-08) later fixed the
+> build job. In the redesigned Settings window the list is under the **Wine Runtimes** category.
+> The repo does not show whether a release.yml run with the runtime asset has finished, and the
+> by-eye checks below are still open.
+
 **Built, uncommitted on `feature/upgrades-12.26` (2026-12-07); `support.yml` also committed and
 pushed on `support/3.3.x` (59c20b1). Test results: see the end.** The runtime inside
 FineWine.app is also published on its own. The app lists those runtimes and installs them, keeps

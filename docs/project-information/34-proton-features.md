@@ -3,6 +3,25 @@
 Status on 2026-11-23: **in progress.** This page lists what Proton has that FineWine now has,
 what it has that cannot work on a Mac, and what is still to do.
 
+> [!NOTE]
+> **Status (2026-12-10):** runtime 0058–0060, FEX 0015, `GameFixes.swift`, SDL2 and the media
+> libraries are in the repo. Changed since: Direct3D 12 can now run on vkd3d-proton (with
+> KosmicKrisp, [37](37-kosmickrisp-and-vkd3d-proton.md)), so the "Not possible" line about it is
+> out of date; runtime 0083 added the VP9 decoder transform and `.webm` handler listed under
+> "Still to do" ([36](36-fixes-from-siliconium-and-macgamefix.md#vp9-and-webm-in-media-foundation-runtime-patch-0083-ogg));
+> `media-wm.c` and `media-vp9.c` are now in `scripts/test-finewine-runtime.sh`. The runtime is now
+> Wine 12.0-rc1, so "Wine 11.21" below means the version read at the time. Source archives are
+> still not attached to releases, and no controller or game video is recorded as tried.
+
+**Contents:** [Can a game be told it is on Proton?](#can-a-game-be-told-it-is-on-proton) ·
+[Compatibility switches](#compatibility-switches-runtime-patch-0058) ·
+[Known fixes for games](#known-fixes-for-games-the-app) ·
+[The processor count](#the-processor-count-fex-patch-0015) · [The Steam helper](#the-steam-helper) ·
+[Not possible on a Mac](#not-possible-on-a-mac) ·
+[Single-game cases](#single-game-cases-runtime-patch-0059) ·
+[Controllers](#controllers-sdl2) · [Media playback](#media-playback-gstreamer-runtime-patch-0060) ·
+[Still to do](#still-to-do)
+
 Update 2026-12-04: Valve's changes up to its December 2026 branches (DEATH STRANDING 2's
 throttle and runtime 0119-0125) are in [48-proton-update-2026-12.md](48-proton-update-2026-12.md).
 

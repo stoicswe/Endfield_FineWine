@@ -3,6 +3,14 @@
 FineWine (`finewine-app/`) needs a Wine runtime of its own. This is what happened when upstream
 Wine 11.21 was built for macOS ARM64 and started, and what it means for the plan.
 
+> [!NOTE]
+> **Status (2026-12-10):** historical record of the 2026-11-14/15 spike. The runtime is now Wine
+> 12.0-rc1 with FEX-2612 (`finewine-sources.lock`, [54-wine-12-rebase.md](54-wine-12-rebase.md)).
+> `patches/runtime` 0001–0008, `patches/fex/0001` and `patches/dxmt/0001` still exist under the
+> same numbers; 0002 was reworked for Wine 12. FineWine's own MetalFX upscaling of small pictures
+> came later ([23-behaving-like-a-mac-game.md](23-behaving-like-a-mac-game.md), runtime 0040), and
+> Direct3D 12 can also run on vkd3d-proton ([37-kosmickrisp-and-vkd3d-proton.md](37-kosmickrisp-and-vkd3d-proton.md)).
+
 ## What works
 
 - **It builds.** `scripts/build-finewine-runtime.sh` clones Wine 11.21, applies `patches/ARM`

@@ -7,13 +7,21 @@ Space, in Game Mode or on a macOS 15 Mac. The progress bar (added the same day) 
 `build/finewine-runtime-build` and checked in a trial copy of the runtime; it is not yet in the
 packaged runtime or the app.**
 
+> [!NOTE]
+> **Status (2026-12-10):** runtime 0098 and 0117 (detail levels), DXMT 0016/0019, MoltenVK
+> 0008/0010, mtld3d 0002/0003 and KosmicKrisp 0025/0040 are committed, and the CI bundle check
+> looks for `FWShaderOverlayProgressBar`, so the progress bar is no longer only in a trial copy.
+> The overlay over a real game, in a full-screen Space and on a macOS 15 Mac is still unchecked.
+
 ## What it does
 
 While a program compiles Metal shaders or pipelines, a small capsule appears in the top-right
 corner of its window:
 
-    ⟳ Compiling shaders… 128 (40 waiting)
-    ━━━━━━━━━━━━━━━━━━━━━━━━━━━━──────────
+```text
+⟳ Compiling shaders… 128 (40 waiting)
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━──────────
+```
 
 N is the number of Metal compiles finished so far in that process. "(M waiting)" appears only
 when compiles are under way or a layer knows of more work queued. The capsule fades out 1.5 s
@@ -162,8 +170,10 @@ would count all earlier compiles as done and the bar would start near full.
 
 What it shows, within one burst:
 
-    done  = finished - finished when the burst began
-    total = done + compiling + waiting        (waiting = max(queued, 0))
+```text
+done  = finished - finished when the burst began
+total = done + compiling + waiting        (waiting = max(queued, 0))
+```
 
 Compiles and queued work the stuck guard gave up on are left out of both. The value is
 done / total, with these rules:

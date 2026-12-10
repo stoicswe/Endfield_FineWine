@@ -1,5 +1,10 @@
 # 16 — The black margin around the Gryphline launcher
 
+Why the launcher's rounded window sat in a black box on macOS, and the `winemac`/`dwmapi` patches (x64) and `fwalpha.dylib` shim (ARM) that fix it.
+
+> [!NOTE]
+> **Status (2026-12-10): fixed on x64 and ARM; still tested on one machine only.** The patches are [`patches/x64/stage1-macos/0009`–`0010`](../../patches/x64/stage1-macos/) and [`patches/ARM/winemac-shim/fwalpha.m`](../../patches/ARM/winemac-shim/fwalpha.m); the items under "Not yet tested" are still open.
+
 > **Status: fixed by `patches/x64/stage1-macos/0009` and `0010`, tested on one machine (Nov 2026).** The launcher's
 > rounded window used to sit inside a square black box. It now has real transparent corners and
 > its soft shadow, and the game still starts from it and stays opaque. On CrossOver ARM the same fix

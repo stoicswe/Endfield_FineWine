@@ -1,7 +1,33 @@
 # Fixes taken over from Siliconium and MacGameFix
 
 Status on 2026-11-28: **built and tested with the runtime's test programs; not tried with any
-game.** (Later rounds the same day: patches 0073 to 0090, DXMT 0010 to 0014, mtld3d, FFmpeg, Ogg, GLDirect, DualSense, the dialog answerer.) Two other projects run Windows games on Apple silicon and publish their fixes:
+game.** (Later rounds the same day: patches 0073 to 0090, DXMT 0010 to 0014, mtld3d, FFmpeg, Ogg, GLDirect, DualSense, the dialog answerer.)
+
+> [!NOTE]
+> **Status (2026-12-10):** everything here is committed. Changed since: mtld3d is now release
+> v0.18.0 (`MTLD3D_VERSION` in `finewine-sources.lock`) with `patches/mtld3d` 0001–0003;
+> `gl-on-d3d9.c`, `media-vp9.c` and the dialog answerer check are now in
+> `scripts/test-finewine-runtime.sh`, so the "not run yet" lines in the GLDirect and answerer
+> sections are older than their own status lines; the VP9 transform and `.webm` handler named as
+> missing under "Windows Media and VP9 video" are runtime 0083; `FINEWINE_STEAM_OVERLAY` is in
+> the Steam bridge source (`runtime-extras/steam-bridge/lsteamclient/unixlib.cpp`). No fix on this
+> page is recorded as tried with a game.
+
+**Contents:** [Can Call of Duty run?](#can-call-of-duty-run) ·
+[Always-on fixes 0062–0069](#fixes-that-are-always-on-runtime-patches-0062-to-0069) ·
+[0073–0082, DXMT 0010–0014](#more-fixes-that-are-always-on-runtime-patches-0073-to-0082-dxmt-patches-0010-to-0014) ·
+[DualSense](#dualsense-controllers-runtime-patches-0084-to-0088) ·
+[VP9 and WebM](#vp9-and-webm-in-media-foundation-runtime-patch-0083-ogg) ·
+[New prefix settings](#new-prefix-settings) ·
+[mtld3d](#direct3d-9-straight-to-metal-mtld3d) · [Tests](#tests) ·
+[GLDirect](#opengl-games-through-direct3d-9-gldirect) ·
+[Windows Media and VP9 (FFmpeg)](#windows-media-and-vp9-video-ffmpeg) ·
+[Start-up questions](#call-of-dutys-start-up-questions-app-dialog-answerer) ·
+[Starting Wine ahead of time](#starting-wine-ahead-of-time-app) ·
+[Infinite Warfare](#call-of-duty-infinite-warfare-runtime-patches-0091-to-0094-fex-patch-0016) ·
+[Still to do](#still-to-do) · [Left out](#left-out)
+
+Two other projects run Windows games on Apple silicon and publish their fixes:
 
 - [Siliconium](https://github.com/sirdankdabs/siliconium) (MIT): Call of Duty games, on its
   own x86-64 Wine under Rosetta 2.
