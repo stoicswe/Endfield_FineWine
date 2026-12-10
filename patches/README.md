@@ -513,6 +513,7 @@ Doc numbers below refer to [`docs/project-information/`](../docs/project-informa
 | `0144` | raw mouse input from GameController only while it delivers | FineWine |
 | `0145` | a program's bundle starts with FineWine's icon | FineWine |
 | `0146` | a program macOS leaves inactive activates itself once | FineWine |
+| `0147` | each program's bundle has its own identifier and starts with its own icon | FineWine |
 
 Not in the folder: `0089` (never used), `0104` and `0125` (dropped, upstream in Wine 12).
 
@@ -1245,6 +1246,16 @@ input-method ones:
   launcher found nobody to yield. A program that has never been active and is still inactive
   one second after asking is activated once with `activateIgnoringOtherApps:`. Checked on macOS
   27.3. `FINEWINE_FORCE_ACTIVATION=0` turns it off.
+- `0147-ntdll-winemac-each-program-s-bundle-has-its-own-identifier-and-icon.patch`: Screen Time
+  counts an app, and Game Mode's notice finds its icon, by bundle identifier, and every bundle of
+  0024 had the loader's (`org.finewine.game` / `org.finewine.program`), so Screen Time counted
+  every game as "FineWine Game". Each bundle now gets its own: the loader's, the name in letters
+  and digits, and a hash of the whole name (`org.finewine.game.Cool-Game-Deluxe-54899041`), the
+  same in every prefix. The icon the app names in `FINEWINE_APP_ICON` goes into the bundle before
+  the program starts, replacing only FineWine's icon (0145) or one put there this way before;
+  an icon the program set itself (0032) stays. winemac re-registers a changed bundle with
+  LaunchServices at start-up (`FINEWINE_BUNDLE_CHANGED`). Checked with a test program: macOS
+  registers the running process under the new identifier; Screen Time itself not yet looked at.
 
 Dropped in the move to Wine 12.0-rc1 because upstream has them (doc 54): `0104` (msi: x64 custom
 actions in an x64/ARM64EC custom action server on ARM64; upstream a1e2ee08) and `0125` (win32u:

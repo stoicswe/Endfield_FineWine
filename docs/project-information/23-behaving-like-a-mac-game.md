@@ -4,8 +4,8 @@ The aim: a game runs with Metal drawing straight to the display, and macOS still
 it does around a Mac game, so that nothing reminds the user the game was not made for the Mac.
 
 > [!NOTE]
-> **Status (2026-12-10):** built and in the repo: runtime 0011, 0012, 0013, 0024, 0025, 0032, 0047
-> and 0113, DXMT 0004. Game Mode was confirmed with a test program. The "Not tested" items (menu
+> **Status (2026-12-10):** built and in the repo: runtime 0011, 0012, 0013, 0024, 0025, 0032, 0047,
+> 0113 and 0147, DXMT 0004. Game Mode was confirmed with a test program. The "Not tested" items (menu
 > bar, swiping, notifications, the Metal HUD key in a running game, the overlay in real games) are
 > still not recorded as checked.
 
@@ -219,3 +219,34 @@ Checked with `tests/runtime/foreign-owner.c` beside `fullscreen.c`, with
 (`FINEWINE_TEST_FULLSCREEN=1`). Not checked: the real games; clicking and typing in the overlay;
 that while the game is full screen the overlay also shows on the desktop if the user swipes
 there.
+
+## Screen Time, and the game's icon from its first start (runtime patch 0147, 2026-12-10)
+
+Screen Time records the frontmost app by bundle identifier, and Game Mode's notice and menu bar
+item look up a running app's icon the same way. The bundles programs start from (0024) all
+carried the loader's identifier, `org.finewine.game` or `org.finewine.program`, so Screen Time
+showed every game as one app, "FineWine Game", and macOS could show any game's icon for another.
+
+Each bundle now has an identifier of its own, made by ntdll when it makes the bundle: the
+loader's, then the program's name in ASCII letters and digits (others become `-`, at most 48),
+then an FNV-1a hash of the whole name, e.g. `org.finewine.game.Cool-Game-Deluxe-54899041`. A name
+with no ASCII letters still gets one from the hash. The same name gives the same identifier in
+every prefix and every start, so Screen Time keeps one history per game; a program that moves
+from the plain loader to the game loader starts a new one under `org.finewine.game.*` (the two
+kinds keep apart so Game Mode never picks the non-game description). Bundles made before this
+are made again once (their Info.plist lacks the identifier).
+
+The icon: before, a bundle had FineWine's icon (0145) until the program set one (0032), which is
+after Game Mode's first notice, or never. The app now writes the icon it shows for the program
+(`PrefixService.iconData`: the chosen icon, else the executable's, Mac-styled when the prefix
+says so) to `<prefix>/.finewine-apps/icons/<program id>.icns` and names it in
+`FINEWINE_APP_ICON`; ntdll copies it into the bundle before exec. It replaces only FineWine's own
+icon or one put there this way before (a copy is kept as `AppIcon.icns.given` to tell); an icon
+the program set itself stays. ntdll cannot use LaunchServices between fork and exec, so it sets
+`FINEWINE_BUNDLE_CHANGED=1` and winemac calls `LSRegisterURL` in `applicationDidFinishLaunching`.
+
+Checked with a test program in a cloned runtime: `lsappinfo` shows the running process as
+`org.finewine.game.Cool-Game-Deluxe-…` from the bundle in the prefix; an old bundle with the
+shared identifier and FineWine's icon was upgraded; an icon set by the program was kept; a CJK
+name got a valid identifier. `scripts/test-finewine-runtime.sh` checks the identifier and the
+icon. Not checked: Screen Time's own list, and Game Mode's notice with a real game.

@@ -23,6 +23,46 @@ final class PrefixServiceTests: XCTestCase {
         }
     }
 
+    /// The program's icon is where the runtime finds it before the program starts, so the
+    /// bundle the program is started from has it (runtime patch 0147): Game Mode's notice and
+    /// Screen Time show the game, not FineWine.
+    func testAProgramIsStartedWithItsIconForItsBundle() throws {
+        let f = Fixture()
+        let image = NSImage(size: NSSize(width: 32, height: 32), flipped: false) { rect in
+            NSColor.systemBlue.setFill(); rect.fill(); return true
+        }
+        let png = try XCTUnwrap(ICNS.png(from: image, pixelSize: 32))
+        var prefix = try f.service.createPrefix(name: "Games", runtime: f.runtime)
+        f.sandbox.write(PEBuilder.make(images: [(32, 32, [UInt8](png))]),
+                        to: prefix.driveC.appendingPathComponent("Game/Game.exe"))
+        prefix = try f.service.addProgram(Program(name: "Game", windowsPath: #"C:\Game\Game.exe"#), to: prefix)
+        let program = prefix.metadata.programs[0]
+        let planner = try f.service.planner(for: prefix)
+        let file = planner.programIconFile(for: program)
+
+        _ = try f.service.launch(programID: program.id, in: prefix)
+        let env = try XCTUnwrap(f.runner.started.last?.plan.environment)
+        XCTAssertEqual(env[LaunchPlanner.appIconVariable], file.path)
+        let stored = try Data(contentsOf: file)
+        XCTAssertEqual(stored, PrefixService.iconData(for: program, in: prefix))
+        XCTAssertTrue(file.path.hasPrefix(prefix.directory.path), "the icon belongs to the prefix")
+
+        // Started again with the same icon: the file is left as it is.
+        let written = try XCTUnwrap(FileManager.default.attributesOfItem(atPath: file.path)[.modificationDate] as? Date)
+        _ = try f.service.launch(programID: program.id, in: prefix)
+        XCTAssertEqual(try FileManager.default.attributesOfItem(atPath: file.path)[.modificationDate] as? Date, written)
+    }
+
+    func testAProgramWithoutAnIconIsStartedWithoutOne() throws {
+        let f = Fixture()
+        var prefix = try f.service.createPrefix(name: "Games", runtime: f.runtime)
+        f.sandbox.write(PEBuilder.make(images: [], includeResources: false),
+                        to: prefix.driveC.appendingPathComponent("Tool/Tool.exe"))
+        prefix = try f.service.addProgram(Program(name: "Tool", windowsPath: #"C:\Tool\Tool.exe"#), to: prefix)
+        _ = try f.service.launch(programID: prefix.metadata.programs[0].id, in: prefix)
+        XCTAssertNil(f.runner.started.last?.plan.environment[LaunchPlanner.appIconVariable])
+    }
+
     func testAPrefixMadeFromAProfileTakesItsSettingsAsTheyAre() throws {
         let f = Fixture()
         var chosen = PrefixSettings()
