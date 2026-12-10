@@ -402,6 +402,13 @@ cmd_package(){
   [ "$RUNTIME_VERSION" = 1 ] || name="$name ($RUNTIME_VERSION)"
   # "built" tells the app which of two FineWine runtimes is the newer one, so it can offer to
   # move a prefix from an older runtime to the one in the app (docs/finewine-runtime-format.md).
+  # "source" says which FineWine commit and patch set it was built from: the id stays the same
+  # from one nightly to the next, and log bundles need to tell the builds apart.
+  local source commit last_patch
+  commit="$(git -C "$REPO" rev-parse --short HEAD 2>/dev/null || echo unknown)"
+  [ -n "$(git -C "$REPO" status --porcelain -- patches scripts 2>/dev/null)" ] && commit="$commit+changes"
+  last_patch="$(ls "$REPO"/patches/runtime/*.patch 2>/dev/null | sort | tail -1 | xargs -n1 basename 2>/dev/null | cut -c1-4)"
+  source="FineWine $commit, runtime patches to ${last_patch:-none}"
   cat > "$OUT/runtime.json" <<JSON
 {
   "id": "$id",
@@ -410,6 +417,7 @@ cmd_package(){
   "wineVersion": "$wine_version",
   "architecture": "arm64",
   "built": "$(date -u +%Y-%m-%dT%H:%M:%SZ)",
+  "source": "$source",
   "graphics": {}
 }
 JSON

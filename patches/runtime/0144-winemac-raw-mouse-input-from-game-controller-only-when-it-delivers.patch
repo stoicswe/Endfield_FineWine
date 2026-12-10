@@ -1,0 +1,117 @@
+winemac: raw mouse input from GameController only when it delivers
+
+Wine 12 gets raw mouse moves from GCMouse (cocoa_gcmouse.m). Once a GCMouse is set up, every
+mouse event is sent with SEND_HWMSG_RAWINPUT, and the server then takes the raw movement only
+from GameController's moves: an ordinary mouse move gives WM_INPUT a movement of zero.
+
+macOS gives GameController's moves only to the active app. A game whose window is in front
+while macOS has not made it the active app (since macOS 14 an app becomes active only if the
+active one yields, and a launcher that has hidden itself yields to no one; runtime patch 0146
+activates such a program once) got no raw movement at all: games that aim with raw input (Star Rail, Zenless Zone
+Zero, Petit Planet) had a camera that would not move until the user switched to another app and
+back. Before Wine 12 the raw movement came from the ordinary mouse events and this did not
+happen.
+
+GameController now counts only while it has given a move in the last second; otherwise the
+ordinary mouse events carry the raw movement, as before Wine 12. Coming back from a pause, the
+first move can be counted by both: a millisecond's worth of movement, once. Two log lines (ERR,
+kept by FineWine's debug logging) say which source is in use: GameController's first move, and
+two seconds of mouse use without one.
+
+Also: the GameController handler sends only from the Mac's main thread. When that thread ends
+(the process is closing and its server call failed), libdispatch drains the main queue on a
+worker thread Wine knows nothing of, and a move still queued there crashed the closing program
+in win32u (no TEB: SIGSEGV at 0x1c in PsGetCurrentThreadId; seen with Petit Planet).
+
+Generated-by: LLM
+
+diff --git a/dlls/winemac.drv/cocoa_gcmouse.m b/dlls/winemac.drv/cocoa_gcmouse.m
+--- a/dlls/winemac.drv/cocoa_gcmouse.m
++++ b/dlls/winemac.drv/cocoa_gcmouse.m
+@@ -22,13 +22,21 @@
+ #import "macdrv.h"
+ 
+ #include <AvailabilityMacros.h>
++#include <pthread.h>
+ #ifdef MAC_OS_VERSION_11_0
+ #import <AppKit/AppKit.h>
+ #import <GameController/GameController.h>
+ 
+ 
++WINE_DEFAULT_DEBUG_CHANNEL(cursor);
++
+ static NSMutableSet<GCMouse *> *configured_mice;
+ 
++/* FineWine (runtime patch 0144): when GameController last gave a mouse move, and whether it
++ * ever has. See macdrv_gcmouse_input_active. */
++static volatile UINT gcmouse_last_move;
++static volatile BOOL gcmouse_ever_moved;
++
+ 
+ static void configure_mouse(GCMouse *mouse)
+ {
+@@ -42,6 +50,12 @@ static void configure_mouse(GCMouse *mouse)
+     [input setMouseMovedHandler:^(GCMouseInput *input, float delta_x, float delta_y) {
+         struct raw_mouse raw;
+ 
++        /* FineWine: only the Mac's main thread can send input to win32u. When that thread
++         * ends (the process is closing and its server call failed), libdispatch drains the
++         * main queue on a worker thread, which Wine knows nothing of: sending from there
++         * crashed the closing game (runtime patch 0144). */
++        if (!pthread_main_np()) return;
++
+         remainder_x += delta_x;
+         remainder_y -= delta_y;
+         raw.data[0].x = remainder_x;
+@@ -50,7 +64,13 @@ static void configure_mouse(GCMouse *mouse)
+         remainder_y -= raw.data[0].y;
+ 
+         raw.count = 1;
+-        macdrv_send_mouse_input(NULL, 0, 0, 0, 0, NtGetTickCount(), &raw);
++        gcmouse_last_move = NtGetTickCount();
++        if (!gcmouse_ever_moved)
++        {
++            gcmouse_ever_moved = TRUE;
++            ERR("FineWine: GameController gives mouse moves now; raw mouse input comes from it\n");
++        }
++        macdrv_send_mouse_input(NULL, 0, 0, 0, 0, gcmouse_last_move, &raw);
+     }];
+ 
+     [configured_mice addObject:mouse];
+@@ -104,10 +124,35 @@ void macdrv_start_gcmouse_input(void)
+ }
+ 
+ 
++/* FineWine (runtime patch 0144): whether raw mouse input comes from GameController. With a
++ * GCMouse set up, the server took a mouse event's raw movement only from GameController and
++ * gave every other move a raw movement of zero. macOS does not always give GameController's
++ * moves to a game: one started by a launcher, behind it, got none until the user switched to
++ * another app and back, so games that aim with raw input (Star Rail, Zenless Zone Zero, Petit
++ * Planet) had a camera that did not move. GameController counts only while it has given a move
++ * in the last second; otherwise the Mac's own mouse events carry the raw movement, as before
++ * Wine 12. Coming back from a pause, the first move can be counted by both: a millisecond's
++ * worth of movement, once. */
+ bool macdrv_gcmouse_input_active(void)
+ {
+ #ifdef MAC_OS_VERSION_11_0
+-    return [configured_mice count] != 0;
++    static UINT first_fallback;
++    static BOOL told;
++    UINT now = NtGetTickCount();
++
++    if (![configured_mice count]) return false;
++    if (gcmouse_ever_moved && now - gcmouse_last_move < 1000) return true;
++    /* said once, when the mouse has been used for two seconds without GameController */
++    if (!gcmouse_ever_moved && !told)
++    {
++        if (!first_fallback) first_fallback = now ? now : 1;
++        else if (now - first_fallback >= 2000)
++        {
++            told = TRUE;
++            ERR("FineWine: GameController has given no mouse moves; raw mouse input comes from the Mac's mouse events\n");
++        }
++    }
++    return false;
+ #else
+     return false;
+ #endif

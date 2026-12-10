@@ -1,0 +1,108 @@
+winemac: a program macOS leaves inactive at start activates itself once
+
+Since macOS 14 an app becomes active only if the active app yields to it. Wine's apps of one
+prefix yield to each other (otherWineAppWillActivate:), but only an app that is active at that
+moment yields. A game started by a launcher that has already hidden itself, or from FineWine's
+menu, finds no Wine app to yield, and macOS refuses its cooperative [NSApp activate]: its window
+is in front but it is not the active app. GameController then gives it no mouse moves (see
+runtime patch 0144), game windows do not get the English layout (runtime patch 0142), and its
+keys go elsewhere, until the user switches to another app and back. That is what testers saw
+in Star Rail, Zenless Zone Zero and Petit Planet started from HoYoPlay.
+
+Checked on macOS 27.3, with a Wine program started in the background by LaunchServices while
+another app was in front: without this change it stayed inactive; with it, it was active 1.1 s
+after it asked. A plain test app behaved the same way: [NSApp activate] refused,
+activateIgnoringOtherApps:YES (deprecated) honoured.
+
+When a program that has never been active asks to be and is still not active one second later,
+it is activated with activateIgnoringOtherApps:YES, once. A program that has been active is left
+alone: the user has switched away from it, and it must not take the front back.
+FINEWINE_FORCE_ACTIVATION=0 turns this off. ERR lines (kept by FineWine's debug logging) say
+when macOS did not activate a program, which app was active instead, and after how long it
+became active.
+
+Generated-by: LLM
+
+--- a/dlls/winemac.drv/cocoa_app.m
++++ b/dlls/winemac.drv/cocoa_app.m
+@@ -944,8 +944,64 @@
+     }
+     pthread_mutex_unlock(&finewine_native_holds_mutex);
+     return current;
++}
++
++
++/* FineWine (runtime patch 0146): a program that macOS leaves inactive when it starts.
++ * Since macOS 14 an app becomes active only if the active one yields to it. Wine's apps of one
++ * prefix yield to each other (otherWineAppWillActivate:), but only while active: a game started
++ * by a launcher that has already hidden itself, or from FineWine's menu, finds no Wine app to
++ * yield, and macOS refuses the cooperative [NSApp activate]. The game's window is in front but
++ * the app is not active: GameController gives it no mouse moves, game windows do not get the
++ * English layout (runtime patch 0142), and its keys go elsewhere, until the user switches to
++ * another app and back. Checked on macOS 27.3 with a test app started in the background by
++ * LaunchServices while another app was in front: [NSApp activate] was refused,
++ * activateIgnoringOtherApps:YES (deprecated) still worked.
++ *
++ * So when a program that has never been active asks to be and is still not active one second
++ * later, it is activated with activateIgnoringOtherApps:YES, once. A program that has been
++ * active is left alone: then the user has switched away from it, and it must not take the front
++ * back. FINEWINE_FORCE_ACTIVATION=0 turns this off. Each step is said once in the log (ERR,
++ * which FineWine's debug logging keeps). */
++static NSTimeInterval finewine_activation_asked;
++static BOOL finewine_ever_active, finewine_activation_forced;
++
++static BOOL finewine_force_activation_enabled(void)
++{
++    const char *value = getenv("FINEWINE_FORCE_ACTIVATION");
++    return !value || strcmp(value, "0");
++}
++
++static void finewine_check_activation(void)
++{
++    if (finewine_ever_active || finewine_activation_asked) return;
++    finewine_activation_asked = [[NSProcessInfo processInfo] systemUptime];
++    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), ^{
++        NSRunningApplication* front;
++        if ([NSApp isActive] || finewine_ever_active) return;
++        front = [[NSWorkspace sharedWorkspace] frontmostApplication];
++        ERR("FineWine: asked macOS to make this program the active app; not active after 1 s "
++            "(active: %s, pid %d)%s\n", [[front bundleIdentifier] UTF8String] ?: "none",
++            front ? [front processIdentifier] : 0,
++            finewine_force_activation_enabled() ? "; activating it the old way" : "");
++        if (!finewine_force_activation_enabled()) return;
++        finewine_activation_forced = TRUE;
++#pragma clang diagnostic push
++#pragma clang diagnostic ignored "-Wdeprecated-declarations"
++        [NSApp activateIgnoringOtherApps:YES];
++#pragma clang diagnostic pop
++    });
+ }
+ 
++static void finewine_note_activation(void)
++{
++    if (finewine_ever_active) return;
++    finewine_ever_active = TRUE;
++    if (finewine_activation_asked && [[NSProcessInfo processInfo] systemUptime] - finewine_activation_asked >= 1.0)
++        ERR("FineWine: this program became the active app %.1f s after it asked%s\n",
++            [[NSProcessInfo processInfo] systemUptime] - finewine_activation_asked,
++            finewine_activation_forced ? " (activated the old way)" : "");
++}
+ 
+ @implementation WineApplicationController
+ 
+@@ -3439,6 +3495,7 @@
+ 
+         /* This is racy. See the note in otherWineAppWillActivate:. */
+         [NSApp activate];
++        finewine_check_activation();
+      }
+ 
+     static BOOL InputSourceShouldBeIgnored(TISInputSourceRef inputSource)
+@@ -3632,6 +3689,7 @@
+ 
+         TRACE("\n");
+         macdrv_finewine_game_window_state_changed();  /* FineWine: runtime patch 0142 */
++        finewine_note_activation();  /* FineWine: runtime patch 0146 */
+ 
+         latentDisplayModes = [[NSMutableDictionary alloc] init];
+         for (displayID in modesToRealize)
