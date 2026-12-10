@@ -204,3 +204,32 @@ Checked: `tests/winemac/run-game-input-source.sh` builds the switching code from
 against a fake input-source system (77 checks, AddressSanitizer). Not checked: a real switch
 with Pinyin selected, which this development Mac must not do programmatically; a game;
 Command-Tab and full-screen Space transitions on screen.
+
+## Input that works only after switching away and back (2026-12-10)
+
+Tester report on nightly-958b15f (Wine 12.0-rc1 runtime): in Star Rail, Zenless Zone Zero and
+Petit Planet the camera and hotkeys worked only after switching to another full-screen app or
+the desktop and back. Two findings, one fixed, one made visible:
+
+- **Raw mouse input (runtime patch 0144).** Wine 12 takes raw mouse movement from GameController
+  (GCMouse) once a GCMouse is set up, and gives ordinary mouse moves a raw movement of zero
+  (server/queue.c queue_mouse_message, SEND_HWMSG_RAWINPUT). macOS gives GameController's moves
+  only to the active app, so a game that was not active had a camera that did not move. Raw
+  movement now comes from GameController only while it has delivered a move in the last second,
+  else from the ordinary mouse events (Wine 11's behaviour). Upstream has no later change to
+  cocoa_gcmouse.m (checked against the GitHub mirror, 2026-12-10).
+- **Activation (runtime patch 0146).** Since macOS 14 an app becomes active only if the active
+  one yields. Wine's apps of one prefix yield to each other, but only while active; a launcher that
+  has hidden itself yields to nobody. Reproduced on macOS 27.3: a Wine program started in the
+  background by LaunchServices (another app in front) stayed inactive with its window in front;
+  a plain test app showed [NSApp activate] refused and activateIgnoringOtherApps:YES honoured. A
+  program that has never been active and is still inactive 1 s after asking now activates itself
+  once that way (FINEWINE_FORCE_ACTIVATION=0 turns it off); ERR lines name the app that was active
+  and how long it took. Patch 0142's English layout waits for activation, so this should also
+  cover the hotkey half of the report. Unconfirmed with the games themselves.
+- **GameController once active.** A real mouse over the active test program: GameController gave
+  moves on the old and new winemac alike. Whether it gives an inactive app anything was not
+  settled (the test program got activated during the run); 0144 covers that case either way.
+
+Check: tests/runtime/raw-mouse.c with tests/runtime/mouse-moves.swift (in
+test-finewine-runtime.sh; needs the Accessibility permission, so not run on 2026-12-10).

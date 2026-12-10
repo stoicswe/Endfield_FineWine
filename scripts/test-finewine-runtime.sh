@@ -910,6 +910,13 @@ if [ -x "$MINGWA" ] && "$MINGWA" -O1 -mwindows -o "$WORK/CoolGame.exe" "$REPO/te
   wait
   case "$bundle" in *'/.finewine-apps/'*'/Cool Game Deluxe.app"'*) pass "a program runs from a bundle of its own name, which is what the Dock shows" ;;
     *) fail "the program's bundle is $bundle, expected one named Cool Game Deluxe.app in the prefix" ;; esac
+  # Game Mode's notice reads the icon from the bundle on disk: a bundle has one from the start
+  # (FineWine's, until the program sets its own; runtime patch 0145).
+  cool="$(find "$WINEPREFIX/.finewine-apps" -maxdepth 2 -name 'Cool Game Deluxe.app' 2>/dev/null | head -n 1)"
+  if [ -n "$cool" ] && [ "$(plutil -extract CFBundleIconFile raw "$cool/Contents/Info.plist" 2>/dev/null)" = AppIcon ] \
+     && [ -s "$cool/Contents/Resources/AppIcon.icns" ]; then
+    pass "a program's bundle has an icon from its first start, so Game Mode's notice is never blank"
+  else fail "the program's bundle has no icon (${cool:-no bundle found})"; fi
   tray="$(grep -c 'tray item visible=1 image=yes' "$WORK/tray.log" || true)"
   case "$shown" in *'"Cool Game Deluxe"'*)
       if [ "$tray" -ge 1 ]; then pass "macOS calls a program by its own name, and its tray icon is a menu bar item"
@@ -938,6 +945,25 @@ if swiftc -O -o "$WORK/axmenu" "$REPO/tests/runtime/axmenu.swift" >"$WORK/paste-
   else fail "Command-V left the text field with: '${got}'"; fi
 else
   echo "  - paste check skipped: needs the Accessibility permission for the terminal (and swiftc)"
+fi
+# Raw mouse input when GameController gives a program nothing (runtime patch 0144): the moves
+# posted here reach the program as Mac mouse events but never GameController, as with a game
+# macOS has not made active. Its raw input must still move. Needs the Accessibility permission.
+if [ "$("$WORK/axmenu" trusted 2>/dev/null)" = yes ] \
+   && swiftc -O -o "$WORK/mouse-moves" "$REPO/tests/runtime/mouse-moves.swift" >"$WORK/rawmouse-build.log" 2>&1 \
+   && "$MINGWA" -O1 -mwindows -o "$WORK/RawMouse.exe" "$REPO/tests/runtime/raw-mouse.c" >>"$WORK/rawmouse-build.log" 2>&1; then
+  ( perl -e 'alarm 40; exec @ARGV' "$RT/bin/wine" "$WORK/RawMouse.exe" 8 </dev/null >"$WORK/rawmouse.txt" 2>/dev/null ) &
+  sleep 4
+  rpid="$(ps -axww -o pid,command | grep '[R]awMouse.exe' | grep -v -e zsh -e bash | awk '{print $1}' | head -n 1)"
+  [ -n "$rpid" ] && "$WORK/mouse-moves" "$rpid" 200 250 300 || true
+  wait
+  read -r _ rcount rsum _ rmoves < <(tr -d '\r' < "$WORK/rawmouse.txt" 2>/dev/null) || true
+  if [ "${rmoves:-0}" -gt 0 ] && [ "${rsum:-0}" -gt 0 ]; then
+    pass "raw mouse input moves when GameController gives nothing ($rcount raw messages, $rsum points)"
+  elif [ "${rmoves:-0}" -gt 0 ]; then fail "raw mouse input stood still while the mouse moved ($rcount raw messages, all zero)"
+  else echo "  - raw mouse check inconclusive: the program got no mouse moves"; fi
+else
+  echo "  - raw mouse check skipped: needs the Accessibility permission for the terminal (and swiftc)"
 fi
 # Mac scroll events become Windows wheel steps as a wheel with clicks gives them on Windows: one
 # step of 120 per click whatever the speed, trackpad movement in whole steps, no momentum

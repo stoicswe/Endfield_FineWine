@@ -1,0 +1,123 @@
+ntdll: a program's bundle starts with FineWine's icon
+
+Each program runs from a bundle of its own name (runtime patch 0024), made when it first
+starts. The bundle had no icon until the program set one and winemac wrote it there (runtime
+patch 0032), so the first time a game ran, macOS showed a blank icon: in Game Mode's "Game
+Mode is on" notification, the Dock and the app switcher. A program that never sets an icon
+kept the blank one for good.
+
+A new bundle now gets FineWine's icon (the notification helper's AppIcon.icns, next to the
+loader in the runtime) and its Info.plist names it. 0032 still writes the program's own icon
+over it when the program sets one. An icon already in the bundle is never replaced here, and
+bundles made before this change are made again once, so they name their icon too.
+
+Generated-by: LLM
+
+--- a/dlls/ntdll/unix/loader.c
++++ b/dlls/ntdll/unix/loader.c
+@@ -662,6 +662,14 @@
+             start += strlen( open_tag );
+             asprintf( &ret, "%.*s%s%s", (int)(start - text), text, escaped, end );
+         }
++        /* FineWine (runtime patch 0145): the bundle's icon, AppIcon.icns in its Resources */
++        if (ret && !strstr( ret, "<key>CFBundleIconFile</key>" ) && (end = strstr( ret, "</dict>" )))
++        {
++            char *with_icon = NULL;
++            asprintf( &with_icon, "%.*s    <key>CFBundleIconFile</key>\n    <string>AppIcon</string>\n%s",
++                      (int)(end - ret), ret, end );
++            if (with_icon) { free( ret ); ret = with_icon; }
++        }
+         free( text );
+         return ret;
+     }
+@@ -671,6 +679,7 @@
+               "<plist version=\"1.0\">\n<dict>\n"
+               "    <key>CFBundleDevelopmentRegion</key>\n    <string>English</string>\n"
+               "    <key>CFBundleExecutable</key>\n    <string>%s</string>\n"
++              "    <key>CFBundleIconFile</key>\n    <string>AppIcon</string>\n"
+               "    <key>CFBundleIdentifier</key>\n    <string>org.finewine.program</string>\n"
+               "    <key>CFBundleInfoDictionaryVersion</key>\n    <string>6.0</string>\n"
+               "    <key>CFBundleName</key>\n    <string>%s</string>\n"
+@@ -682,8 +691,65 @@
+               "    <key>LSUIElement</key>\n    <string>1</string>\n"
+               "</dict>\n</plist>\n", exe, escaped );
+     return ret;
++}
++
++/* FineWine (runtime patch 0145): whether a bundle's Info.plist names its icon. Bundles made
++ * before 0145 do not until the program set an icon; they are made again. */
++static BOOL finewine_plist_names_icon( const char *plist )
++{
++    char text[0x10000];
++    ssize_t len;
++    int fd;
++
++    if ((fd = open( plist, O_RDONLY | O_CLOEXEC )) == -1) return FALSE;
++    len = read( fd, text, sizeof(text) - 1 );
++    close( fd );
++    if (len <= 0) return FALSE;
++    text[len] = 0;
++    return strstr( text, "<key>CFBundleIconFile</key>" ) != NULL;
+ }
+ 
++/* FineWine (runtime patch 0145): a new bundle starts with FineWine's icon, so the Dock, Game
++ * Mode's notification and the app switcher show it until the program sets an icon of its own
++ * (winemac then writes that one over it, runtime patch 0032). The icon is the notification
++ * helper's, next to the loader in the runtime. An icon already in the bundle is kept. */
++static void finewine_default_bundle_icon( const char *loader, const char *app )
++{
++    const char *tail = strstr( loader, ".app/Contents/MacOS/" ), *end;
++    char *source = NULL, *target = NULL, *tmp = NULL, buffer[65536];
++    int in = -1, out = -1;
++    BOOL ok = TRUE;
++    ssize_t len;
++
++    asprintf( &target, "%s/Contents/Resources/AppIcon.icns", app );
++    if (!access( target, F_OK )) goto done;
++    /* the runtime's unix folder: the loader's own, or the one its bundle is in */
++    end = tail ? tail : loader + strlen( loader );
++    while (end > loader && end[-1] != '/') end--;
++    if (end == loader) goto done;
++    asprintf( &source, "%.*sFineWine Notifications.app/Contents/Resources/AppIcon.icns", (int)(end - loader), loader );
++    if ((in = open( source, O_RDONLY | O_CLOEXEC )) == -1) goto done;
++
++    asprintf( &tmp, "%s/Contents/Resources", app );
++    mkdir( tmp, 0755 );
++    free( tmp );
++    asprintf( &tmp, "%s.%u", target, (unsigned int)getpid() );
++    if ((out = open( tmp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644 )) == -1) goto done;
++    while ((len = read( in, buffer, sizeof(buffer) )) > 0)
++        if (write( out, buffer, len ) != len) { ok = FALSE; break; }
++    if (len < 0) ok = FALSE;
++    close( out );
++    out = -1;
++    if (ok) rename( tmp, target );
++    else unlink( tmp );
++
++done:
++    if (in != -1) close( in );
++    free( tmp );
++    free( source );
++    free( target );
++}
++
+ /* The loader to start the named program with: the link in its bundle, made if it is not
+  * there or points at another runtime. NULL when the plain loader has to do. */
+ static char *finewine_named_loader( const char *loader )
+@@ -716,7 +782,7 @@
+ 
+     len = readlink( link, current, sizeof(current) - 1 );
+     if (len > 0) current[len] = 0;
+-    if (len <= 0 || strcmp( current, loader ) || access( plist, R_OK ))
++    if (len <= 0 || strcmp( current, loader ) || access( plist, R_OK ) || !finewine_plist_names_icon( plist ))
+     {
+         mkdir( dir, 0755 );
+         mkdir( app, 0755 );
+@@ -742,6 +808,7 @@
+         unlink( link );
+         symlink( loader, link );
+     }
++    finewine_default_bundle_icon( loader, app );
+     len = readlink( link, current, sizeof(current) - 1 );
+     if (len > 0) current[len] = 0;
+     if (len <= 0 || strcmp( current, loader ) || access( plist, R_OK ) || access( link, X_OK ))

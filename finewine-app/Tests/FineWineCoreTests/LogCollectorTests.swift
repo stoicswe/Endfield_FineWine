@@ -87,14 +87,46 @@ final class LogCollectorTests: XCTestCase {
         XCTAssertTrue(tail.hasSuffix(" END\n"))
         XCTAssertFalse(tail.contains("START"))
         XCTAssertTrue(tail.contains("bytes left out"))
-        let both = try XCTUnwrap(collector.text(of: file, keepStart: true))
-        XCTAssertTrue(both.hasPrefix("START ") && both.hasSuffix(" END\n"))
 
         XCTAssertEqual(collector.redacted(#"/Users/alice/Library C:\users\alice\AppData Z:\Users\alice /Users/alicia Z:\\Users\\alice\\x"#),
                        #"/Users/USER/Library C:\users\USER\AppData Z:\Users\USER /Users/alicia Z:\\Users\\USER\\x"#)
         let wide = sandbox.root.appendingPathComponent("wide.log")
         sandbox.write("hello /Users/alice".data(using: .utf16)!, to: wide)
         XCTAssertEqual(collector.text(of: wide), "hello /Users/USER")
+    }
+
+    func testSessionLogKeepsItsStartEachProcessesLastLinesAndItsEnd() throws {
+        let sandbox = Sandbox()
+        var collector = LogCollector(paths: sandbox.paths, userName: "alice", diagnosticReports: nil, now: now)
+        collector.maximumFileSize = 4000
+        var log = "FineWine: debug logging is on\n"
+        for i in 0..<40 { log += "100.\(String(format: "%03d", i)):0100:0104:trace:loaddll:build_module Loaded L\"early\(i).dll\"\n" }
+        // the game logs, then freezes; its last line must survive
+        for i in 0..<60 { log += "200.\(String(format: "%03d", i)):0200:0204:fixme:game:step \(i)\n" }
+        log += "200.999:0200:0208:err:game:the last thing the game did\n"
+        // the launcher goes on logging long after
+        for i in 0..<200 { log += "300.\(String(format: "%03d", i)):0300:0304:trace:launcher:tick \(i) /Users/alice/x\n" }
+        // and the ended server leaves thousands of the same error behind
+        for i in 0..<5000 { log += "400.\(String(format: "%03d", i % 1000)):0300:03\(i % 2 == 0 ? "08" : "0c"):err:sync:server_register_wait Failed to send server register wait: 0x10000003\n" }
+        log += "FineWine: the program exited with status 0\n"
+        let file = sandbox.root.appendingPathComponent("session.log")
+        sandbox.write(log, to: file)
+        XCTAssertGreaterThan(log.utf8.count, collector.maximumFileSize)
+
+        let text = try XCTUnwrap(collector.text(of: file, keepStart: true))
+        XCTAssertTrue(text.hasPrefix("FineWine: debug logging is on\n"))
+        XCTAssertTrue(text.contains("the last thing the game did"))
+        XCTAssertTrue(text.contains("the last lines of process 0200"))
+        XCTAssertTrue(text.contains("the line above came 4999 more times"))
+        XCTAssertEqual(text.components(separatedBy: "server_register_wait").count - 1, 1)
+        XCTAssertTrue(text.hasSuffix("FineWine: the program exited with status 0\n"))
+        XCTAssertFalse(text.contains("/Users/alice"))
+        XCTAssertLessThanOrEqual(text.utf8.count, collector.maximumFileSize + 400)
+
+        // a short session log is kept as it is
+        let short = sandbox.root.appendingPathComponent("short.log")
+        sandbox.write("one\ntwo\n", to: short)
+        XCTAssertEqual(collector.text(of: short, keepStart: true), "one\ntwo\n")
     }
 
     func testCollectWritesAZipWithTheFolderInside() throws {
@@ -193,7 +225,10 @@ final class LogCollectorTests: XCTestCase {
     func testTheSummarySaysWhatIsInUse() throws {
         let sandbox = Sandbox()
         let prefix = makePrefix(in: sandbox)
-        let runtime = WineRuntime(manifest: RuntimeManifest(id: "r", name: "R", version: "1", wineVersion: "11.21"), root: sandbox.makeRuntime(), kind: .managed)
+        let runtime = WineRuntime(manifest: RuntimeManifest(id: "r", name: "R", version: "1", wineVersion: "11.21",
+                                                            built: "2026-12-10T08:00:00Z",
+                                                            source: "FineWine abc1234, runtime patches to 0145"),
+                                  root: sandbox.makeRuntime(), kind: .managed)
         var collector = LogCollector(paths: sandbox.paths, userName: "alice", diagnosticReports: nil, now: now)
         collector.unifiedLog = false
         let folder = sandbox.root.appendingPathComponent("out")
@@ -202,6 +237,8 @@ final class LogCollectorTests: XCTestCase {
         XCTAssertTrue(summary.contains("Debug logging: off"), summary)
         XCTAssertTrue(summary.contains("Vulkan in use: moltenvk, Direct3D 12 in use: vkd3d"), summary)
         XCTAssertTrue(summary.contains("  FineWine: Vulkan driver: MoltenVK."), summary)
+        XCTAssertTrue(summary.contains("  from:    downloaded, "), summary)
+        XCTAssertTrue(summary.contains("; built 2026-12-10T08:00:00Z; FineWine abc1234, runtime patches to 0145"), summary)
     }
 
     func testTheUnifiedLogIsReadForTheLastLaunchWithDebugLogging() throws {

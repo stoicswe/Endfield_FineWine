@@ -338,6 +338,11 @@ public struct LogCollector {
         try? handle.seek(toOffset: 0)
         var data: Data
         var note = ""
+        if size > UInt64(maximumFileSize), keepStart,
+           let session = sessionText(of: handle, size: size) {
+            return session
+        }
+        try? handle.seek(toOffset: 0)
         if size > UInt64(maximumFileSize) {
             let head = keepStart ? maximumFileSize / 8 : 0
             let start = (try? handle.read(upToCount: head)) ?? Data()
@@ -354,6 +359,124 @@ public struct LogCollector {
         }
         data = (try? handle.readToEnd()) ?? Data()
         return decode(data).map(redacted)
+    }
+
+    /// A session log too long to keep whole, cut so that what matters survives: its start, the
+    /// last lines of every process in it, and its end. A line that comes again and again (an
+    /// ended server leaves thousands of the same error behind) is kept once, with a count, so it
+    /// no longer pushes everything else out; a game that froze mid-session keeps its last lines
+    /// even when other processes went on logging long after. Nil for a file that is not UTF-8
+    /// text, which is then cut as any other.
+    func sessionText(of handle: FileHandle, size: UInt64) -> String? {
+        let headBudget = maximumFileSize / 8
+        let processBudget = maximumFileSize / 4
+        let linesPerProcess = 30
+        let processLimit = 200
+        var head: [String] = [], headBytes = 0, headDone = false
+        var tail: [String] = [], tailStart = 0, tailBytes = 0
+        var lastOfProcess: [String: [String]] = [:], processOrder: [String] = []
+        var collapsed = 0, lineNumber = 0
+        var previousKey: String?, repeats = 0
+
+        // a Wine line is "time:pid:tid:class:channel:...": the process, and the line without
+        // what changes from one copy to the next (the time and the thread)
+        func split(_ line: Substring) -> (process: String?, key: String) {
+            let parts = line.split(separator: ":", maxSplits: 3, omittingEmptySubsequences: false)
+            guard parts.count == 4, parts[0].contains("."), parts[0].allSatisfy({ $0.isNumber || $0 == "." }),
+                  parts[1].count == 4, parts[2].count == 4,
+                  parts[1].allSatisfy(\.isHexDigit), parts[2].allSatisfy(\.isHexDigit) else { return (nil, String(line)) }
+            return (String(parts[1]), parts[1] + ":" + parts[3])
+        }
+        func keep(_ line: String, process: String?) {
+            lineNumber += 1
+            if !headDone {
+                if headBytes + line.utf8.count + 1 <= headBudget {
+                    head.append(line); headBytes += line.utf8.count + 1
+                    return
+                }
+                headDone = true
+            }
+            tail.append(line); tailBytes += line.utf8.count + 1
+            while tailBytes > maximumFileSize - headBudget - processBudget, tailStart < tail.count - 1 {
+                tailBytes -= tail[tailStart].utf8.count + 1
+                tailStart += 1
+            }
+            if tailStart > 4096 { tail.removeFirst(tailStart); tailStart = 0 }
+            guard let process else { return }
+            if lastOfProcess[process] == nil {
+                if processOrder.count >= processLimit, let oldest = processOrder.first {
+                    processOrder.removeFirst(); lastOfProcess[oldest] = nil
+                }
+                processOrder.append(process)
+            }
+            var lines = lastOfProcess[process] ?? []
+            lines.append("\(lineNumber)\t\(line)")
+            if lines.count > linesPerProcess { lines.removeFirst(lines.count - linesPerProcess) }
+            lastOfProcess[process] = lines
+        }
+        func flushRepeats() {
+            if repeats > 0 {
+                keep("[FineWine: the line above came \(repeats) more time\(repeats == 1 ? "" : "s"), times and threads aside]", process: nil)
+                collapsed += repeats
+                repeats = 0
+            }
+        }
+        func take(_ data: Data) -> Bool {
+            if data.contains(0) { return false }
+            let line = String(decoding: data, as: UTF8.self)
+            let (process, key) = split(line[...])
+            if key == previousKey { repeats += 1; return true }
+            flushRepeats()
+            previousKey = key
+            keep(line, process: process)
+            return true
+        }
+
+        try? handle.seek(toOffset: 0)
+        var pending = Data()
+        while let chunk = try? handle.read(upToCount: 1 << 20), !chunk.isEmpty {
+            if pending.isEmpty && (chunk.starts(with: [0xFF, 0xFE]) || chunk.starts(with: [0xFE, 0xFF])) { return nil }
+            pending.append(chunk)
+            var start = pending.startIndex
+            while let newline = pending[start...].firstIndex(of: 0x0A) {
+                guard take(pending[start..<newline]) else { return nil }
+                start = pending.index(after: newline)
+            }
+            pending = Data(pending[start...])
+        }
+        if !pending.isEmpty { guard take(pending) else { return nil } }
+        flushRepeats()
+
+        var out = head.joined(separator: "\n") + "\n"
+        let kept = Array(tail[tailStart...])
+        let firstTailLine = lineNumber - kept.count + 1
+        out += "\n[FineWine: the file is \(size) bytes. Kept: its start, the last lines of each process, and its end"
+            + (collapsed > 0 ? "; \(collapsed) repeated lines are counted instead of shown" : "") + "]\n"
+        // every process gets the same share, filled from its last line backwards, so one chatty
+        // process cannot crowd out the one that stopped
+        let shown = processOrder.compactMap { process -> (String, [String])? in
+            // only what the end of the file does not show anyway
+            let lines = (lastOfProcess[process] ?? []).filter { (Int($0.prefix { $0 != "\t" }) ?? 0) < firstTailLine }
+                .map { String($0.drop { $0 != "\t" }.dropFirst()) }
+            return lines.isEmpty ? nil : (process, lines)
+        }
+        var section = ""
+        if !shown.isEmpty {
+            let share = processBudget / shown.count
+            for (process, lines) in shown {
+                let title = "\n[FineWine: the last lines of process \(process) before the end of the file]\n"
+                var picked: [String] = [], bytes = title.utf8.count
+                for line in lines.reversed() {
+                    guard picked.isEmpty || bytes + line.utf8.count + 1 <= share else { break }
+                    picked.insert(line, at: 0); bytes += line.utf8.count + 1
+                }
+                guard bytes <= share else { continue }
+                section += title + picked.joined(separator: "\n") + "\n"
+            }
+        }
+        out += section
+        out += "\n[FineWine: the end of the file]\n" + kept.joined(separator: "\n") + "\n"
+        return redacted(out)
     }
 
     /// The start of a text file, at most `limit` bytes, with the account name replaced; nil
@@ -400,6 +523,19 @@ public struct LogCollector {
         ]
         if let runtime {
             lines.append("Runtime:   \(runtime.name) \(runtime.manifest.version) (\(runtime.id)), Wine \(runtime.manifest.wineVersion)")
+            // the id stays the same from one build to the next: where it is and what it was
+            // built from tell two builds apart
+            let place: String
+            switch runtime.kind {
+            case .bundled: place = "inside the app"
+            case .managed: place = "downloaded, \(runtime.root.path)"
+            case .external: place = "added by hand, \(runtime.root.path)"
+            }
+            lines.append("  from:    \(place); built \(runtime.manifest.built ?? "at an unknown time")"
+                         + "; \(runtime.manifest.source ?? "source not recorded (built before FineWine recorded it)")")
+            if prefix.metadata.runtimeID != nil, prefix.metadata.runtimeID != runtime.id {
+                lines.append("  (the prefix names \(prefix.metadata.runtimeID!), which is not here; this one stands in)")
+            }
         } else {
             lines.append("Runtime:   none found (\(prefix.metadata.runtimeID ?? "not set"))")
         }

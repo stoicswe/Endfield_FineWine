@@ -129,6 +129,10 @@ public struct RuntimeManifest: Codable, Equatable, Sendable {
     /// When the runtime was built, ISO 8601 in UTC (`2026-12-07T18:00:00Z`). FineWine's build
     /// writes it; the app uses it to tell which of two FineWine runtimes is the newer one.
     public var built: String?
+    /// What it was built from, for people reading log bundles: FineWine's build writes the
+    /// commit and the newest runtime patch (`FineWine 1fce10b, runtime patches to 0145`). The id
+    /// stays the same from one nightly build to the next; this does not. Not read otherwise.
+    public var source: String?
 
     /// `built` as a date, when it is there and readable.
     public var builtDate: Date? { built.flatMap { ISO8601DateFormatter().date(from: $0) } }
@@ -137,7 +141,8 @@ public struct RuntimeManifest: Codable, Equatable, Sendable {
                 architecture: String = "arm64", graphics: [String: GraphicsBackendSpec] = [:],
                 formatVersion: Int? = nil, root: String? = nil, loader: String? = nil, server: String? = nil,
                 libraryPath: [String]? = nil, environment: [String: String]? = nil,
-                capabilities: [String]? = nil, prefixSetup: [String]? = nil, built: String? = nil) {
+                capabilities: [String]? = nil, prefixSetup: [String]? = nil, built: String? = nil,
+                source: String? = nil) {
         self.id = id
         self.name = name
         self.version = version
@@ -153,6 +158,7 @@ public struct RuntimeManifest: Codable, Equatable, Sendable {
         self.capabilities = capabilities
         self.prefixSetup = prefixSetup
         self.built = built
+        self.source = source
     }
 
     public init(from decoder: Decoder) throws {
@@ -172,6 +178,7 @@ public struct RuntimeManifest: Codable, Equatable, Sendable {
         capabilities = try c.decodeIfPresent([String].self, forKey: .capabilities)
         prefixSetup = try c.decodeIfPresent([String].self, forKey: .prefixSetup)
         built = try? c.decodeIfPresent(String.self, forKey: .built)
+        source = try? c.decodeIfPresent(String.self, forKey: .source)
     }
 
     /// Variables a description may not set: FineWine finds a prefix's processes by them.
