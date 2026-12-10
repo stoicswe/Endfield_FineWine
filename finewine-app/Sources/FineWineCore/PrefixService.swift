@@ -612,6 +612,7 @@ public struct PrefixService {
         // A foreign opengl32.dll there stops the start before anything runs.
         let glDirect = try GLDirect.sync(program, in: prefix, runtime: planner.runtime)
         if planner.usesGLDirect(program) { GLDirect.prepareCache(inPrefix: prefix.directory, runtime: planner.runtime) }
+        storeProgramIcon(for: program, planner: planner, in: prefix)
         var plan = try planner.plan(for: program, memoryTraceFolder: traceFolder)
         plan.notes = glDirect.notes + plan.notes + applyUnrealEngineSettings(for: program, planner: planner, in: prefix)
         if let debugFolder { plan.notes.append(Self.debugLoggingNote(folder: debugFolder)) }
@@ -711,6 +712,22 @@ public struct PrefixService {
     /// folder in the prefix, when the plan's environment names it (vkd3d-proton does not make
     /// it, and keeps no cache without it). Every start of a program in the prefix goes through
     /// here: programs, Steam's starts, files run from the Mac, Wine's tools.
+    /// Writes the icon FineWine shows for the program (`iconData`) where the runtime finds it
+    /// (`LaunchPlanner.programIconFile`), so the bundle the program is started from has it before
+    /// the program starts: Game Mode's notice then shows the game's icon (runtime patch 0147).
+    /// Written only when it changed; removed when the program has no icon any more.
+    func storeProgramIcon(for program: Program, planner: LaunchPlanner, in prefix: Prefix) {
+        let file = planner.programIconFile(for: program)
+        let fm = FileManager.default
+        guard let data = Self.iconData(for: program, in: prefix) else {
+            if fm.fileExists(atPath: file.path) { try? fm.removeItem(at: file) }
+            return
+        }
+        if (try? Data(contentsOf: file)) == data { return }
+        try? fm.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? data.write(to: file, options: .atomic)
+    }
+
     func prepareToStart(_ plan: LaunchPlan, planner: LaunchPlanner, in prefix: Prefix) {
         if planner.usesVkd3dProtonCache(plan) { ShaderCaches.prepareVkd3dProtonDirectory(inPrefix: prefix.directory) }
     }
