@@ -160,7 +160,7 @@
 "editor.args_label" = "引數";
 "editor.args_prompt" = "選用";
 "editor.start_in_label" = "起始目錄";
-"editor.start_in_prompt" = "可執行檔所在目錄";
+"editor.start_in_prompt" = "可執行檔所在資料夾";
 "editor.environment_card" = "環境變數";
 "editor.environment_footnote" = "僅對此程式生效的環境變數（疊加於容器環境變數之上）。";
 "editor.remove_variable" = "移除此變數";
@@ -778,7 +778,7 @@
 "editor.gldirect_title" = "透過 Direct3D 9 執行 OpenGL（GLDirect）";
 "editor.gldirect_desc" = "用於 Quake III 時代的 32 位元 OpenGL 遊戲，例如 Call of Duty：它們的 OpenGL 在 Direct3D 9 和 DXVK 上執行，也就是在 Metal 上執行，比 Apple 的 OpenGL 快得多。開啟期間，FineWine 會把 GLDirect 的 opengl32.dll 和 gldirect.ini 放在程式旁邊，關閉後再將它們移除。預設關閉。";
 "editor.gldirect_dynamic_note" = "此程式所需的 DLL 中沒有列出 OpenGL，但它可能在執行時載入 OpenGL。請只為使用 OpenGL 繪製的程式開啟。";
-"editor.gldirect_unavailable" = "此程式無法使用：需要 32 位元程式，以及包含 GLDirect 和 DXVK 的 Direct3D 9 的執行階段。關閉後會移除 GLDirect 的檔案。";
+"editor.gldirect_unavailable" = "此程式無法使用：需要 32 位元程式，以及包含 GLDirect 和 DXVK 的 Direct3D 9 的執行環境。關閉後會移除 GLDirect 的檔案。";
 "dialog.err_gldirect" = "無法更新 GLDirect 的檔案";
 "gldirect.err_foreign_dll" = "「%@」中已經有一個不是 FineWine 放置的 opengl32.dll，因此無法把 GLDirect 放在程式旁邊。FineWine 不會取代它。請將它移走，或為此程式關閉「透過 Direct3D 9 執行 OpenGL」。";
 "gldirect.err_runtime_files" = "執行階段的 GLDirect 缺少 %@。請選擇包含 GLDirect 的執行階段，或為此程式關閉「透過 Direct3D 9 執行 OpenGL」。";
@@ -1063,3 +1063,139 @@
 "menu_bar.prefix" = "容器";
 "menu_bar.tools_panel" = "工具⋯";
 "menu_bar.prefix_manager" = "容器管理器";
+
+/* Configuration: Windows folders card */
+"config.folders_card" = "Windows 資料夾";
+"config.folders_footnote" = "每個容器都會保留自己的「文件」資料夾，因此遊戲的設定與存檔會隨容器儲存，並會列在「遊戲檔案」中。「下載」預設仍連結到你 Mac 上的下載資料夾；選擇在此保留後，程式使用它時 macOS 不再詢問。";
+"config.folder_keep_title" = "將「%@」保留在此容器內";
+"config.folder_keep_desc" = "程式會使用容器自己的「%@」資料夾，而不是你的。關閉此項後，只要容器內該資料夾為空，就會重新連結到你的資料夾。";
+
+/* Prefix detail: section tabs */
+"detail.tab_files" = "遊戲檔案";
+
+/* Errors */
+"dialog.err_runtime_move" = "無法移動執行環境";
+
+/* Config editor */
+"editor.backups" = "備份";
+"editor.changed_msg" = "有程式（很可能是遊戲）在此檔案開啟後又寫入了它。要用你的版本覆蓋嗎（覆蓋前會先備份），還是重新載入檔案？";
+"editor.changed_title" = "檔案自開啟後已被修改";
+"editor.discard" = "放棄變更";
+"editor.discard_title" = "不儲存變更就關閉嗎？";
+"editor.err_save" = "無法儲存：%@";
+"editor.format_help" = "檔案的讀取方式。FineWine 會根據檔案名稱和內容推斷。";
+"editor.format_ini" = "INI";
+"editor.format_json" = "JSON";
+"editor.format_keyValue" = "名稱 = 值";
+"editor.format_label" = "格式";
+"editor.format_lua" = "Lua 表";
+"editor.format_text" = "純文字";
+"editor.format_xml" = "XML";
+"editor.mode_text" = "原始";
+"editor.mode_values" = "設定項";
+"editor.no_backups" = "還沒有備份";
+"editor.no_values" = "無法按 %@ 從此檔案讀取任何設定項，因此按原文顯示。";
+"editor.not_text_msg" = "此檔案不是文字（可能是遊戲存檔），無法在此編輯。";
+"editor.not_text_title" = "不是文字檔案";
+"editor.overwrite" = "覆蓋";
+"editor.reload" = "重新載入";
+"editor.restore_section" = "恢復到此時間的版本";
+"editor.restored" = "已恢復 %@ 的版本。";
+"editor.revert_value" = "恢復為「%@」";
+"editor.running_help" = "儲存前請先結束遊戲：遊戲結束時可能再次寫入設定。";
+"editor.running_msg" = "遊戲結束時通常會再次寫入設定，這會撤銷這些變更。請先結束遊戲，或仍然儲存（儲存前會先備份）。";
+"editor.running_title" = "「%@」正在執行";
+"editor.save_anyway" = "仍要儲存";
+"editor.saved" = "已儲存。之前的版本在「備份」中。";
+"editor.show_backups" = "在 Finder 中顯示備份";
+"editor.top_level" = "頂層";
+"editor.view_label" = "檢視";
+
+/* Game files browser */
+"gamefiles.empty" = "%@ 中還沒有內容。遊戲執行過之後才會把檔案放在這裡。";
+"gamefiles.err_bool" = "此值必須是 true 或 false";
+"gamefiles.err_number" = "此值必須是數字";
+"gamefiles.err_one_line" = "此值必須能放在一行內";
+"gamefiles.err_outside" = "「%@」不在此容器內。";
+"gamefiles.err_still_linked" = "此容器的「文件」資料夾仍連結到你 Mac 的資料夾，請先在容器內保留它。";
+"gamefiles.err_value" = "%1$@：%2$@";
+"gamefiles.files_card" = "檔案";
+"gamefiles.files_footnote" = "設定檔案（INI、CFG、XML、JSON 等）可以編輯。FineWine 會在容器的 .finewine-backups 資料夾中保留它所改過的每個檔案的最近 10 個版本。";
+"gamefiles.folder_label" = "資料夾";
+"gamefiles.group_detail" = "%1$ld 個檔案 · %2$@ · 修改於 %3$@";
+"gamefiles.linked_not_listed" = "「文件」資料夾已連結到你 Mac 的「文件」資料夾，因此其中的檔案不在此列出。在容器內保留「文件」後，遊戲檔案才會在此列出並單獨存放。";
+"gamefiles.loose_files" = "直接在 %@ 中";
+"gamefiles.no_match" = "%@ 中沒有符合的檔案。";
+"gamefiles.open_as_text" = "以文字開啟⋯";
+"gamefiles.refresh" = "重新查看";
+"gamefiles.root_documents" = "文件";
+"gamefiles.root_gameFolder" = "遊戲資料夾";
+"gamefiles.root_local" = "AppData › Local";
+"gamefiles.root_localLow" = "AppData › LocalLow";
+"gamefiles.root_roaming" = "AppData › Roaming";
+"gamefiles.root_savedGames" = "遊戲存檔";
+"gamefiles.search" = "搜尋";
+
+/* Mac folder permissions */
+"macfolder.continue" = "繼續";
+"macfolder.desktop" = "桌面";
+"macfolder.documents" = "文件";
+"macfolder.dont_ask_prefix" = "不再為此容器詢問";
+"macfolder.downloads" = "下載";
+"macfolder.err_keep" = "無法將 %@ 保留在容器內";
+"macfolder.err_not_empty" = "容器自己的 %1$@ 資料夾中還有檔案，重新連結到你 Mac 的資料夾會把它們隱藏。請先把它們移出：%2$@";
+"macfolder.explain_title" = "遊戲會使用你的「%@」資料夾";
+"macfolder.explain_body" = "Windows 遊戲會把存檔、設定和著色器快取儲存在自己的「文件」資料夾中，啟動器則會儲存到「下載」。FineWine 把這些 Windows 資料夾連結到你 Mac 的%2$@，這樣「%1$@」能重新找到自己的檔案，你也能在 Finder 中找到它們。\n\nmacOS 接下來會詢問是否允許 FineWine 使用它們。從 FineWine 啟動的程式共用 FineWine 的許可。若你更希望檔案分開存放，請把這些資料夾保留在此容器內。";
+"macfolder.keep_button" = "保留在容器內";
+"macfolder.notify_body_here" = "macOS 禁止 FineWine 存取 %@，遊戲可能遺失存檔或設定。請在「隱私權與安全性 › 檔案與資料夾」中允許 FineWine，或將該資料夾保留在容器內。";
+"macfolder.notify_body_other" = "遊戲由另一個 App（例如 Steam）啟動，而 macOS 禁止該 App 存取 %@。請在「隱私權與安全性 › 檔案與資料夾」中允許該 App，或將該資料夾保留在容器內。";
+"macfolder.notify_drive_body_here" = "macOS 禁止 FineWine 存取磁碟「%@」。請在「隱私權與安全性 › 檔案與資料夾」中為可移除或網路磁碟區允許 FineWine。";
+"macfolder.notify_drive_body_other" = "遊戲由另一個 App（例如 Steam）啟動，而 macOS 禁止該 App 存取磁碟「%@」。請在「隱私權與安全性 › 檔案與資料夾」中允許該 App。";
+"macfolder.notify_drive_title" = "「%@」被拒絕存取某個磁碟";
+"macfolder.notify_title" = "「%1$@」被拒絕存取你的「%2$@」資料夾";
+"macfolder.open_settings" = "打開隱私權與安全性設定";
+"macfolder.refused_title" = "FineWine 未獲准使用你的「%@」資料夾";
+"macfolder.refused_body" = "「%1$@」可以在 %2$@ 中建立檔案，卻無法再次打開或查看其中的資料夾，因此存檔和設定可能會像憑空消失一樣。\n\n請在「系統設定 › 隱私權與安全性 › 檔案與資料夾」中允許 FineWine，或把此容器的 %2$@ 保留在容器內。";
+"macfolder.start_anyway" = "仍然啟動";
+
+/* Moving a runtime */
+"runtime_move.action_button" = "移動執行環境";
+"runtime_move.button" = "移動⋯";
+"runtime_move.destination_label" = "移動到";
+"runtime_move.moving_msg" = "正在把執行環境移到新位置⋯";
+"runtime_move.source_card" = "目前位置";
+"runtime_move.subtitle" = "把此執行環境移到另一個磁碟或資料夾";
+"runtime_move.target_card" = "新位置";
+"runtime_move.target_footnote" = "FineWine 會把執行環境複製到新磁碟，並更新指向它的容器。";
+"runtime_move.title" = "移動「%@」";
+
+/* Regenerating a runtime */
+"runtime_regen.action_btn" = "重建 Wine 執行環境⋯";
+"runtime_regen.cancelled" = "已取消重建。";
+"runtime_regen.change_repo" = "更改⋯";
+"runtime_regen.choose_custom_dest" = "為執行環境選擇目標資料夾";
+"runtime_regen.choose_folder" = "選擇⋯";
+"runtime_regen.choose_repo" = "選擇 Endfield_FineWine 儲存庫";
+"runtime_regen.completed" = "已成功完成。";
+"runtime_regen.console_output" = "主控台輸出";
+"runtime_regen.custom_folder" = "自訂資料夾⋯";
+"runtime_regen.custom_path_label" = "資料夾";
+"runtime_regen.destination_card" = "目標位置";
+"runtime_regen.destination_footnote" = "放在外接磁碟上的執行環境會位於 FineWine/Runtimes 中。也可以選擇任意資料夾。";
+"runtime_regen.destination_label" = "執行環境放置於";
+"runtime_regen.failed" = "重建失敗。";
+"runtime_regen.has_built" = "Wine 已編譯";
+"runtime_regen.has_packaged" = "執行環境已打包";
+"runtime_regen.keep_open_notice" = "準備執行環境期間請保持此視窗開啟。";
+"runtime_regen.locate_repo" = "定位儲存庫⋯";
+"runtime_regen.mode_card" = "重建操作";
+"runtime_regen.repo_card" = "來源儲存庫";
+"runtime_regen.repo_not_found" = "未能自動找到 Endfield_FineWine 儲存庫，請手動定位儲存庫資料夾。";
+"runtime_regen.row_button" = "重建";
+"runtime_regen.start_button" = "重建並放置執行環境";
+"runtime_regen.starting" = "正在開始重建⋯";
+"runtime_regen.subtitle" = "編譯、打包或拷貝 Wine 執行環境，並把它放到任意磁碟上";
+"runtime_regen.success_message" = "Wine 執行環境已生成並放到磁碟上，FineWine 已可以用它執行程式。";
+"runtime_regen.success_title" = "Wine 執行環境已就緒！";
+"runtime_regen.title" = "重建 Wine 執行環境";
+"runtime_regen.working" = "處理中⋯";

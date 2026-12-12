@@ -160,7 +160,7 @@
 "editor.args_label" = "启动参数";
 "editor.args_prompt" = "可选";
 "editor.start_in_label" = "工作目录";
-"editor.start_in_prompt" = "可执行文件所在目录";
+"editor.start_in_prompt" = "可执行文件所在文件夹";
 "editor.environment_card" = "环境变量";
 "editor.environment_footnote" = "仅对此程序生效的环境变量（叠加在容器环境变量之上）。";
 "editor.remove_variable" = "移除此变量";
@@ -1063,3 +1063,139 @@
 "menu_bar.prefix" = "容器";
 "menu_bar.tools_panel" = "工具…";
 "menu_bar.prefix_manager" = "容器管理器";
+
+/* Configuration: Windows folders card */
+"config.folders_card" = "Windows 文件夹";
+"config.folders_footnote" = "每个容器都会保留自己的“文档”文件夹，因此游戏的设置和存档随容器保存，并会列在“游戏文件”中。“下载”默认仍链接到你 Mac 上的下载文件夹；选择在此保留后，程序使用它时 macOS 不再询问。";
+"config.folder_keep_title" = "将“%@”保留在此容器内";
+"config.folder_keep_desc" = "程序将使用容器自己的“%@”文件夹，而不是你的。关闭此项后，只要容器内该文件夹为空，就会重新链接到你的文件夹。";
+
+/* Prefix detail: section tabs */
+"detail.tab_files" = "游戏文件";
+
+/* Errors */
+"dialog.err_runtime_move" = "无法移动运行时";
+
+/* Config editor */
+"editor.backups" = "备份";
+"editor.changed_msg" = "有程序（很可能是游戏）在此文件打开后又写入了它。要用你的版本覆盖吗（覆盖前会先备份），还是重新读取文件？";
+"editor.changed_title" = "文件自打开后已被修改";
+"editor.discard" = "放弃更改";
+"editor.discard_title" = "不保存更改就关闭吗？";
+"editor.err_save" = "无法保存：%@";
+"editor.format_help" = "文件的读取方式。FineWine 会根据文件名和内容推断。";
+"editor.format_ini" = "INI";
+"editor.format_json" = "JSON";
+"editor.format_keyValue" = "名称 = 值";
+"editor.format_label" = "格式";
+"editor.format_lua" = "Lua 表";
+"editor.format_text" = "纯文本";
+"editor.format_xml" = "XML";
+"editor.mode_text" = "原始";
+"editor.mode_values" = "设置项";
+"editor.no_backups" = "还没有备份";
+"editor.no_values" = "无法按 %@ 从此文件读取任何设置项，因此按原文显示。";
+"editor.not_text_msg" = "此文件不是文本（可能是游戏存档），无法在此编辑。";
+"editor.not_text_title" = "不是文本文件";
+"editor.overwrite" = "覆盖";
+"editor.reload" = "重新读取";
+"editor.restore_section" = "恢复到此时间的版本";
+"editor.restored" = "已恢复 %@ 的版本。";
+"editor.revert_value" = "恢复为“%@”";
+"editor.running_help" = "保存前请先退出游戏：游戏退出时可能再次写入设置。";
+"editor.running_msg" = "游戏退出时通常会再次写入设置，这会撤销这些更改。请先退出游戏，或仍然保存（保存前会先备份）。";
+"editor.running_title" = "“%@”正在运行";
+"editor.save_anyway" = "仍要保存";
+"editor.saved" = "已保存。之前的版本在“备份”中。";
+"editor.show_backups" = "在访达中显示备份";
+"editor.top_level" = "顶层";
+"editor.view_label" = "视图";
+
+/* Game files browser */
+"gamefiles.empty" = "%@ 中还没有内容。游戏运行过之后才会把文件放在这里。";
+"gamefiles.err_bool" = "此值必须是 true 或 false";
+"gamefiles.err_number" = "此值必须是数字";
+"gamefiles.err_one_line" = "此值必须能放在一行内";
+"gamefiles.err_outside" = "“%@”不在此容器内。";
+"gamefiles.err_still_linked" = "此容器的“文档”文件夹仍链接到你 Mac 的文件夹，请先在容器内保留它。";
+"gamefiles.err_value" = "%1$@：%2$@";
+"gamefiles.files_card" = "文件";
+"gamefiles.files_footnote" = "设置文件（INI、CFG、XML、JSON 等）可以编辑。FineWine 会在容器的 .finewine-backups 文件夹中保留它所改过的每个文件的最近 10 个版本。";
+"gamefiles.folder_label" = "文件夹";
+"gamefiles.group_detail" = "%1$ld 个文件 · %2$@ · 修改于 %3$@";
+"gamefiles.linked_not_listed" = "“文档”文件夹已链接到你 Mac 的“文档”文件夹，因此其中的文件不在此列出。在容器内保留“文档”后，游戏文件才会在此列出并单独存放。";
+"gamefiles.loose_files" = "直接在 %@ 中";
+"gamefiles.no_match" = "%@ 中没有匹配的文件。";
+"gamefiles.open_as_text" = "以文本打开…";
+"gamefiles.refresh" = "重新查看";
+"gamefiles.root_documents" = "文档";
+"gamefiles.root_gameFolder" = "游戏文件夹";
+"gamefiles.root_local" = "AppData › Local";
+"gamefiles.root_localLow" = "AppData › LocalLow";
+"gamefiles.root_roaming" = "AppData › Roaming";
+"gamefiles.root_savedGames" = "游戏存档";
+"gamefiles.search" = "搜索";
+
+/* Mac folder permissions */
+"macfolder.continue" = "继续";
+"macfolder.desktop" = "桌面";
+"macfolder.documents" = "文档";
+"macfolder.dont_ask_prefix" = "不再为此容器询问";
+"macfolder.downloads" = "下载";
+"macfolder.err_keep" = "无法将 %@ 保留在容器内";
+"macfolder.err_not_empty" = "容器自己的 %1$@ 文件夹中还有文件，重新链接到你 Mac 的文件夹会把它们隐藏。请先把它们移出：%2$@";
+"macfolder.explain_title" = "游戏会使用你的“%@”文件夹";
+"macfolder.explain_body" = "Windows 游戏会把存档、设置和着色器缓存保存在自己的“文档”文件夹中，启动器则会保存到“下载”。FineWine 把这些 Windows 文件夹链接到你 Mac 的%2$@，这样“%1$@”能重新找到自己的文件，你也能在访达中找到它们。\n\nmacOS 接下来会询问是否允许 FineWine 使用它们。从 FineWine 启动的程序共用 FineWine 的许可。若你更希望文件分开存放，请把这些文件夹保留在此容器内。";
+"macfolder.keep_button" = "保留在容器内";
+"macfolder.notify_body_here" = "macOS 禁止 FineWine 访问 %@，游戏可能丢失存档或设置。请在“隐私与安全性 › 文件与文件夹”中允许 FineWine，或将该文件夹保留在容器内。";
+"macfolder.notify_body_other" = "游戏由另一个应用（例如 Steam）启动，而 macOS 禁止该应用访问 %@。请在“隐私与安全性 › 文件与文件夹”中允许该应用，或将该文件夹保留在容器内。";
+"macfolder.notify_drive_body_here" = "macOS 禁止 FineWine 访问磁盘“%@”。请在“隐私与安全性 › 文件与文件夹”中为可移除宗卷或网络宗卷允许 FineWine。";
+"macfolder.notify_drive_body_other" = "游戏由另一个应用（例如 Steam）启动，而 macOS 禁止该应用访问磁盘“%@”。请在“隐私与安全性 › 文件与文件夹”中允许该应用。";
+"macfolder.notify_drive_title" = "“%@”被拒绝访问某个磁盘";
+"macfolder.notify_title" = "“%1$@”被拒绝访问你的“%2$@”文件夹";
+"macfolder.open_settings" = "打开隐私与安全性设置";
+"macfolder.refused_title" = "FineWine 未获准使用你的“%@”文件夹";
+"macfolder.refused_body" = "“%1$@”可以在 %2$@ 中创建文件，却无法再次打开或查看其中的文件夹，因此存档和设置可能会像凭空消失一样。\n\n请在“系统设置 › 隐私与安全性 › 文件与文件夹”中允许 FineWine，或把此容器的 %2$@ 保留在容器内。";
+"macfolder.start_anyway" = "仍然启动";
+
+/* Moving a runtime */
+"runtime_move.action_button" = "移动运行时";
+"runtime_move.button" = "移动…";
+"runtime_move.destination_label" = "移动到";
+"runtime_move.moving_msg" = "正在把运行时移到新位置…";
+"runtime_move.source_card" = "当前位置";
+"runtime_move.subtitle" = "把此运行时移到另一个磁盘或文件夹";
+"runtime_move.target_card" = "新位置";
+"runtime_move.target_footnote" = "FineWine 会把运行时复制到新磁盘，并更新指向它的容器。";
+"runtime_move.title" = "移动“%@”";
+
+/* Regenerating a runtime */
+"runtime_regen.action_btn" = "重建 Wine 运行时…";
+"runtime_regen.cancelled" = "已取消重建。";
+"runtime_regen.change_repo" = "更改…";
+"runtime_regen.choose_custom_dest" = "为运行时选择目标文件夹";
+"runtime_regen.choose_folder" = "选择…";
+"runtime_regen.choose_repo" = "选择 Endfield_FineWine 仓库";
+"runtime_regen.completed" = "已成功完成。";
+"runtime_regen.console_output" = "控制台输出";
+"runtime_regen.custom_folder" = "自定义文件夹…";
+"runtime_regen.custom_path_label" = "文件夹";
+"runtime_regen.destination_card" = "目标位置";
+"runtime_regen.destination_footnote" = "放在外置磁盘上的运行时会位于 FineWine/Runtimes 中。也可以选择任意文件夹。";
+"runtime_regen.destination_label" = "运行时放置于";
+"runtime_regen.failed" = "重建失败。";
+"runtime_regen.has_built" = "Wine 已编译";
+"runtime_regen.has_packaged" = "运行时已打包";
+"runtime_regen.keep_open_notice" = "准备运行时期间请保持此窗口打开。";
+"runtime_regen.locate_repo" = "定位仓库…";
+"runtime_regen.mode_card" = "重建操作";
+"runtime_regen.repo_card" = "源仓库";
+"runtime_regen.repo_not_found" = "未能自动找到 Endfield_FineWine 仓库，请手动定位仓库文件夹。";
+"runtime_regen.row_button" = "重建";
+"runtime_regen.start_button" = "重建并放置运行时";
+"runtime_regen.starting" = "正在开始重建…";
+"runtime_regen.subtitle" = "编译、打包或拷贝 Wine 运行时，并把它放到任意磁盘上";
+"runtime_regen.success_message" = "Wine 运行时已生成并放到磁盘上，FineWine 已可以用它运行程序。";
+"runtime_regen.success_title" = "Wine 运行时已就绪！";
+"runtime_regen.title" = "重建 Wine 运行时";
+"runtime_regen.working" = "处理中…";
