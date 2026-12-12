@@ -1,5 +1,10 @@
 # 01 — ACE Anti-Cheat & Arknights: Endfield specifics
 
+What ACE (Anti-Cheat Expert) is, how its kernel driver and user-mode parts fit together, and which dw-proton patches made Endfield launch under Wine on Linux.
+
+> [!NOTE]
+> **Status (2026-12-10): historical research (2026-07), kept as written.** The `ACE-BASE.sys` driver described here was replaced by `ACE-CORE*.sys` in an October 2026 game update; see [14](14-ace-core-regression.md). The "unknowns" about the first failure were settled by [10](10-milestone-1-results.md) and [13](13-working-solution.md).
+
 > Source area: `ace-internals` (research + adversarial verify). Overall reliability: **high**. Nearly all evidence is Linux/Proton; macOS behavior is inferred unless stated.
 
 ## What ACE is
@@ -56,7 +61,7 @@ GE-Proton's maintainer identified the fix as dw-proton commit **`b816be489049a10
 
 ## Key identifiers (for grepping / RE)
 
-```
+```text
 Anti-cheat:      ACE (Anti-Cheat Expert) = rebranded TenProtect / "TP" / "tpshell"
 Kernel driver:   ACE-BASE.sys  (ACE-BASE64 NT Driver, CVE-2024-22830, v1.0.2202.6217)
 User-mode procs: ACE-Service64.exe, ACE-Setup64.exe

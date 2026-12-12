@@ -5,6 +5,28 @@
 derived from an investigation into running *Marathon* on Apple silicon.
 **Status:** Research synthesis. Archival links current as of Nov 2026.
 
+> [!NOTE]
+> **Status (2026-12-10):** these are dated general notes (2026-11-11), kept as written. What
+> FineWine has since done along §5 and §8: its own ARM64 Wine runtime with FEX for x64 and 32-bit
+> code (now Wine 12.0-rc1 and FEX-2612, `finewine-sources.lock`; see
+> [20](../project-information/20-finewine-runtime-spike.md),
+> [53](../project-information/53-fex-2612-update.md),
+> [54](../project-information/54-wine-12-rebase.md)); KosmicKrisp beside MoltenVK with
+> vkd3d-proton as a D3D12 backend ([37](../project-information/37-kosmickrisp-and-vkd3d-proton.md));
+> and MetalFX upscaling in DXMT and MoltenVK (`patches/dxmt/0004`, `patches/moltenvk/0006`).
+> In line with §7.1, FineWine.app and its runtime now require macOS 26 (`LSMinimumSystemVersion`
+> and `MACOS_MIN` are 26.0), though MoltenVK is still shipped beside KosmicKrisp.
+
+Contents: [0. TL;DR](#0-tldr) · [1. Origin](#1-origin-the-marathon-question) ·
+[2. Anti-cheat](#2-anti-cheat-the-structural-constraints) ·
+[3. VM with DX12→Metal](#3-why-vm-with-dx12metal-translation-doesnt-work) ·
+[4. The macOS stack today](#4-the-macos-stack-today) ·
+[5. Inflection points](#5-the-three-inflection-points) ·
+[6. DXMT's roadmap](#6-open-graphics-work-dxmts-published-roadmap) ·
+[7. What will block you](#7-what-will-actually-block-you) · [8. Recommended plan](#8-recommended-plan) ·
+[9. Corrections log](#9-corrections-log) · [10. Open questions](#10-open-questions-worth-verifying) ·
+[Appendix](#appendix-primary-sources)
+
 ---
 
 ## 0. TL;DR

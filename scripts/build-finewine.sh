@@ -12,7 +12,7 @@
 #      older on Vulkan"), also for both
 #      and mtld3d (Direct3D 9 on Metal)                    scripts/build-mtld3d.sh all
 #      and GLDirect (OpenGL 1.x on Direct3D 9, for         scripts/build-gldirect.sh all
-#      32-bit OpenGL games; not offered by the app yet)
+#      32-bit OpenGL games; offered per program in the app)
 #      and KosmicKrisp (the second Vulkan driver, for      scripts/build-kosmickrisp.sh all
 #      macOS 26 and later) with vkd3d-proton (the second   scripts/build-vkd3d-proton.sh all
 #      Direct3D 12, which needs it); see KOSMICKRISP below

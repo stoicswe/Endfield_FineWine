@@ -1,0 +1,307 @@
+ntdll, winemac: each program's bundle has its own identifier and starts with its own icon
+
+Screen Time counts an app, and macOS finds the icon its own screens show for a running app
+(Game Mode's notice and menu bar item among them), by the app's bundle identifier. Every
+bundle a program is started from (runtime patch 0024) had the loader's identifier,
+org.finewine.game or org.finewine.program, so Screen Time counted every game as one app,
+"FineWine Game", and macOS could show one game's icon for another.
+
+- ntdll: each bundle gets an identifier of its own: the loader's, then the program's name in
+  letters and digits and a hash of the whole name (org.finewine.game.Genshin-Impact-1a2b3c4d).
+  The same name gives the same identifier in every prefix and on every start, so Screen Time
+  keeps one history per game. Bundles made before this are made again once.
+- ntdll: FineWine names the icon it shows for the program in FINEWINE_APP_ICON (an .icns), for
+  the program it starts only (FINEWINE_APP_EXE). It goes into the bundle before the program
+  starts, so the Game Mode notice that comes with the first full-screen window shows the game.
+  Before, the bundle had FineWine's icon (0145) until the program set its own (0032), which
+  comes after that notice, or never. It replaces only FineWine's icon or one put there this
+  way before (kept as AppIcon.icns.given); an icon the program set while it ran stays.
+- winemac: when ntdll changed the bundle (FINEWINE_BUNDLE_CHANGED), it is registered with
+  LaunchServices again once the program has started; ntdll cannot, between fork and exec.
+
+FINEWINE_DOCK_NAMES=0 still turns the bundles off altogether.
+
+Generated-by: LLM
+
+--- a/dlls/ntdll/unix/loader.c
++++ b/dlls/ntdll/unix/loader.c
+@@ -37,6 +37,7 @@
+ #include <sys/stat.h>
+ #include <sys/mman.h>
+ #include <sys/wait.h>
++#include <sys/time.h>
+ #include <unistd.h>
+ #include <dlfcn.h>
+ #ifdef HAVE_PWD_H
+@@ -487,6 +488,8 @@
+  * in FINEWINE_PROCESS_NAME, which is what the Mac driver names the process after.
+  * Windows' own programs keep the plain loader. FINEWINE_DOCK_NAMES=0 turns this off. */
+ static char *finewine_process_name;
++/* FineWine (runtime patch 0147): the icon FineWine has for the program, FINEWINE_APP_ICON */
++static char *finewine_program_icon;
+ 
+ static UINT finewine_u16( const BYTE *p ) { return p[0] | p[1] << 8; }
+ static UINT finewine_u32( const BYTE *p ) { return p[0] | p[1] << 8 | p[2] << 16 | (UINT)p[3] << 24; }
+@@ -595,6 +598,8 @@
+ 
+     free( finewine_process_name );
+     finewine_process_name = NULL;
++    free( finewine_program_icon );
++    finewine_program_icon = NULL;
+     unsetenv( "FINEWINE_PROCESS_NAME" );
+     if (off && !strcmp( off, "0" )) return;
+     if (!path || !*path || path[0] == '-') return;
+@@ -607,7 +612,11 @@
+ 
+     name[0] = 0;
+     if (given && *given && given_exe && !strcasecmp( given_exe, base ))
++    {
++        const char *icon = getenv( "FINEWINE_APP_ICON" );  /* FineWine (runtime patch 0147) */
+         snprintf( name, sizeof(name), "%s", given );
++        if (icon && icon[0] == '/') finewine_program_icon = strdup( icon );
++    }
+     if (!name[0] && (fd = open( path, O_RDONLY | O_CLOEXEC )) != -1)
+     {
+         if (!finewine_product_name( fd, name, sizeof(name) )) name[0] = 0;
+@@ -747,7 +756,159 @@
+     if (in != -1) close( in );
+     free( tmp );
+     free( source );
++    free( target );
++}
++
++/* FineWine (runtime patch 0147): macOS counts Screen Time, and finds the icon its own screens
++ * show for a running app (Game Mode's notice and menu bar item among them), by the app's bundle
++ * identifier. Every bundle of 0024 had the loader's, org.finewine.game or org.finewine.program,
++ * so Screen Time counted all games as one app and macOS could show any game's icon for any
++ * other. Each bundle now has one of its own: the loader's, then the program's name in letters
++ * and digits and a hash of the whole name, e.g. org.finewine.game.Genshin-Impact-1a2b3c4d.
++ * The same name gives the same identifier, in every prefix and on every start. */
++static void finewine_bundle_identifier( const char *loader, const char *name, char *out, UINT out_len )
++{
++    const char *base = strstr( loader, ".app/Contents/MacOS/" ) ? "org.finewine.game" : "org.finewine.program";
++    char slug[49];
++    UINT hash = 0x811c9dc5, pos = 0;
++    const unsigned char *p;
++
++    for (p = (const unsigned char *)name; *p; p++) hash = (hash ^ *p) * 0x01000193;
++    for (p = (const unsigned char *)name; *p && pos < sizeof(slug) - 1; p++)
++    {
++        if ((*p >= 'a' && *p <= 'z') || (*p >= 'A' && *p <= 'Z') || (*p >= '0' && *p <= '9')) slug[pos++] = *p;
++        else if (pos && slug[pos - 1] != '-') slug[pos++] = '-';
++    }
++    while (pos && slug[pos - 1] == '-') pos--;
++    slug[pos] = 0;
++    snprintf( out, out_len, "%s.%s%s%08x", base, slug, pos ? "-" : "", hash );
++}
++
++/* The text with the string after the given key replaced; the text itself when it has no such key. */
++static char *finewine_with_plist_value( char *text, const char *key, const char *value )
++{
++    char *start, *end, *ret = NULL;
++
++    if (!text || !(start = strstr( text, key )) || !(start = strstr( start, "<string>" )) ||
++        !(end = strstr( start, "</string>" )))
++        return text;
++    start += strlen( "<string>" );
++    asprintf( &ret, "%.*s%s%s", (int)(start - text), text, value, end );
++    if (!ret) return text;
++    free( text );
++    return ret;
++}
++
++/* Whether a file, read up to 64 KB, holds the text. */
++static BOOL finewine_file_contains( const char *path, const char *needle )
++{
++    char text[0x10000];
++    ssize_t len;
++    int fd;
++
++    if ((fd = open( path, O_RDONLY | O_CLOEXEC )) == -1) return FALSE;
++    len = read( fd, text, sizeof(text) - 1 );
++    close( fd );
++    if (len <= 0) return FALSE;
++    text[len] = 0;
++    return strstr( text, needle ) != NULL;
++}
++
++/* Whether two files hold the same bytes. */
++static BOOL finewine_same_file( const char *a, const char *b )
++{
++    char buf_a[65536], buf_b[65536];
++    struct stat st_a, st_b;
++    BOOL same = FALSE;
++    ssize_t len;
++    int fa, fb;
++
++    if (stat( a, &st_a ) || stat( b, &st_b ) || st_a.st_size != st_b.st_size) return FALSE;
++    if ((fa = open( a, O_RDONLY | O_CLOEXEC )) == -1) return FALSE;
++    if ((fb = open( b, O_RDONLY | O_CLOEXEC )) == -1) { close( fa ); return FALSE; }
++    for (;;)
++    {
++        len = read( fa, buf_a, sizeof(buf_a) );
++        if (len < 0 || read( fb, buf_b, len ) != len) break;
++        if (!len) { same = TRUE; break; }
++        if (memcmp( buf_a, buf_b, len )) break;
++    }
++    close( fa );
++    close( fb );
++    return same;
++}
++
++/* Copies a file over another, whole or not at all. */
++static BOOL finewine_copy_file( const char *source, const char *target )
++{
++    char buffer[65536], *tmp = NULL;
++    BOOL ok = TRUE;
++    ssize_t len;
++    int in, out;
++
++    if ((in = open( source, O_RDONLY | O_CLOEXEC )) == -1) return FALSE;
++    asprintf( &tmp, "%s.%u", target, (unsigned int)getpid() );
++    if (!tmp || (out = open( tmp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644 )) == -1)
++    {
++        close( in );
++        free( tmp );
++        return FALSE;
++    }
++    while ((len = read( in, buffer, sizeof(buffer) )) > 0)
++        if (write( out, buffer, len ) != len) { ok = FALSE; break; }
++    if (len < 0) ok = FALSE;
++    close( out );
++    close( in );
++    if (ok) ok = !rename( tmp, target );
++    if (!ok) unlink( tmp );
++    free( tmp );
++    return ok;
++}
++
++/* FineWine (runtime patch 0147): the program's own icon is in its bundle before it starts, so
++ * the Game Mode notice that comes with its first full-screen window shows the game, not
++ * FineWine. Until now the bundle only got the program's icon once the program set one (0032),
++ * which comes after that notice, or never, for a program that sets none. FineWine names the
++ * icon it shows for the program in FINEWINE_APP_ICON. It replaces only FineWine's own icon
++ * (0145) or one put there from FINEWINE_APP_ICON before, kept beside it as AppIcon.icns.given;
++ * an icon the program set while it ran (0032) stays. Returns whether the bundle changed. */
++static BOOL finewine_given_bundle_icon( const char *loader, const char *app )
++{
++    const char *tail = strstr( loader, ".app/Contents/MacOS/" ), *end;
++    char *target = NULL, *given = NULL, *runtime_icon = NULL, *tmp = NULL;
++    BOOL changed = FALSE, replace = TRUE;
++
++    if (!finewine_program_icon || access( finewine_program_icon, R_OK )) return FALSE;
++    asprintf( &target, "%s/Contents/Resources/AppIcon.icns", app );
++    asprintf( &given, "%s/Contents/Resources/AppIcon.icns.given", app );
++    end = tail ? tail : loader + strlen( loader );
++    while (end > loader && end[-1] != '/') end--;
++    if (end > loader)
++        asprintf( &runtime_icon, "%.*sFineWine Notifications.app/Contents/Resources/AppIcon.icns",
++                  (int)(end - loader), loader );
++    if (!target || !given) goto done;
++
++    if (!access( target, F_OK ))
++    {
++        if (finewine_same_file( target, finewine_program_icon )) goto done;
++        replace = (!access( given, F_OK ) && finewine_same_file( target, given )) ||
++                  (runtime_icon && finewine_same_file( target, runtime_icon ));
++    }
++    if (!replace) goto done;
++    asprintf( &tmp, "%s/Contents/Resources", app );
++    if (tmp) mkdir( tmp, 0755 );
++    if (finewine_copy_file( finewine_program_icon, target ))
++    {
++        finewine_copy_file( finewine_program_icon, given );
++        changed = TRUE;
++    }
++
++done:
++    free( tmp );
++    free( runtime_icon );
++    free( given );
+     free( target );
++    return changed;
+ }
+ 
+ /* The loader to start the named program with: the link in its bundle, made if it is not
+@@ -755,13 +916,19 @@
+ static char *finewine_named_loader( const char *loader )
+ {
+     char clean[128], current[PATH_MAX], *app = NULL, *dir = NULL, *link = NULL, *plist = NULL, *tmp = NULL, *text;
++    char identifier[160], identifier_string[180];
+     const char *exe = strrchr( loader, '/' ), *name = finewine_process_name;
++    BOOL changed = FALSE;
+     UINT pos = 0;
+     ssize_t len;
+     int fd;
+ 
++    unsetenv( "FINEWINE_BUNDLE_CHANGED" );
+     if (!name || !config_dir || !exe) return NULL;
+     exe++;
++    /* FineWine (runtime patch 0147): an identifier of its own, see finewine_bundle_identifier */
++    finewine_bundle_identifier( loader, name, identifier, sizeof(identifier) );
++    snprintf( identifier_string, sizeof(identifier_string), "<string>%s</string>", identifier );
+     while (*name == '.' || *name == ' ') name++;
+     for (; *name && pos < 96; name++)  /* a folder name: no separators, nothing unprintable */
+         clean[pos++] = (*name == '/' || *name == ':' || (unsigned char)*name < 0x20) ? '-' : *name;
+@@ -782,8 +949,10 @@
+ 
+     len = readlink( link, current, sizeof(current) - 1 );
+     if (len > 0) current[len] = 0;
+-    if (len <= 0 || strcmp( current, loader ) || access( plist, R_OK ) || !finewine_plist_names_icon( plist ))
++    if (len <= 0 || strcmp( current, loader ) || access( plist, R_OK ) || !finewine_plist_names_icon( plist ) ||
++        !finewine_file_contains( plist, identifier_string ))
+     {
++        changed = TRUE;
+         mkdir( dir, 0755 );
+         mkdir( app, 0755 );
+         asprintf( &tmp, "%s/Contents", app );
+@@ -792,7 +961,8 @@
+         asprintf( &tmp, "%s/Contents/MacOS", app );
+         mkdir( tmp, 0755 );
+         free( tmp );
+-        if ((text = finewine_named_plist( loader, exe, finewine_process_name )))
++        if ((text = finewine_with_plist_value( finewine_named_plist( loader, exe, finewine_process_name ),
++                                               "<key>CFBundleIdentifier</key>", identifier )))
+         {
+             asprintf( &tmp, "%s.%u", plist, (unsigned int)getpid() );
+             if ((fd = open( tmp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644 )) != -1)
+@@ -808,7 +978,17 @@
+         unlink( link );
+         symlink( loader, link );
+     }
++    if (finewine_given_bundle_icon( loader, app )) changed = TRUE;
+     finewine_default_bundle_icon( loader, app );
++    /* FineWine (runtime patch 0147): LaunchServices may hold the bundle as it was; the Mac
++     * driver registers it again when the program starts (this runs between fork and exec,
++     * where LaunchServices cannot be used). */
++    if (changed)
++    {
++        utimes( app, NULL );
++        setenv( "FINEWINE_BUNDLE_CHANGED", "1", 1 );
++    }
++    else unsetenv( "FINEWINE_BUNDLE_CHANGED" );
+     len = readlink( link, current, sizeof(current) - 1 );
+     if (len > 0) current[len] = 0;
+     if (len <= 0 || strcmp( current, loader ) || access( plist, R_OK ) || access( link, X_OK ))
+--- a/dlls/winemac.drv/cocoa_app.m
++++ b/dlls/winemac.drv/cocoa_app.m
+@@ -3678,6 +3678,19 @@
+     {
+         TRACE("\n");
+         CGDisplayRegisterReconfigurationCallback(DisplayReconfigCallback, NULL);
++        /* FineWine (runtime patch 0147): ntdll changed the bundle this program was started
++         * from (its identifier or its icon) just before; LaunchServices learns of it here, so
++         * Screen Time and Game Mode's notice see the bundle as it is now. */
++        {
++            const char *changed = getenv("FINEWINE_BUNDLE_CHANGED");
++            if (changed && !strcmp(changed, "1"))
++            {
++                NSString* bundle = [[NSBundle mainBundle] bundlePath];
++                unsetenv("FINEWINE_BUNDLE_CHANGED");
++                if ([bundle hasSuffix:@".app"])
++                    LSRegisterURL((CFURLRef)[NSURL fileURLWithPath:bundle isDirectory:YES], true);
++            }
++        }
+         /* FineWine: from now on a shader compile anywhere in the process can wake the overlay */
+         macdrv_shader_overlay_start();
+     }

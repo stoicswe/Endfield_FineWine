@@ -2,6 +2,12 @@
 
 **Built 2026-12-01.** Runtime patch `0107-win32u-winemac-windows-menus-shown-as-mac-menus.patch`.
 
+> [!NOTE]
+> **Status (2026-12-10):** committed in `c1ad4c4` (2026-12-01, PR #138), patches 0107 and 0112.
+> Since [doc 55](55-native-mac-ui-by-default.md) "Mac menus" and "Menus in the Mac menu bar" are
+> on by default and live in the **Troubleshooting: Mac components** group. There is no app
+> setting for `FINEWINE_MAC_DROPDOWNS`; it is an environment switch only.
+
 Before this patch, Wine drew its own menus: grey Windows-style pop-ups, and menu bars inside each window. Now both are real macOS menus:
 
 - **Pop-up menus** (`TrackPopupMenu`): right-click menus, tray icon menus, a window's system menu. They are `NSMenu`s, with the Mac's look, type-to-select, scrolling, Mac submenus, icons, check marks and radio dots, and keyboard shortcuts shown on the right.

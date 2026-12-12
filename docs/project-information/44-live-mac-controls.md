@@ -2,6 +2,13 @@
 
 **Built 2026-12-01.** Runtime patch `0110-user32-comctl32-winemac-live-appkit-controls-over-win32-controls-experimental.patch`, applied after 0109. **Off by default:** the prefix setting "Live Mac controls (experimental)" sets `FINEWINE_LIVE_CONTROLS=1`, and only when "Match macOS" is also on.
 
+> [!NOTE]
+> **Status (2026-12-10):** committed in `c1ad4c4` (2026-12-01, PR #138). Still experimental and
+> off for programs. Since [doc 55](55-native-mac-ui-by-default.md) (runtime patch 0138) live
+> controls are **on by default in Wine's own programs** (winecfg, regedit …): with
+> `FINEWINE_LIVE_CONTROLS` unset they are on there and off elsewhere, `1` means everywhere, any
+> other value means nowhere. The app toggle is in the **Troubleshooting: Mac components** group.
+
 Doc 41 (patch 0103) draws Wine's controls with AppKit into bitmaps. That gives the Mac's look, but nothing that needs a live view: Liquid Glass refraction, button press animations, the sweeping indeterminate bar. This patch goes one step further. Each supported control gets a real AppKit control placed over it in its window:
 
 | Win32 control | AppKit control |

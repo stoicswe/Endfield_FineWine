@@ -4,6 +4,10 @@ Status on 2026-11-23: **fixed in the emulator (FEX patches 0013 and 0014), teste
 32-bit programs.** Found through issue 128: the HoYo launcher crashed when a second game that was
 already on the disk was located.
 
+> [!NOTE]
+> **Status (2026-12-10):** FEX 0013 and 0014 were carried over to FEX-2612 unchanged
+> ([53-fex-2612-update.md](53-fex-2612-update.md)); `FEX_SMCGRANULE` still works.
+
 ## What was wrong
 
 Some programs generate machine code while they run: a script engine, a regular-expression

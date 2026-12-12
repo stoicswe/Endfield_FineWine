@@ -8,9 +8,11 @@ import Foundation
 /// Endfield (or the Steam version) can be launched through a Sikarugir wrapper without needing
 /// a CrossOver licence.
 ///
-/// The engine tarball (`WS12WineFineWine26.3.0_1.tar.xz`) is produced by
-/// `scripts/build-wine.sh engine` + `scripts/package-sikarugir-engine.sh` and is NOT bundled
-/// inside the patcher app — the user must supply it.
+/// The engine tarball (`WS12WineFineWine26.3.0_1.tar.xz`) is NOT bundled inside the patcher app
+/// and this repository has no script that builds it: `scripts/build-wine.sh` builds only the
+/// modules swapped into CrossOver (with CoreAudio, Vulkan and other libraries left out), not a Wine
+/// that runs on its own. The user must supply a complete Wine build, packed as one top-level folder
+/// with `bin/wine` inside it (`installEngine` extracts with `--strip-components=1`).
 enum Sikarugir {
     // MARK: - Constants
 

@@ -1,5 +1,23 @@
 # 19 — CrossOver ARM on Wine 11.21
 
+Porting `patches/ARM` to CrossOver ARM preview 20261111 (Wine 11.21), and what then happened in game: ACE on ARM, the world-load crash, and the adapter-list crash.
+
+> [!NOTE]
+> **Status (2026-12-10): ARM playable but experimental; ACE's drivers still don't start.** The world-load crash (2026-11-12) and the adapter-list crash (2026-11-13, [`patches/ARM/stage1-macos/0014`](../../patches/ARM/stage1-macos/0014-nsi-wait-for-cancelled-change-notifications.patch)) are fixed. `patches/ARM` has not changed since 2026-11-13; it now holds 17 patches (the 16 below plus `0014`). The items under [Open](#open) are still open, including the patcher's ARM defaults (DXMT, MSync on).
+
+**Contents**
+
+- [Which Wine a CrossOver ARM build is based on](#which-wine-a-crossover-arm-build-is-based-on) · [Why the modules must match that base](#why-the-modules-must-match-that-base)
+- [Porting `patches/ARM` from 11.17 to 11.21](#porting-patchesarm-from-1117-to-1121) · [The ntdll freeze fix on the new preview](#the-ntdll-freeze-fix-on-the-new-preview) · [Practical notes](#practical-notes)
+- [The game on 11.21](#the-game-on-1121)
+- [ACE on 11.21](#ace-on-1121)
+  - [Tracing only ACE's service](#tracing-only-aces-service) · [What the service does before it stops](#what-the-service-does-before-it-stops) · [Compared with x64](#compared-with-x64)
+  - [The game's ACE client](#the-games-ace-client) · [Where the client drops the drivers](#where-the-client-drops-the-drivers-2026-11-13) · [What others report](#what-others-report-searched-2026-11-13)
+- [Logged in, in the world](#logged-in-in-the-world) · [Server connection timeout](#server-connection-timeout)
+- [The world-load crash: `RtlWalkFrameChain`](#the-world-load-crash-rtlwalkframechain)
+- [Open](#open)
+- [The adapter-list crash: `GetAdaptersAddresses`](#the-adapter-list-crash-getadaptersaddresses-2026-11-13-fixed)
+
 > **Status (2026-11-12): ported; the game loads into the world on Vulkan and renders correctly, ACE's drivers still don't start.**
 > The intermittent world-load crash or hang was a stack-walk bug in CrossOver ARM's `ntdll.dll`, now
 > fixed by the patcher; see [The world-load crash](#the-world-load-crash-rtlwalkframechain). CrossOver ARM
@@ -215,7 +233,7 @@ one line per call with its name, string arguments and a coarse result (zero, one
 heap, locking, tick-count and string-conversion calls dropped. The two match call for call for the
 first 75 calls, through hashing `ACE-BASE.sys`. Then x64 continues and ARM doesn't:
 
-```
+```text
 GetModuleHandleW / GetModuleFileNameW
 GetFileAttributesW("C:\Program Files\AntiCheatExpert\ACE-CORE1024303.sys")
 ...  CreateFileW / ReadFile of the driver file

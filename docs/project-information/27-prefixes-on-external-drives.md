@@ -4,6 +4,11 @@ A FineWine prefix (a Windows environment and everything installed in it) can be 
 external drive as well as on the Mac. This page covers where prefixes go, what a drive needs, and
 what happens when it is unplugged and plugged back in.
 
+> [!NOTE]
+> **Status (2026-12-10):** built, unit-tested and tried on a disk image (2026-11-17). The main
+> window was redesigned on 2026-12-07 ([57-main-window-redesign.md](57-main-window-redesign.md)),
+> so some places named here may have moved. A real USB or Thunderbolt drive is still unchecked.
+
 ## Where prefixes are
 
 Users choose a **drive**, never a folder (the user's decision, 2026-11-17), so prefixes are

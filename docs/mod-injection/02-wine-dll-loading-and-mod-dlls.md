@@ -14,7 +14,7 @@ that defaults to `builtin` for the DLLs Wine implements — which includes **`d3
 A mod stack that ships a file called `d3d11.dll` therefore has to beat Wine's builtin. Historically
 that meant a manual override:
 
-```
+```ini
 d3d11 = native,builtin      (n,b)
 dxgi  = native,builtin
 d3dcompiler_47 = native,builtin
@@ -45,7 +45,7 @@ process) is exposed to the same collision.
 
 ## 2. The upstream fix — Wine 11.6 (2026-03-27)
 
-```
+```text
 commit a31ec8da9572672e04ae46792a398da942649875
 Author: Alexandre Julliard
 Date:   Fri, 27 Mar 2026
@@ -135,7 +135,7 @@ have not reproduced it on our 26.2 build yet.
    the stock **wined3d** DLL (hash-identical to CrossOver's copy), and D3DMetal is engaged
    *per-process* by `cxcompatdb.so`, not by the file in `system32`. Forcing `d3d11=native` changes
    which file wins and can therefore change which backend the game actually gets. See
-   [03](03-crossover-backend-landscape.md) — and the parent docs' warning (docs/13) that overwriting
+   [03](03-crossover-backend-landscape.md) — and the parent docs' warning ([docs/13](../project-information/13-working-solution.md)) that overwriting
    the D3D DLLs with the `apple_gptk` copies breaks `unityplayer.dll` init (error 1114).
 2. **`d3dcompiler_47` is the safe one.** The game already ships its own native
    `d3dcompiler_47.dll` (4.5 MB) next to `Endfield.exe`, and XXMI ships another. Nothing in our ACE

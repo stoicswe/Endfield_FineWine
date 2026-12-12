@@ -1,6 +1,17 @@
-# Proton 11.0-3 and Valve's branches of 2026-12-07
+# 52 — Proton 11.0-3 and Valve's branches of 2026-12-07
 
-Status on 2026-12-07: **built, installed into `build/finewine-runtime` and checked with small
+The Steam bridge's lsteamclient moved to Valve's `experimental_11.0` (9b2d233c), runtime 0129
+(Lucida Console), and what Valve pushed after doc 48.
+
+> [!NOTE]
+> **Status (2026-12-10):** committed in `c95ff15` (2026-12-07): `STEAM_BRIDGE_PROTON_COMMIT`
+> 9b2d233c in `finewine-sources.lock`, runtime 0129 and `tests/runtime/lucida-console.c`. The
+> runtime is now Wine 12.0-rc1 ([doc 54](54-wine-12-rebase.md)), so the "coming with Wine 12"
+> items have arrived; runtime 0125 named below was dropped there because upstream has it.
+> FEX is now FEX-2612 ([doc 53](53-fex-2612-update.md)). Still not tried with games or a
+> signed-in Steam.
+
+Original status on 2026-12-07: **built, installed into `build/finewine-runtime` and checked with small
 test programs; not tried with games or with a signed-in Steam.** All uncommitted.
 
 [48-proton-update-2026-12.md](48-proton-update-2026-12.md) already compared FineWine with the

@@ -1,5 +1,10 @@
 # 04 — Building CrossOver's Wine from source on Apple Silicon
 
+How to build CrossOver's Wine from source on Apple Silicon, and why a 64-bit-only build with the standard toolchain was enough for Endfield.
+
+> [!NOTE]
+> **Status (2026-12-10): historical research; the recommended path in the findings below is what the repo uses.** The x64 build is [`scripts/build-wine.sh`](../../scripts/build-wine.sh) (64-bit only, no `win32on64`); the ARM modules are built by [`scripts/build-wine-arm.sh`](../../scripts/build-wine-arm.sh) from upstream Wine ([19](19-arm-wine-11.21.md)). The community recipes further down were not used.
+
 > Source area: `build-from-source` (re-researched). Reliability: **high on mechanism, medium on exact v25 flags**. ⚠️ The exact flag strings below were reconstructed via a summarizing fetcher — **clone the repos and read `build_local.sh` + `.github/actions/configure_wine/action.yml` byte-for-byte before running.**
 
 ## ⚡ Build-viability findings (verified 2026-07-14 on the target Mac — Apple M3, macOS 26.5, Homebrew, Xcode CLT clang 21)

@@ -671,6 +671,7 @@ extension PrefixService {
         var planner = try planner(for: prefix)
         planner.debugLogFolder = debugLogFolder
         guard let bridge = planner.runtime.steamBridge else { throw FineWineError(tr("steam.err_no_runtime")) }
+        storeProgramIcon(for: program, planner: planner, in: prefix)
         let base = try planner.plan(for: program)
         var arguments = base.arguments
         // A game FineWine would start through its stand-in for Steam has the real one here.

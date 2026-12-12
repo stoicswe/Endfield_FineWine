@@ -1,5 +1,10 @@
 # 11 — Linux failure vs. our macOS failure: the log-sample comparison
 
+Compares the Linux ACE failures that prompted dw-proton's fix with the earlier, macOS-only failure seen here, and sets out the two-stage model.
+
+> [!NOTE]
+> **Status (2026-12-10): historical; both stages are solved.** Stage 1 (the protector fault) is fixed in [12](12-stage1-protector-fault.md); stage 2 (the dw-proton port) is in [13](13-working-solution.md).
+
 > **This answers the key question: was there a log that prompted the dw-proton fix, and does that fix address OUR macOS crash?** Researched 2026-07-14 from primary sources (one agent solved WineHQ's anti-bot wall to recover the actual bug + attached log). **Verdict: the dw-proton patches are NECESSARY-BUT-NOT-SUFFICIENT — our macOS blocker is an earlier, macOS-specific failure that no public Linux report shows and that dw-proton does not fix.**
 
 ## Yes — the log samples that prompted the fix exist
@@ -26,7 +31,7 @@ On Linux the game gets **far**: WineHQ 59411's log shows ACE's kernel driver act
 
 ## The two-stage model (the key mental model going forward)
 
-```
+```text
 STAGE 1  — protector self-check (tpshell / EndfieldBase.dll, VMProtect/TenProtect)
            ├─ Linux:  PASSES.  The relocated protector executes its exception-based
            │          control flow correctly and proceeds to ACE init.

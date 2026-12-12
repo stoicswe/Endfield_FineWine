@@ -4,6 +4,17 @@
 yet in `/Applications/FineWine.app` (its runtime copy is refreshed by the app build). Untried with
 games.**
 
+> [!NOTE]
+> **Status (2026-12-10):** the move to `71b1ea6` was committed in `c95ff15` (2026-12-07). Later
+> the same day the dependency bump `3bc19e6` moved `MESA_COMMIT` on again, to `8212596`; this doc
+> does not cover that step. `patches/kosmickrisp` still holds 48 patches (0001-0048; 0048 came
+> from [doc 50](50-re-engine.md)). The x64 test failures explained below came from the
+> concurrent FEX-2612 swap ([doc 53](53-fex-2612-update.md)).
+
+Contents: [Build dependencies](#build-dependencies) · [Patches](#patches) ·
+[VK_KHR_portability_subset removal](#vk_khr_portability_subset-removal) · [Tests](#tests) ·
+[Where things are](#where-things-are)
+
 | | Before | After |
 |---|---|---|
 | `MESA_COMMIT` | `681b4df9a55dd94315f87011ea9a6ec27d3a96bb` (2026-11-29) | `71b1ea636178819bbe21d5915e9cdd21c06452e7` (main head, 2026-12-07) |

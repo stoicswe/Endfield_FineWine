@@ -5,6 +5,13 @@ runtime patch 0043 and FEX patch 0011). This page says what stood in the way, ho
 what has been tried and what has not, and what FineWine still does itself for the commonest
 32-bit program there is, an installer.
 
+> [!NOTE]
+> **Status (2026-12-10):** 32-bit programs run (runtime 0043–0046, 0048, 0053, 0054; FEX 0011,
+> 0012). The move to Wine 12.0-rc1 broke 32-bit programs and 0043 was fixed again (see
+> [54-wine-12-rebase.md](54-wine-12-rebase.md)). Runtime 0100 later fixed a use-after-free in the
+> same OpenGL-context teardown as the "Known fault" below; whether it also cures that hang is not
+> recorded.
+
 ## What stood in the way
 
 Translating the instructions was never the problem: FEX, which the runtime uses for 64-bit x86

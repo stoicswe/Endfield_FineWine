@@ -5,6 +5,14 @@ it would be to add Metal 4 to DXMT and to MoltenVK, and what stands between the 
 ray tracing. Everything stated as fact was checked in the sources and SDK on this machine; the
 effort figures are estimates.
 
+> [!NOTE]
+> **Status (2026-12-10):** `patches/moltenvk` 0001–0004 (ray queries, acceleration structures, ray
+> tracing pipelines, MetalFX as a command) and runtime 0009/0010 are still in the repo. DirectX
+> Raytracing in Wine's vkd3d is still not started; vkd3d-proton on KosmicKrisp
+> ([37](37-kosmickrisp-and-vkd3d-proton.md)) would need ray tracing in KosmicKrisp (its phase 7,
+> not built). The Streamline gaps listed under "Not done" were later narrowed (DXMT 0005 and 0017,
+> runtime 0099, see 37); no game has been confirmed with DLSS.
+
 ## The graphics layout this is about
 
 | API | Layer | State in the runtime |

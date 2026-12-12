@@ -1,6 +1,15 @@
 # 46 — HDR on an EDR Mac screen, for every swapchain path
 
-**Built 2026-12-04. Checked at the layer level in a test runtime, not yet tried in a game.** Patches:
+**Built 2026-12-04. Checked at the layer level in a test runtime, not yet tried in a game.**
+
+> [!NOTE]
+> **Status (2026-12-10):** all five patches below were committed in `6e01005` (2026-12-04,
+> PR #147); runtime 0116 was carried onto Wine 12.0-rc1 ([doc 54](54-wine-12-rebase.md)). The repo
+> records no game test or on-screen check since. The last "Not verified" item (packaged runtime
+> not rebuilt) is out of date: runtimes are now built from the committed patches and published
+> as release assets ([doc 56](56-runtime-releases-and-upgrades.md)).
+
+Patches:
 
 | Patch | Path it fixes |
 |---|---|

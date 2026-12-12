@@ -1,5 +1,17 @@
 # 55 — Wine's own UI as native Mac UI, on by default
 
+Wine's own dialogs, progress windows and built-in programs use Apple's components by default;
+per-feature toggles become hidden escape hatches. Programs' and games' own UI are untouched.
+
+> [!NOTE]
+> **Status (2026-12-10):** committed in `a703721` (2026-12-07, runtime 0130-0139, app settings,
+> `tests/runtime/native-wine-ui.c`), test results added in `74a7e15`. Since
+> [doc 57](57-main-window-redesign.md) the Appearance card is the **Appearance** category of the
+> prefix's Configuration page; the troubleshooting group is titled "Troubleshooting: Mac
+> components". This doc changes the defaults described in docs
+> [41](41-mac-look-for-wine-windows.md), [42](42-mac-menus.md),
+> [43](43-dock-notifications-and-mac-dialogs.md) and [44](44-live-mac-controls.md).
+
 **Built on the Wine 12.0-rc1 runtime (doc 54), uncommitted
 (2026-12-07). Test results: see the end.** Everything Wine itself shows (its dialogs, its
 progress windows, its built-in programs) uses Apple's own components by default. Programs' own
@@ -13,12 +25,12 @@ notifications), 0109 (task dialogs, colour and font panels) and 0110 (live contr
   prefixes are switched on once: `PrefixSettings.nativeMacUIVersion` (1) records that it
   happened, so a later choice to turn one off sticks.
 - The per-feature toggles moved out of the Appearance card into a collapsed **Troubleshooting**
-  group under it. Only "Mac icons" stays in the card. The group says these are for when a
+  group under it. Only "Mac icons" (shown as "Mac-style app icons") stays in the card. The group says these are for when a
   program misbehaves.
 - The runtime's `FINEWINE_*=0` variables keep working as hidden escape hatches; the app sets
   them only for a toggle that is off.
 - Two new capabilities in runtime.json: `macProgress` and `macSystemFont`
-  (docs/finewine-runtime-format.md).
+  ([docs/finewine-runtime-format.md](../finewine-runtime-format.md)).
 
 ## What is native now
 

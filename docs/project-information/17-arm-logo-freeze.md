@@ -1,5 +1,10 @@
 # 17 — The ARM logo freeze: a junk pc killed the main thread
 
+How Endfield's freeze at the Gryphline logo on CrossOver ARM was traced to a bad stack walk in ARM64EC `ntdll`, and the `ArmNtdllFix` binary patch for it.
+
+> [!NOTE]
+> **Status (2026-12-10): fixed; ACE drivers on ARM still open.** Since this was written, logging in and playing on ARM work ([19](19-arm-wine-11.21.md#logged-in-in-the-world)). ACE's service still doesn't start its drivers on ARM; the latest findings are in [19 — ACE on 11.21](19-arm-wine-11.21.md#ace-on-1121). Patch numbers: the `0014` (`KeCapturePersistentThreadState`) in the table below was dropped in the 11.21 port, and the number is now used by `0014-nsi-wait-for-cancelled-change-notifications` ([19](19-arm-wine-11.21.md#the-adapter-list-crash-getadaptersaddresses-2026-11-13-fixed)).
+
 > **Status: fixed for the logo freeze (Nov 2026).** In an `arm64` bottle on CrossOver ARM, with no
 > Rosetta, Endfield froze at the Gryphline logo. It now reaches its menu background, and the login
 > panel appears after about a minute in runs with light logging. Logging in and gameplay are **untested**, and ACE does

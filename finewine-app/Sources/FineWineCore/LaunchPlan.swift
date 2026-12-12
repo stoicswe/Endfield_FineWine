@@ -503,6 +503,21 @@ public struct LaunchPlanner {
         return env
     }
 
+    // MARK: The program's bundle
+
+    /// The variable naming the icon (.icns) of the program FineWine starts. The runtime starts
+    /// each program from a bundle of its own (runtime patch 0024), with an identifier of its own
+    /// (0147), which is what Screen Time counts and what Game Mode's notice takes its icon from;
+    /// this icon goes into that bundle before the program starts.
+    public static let appIconVariable = "FINEWINE_APP_ICON"
+
+    /// Where FineWine keeps the icon it shows for a program, for the runtime to find
+    /// (`PrefixService.storeProgramIcon`). Beside the runtime's bundles, in the prefix.
+    public func programIconFile(for program: Program) -> URL {
+        prefix.directory.appendingPathComponent(".finewine-apps/icons", isDirectory: true)
+            .appendingPathComponent("\(program.id.uuidString).icns")
+    }
+
     /// The variable that makes the runtime treat a program as DPI aware (Windows: "Override
     /// high DPI scaling behaviour: Application"). See `dpiAwareEnvironment`.
     public static let dpiAwareVariable = "FINEWINE_DPI_AWARE"
@@ -718,6 +733,12 @@ public struct LaunchPlanner {
         if env["FINEWINE_APP_NAME"] == nil, env["FINEWINE_APP_EXE"] == nil {
             env["FINEWINE_APP_NAME"] = program.name
             env["FINEWINE_APP_EXE"] = WindowsPath.lastComponent(program.windowsPath)
+            // And the icon it is shown with here, which the runtime puts into the bundle the
+            // program is started from before it starts (runtime patch 0147).
+            let icon = programIconFile(for: program)
+            if env[Self.appIconVariable] == nil, FileManager.default.fileExists(atPath: icon.path) {
+                env[Self.appIconVariable] = icon.path
+            }
         }
         // The program's own variables keep the last word, as everywhere else.
         for (name, value) in gameModeEnvironment(for: program) where env[name] == nil { env[name] = value }

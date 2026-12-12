@@ -1,6 +1,18 @@
-# Sidebar groups and tags
+# 40 — Sidebar groups and tags
 
-**Status (2026-11-30): built in `finewine-app`, with unit tests (`PrefixTagsTests`,
+Tags for prefixes, and a manager-window sidebar grouped into Steam, Other and one group per
+tag, each collapsible and hideable.
+
+> [!NOTE]
+> **Status (2026-12-10):** committed in `5166803` (2026-12-01). **Partly superseded by
+> [doc 57](57-main-window-redesign.md) (2026-12-07):** the sidebar no longer draws groups as
+> sections, rows no longer show tag badges, and the groups button became the **Filters** button
+> (it keeps the same stored `SidebarHiddenGroups` choices). Tags, the tag manager, the storage
+> described below and the `SidebarGroups` model are still in use; the collapsed-group state is
+> still stored but nothing in the redesigned sidebar collapses groups. The description below is
+> the 2026-11-30 design.
+
+**Original status (2026-11-30): built in `finewine-app`, with unit tests (`PrefixTagsTests`,
 `SidebarGroupsTests`). The sidebar was looked at in a debug build against a temporary
 `FINEWINE_HOME` (grouping, badges, a collapsed group, hidden groups, the "all hidden" notice,
 Arabic). Not yet tried by hand: clicking (collapse/expand, the groups menu, the Tags menus, the

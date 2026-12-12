@@ -4,6 +4,11 @@ Status on 2026-11-23: **built into the runtime (patch 0056), on by default, with
 setting to turn it off.** Every path through it is tested by a program that is given the
 panel's answer; choosing in a panel by hand had not been tried when this was written.
 
+> [!NOTE]
+> **Status (2026-12-10):** still current: runtime 0056, `PrefixSettings.macFileDialogs` on by
+> default. Choosing in a real panel by hand is still not recorded. Issue 128's crash turned out to
+> be in the emulator, not the dialog ([33-rewritten-code-and-16k-pages.md](33-rewritten-code-and-16k-pages.md)).
+
 ## What it does
 
 A Windows program that asks for a file or a folder used to get Wine's own dialog. It shows the

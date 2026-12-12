@@ -4,8 +4,8 @@
 # Purpose: launch Endfield (or its Gryphlink launcher) through CrossOver's Wine with
 # WINEDEBUG logging, collect the Wine log + macOS crash report, and auto-classify the
 # failure so you know whether the blocker is a *fixable missing-function abort* or a
-# *categorical ACE force-quit*. See docs/09-implementation-roadmap.md (Milestone 1) and
-# docs/01-ace-anticheat-and-endfield.md.
+# *categorical ACE force-quit*. See docs/project-information/09-implementation-roadmap.md (Milestone 1) and
+# docs/project-information/01-ace-anticheat-and-endfield.md.
 #
 # Usage:
 #   scripts/01-capture-failure.sh [BOTTLE] [TARGET_WINDOWS_PATH]

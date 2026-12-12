@@ -1,5 +1,16 @@
 # 08 — Integration plan: adding mod-chain support to the patching tools
 
+> [!NOTE]
+> **Status (2026-12-10): implemented.** Checked against the repo: `scripts/swap-into-crossover.sh`
+> has every flag and env var in the table below; `ModChain.swift`, `PatcherEngine.applyModChain` /
+> `revertModChain` and `ModChainTests.swift` (9 tests) exist. One change from the plan: the UI is
+> not a group box in `ContentView.swift` but its own **Mod Framework (EFMI)** window
+> (`ModChainView.swift`, opened from the patcher's **Tools** menu; see `patcher-app/README.md`,
+> "Mod framework (EFMI)"). The FineWine app has its own CrossOver-bottle version
+> (`finewine-app/Sources/FineWine/CrossOverTools.swift`, `applyEFMI`/`revertEFMI`; it stages
+> `d3d11_finewine_backend.dll` in copy mode and backs up to `d3dx.ini.finewine-chain.bak`).
+> §1–§9 below are the plan as written; §6.2's layout sketch is the original idea.
+
 > **Scope of this document:** a **plan**, written during the research phase. **No code has been
 > changed yet.** It specifies how `[System] proxy_d3d11` support ([07](07-load-ordering-and-chaining.md))
 > would be added to the two patching tools in this repository:
@@ -110,7 +121,7 @@ Validation gate: if the EFMI folder or the game folder can't be found, the mod-c
 
 ## 4. Step specification (shared by both implementations)
 
-```
+```text
 Step "Staging mod (EFMI) chain support"
   1. Resolve backend  → chain target path (table above) + verify the file exists in the patched app
   2. Locate EFMI folder (d3dx.ini present)
@@ -144,7 +155,7 @@ XXMI's "overwrite ini" option means a hand-maintained `d3dx.ini` survives EFMI u
 
 Add an **optional, env-gated** phase so the default behaviour of the script is unchanged:
 
-```
+```sh
 MOD_CHAIN=1                      # opt-in
 MOD_BOTTLE="Arknights Endfield"  # default: the repo's documented bottle name
 MOD_APP="$DEST_APP"              # the patched app just created by this script
@@ -224,7 +235,7 @@ Reuse the existing conventions:
 A second GroupBox below the existing one, shown only when a bottle with an installed EFMI is
 detected (or always, with a "not detected" state):
 
-```
+```text
 ┌ Mod chain (EFMI) ────────────────────────────────────────────┐
 │  Bottle:      [ Arknights Endfield ▾ ]      backend: dxmt    │
 │  EFMI folder: ~/…/XXMI Launcher/EFMI   [Choose…]             │
@@ -252,7 +263,7 @@ style so far explains its steps.
 | Alternative | Why rejected |
 |---|---|
 | **XXMI "Custom Launch → Bypass" + Inject Libraries listing CrossOver's backend `d3d11.dll` first** | Injection order would load the backend as an extra library *around* the mod — the opposite of the required order (mod in front, backend below), and dependent on `run_direct_injector`'s ordering (XXMI dll first, then extras). |
-| **Copying the backend `d3d11.dll` into the bottle's `system32`** | Directly contradicts the parent docs' warning (docs/13): swapping the D3D DLLs breaks `unityplayer.dll` init (error 1114); and it would change what *every* process in the bottle loads, not just the mod chain. |
+| **Copying the backend `d3d11.dll` into the bottle's `system32`** | Directly contradicts the parent docs' warning ([docs/13](../project-information/13-working-solution.md)): swapping the D3D DLLs breaks `unityplayer.dll` init (error 1114); and it would change what *every* process in the bottle loads, not just the mod chain. |
 | **Wine 11.6 `prefer_native_heuristics` backport instead** | Only changes *bare-name* load order ([02 §2](02-wine-dll-loading-and-mod-dlls.md)); does not create the mod→backend chain, which needs a full-path target. Complementary at most, and it isn't needed if `proxy_d3d11` works. |
 | **Editing the bottle's `CX_GRAPHICS_BACKEND` automatically** | Out of scope and risky (the game's DX11 path is what currently works); the tool adapts to the backend, it doesn't pick one. |
 | **Shipping a pre-staged `d3dx.ini`** | XXMI/EFMI own that file and rewrite it on update (`overwrite_ini=True`); we would be fighting their package manager. The marker + re-apply design exists precisely because of this. |

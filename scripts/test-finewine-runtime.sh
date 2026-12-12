@@ -900,16 +900,34 @@ if [ -x "$MINGWA" ] && "$MINGWA" -O1 -mwindows -o "$WORK/CoolGame.exe" "$REPO/te
   # output of whichever program started it. So no Wine may still be running in the prefix from
   # the checks before (the dialog answerer's leaves explorer behind): this program starts it.
   perl -e 'alarm 30; exec @ARGV' "$RT/bin/wineserver" -w 2>/dev/null || "$RT/bin/wineserver" -k 2>/dev/null
-  ( FINEWINE_TRAY_LOG=1 FINEWINE_APP_NAME="Cool Game Deluxe" FINEWINE_APP_EXE=coolgame.exe \
+  # The icon FineWine shows for the program goes into its bundle before it starts (runtime 0147).
+  given_icon=/System/Library/CoreServices/CoreTypes.bundle/Contents/Resources/GenericApplicationIcon.icns
+  ( FINEWINE_TRAY_LOG=1 FINEWINE_APP_NAME="Cool Game Deluxe" FINEWINE_APP_EXE=coolgame.exe FINEWINE_APP_ICON="$given_icon" \
       "$RT/bin/wine" "$WORK/CoolGame.exe" 7 </dev/null >"$WORK/tray.log" 2>&1 ) &
   sleep 5
   tpid="$(ps -axww -o pid,command | grep '[C]oolGame.exe' | awk '{print $1}' | head -n 1)"
   shown="$(lsappinfo info -only name "$tpid" 2>/dev/null | head -n 1 || true)"
   # The Dock goes by the bundle the process runs from, which is one of the program's own name.
   bundle="$(lsappinfo info "$tpid" 2>/dev/null | grep "bundle path" || true)"
+  bundle_id="$(lsappinfo info -only bundleid "$tpid" 2>/dev/null | head -n 1 || true)"
   wait
   case "$bundle" in *'/.finewine-apps/'*'/Cool Game Deluxe.app"'*) pass "a program runs from a bundle of its own name, which is what the Dock shows" ;;
     *) fail "the program's bundle is $bundle, expected one named Cool Game Deluxe.app in the prefix" ;; esac
+  # Game Mode's notice reads the icon from the bundle on disk: a bundle has one from the start
+  # (FineWine's, until the program sets its own; runtime patch 0145).
+  cool="$(find "$WINEPREFIX/.finewine-apps" -maxdepth 2 -name 'Cool Game Deluxe.app' 2>/dev/null | head -n 1)"
+  if [ -n "$cool" ] && [ "$(plutil -extract CFBundleIconFile raw "$cool/Contents/Info.plist" 2>/dev/null)" = AppIcon ] \
+     && [ -s "$cool/Contents/Resources/AppIcon.icns" ]; then
+    pass "a program's bundle has an icon from its first start, so Game Mode's notice is never blank"
+  else fail "the program's bundle has no icon (${cool:-no bundle found})"; fi
+  # Screen Time and Game Mode's notice go by the bundle identifier: one of the program's own
+  # (runtime 0147), and the bundle has the icon FineWine gave it before it started.
+  case "$bundle_id" in *'"org.finewine.program.Cool-Game-Deluxe-'*|*'"org.finewine.game.Cool-Game-Deluxe-'*)
+      pass "a program's bundle has an identifier of its own, which is what Screen Time counts" ;;
+    *) fail "the program runs as $bundle_id, expected an identifier of its own (org.finewine.*.Cool-Game-Deluxe-…)" ;; esac
+  if [ -n "$cool" ] && cmp -s "$cool/Contents/Resources/AppIcon.icns" "$given_icon"; then
+    pass "a program's bundle has FineWine's icon for the program before it starts (Game Mode's notice shows the game)"
+  else fail "the program's bundle does not have the icon given in FINEWINE_APP_ICON"; fi
   tray="$(grep -c 'tray item visible=1 image=yes' "$WORK/tray.log" || true)"
   case "$shown" in *'"Cool Game Deluxe"'*)
       if [ "$tray" -ge 1 ]; then pass "macOS calls a program by its own name, and its tray icon is a menu bar item"
@@ -938,6 +956,25 @@ if swiftc -O -o "$WORK/axmenu" "$REPO/tests/runtime/axmenu.swift" >"$WORK/paste-
   else fail "Command-V left the text field with: '${got}'"; fi
 else
   echo "  - paste check skipped: needs the Accessibility permission for the terminal (and swiftc)"
+fi
+# Raw mouse input when GameController gives a program nothing (runtime patch 0144): the moves
+# posted here reach the program as Mac mouse events but never GameController, as with a game
+# macOS has not made active. Its raw input must still move. Needs the Accessibility permission.
+if [ "$("$WORK/axmenu" trusted 2>/dev/null)" = yes ] \
+   && swiftc -O -o "$WORK/mouse-moves" "$REPO/tests/runtime/mouse-moves.swift" >"$WORK/rawmouse-build.log" 2>&1 \
+   && "$MINGWA" -O1 -mwindows -o "$WORK/RawMouse.exe" "$REPO/tests/runtime/raw-mouse.c" >>"$WORK/rawmouse-build.log" 2>&1; then
+  ( perl -e 'alarm 40; exec @ARGV' "$RT/bin/wine" "$WORK/RawMouse.exe" 8 </dev/null >"$WORK/rawmouse.txt" 2>/dev/null ) &
+  sleep 4
+  rpid="$(ps -axww -o pid,command | grep '[R]awMouse.exe' | grep -v -e zsh -e bash | awk '{print $1}' | head -n 1)"
+  [ -n "$rpid" ] && "$WORK/mouse-moves" "$rpid" 200 250 300 || true
+  wait
+  read -r _ rcount rsum _ rmoves < <(tr -d '\r' < "$WORK/rawmouse.txt" 2>/dev/null) || true
+  if [ "${rmoves:-0}" -gt 0 ] && [ "${rsum:-0}" -gt 0 ]; then
+    pass "raw mouse input moves when GameController gives nothing ($rcount raw messages, $rsum points)"
+  elif [ "${rmoves:-0}" -gt 0 ]; then fail "raw mouse input stood still while the mouse moved ($rcount raw messages, all zero)"
+  else echo "  - raw mouse check inconclusive: the program got no mouse moves"; fi
+else
+  echo "  - raw mouse check skipped: needs the Accessibility permission for the terminal (and swiftc)"
 fi
 # Mac scroll events become Windows wheel steps as a wheel with clicks gives them on Windows: one
 # step of 120 per click whatever the speed, trackpad movement in whole steps, no momentum

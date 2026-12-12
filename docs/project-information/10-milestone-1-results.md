@@ -1,5 +1,10 @@
 # 10 — Milestone 1 results: the actual failure signature
 
+The first real capture of Endfield failing on stock CrossOver (2026-07-14): an exception loop in `EndfieldBase.dll`'s protector, before ACE loads.
+
+> [!NOTE]
+> **Status (2026-12-10): historical; the failure is fixed.** The root cause and fix are in [12](12-stage1-protector-fault.md) and [13](13-working-solution.md). The log-capture tips are still valid.
+
 > **Status: milestone 1 DONE.** This is the observation the whole roadmap was gated on. Captured 2026-07-14 on the real hardware. Supersedes the "unknown failure signature" caveat in earlier docs.
 
 ## Setup
@@ -36,7 +41,7 @@
 6. The process then **relaunches** (a fresh `Endfield.exe` pid appears in the macOS log) — anti-tamper watchdog / re-exec behavior. No macOS `.ips` crash report is produced (it's a handled-exception loop, not an unhandled crash).
 
 ### One-line trace excerpts (from `~/endfield-debug/20260714-152216/cxlog.txt`)
-```
+```text
 seh:dispatch_exception code=c0000005 (EXCEPTION_ACCESS_VIOLATION) flags=0 addr=00000000006CD268
 dispatch_exception  info[0]=0000000000000008     # execute-access fault
 dispatch_exception  rip=00000000006cd268 rsp=...  # executing at the bad address

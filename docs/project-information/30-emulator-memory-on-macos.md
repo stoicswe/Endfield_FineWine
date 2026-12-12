@@ -5,6 +5,20 @@ tables, Wine's ARM64EC code map) and took Arknights: Endfield from 40 GB and ris
 15.7 GB. This document analyses what is left, what a change to FEX's allocator would do, and
 which strategy serves every game. Nothing described under "Options" is built yet.
 
+> [!NOTE]
+> **Status (2026-12-10):** A is on (FEX 0006, 0007); B is runtime 0036 behind
+> `FINEWINE_ZERO_PAGES=1`, off by default; C is FEX 0008 behind `FEX_COMPACTBLOCKRECORDS=1`, off by
+> default; FEX 0009 fixes the thread-exit race. All carried over to FEX-2612
+> ([53-fex-2612-update.md](53-fex-2612-update.md)). No game run with B or C on is recorded.
+
+**Contents:** [The rule behind all of it](#the-rule-behind-all-of-it) ·
+[What is committed and unused](#what-is-committed-and-unused) ·
+[Why the heap is so large](#why-the-heap-is-so-large) ·
+[Costs that decide the design](#costs-that-decide-the-design) · [Options](#options) ·
+[Recommendation](#recommendation) · [What was built](#what-was-built-2026-11-18) ·
+[Endfield with A](#endfield-with-a-fourth-logged-run-2026-11-18) ·
+[C, built behind a switch](#c-built-behind-a-switch-2026-11-18)
+
 ## The rule behind all of it
 
 On macOS a page of anonymous memory that is read, and never written, becomes a real page and

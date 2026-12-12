@@ -2,7 +2,16 @@
 
 **Built 2026-12-07 and installed in /Applications/FineWine.app. Verified with PRAGMATA (Steam
 3357650): it runs past the old crash point, and the user saw it running. Other RE Engine games
-are untested (none installed here).** Pieces:
+are untested (none installed here).**
+
+> [!NOTE]
+> **Status (2026-12-10):** committed: vkd3d-proton 0013/0014 in `00d2c46`, the emulated-TLS
+> build in `f435d58`, KosmicKrisp 0048 in `c16f694` (all 2026-12-07). The vkd3d-proton pin named
+> in the research section (71cae09) moved to `91320c7` in `3bc19e6` (2026-12-07); the 0013/0014
+> patches are in `patches/vkd3d-proton` against that pin. No other RE Engine game is recorded as
+> tried since.
+
+Pieces:
 
 | Piece | Where |
 |---|---|
@@ -53,7 +62,7 @@ unconditional, a one-byte change (`74` → `EB`).
 The jump is found by its shape, not by an address, so other builds and other games with the
 same engine code are covered:
 
-```
+```nasm
 or  qword [reg+caps], 0x8000     ; up to 80 bytes before, same caps offset
 je  past                         ; <- patched to jmp
 mov reg, [...]

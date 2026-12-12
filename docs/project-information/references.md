@@ -2,6 +2,9 @@
 
 All sources fetched/consulted during research, grouped by topic. Confidence and caveats are in the per-subsystem docs. Sites marked ⚠️ blocked automated fetching (Anubis proof-of-work wall or HTTP 403) — use a browser.
 
+> [!NOTE]
+> **Status (2026-12-10):** covers the research behind docs 00–14 (2026-07 to 2026-10). Later docs (15 onward) rest mostly on local traces and name any outside sources inline.
+
 ## ACE anti-cheat & Endfield
 - Endfield_FineWine issue #43 (Oct-2026 `ACE-CORE` regression) — <https://github.com/stoicswe/Endfield_FineWine/issues/43>
 - ⭐ `mary-ext/crossover-wine-endfield` (downstream fork; has the ACE-CORE fix) — <https://github.com/mary-ext/crossover-wine-endfield>

@@ -22,7 +22,7 @@ When you press **Install** on the EFMI page in XXMI, the launcher downloads
 `EFMI-PACKAGE-vX.Y.Z.zip` (signature-verified) and unpacks it into the importer folder
 (`<AppData>/<XXMI Launcher>/EFMI/` by default). The files that matter:
 
-```
+```text
 EFMI/
   d3d11.dll            ← the XXMI/3DMigoto core (the DLL that gets injected)
   d3dcompiler_47.dll   ← Microsoft's HLSL compiler, shipped by XXMI
@@ -48,7 +48,7 @@ replaced (`migoto_package.py::should_deploy_package_file`).
 
 With the default settings (`MigotoInjector.run()`):
 
-```
+```text
 use_hook == False  →  run_direct_injector()
 use_hook == True   →  run_hook_injector()
 ```

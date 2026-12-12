@@ -1,5 +1,10 @@
 # 07 — Rosetta 2 detection surface & Windows/OS spoofing to satisfy ACE
 
+The Rosetta 2 fingerprint surface and the Wine/OS-version spoofs that could hide Wine from ACE without a rebuild.
+
+> [!NOTE]
+> **Status (2026-12-10): historical research (2026-07).** In the end the Rosetta problem was not detection but two fault-delivery bugs (a plain-NOP fault and a mis-classified privileged instruction), fixed in [`patches/x64/stage1-macos/0001`](../../patches/x64/stage1-macos/); see [12](12-stage1-protector-fault.md) and [13](13-working-solution.md).
+
 > Source area: `rosetta-spoofing` (research + adversarial verify). Overall reliability: **high**.
 >
 > **Framing:** two distinct problem layers — do not conflate them. **(A)** Rosetta 2's fingerprint surface (mostly a non-issue, but real). **(B)** Wine-environment fingerprints and OS spoofing (the levers you can pull *for free*, no rebuild). The *actual* wall is Wine's missing `ntoskrnl.exe` surface ([02](02-dwproton-ace-patches.md)) — but the spoofs here are the cheap first thing to try (roadmap milestone 2).
@@ -19,7 +24,7 @@ x86_64 code (Wine's x86_64 build **and** ACE's obfuscated x86_64 user-mode modul
 
 ### Wine-only exported symbols (the primary Wine fingerprint)
 Real Windows never exports these; their presence betrays Wine: `[confidence: high — CONFIRMED against hexacorn]`
-```
+```text
 ntdll:     wine_get_version, wine_get_build_id, wine_get_host_version,
            wine_server_call, wine_nt_to_unix_file_name, wine_server_fd_to_handle,
            __wine_enter_vm86, __wine_set_signal_handler
@@ -42,7 +47,7 @@ legacy:    RegisterServiceProcess, OpenVxDHandle   (Win9x/ME-only; never on NT+)
 
 ### OS version / build spoofing
 `RtlGetVersion` / `RtlGetNtVersionNumbers` read `HKLM\Software\Microsoft\Windows NT\CurrentVersion` (mirrored under `Wow6432Node`): `[confidence: high — CONFIRMED in `dlls/ntdll/version.c`]`
-```
+```text
 Values:  CurrentMajorVersionNumber, CurrentMinorVersionNumber, CurrentVersion,
          CurrentBuild, CurrentBuildNumber, ProductName, CSDVersion
 Wine built-in tables:  WIN10 = 10.0 build 19045   ·   WIN11 = 10.0 build 22000
@@ -63,7 +68,7 @@ For **Arknights: Endfield specifically**, the only documented stock-Proton abort
 Also: the "ACE has a Steam Deck + Wine hardware allowlist" claim is **UNVERIFIABLE** — no primary source supports it; AreWeAntiCheatYet #1905 only says Endfield "launches with latest Proton-DW." **Do not build a strategy around ACE tolerating Wine by design.**
 
 ## Cheap spoofs to try with NO rebuild (roadmap milestone 2)
-```
+```text
 1. winecfg  →  set Windows version to Windows 10 (or 11)     # writes CurrentVersion keys
 2. reg add "HKCU\Software\Wine" /v HideWineExports /d Y       # inside the bottle, via wine reg
    # or per-app: HKCU\Software\Wine\AppDefaults\Endfield.exe

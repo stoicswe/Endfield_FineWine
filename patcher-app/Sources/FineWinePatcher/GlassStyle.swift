@@ -2,8 +2,8 @@ import SwiftUI
 import AppKit
 
 // The patcher's shared look. On macOS 26 and later it uses Liquid Glass: cards, the header badge
-// and the main buttons are glass over a soft tinted backdrop. Earlier systems (the package still
-// supports macOS 13) get materials and the standard bordered buttons in the same layout.
+// and the main buttons are glass over a soft tinted backdrop. Earlier systems (the package
+// supports macOS 15 and later) get materials and the standard bordered buttons in the same layout.
 //
 // The glass APIs only exist in the macOS 26 SDK, so each use is behind `#if compiler(>=6.2)` as
 // well as `#available`, which keeps the package building with an older Xcode.

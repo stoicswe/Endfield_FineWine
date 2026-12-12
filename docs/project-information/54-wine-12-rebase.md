@@ -6,6 +6,18 @@ see the end.** FineWine's own Wine moved from wine-11.21 to **wine-12.0-rc1**
 `patches/runtime` kept its number. Wine Mono stays 11.3.0: Wine 12.0-rc1's appwiz.cpl still
 asks for it.
 
+> [!NOTE]
+> **Status (2026-12-10):** committed in `a703721` ("wine upgrade", 2026-12-07), with the 0029,
+> 0043 and `suite32.c` fixes and the test results added in `74a7e15` the same day;
+> `WINE_TAG=wine-12.0-rc1` is the pin in `finewine-sources.lock`. FEX-2612 ([doc 53](53-fex-2612-update.md))
+> is now the pinned FEX beside it, but the repo records no full test run of Wine 12 with
+> FEX-2612 (see the end of this doc). Runtime patches have since grown to 0146 (0140-0146,
+> keyboard/input-method and shut-down fixes, 2026-12-08 to 2026-12-10); 0104 and 0125 stay
+> absent from `patches/runtime`.
+
+Contents: [How the patches came across](#how-the-patches-came-across) ·
+[Also in this change](#also-in-this-change) · [Test results](#test-results-2026-12-07) · [Risks](#risks)
+
 ## How the patches came across
 
 There were 140 patches: runtime 0001–0129 (0129 is the Lucida Console mapping from the main

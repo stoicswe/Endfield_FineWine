@@ -5,6 +5,12 @@ prefix, with nothing to install. This page covers what was broken, what the runt
 (`patches/runtime/0029`), the per-prefix "Language for non-Unicode programs", and what is still
 untested.
 
+> [!NOTE]
+> **Status (2026-12-10):** runtime 0029 and `CJKFonts.swift` are in the repo; 0029 was widened for
+> Wine 12 ([54-wine-12-rebase.md](54-wine-12-rebase.md)). Typing with input methods is covered in
+> [35-keys-with-a-chinese-input-method.md](35-keys-with-a-chinese-input-method.md). Real CJK
+> programs are still not recorded as tried.
+
 ## What was wrong
 
 Measured on 2026-11-17 with `tests/runtime/cjk.c` in a new prefix, before the change:

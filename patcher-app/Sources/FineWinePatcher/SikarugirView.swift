@@ -153,8 +153,8 @@ struct SikarugirView: View {
                     .font(.caption.weight(.medium))
 
                 Text("""
-                    1. Build the engine tarball on your Mac:
-                       `scripts/build-wine.sh engine && scripts/package-sikarugir-engine.sh`
+                    1. Get the engine tarball, WS12WineFineWine26.3.0_1.tar.xz: a complete Wine \
+                    build packed as one folder with bin/wine inside. FineWine does not provide one yet.
                     2. The patcher auto-detects it in Downloads / Desktop. Or click "Choose Tarball…".
                     3. Click "Install Engine" — the engine appears in Sikarugir's Engine list.
                     4. In Sikarugir, create a new wrapper and select "WS12WineFineWine26.3.0_1".
@@ -219,7 +219,7 @@ struct SikarugirView: View {
             } else {
                 let alert = NSAlert()
                 alert.messageText = "Not a .tar.xz file"
-                alert.informativeText = "Please select the \(Sikarugir.engineName).tar.xz engine tarball built by scripts/package-sikarugir-engine.sh."
+                alert.informativeText = "Please select the \(Sikarugir.engineName).tar.xz engine tarball: a complete Wine build packed as one folder with bin/wine inside."
                 alert.runModal()
             }
         }

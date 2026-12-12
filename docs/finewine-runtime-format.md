@@ -6,7 +6,21 @@ inside FineWine.app has one, and you can write one for another Wine build so tha
 create prefixes with it.
 
 This page is the format. It is at version 2; a file without the version 2 fields means what it
-always did.
+always did. The app's reader is `RuntimeManifest` in
+[`finewine-app/Sources/FineWineCore/Runtime.swift`](../finewine-app/Sources/FineWineCore/Runtime.swift).
+
+## Contents
+
+- [Two ways to lay a runtime out](#two-ways-to-lay-a-runtime-out)
+- [Fields](#fields)
+  - [Placeholders](#placeholders)
+  - [What FineWine sets by itself](#what-finewine-sets-by-itself)
+  - [Capabilities](#capabilities)
+  - [Graphics backends](#graphics-backends)
+- [Examples](#examples)
+- [What the app checks](#what-the-app-checks)
+- [CrossOver](#crossover)
+- [Limits of the format](#limits-of-the-format)
 
 ## Two ways to lay a runtime out
 
@@ -18,8 +32,9 @@ beside `bin/` and `lib/`. This is how FineWine's own runtime is packaged. Adding
 where the Wine build is. Adding it copies only the description; the build stays where it is and
 is never changed. This is the way to describe a Wine build that belongs to another app.
 
-A folder with no `runtime.json` at all can still be added if it has `bin/wine`, `bin/wineserver`
-and `lib/wine`. It is used where it is and is taken to have no FineWine features.
+A folder with no `runtime.json` at all can still be added if it has a loader (`bin/wine` or
+`bin/wine64`), a server (`bin/wineserver` or `bin/wineserver-arm64`) and `lib/wine`. It is used
+where it is and is taken to have no FineWine features (`capabilities: []`).
 
 ## Fields
 
@@ -30,16 +45,17 @@ and `lib/wine`. It is used where it is and is taken to have no FineWine features
 | `version` | text | empty | Your version of this runtime. |
 | `wineVersion` | text | empty | The Wine release it is based on; shown as a label. |
 | `architecture` | text | `arm64` | The Mac-side architecture of the build. |
-| `graphics` | object | none | Direct3D backends and other graphics parts the build ships, see below. |
+| `graphics` | object | none | Direct3D backends and other graphics parts the build ships; see [Graphics backends](#graphics-backends). |
 | `formatVersion` | number | 1 | The format the file is written in. Write `2` when you use any field below. A file with a higher number than the app knows is refused. |
 | `root` | text | the file's folder | Where the Wine build is: an absolute path, or one starting with `~/`. |
 | `loader` | text | `bin/wine`, then `bin/wine64` | The program that starts Wine, relative to the build. |
 | `server` | text | `bin/wineserver`, then `bin/wineserver-arm64` | The Wine server, relative to the build. |
 | `libraryPath` | list of text | `["lib"]` | Folders of Mac libraries, relative to the build. They go on `DYLD_FALLBACK_LIBRARY_PATH`. |
-| `environment` | object | none | Variables every Wine process gets. See placeholders below. |
-| `capabilities` | list of text | every capability | The FineWine features the build has. See the list below. |
+| `environment` | object | none | Variables every Wine process gets; see [Placeholders](#placeholders). |
+| `capabilities` | list of text | every capability | The FineWine features the build has; see [Capabilities](#capabilities). |
 | `prefixSetup` | list of text | `["wineboot", "--init"]` | The arguments the loader is given to set a new prefix up. Placeholders work here too. |
 | `built` | text | when `runtime.json` was written | When the build was made, ISO 8601 in UTC (`2026-12-07T18:00:00Z`). FineWine's own build writes it. Of two FineWine runtimes (ids starting `finewine-`), the later one is the newer: a prefix on an older one is asked at a program's start whether to move to the runtime inside the app. |
+| `source` | text | none | What the build was made from, for people reading log bundles: FineWine's build writes the commit and the newest runtime patch (`FineWine 1fce10b, runtime patches to 0145`, with `+changes` when patches or scripts had uncommitted changes). The id stays the same from one nightly build to the next, so this is how two builds are told apart. The app only shows it. |
 
 `loader`, `server` and `libraryPath` must be relative paths that stay inside the build (no
 leading `/` or `~`, no `..`).
@@ -108,9 +124,22 @@ out and nothing is passed to the runtime for it.
 Settings that are written to the prefix's registry (Windows version, Retina mode, DPI, virtual
 desktop, DLL overrides, the Option keys) work with any Wine and need no capability.
 
+**DualSense settings.** The `dualSense` settings (`FINEWINE_DS_*`) are read by two processes of the prefix, the
+controller driver (winebus, in winedevice.exe) and the game (winecoreaudio), which must agree;
+the app only sets them for the whole prefix. A program's own variables may not name
+`FINEWINE_DS_*`: the program editor refuses them, and they are left out at launch (the launch
+log says so).
+
 ### Graphics backends
 
-`graphics` lists Direct3D translation layers the build ships, keyed by backend name (`dxmt`):
+`graphics` lists the Direct3D translation layers and other graphics parts the build ships, keyed
+by name. Every entry has the same shape:
+
+| Key | Type | Meaning |
+|---|---|---|
+| `dllPath` | text | A folder relative to the build. For a Direct3D backend it is a folder of Wine DLLs and is put on `WINEDLLPATH`. |
+| `overrides` | object | DLL name → load order (`n,b`), added to `WINEDLLOVERRIDES`. |
+| `metalfx` | true/false | Only for `vulkan-kosmickrisp`: whether the driver carries out FineWine's MetalFX request (DLSS). Missing means it does not. |
 
 ```json
 "graphics": {
@@ -118,14 +147,23 @@ desktop, DLL overrides, the Option keys) work with any Wine and need no capabili
 }
 ```
 
-`dllPath` is a folder of Wine DLLs relative to the build; it is put on `WINEDLLPATH`.
-`overrides` are added to `WINEDLLOVERRIDES`. A prefix set to a backend the runtime does not
-list uses Wine's own Direct3D.
+| Key | What it is | Prefix setting |
+|---|---|---|
+| `dxmt`, `dxvk` | Direct3D backends: `dllPath` goes on `WINEDLLPATH`, `overrides` into `WINEDLLOVERRIDES` | The prefix's Direct3D backend (DXMT, DXVK or WineD3D). A prefix set to a backend the runtime does not list uses Wine's own Direct3D (`wined3d`, which needs no entry). FineWine's build writes `dxmt` with empty `overrides`. |
+| `dxvk-d3d9` | DXVK's Direct3D 9 | "Direct3D 9 and older": DXVK (Vulkan) |
+| `mtld3d-d3d9` | mtld3d, Direct3D 9 straight to Metal | "Direct3D 9 and older": mtld3d (Metal) |
+| `gldirect` | GLDirect, OpenGL 1.x on Direct3D 9 | Per program: "OpenGL through Direct3D 9 (GLDirect)" |
+| `vulkan-kosmickrisp` | KosmicKrisp, a second Vulkan driver | "Vulkan driver" |
+| `vkd3d-proton-d3d12` | vkd3d-proton, a second Direct3D 12 | "Direct3D 12 backend" |
 
-Two more keys are not choices of backend but of what draws Direct3D 9 and older, the prefix
+A runtime that lacks one of the last five keys has that choice greyed out, and a prefix set to it
+uses the default. Each is described below.
+
+#### Direct3D 9 and older: `dxvk-d3d9` and `mtld3d-d3d9`
+
+These two keys are not choices of backend but of what draws Direct3D 9 and older, the prefix
 setting "Direct3D 9 and older" (`direct3D9Backend`: WineD3D, the default, which needs no
-key; DXVK; or mtld3d). A runtime that lacks a key has that choice greyed out, and a prefix
-set to it uses WineD3D for Direct3D 9.
+key; DXVK; or mtld3d). A prefix set to a choice the runtime lacks uses WineD3D for Direct3D 9.
 
 - `dxvk-d3d9`, DXVK's Direct3D 9 (`{ "dllPath": "lib/dxvk", "overrides": {} }`, with
   `i386-windows/d3d9.dll` and `aarch64-windows/d3d9.dll` in that folder, marked as Wine
@@ -143,13 +181,16 @@ set to it uses WineD3D for Direct3D 9.
   traces (Ctrl+Shift+P) to that log folder. mtld3d keeps its shader cache,
   `mtld3d_shaders.bin`, beside the program's executable, where the app clears it.
 
+#### OpenGL on Direct3D 9: `gldirect`
+
 `gldirect` is not a choice of backend either: GLDirect, OpenGL 1.x on Direct3D 9 for 32-bit
 programs (`{ "dllPath": "lib/gldirect/i386-windows", "overrides": {} }`, holding
-`opengl32.dll` and `gldirect.ini`). Unlike the other entries, its `dllPath` is never put on
-`WINEDLLPATH`: Wine loads a native `opengl32` only from beside the program, so the app copies
-both files there. Its `overrides` stay empty, and the app sets `opengl32=n,b` for that one
-program only; as a runtime-wide override it would send every OpenGL program looking for a
-native `opengl32`. It is offered only with `dxvk-d3d9`, which must be on in the same process.
+`opengl32.dll` and `gldirect.ini`; `scripts/build-gldirect.sh`). Unlike the other entries, its
+`dllPath` is never put on `WINEDLLPATH`: Wine loads a native `opengl32` only from beside the
+program, so the app copies both files there. Its `overrides` stay empty, and the app sets
+`opengl32=n,b` for that one program only; as a runtime-wide override it would send every OpenGL
+program looking for a native `opengl32`. It is offered only with `dxvk-d3d9`, which must be on
+in the same process.
 
 The app offers it as a per-program choice, "OpenGL through Direct3D 9 (GLDirect)", for a
 32-bit x86 executable (one that imports `opengl32.dll`, or any 32-bit one, as a game may load
@@ -173,49 +214,76 @@ each start:
   version or Wine version) differs from the one it was filled with: GLDirect's compiled effect
   files are not named by Wine's version.
 
-Two more keys are not Direct3D backends chosen by `overrides` either. They are what the prefix
-settings "Vulkan driver" and "Direct3D 12 backend" need from the runtime
-(`docs/project-information/37-kosmickrisp-and-vkd3d-proton.md`). A runtime that lacks a key has
-that choice greyed out, and a prefix set to it uses the default: MoltenVK, and Wine's own vkd3d.
+#### Vulkan driver and Direct3D 12: `vulkan-kosmickrisp` and `vkd3d-proton-d3d12`
 
-- `vulkan-kosmickrisp`, KosmicKrisp, Mesa's Vulkan driver on Metal, as a second Vulkan driver
-  beside MoltenVK (`{ "dllPath": "lib/kosmickrisp", "overrides": {} }`, with
-  `libvulkan_kosmickrisp.dylib` in that folder; `scripts/build-kosmickrisp.sh`). The folder
-  holds a Mac library, not Wine DLLs, and is never put on `WINEDLLPATH`: the entry has the
-  shape of the others so that one reader serves them all. The library is built for macOS 26,
-  like the rest of the runtime, and the app offers KosmicKrisp only when the entry and the library are both there. With "KosmicKrisp" chosen,
-  every process of the prefix gets `FINEWINE_VULKAN_DRIVER=kosmickrisp`, and Wine opens
+These two keys are not Direct3D backends chosen by `overrides` either. They are what the prefix
+settings "Vulkan driver" and "Direct3D 12 backend" need from the runtime
+([doc 37](project-information/37-kosmickrisp-and-vkd3d-proton.md)). A prefix set to a choice the
+runtime lacks uses the default: MoltenVK, and Wine's own vkd3d.
+
+**`vulkan-kosmickrisp`**: KosmicKrisp, Mesa's Vulkan driver on Metal, as a second Vulkan driver
+beside MoltenVK (`{ "dllPath": "lib/kosmickrisp", "overrides": {} }`, with
+`libvulkan_kosmickrisp.dylib` in that folder; `scripts/build-kosmickrisp.sh`).
+
+- The folder holds a Mac library, not Wine DLLs, and is never put on `WINEDLLPATH`: the entry
+  has the shape of the others so that one reader serves them all. The library is built for
+  macOS 26, like the rest of the runtime, and the app offers KosmicKrisp only when the entry and
+  the library are both there.
+- With "KosmicKrisp" chosen, every process of the prefix gets
+  `FINEWINE_VULKAN_DRIVER=kosmickrisp`, and Wine opens
   `<runtime>/lib/kosmickrisp/libvulkan_kosmickrisp.dylib` in place of MoltenVK (runtime patch
   0095; where the library cannot be loaded, Wine says so in one line and uses MoltenVK). The
   driver must be the same for every program of a prefix. Nothing else in the runtime may be
-  linked to the library (`scripts/lib/check-runtime-compat.sh` checks it). Under KosmicKrisp,
-  for Vulkan and Direct3D 12 programs: FineWine's MetalFX upscaling does not work yet and there
-  is no ray tracing. DLSS as MetalFX works only with a KosmicKrisp whose entry says
-  `"metalfx": true` (patches/kosmickrisp 0019); on another one `FINEWINE_DLSS` is not set (the
-  driver would misread the request). "Report an NVIDIA GPU" applies: KosmicKrisp reports the
-  ids to Vulkan programs (patches/kosmickrisp 0021) except to vkd3d's own instance, and
-  Direct3D 12 programs learn them from DXGI, NVAPI and D3DKMT. Games that use NVIDIA Streamline
-  for DLSS (Control Resonant) still do not offer it: Streamline only loads a signed
-  `nvngx.dll`, and FineWine's is not signed (`tests/runtime/streamline-gates.c`). Direct3D 10
-  and 11 through DXMT do not use Vulkan and are as before.
-- `vkd3d-proton-d3d12`, vkd3d-proton as the Direct3D 12 in place of Wine's vkd3d
-  (`{ "dllPath": "lib/vkd3d-proton", "overrides": {} }`, with `aarch64-windows/d3d12.dll` and
-  `aarch64-windows/d3d12core.dll`, built as ARM64X and marked as Wine builtins;
-  `scripts/build-vkd3d-proton.sh`). It needs KosmicKrisp (its device creation fails on
-  MoltenVK), so the app offers it only when the Vulkan driver in use is KosmicKrisp. With
-  "vkd3d-proton" chosen, the folder goes first on `WINEDLLPATH`, ahead of the backend's and of
-  Wine's own; there are no overrides, since Wine has a `d3d12.dll` and a `d3d12core.dll` of its
-  own and takes the first builtin it finds. Wine's DXGI, and DXMT's in front of it, present
-  its swap chains (runtime patch 0096). `VKD3D_SHADER_CACHE_PATH` is set to the prefix's
-  `.finewine-vkd3d-proton-cache`. There is no 32-bit build: 32-bit programs keep Wine's vkd3d.
+  linked to the library (`scripts/lib/check-runtime-compat.sh` checks it).
+- MetalFX upscaling of a picture smaller than its window works as on MoltenVK
+  (patches/kosmickrisp 0020). There is no ray tracing.
+- DLSS as MetalFX works only with a KosmicKrisp whose entry says `"metalfx": true`
+  (patches/kosmickrisp 0019); on another one `FINEWINE_DLSS` is not set (the driver would
+  misread the request).
+- "Report an NVIDIA GPU" applies: KosmicKrisp reports the ids to Vulkan programs
+  (patches/kosmickrisp 0021) except to vkd3d's own instance, and Direct3D 12 programs learn
+  them from DXGI, NVAPI and D3DKMT.
+- Games that use NVIDIA Streamline for DLSS (Control Resonant) need a signed `nvngx.dll`
+  (`tests/runtime/streamline-gates.c`). FineWine's is signed with a throwaway key that counts
+  only in a prefix with "Let Streamline load FineWine's DLSS" on (`trustFineWineNVNGX`, runtime
+  patch 0099).
+- Direct3D 10 and 11 through DXMT do not use Vulkan and are as before.
 
-The `dualSense` settings (`FINEWINE_DS_*`) are read by two processes of the prefix, the
-controller driver (winebus, in winedevice.exe) and the game (winecoreaudio), which must agree;
-the app only sets them for the whole prefix. A program's own variables may not name
-`FINEWINE_DS_*`: the program editor refuses them, and they are left out at launch (the launch
-log says so).
+**`vkd3d-proton-d3d12`**: vkd3d-proton as the Direct3D 12 in place of Wine's vkd3d
+(`{ "dllPath": "lib/vkd3d-proton", "overrides": {} }`, with `aarch64-windows/d3d12.dll` and
+`aarch64-windows/d3d12core.dll`, built as ARM64X and marked as Wine builtins;
+`scripts/build-vkd3d-proton.sh`).
 
-## Example: a description by itself
+- It needs KosmicKrisp (its device creation fails on MoltenVK), so the app offers it only when
+  the Vulkan driver in use is KosmicKrisp.
+- With "vkd3d-proton" chosen, the folder goes first on `WINEDLLPATH`, ahead of the backend's and
+  of Wine's own; there are no overrides, since Wine has a `d3d12.dll` and a `d3d12core.dll` of
+  its own and takes the first builtin it finds. Wine's DXGI, and DXMT's in front of it, present
+  its swap chains (runtime patch 0096).
+- `VKD3D_SHADER_CACHE_PATH` is set to the prefix's `.finewine-vkd3d-proton-cache`.
+- There is no 32-bit build: 32-bit programs keep Wine's vkd3d.
+
+## Examples
+
+### FineWine's own runtime
+
+`scripts/build-finewine-runtime.sh package` writes a format 1 file with no `capabilities`
+(so every capability) and adds the `graphics` entries as each part is installed:
+
+```json
+{
+  "id": "finewine-12.0-rc1-1",
+  "name": "FineWine 12.0-rc1",
+  "version": "1",
+  "wineVersion": "12.0-rc1",
+  "architecture": "arm64",
+  "built": "2026-12-07T18:00:00Z",
+  "source": "FineWine 1fce10b, runtime patches to 0145",
+  "graphics": {}
+}
+```
+
+### A description by itself
 
 ```json
 {
@@ -246,7 +314,9 @@ part failed:
 - `root`, when given, is absolute (or `~/…`) and the folder exists.
 - The loader and the server exist and are executable.
 - `lib/wine` exists in the build.
-- No path leads out of the build, and `environment` does not set `WINEPREFIX`.
+- No path leads out of the build.
+- Every name in `environment` is a valid variable name, and none is `WINEPREFIX`.
+- When the folder is copied in, `id` can be used as a folder name.
 
 ## CrossOver
 

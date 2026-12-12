@@ -5,6 +5,23 @@
 plugin file comes with the Steam tool). Not yet checked by hand in Steam; the "to be checked by hand"
 list at the end still applies. Decisions taken while building:
 
+> [!NOTE]
+> **Status (2026-12-10):** options A and B are committed (`SteamGameSettings.swift`, commit
+> c1ad4c4, 2026-12-01); C and D are not built. The shader overlay got an on/off switch on
+> 2026-12-04 ([38](38-shader-compilation-overlay.md)), so the lines below that call it always on
+> are older than that. The `/private/tmp/...` scratchpad paths were for one session and are gone.
+> The "to be checked by hand" list is not recorded as done.
+
+**Contents:** [The question](#the-question) ·
+[How sure each statement is](#how-sure-each-statement-is) ·
+[How NotProton does it](#how-notproton-does-it) ·
+[What FineWine does today](#what-finewine-does-today-read) ·
+[Options that need no patching of Steam](#options-that-need-no-patching-of-steam) ·
+[Settings coverage](#settings-coverage) ·
+[Coexistence and update risks](#coexistence-and-update-risks) ·
+[Recommendation](#recommendation-for-the-user-to-decide) ·
+[Open questions for the user](#open-questions-for-the-user)
+
 - Names: `FINEWINE_GRAPHICS`, `_VULKAN`, `_D3D12`, `_SYNC`, `_HUD`, `_METALFX`, `_RENDER_SCALE`,
   `_DLSS`, `_NVIDIA`, `_FULLSCREEN` (all 10 on NotProton's page, every row a list whose
   "Default" keeps the prefix's setting), plus `_GAME_MODE` and `_RAW_MOUSE` (launch options only).
@@ -185,8 +202,10 @@ overrides on top; they never write the prefix.
 
 What the user sees: they type into Properties > General > Launch Options, in either form:
 
-    /usr/bin/env FINEWINE_HUD=1 FINEWINE_VULKAN=kosmickrisp %command%
-    %command% FINEWINE_HUD=1 FINEWINE_VULKAN=kosmickrisp
+```text
+/usr/bin/env FINEWINE_HUD=1 FINEWINE_VULKAN=kosmickrisp %command%
+%command% FINEWINE_HUD=1 FINEWINE_VULKAN=kosmickrisp
+```
 
 How it works:
 
@@ -217,17 +236,19 @@ How it works: FineWine writes one file it owns,
 installed and the user turns it on in FineWine's Steam settings, and removes it when turned
 off. For example:
 
-    [NOTPROTON_ENV_FINEWINE_VULKAN]
-    label = Vulkan driver
-    type = choice
-    tools = finewine-proton*
-    choice = moltenvk = MoltenVK
-    choice = kosmickrisp = KosmicKrisp (macOS 26)
+```ini
+[NOTPROTON_ENV_FINEWINE_VULKAN]
+label = Vulkan driver
+type = choice
+tools = finewine-proton*
+choice = moltenvk = MoltenVK
+choice = kosmickrisp = KosmicKrisp (macOS 26)
 
-    [NOTPROTON_FINEWINE_HUD]
-    label = Metal HUD
-    tools = finewine-proton*
-    env = FINEWINE_HUD=1
+[NOTPROTON_FINEWINE_HUD]
+label = Metal HUD
+tools = finewine-proton*
+env = FINEWINE_HUD=1
+```
 
 The values then reach FineWine through Option A's table, so Option B needs Option A.
 

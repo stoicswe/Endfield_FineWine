@@ -1,5 +1,10 @@
 # 18 — D3DMetal 4.0b3 over CrossOver's 3.0 DLLs: the CN launcher crash
 
+Why the CN launcher crashed with a GPTK 4.0b3 framework over CrossOver's D3DMetal 3.0 DLLs, how the patcher now installs matching DLLs, and a log-collection script.
+
+> [!NOTE]
+> **Status (2026-12-10): fixed** (`D3DMetalRepair.swift` and `PatcherEngine.swift` in the patcher, plus `scripts/swap-into-crossover.sh`). The OpenGL-context dialog below is still not reproduced.
+
 > **Status: fixed (Nov 2026).** The patcher installs the D3DMetal DLLs that come with a GPTK, refuses
 > a 4.0b3+ framework without them, and repairs copies patched before that. A second report, a
 > "Failed to create OpenGL context" dialog in the global launcher on 1.4.2, is **not reproduced** and
@@ -14,7 +19,7 @@ CrossOver 26.3.0 patched by FineWine.
 Their log ([how it was collected](#collecting-launcher-logs)) showed the main thread of `Games.exe`
 faulting inside `d3d11.dll`'s `DllMain`, which runs while `Qt5Gui.dll` is still loading:
 
-```
+```text
 process_attach (L"d3d11.dll") - START
 EXCEPTION_ACCESS_VIOLATION addr=0000000212AFEAE0  info[1]=FFFFFFFFFFFFFFF0
 ...                                  (the handler faults again, over and over)

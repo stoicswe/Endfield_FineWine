@@ -2,6 +2,11 @@
 
 **Built 2026-12-04, not yet tried in a game.** Runtime patch `0115-winemac-scrolling-gives-windows-sized-wheel-steps-without-momentum.patch`, applied after 0114.
 
+> [!NOTE]
+> **Status (2026-12-10):** committed in `6e01005` (2026-12-04, PR #147) and carried onto the
+> Wine 12.0-rc1 runtime ([doc 54](54-wine-12-rebase.md)). The repo records no test in Arknights
+> or with a real trackpad or wheel since; the "Not verified" list below still stands.
+
 ## The report
 
 In Arknights (the original game, Unity, through the Hypergryph Launcher), a small turn of the wheel or a short trackpad swipe scrolled much too far, and the game kept scrolling for a long time after the gesture ended. The developer has not seen it themselves yet.

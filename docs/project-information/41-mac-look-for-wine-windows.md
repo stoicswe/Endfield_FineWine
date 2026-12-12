@@ -2,6 +2,14 @@
 
 **Built 2026-12-01.** Runtime patch `0103-user32-uxtheme-comctl32-winemac-message-boxes-and-controls-drawn-as-the-mac-s.patch`.
 
+> [!NOTE]
+> **Status (2026-12-10):** committed in `c1ad4c4` (2026-12-01, PR #138), patches 0103 and 0111.
+> Since [doc 55](55-native-mac-ui-by-default.md) (2026-12-07) every Mac UI setting is on by
+> default, also in older prefixes (turned on once); "Match macOS" and "Mac alerts for messages"
+> now sit in the collapsed **Troubleshooting: Mac components** group of the Appearance settings.
+> The prefix-wide font change of the older "Match macOS" styling is gone (doc 55). On the
+> Wine 12.0-rc1 runtime the patch numbers are unchanged ([doc 54](54-wine-12-rebase.md)).
+
 Wine's title bars are already macOS's own. What was inside them was Windows: grey 3D buttons, blocky progress bars, Windows message boxes. Before this patch, FineWine could only recolour them ("Match macOS": the Mac's colours, accent colour and font). This patch changes how they are drawn. It only covers Wine's controls. Programs that draw their own interface (installer skins, Chromium/Electron launchers, Qt, games) look the same as before.
 
 ## What changes
