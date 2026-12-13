@@ -108,6 +108,7 @@ Written before the fix existed. Several claims were later corrected; [13](13-wor
 | [56](56-runtime-releases-and-upgrades.md) | Runtimes as release assets, downloads in Settings, per-prefix upgrades. | ✅ Committed. |
 | [57](57-main-window-redesign.md) | The main window redesign: Home, plain sidebar, floating toolbar, Spotlight-style panels. | 🔄 Committed; hand checks open. |
 | [58](58-hang-snapshot.md) | Hang snapshot: names the x64 code a frozen program's threads are in (Genshin world-entry freeze). | 🔄 Uncommitted; not yet run on the game. |
+| [59](59-signing-and-notarization.md) | Developer ID signing of the whole bundle with the hardened runtime, notarization, CI secrets. | 🔄 Uncommitted; signing checked with an Apple Development certificate, notarization untested. |
 
 ## Reference
 

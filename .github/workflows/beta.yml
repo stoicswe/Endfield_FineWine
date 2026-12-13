@@ -151,6 +151,13 @@ jobs:
       app_version: beta-${{ needs.plan.outputs.number }}
       # The app's update check starts on the Beta channel in a beta build.
       channel: "beta"
+    # Developer ID signing and notarization (see build-finewine-full.yml); ad hoc without them.
+    secrets:
+      MACOS_SIGNING_CERTIFICATE: ${{ secrets.MACOS_SIGNING_CERTIFICATE }}
+      MACOS_SIGNING_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_SIGNING_CERTIFICATE_PASSWORD }}
+      NOTARY_KEY: ${{ secrets.NOTARY_KEY }}
+      NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+      NOTARY_ISSUER: ${{ secrets.NOTARY_ISSUER }}
 
   release:
     name: Beta pre-release

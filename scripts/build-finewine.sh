@@ -44,7 +44,8 @@
 #                   The driver's load test needs no Metal 4 GPU: KK_LOADTEST (see
 #                   scripts/build-kosmickrisp.sh) runs a light test on one without, so CI's
 #                   release, beta and nightly builds use KOSMICKRISP=1.
-#   FINEWINE_VERSION, CODESIGN_ID, ICON_VARIANT   for FineWine.app, as in its build-app.sh
+#   FINEWINE_VERSION, CODESIGN_ID, NOTARIZE, ICON_VARIANT
+#                                                 for FineWine.app, as in its build-app.sh
 #   JOBS, WINE_TAG, RUNTIME_VERSION               for the runtime, as in its script
 #   DEVELOPER_DIR   the Xcode to use; found in /Applications when xcode-select points at the
 #                   command line tools

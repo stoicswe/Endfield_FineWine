@@ -26,6 +26,19 @@
 # be run by hand (Actions → build-finewine-full → Run workflow) to try the build without
 # publishing anything.
 #
+# Signing: with the repository secrets below set, the app and every program and library of
+# its runtime are signed with that Developer ID and the hardened runtime
+# (finewine-app/scripts/sign-app.sh), then notarized and stapled (notarize-app.sh), so it opens
+# without a Gatekeeper warning. Without them the app is signed ad hoc, as before.
+#   MACOS_SIGNING_CERTIFICATE           the "Developer ID Application" certificate and its
+#                                       private key, exported as .p12, base64-encoded
+#   MACOS_SIGNING_CERTIFICATE_PASSWORD  the .p12's password
+#   NOTARY_KEY, NOTARY_KEY_ID, NOTARY_ISSUER
+#                                       an App Store Connect API key: the .p8 file's text, its
+#                                       key id and the issuer id (only notarization needs them)
+# beta.yml, nightly.yml and release.yml pass them on. docs/project-information/59-signing-and-notarization.md
+# says how to make each.
+#
 # Not run here: scripts/test-finewine-runtime.sh. Those checks open windows, go full screen
 # and need the Accessibility permission, which a CI runner does not offer. The app's unit
 # tests run, and the built runtime is started once as a smoke check (reported, not required:
@@ -121,6 +134,19 @@ on:
         required: false
         default: ""
         type: string
+    # All optional: without the certificate the app is signed ad hoc, without the API key it is
+    # signed but not notarized. See the note at the top.
+    secrets:
+      MACOS_SIGNING_CERTIFICATE:
+        required: false
+      MACOS_SIGNING_CERTIFICATE_PASSWORD:
+        required: false
+      NOTARY_KEY:
+        required: false
+      NOTARY_KEY_ID:
+        required: false
+      NOTARY_ISSUER:
+        required: false
 
 permissions:
   contents: read
@@ -144,6 +170,9 @@ jobs:
       RUNTIME_ARCHIVE: ${{ (inputs.target == 'runtime' || inputs.runtime_archive == '1') && '1' || '0' }}
       HOMEBREW_NO_INSTALL_CLEANUP: "1"
       HOMEBREW_NO_AUTO_UPDATE: "1"
+      # Whether this build is signed with a Developer ID and notarized (see the note at the top).
+      HAS_SIGNING_CERTIFICATE: ${{ secrets.MACOS_SIGNING_CERTIFICATE != '' }}
+      HAS_NOTARY_KEY: ${{ secrets.NOTARY_KEY != '' && secrets.NOTARY_KEY_ID != '' && secrets.NOTARY_ISSUER != '' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -279,6 +308,34 @@ jobs:
         with:
           path: build/kosmickrisp-deps
           key: kosmickrisp-deps-${{ runner.arch }}-${{ steps.toolchain.outputs.hash }}-${{ steps.kktools.outputs.hash }}-${{ hashFiles('finewine-sources.lock', 'scripts/build-kosmickrisp.sh') }}
+
+      # A keychain of its own for this job, holding only the Developer ID certificate; deleted
+      # at the end. Its SHA-1 becomes CODESIGN_ID, which build-app.sh hands to sign-app.sh.
+      - name: Import the signing certificate
+        if: env.HAS_SIGNING_CERTIFICATE == 'true' && env.TARGET != 'runtime'
+        shell: bash
+        env:
+          CERT_P12: ${{ secrets.MACOS_SIGNING_CERTIFICATE }}
+          CERT_PASSWORD: ${{ secrets.MACOS_SIGNING_CERTIFICATE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          KC="$RUNNER_TEMP/finewine-signing.keychain-db"
+          KC_PASSWORD="$(openssl rand -hex 24)"
+          printf '%s' "$CERT_P12" | base64 --decode > "$RUNNER_TEMP/finewine-signing.p12"
+          security create-keychain -p "$KC_PASSWORD" "$KC"
+          security set-keychain-settings -lut 21600 "$KC"
+          security unlock-keychain -p "$KC_PASSWORD" "$KC"
+          security import "$RUNNER_TEMP/finewine-signing.p12" -k "$KC" -P "$CERT_PASSWORD" \
+            -T /usr/bin/codesign -T /usr/bin/security
+          rm -f "$RUNNER_TEMP/finewine-signing.p12"
+          # codesign may use the key without a dialog, which a runner could never answer
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KC_PASSWORD" "$KC" >/dev/null
+          security list-keychains -d user -s "$KC" $(security list-keychains -d user | tr -d '"')
+          ID="$(security find-identity -v -p codesigning "$KC" | awk '/"Developer ID Application/ { print $2; exit }')"
+          [ -n "$ID" ] || { echo "::error::MACOS_SIGNING_CERTIFICATE holds no valid Developer ID Application identity"; security find-identity -v -p codesigning "$KC"; exit 1; }
+          echo "CODESIGN_ID=$ID" >> "$GITHUB_ENV"
+          echo "SIGNING_KEYCHAIN=$KC" >> "$GITHUB_ENV"
+          echo "Signing with: $(security find-identity -v -p codesigning "$KC" | grep -F "$ID" | sed 's/^ *[0-9]*) [0-9A-F]* //')"
 
       - name: Build the runtime and FineWine.app
         shell: bash
@@ -471,6 +528,26 @@ jobs:
           echo "32-bit console program said: '$out32'"
           [ "$out" = "finewine-ok" ] && [ "$out32" = "x86" ]
 
+      # After the smoke check, so the runtime was started once in its signed form first.
+      - name: Notarize
+        if: env.TARGET != 'runtime' && env.HAS_SIGNING_CERTIFICATE == 'true' && env.HAS_NOTARY_KEY == 'true'
+        shell: bash
+        env:
+          NOTARY_KEY: ${{ secrets.NOTARY_KEY }}
+          NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+          NOTARY_ISSUER: ${{ secrets.NOTARY_ISSUER }}
+        run: ./finewine-app/scripts/notarize-app.sh finewine-app/build/FineWine.app
+
+      - name: Say how the app is signed
+        if: env.TARGET != 'runtime'
+        shell: bash
+        run: |
+          if [ "$HAS_SIGNING_CERTIFICATE" != true ]; then
+            echo "::notice::FineWine.app is signed ad hoc: the MACOS_SIGNING_CERTIFICATE secret is not set"
+          elif [ "$HAS_NOTARY_KEY" != true ]; then
+            echo "::warning::FineWine.app is signed with a Developer ID but not notarized: the NOTARY_KEY, NOTARY_KEY_ID and NOTARY_ISSUER secrets are not all set"
+          fi
+
       - name: Zip
         if: env.TARGET != 'runtime'
         shell: bash
@@ -525,6 +602,11 @@ jobs:
           retention-days: 14
           if-no-files-found: error
           compression-level: 0 # xz already
+
+      - name: Delete the signing keychain
+        if: always() && env.SIGNING_KEYCHAIN != ''
+        shell: bash
+        run: security delete-keychain "$SIGNING_KEYCHAIN" || true
 
       - name: Upload logs on failure
         if: failure()

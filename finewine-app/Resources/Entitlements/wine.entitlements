@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Exceptions to the hardened runtime for the programs of the Wine runtime inside FineWine.app
+  (Wine's loader, the game loader, wineserver and the helpers), used by sign-app.sh when the app
+  is signed with a real identity. Notarization requires the hardened runtime; Wine needs these
+  four holes in it:
+
+  allow-unsigned-executable-memory  Windows code (PE images, FEX's translated code, programs that
+                                    generate code) is mapped executable without a Mac signature;
+                                    runtime patch 0003 flips such pages between RW and RX.
+  allow-jit                         MAP_JIT memory, which FEX and the graphics layers may ask for.
+  disable-library-validation        Wine may load Mac-side libraries not signed by the same team:
+                                    anything added to the runtime after it was signed.
+  allow-dyld-environment-variables  FineWine sets DYLD_FALLBACK_LIBRARY_PATH for every program
+                                    (LaunchPlan.swift); the hardened runtime drops it otherwise.
+
+  FineWine.app itself is signed with the hardened runtime and no entitlements.
+-->
+<plist version="1.0">
+<dict>
+	<key>com.apple.security.cs.allow-unsigned-executable-memory</key>
+	<true/>
+	<key>com.apple.security.cs.allow-jit</key>
+	<true/>
+	<key>com.apple.security.cs.disable-library-validation</key>
+	<true/>
+	<key>com.apple.security.cs.allow-dyld-environment-variables</key>
+	<true/>
+</dict>
+</plist>

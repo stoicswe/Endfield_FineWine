@@ -10,7 +10,12 @@
 #   FINEWINE_COMMIT      the commit it is built from (default: this checkout's HEAD)
 #   FINEWINE_BUILD_DATE  when it was built, ISO 8601 in UTC (default: now)
 #   ICON_VARIANT  which appearance of the icon to use (default Dark)
-#   CODESIGN_ID   signing identity (default "-" = ad-hoc, for your own machine)
+#   CODESIGN_ID   signing identity (default "-" = ad-hoc, for your own machine). Any other value
+#                 signs the whole bundle, runtime included, with the hardened runtime
+#                 (scripts/sign-app.sh): "Developer ID Application" for builds to share,
+#                 "Apple Development" to keep one identity across rebuilds on your own Macs
+#   NOTARIZE=1    after signing, notarize and staple (scripts/notarize-app.sh; needs a Developer
+#                 ID CODESIGN_ID and NOTARY_PROFILE or NOTARY_KEY/NOTARY_KEY_ID/NOTARY_ISSUER)
 #   SKIP_TESTS=1  don't run the unit tests first
 #   RUNTIME_DIR   the Wine runtime to build into the app (default ../build/finewine-runtime)
 #   BUNDLE_RUNTIME  0 = build the app without a runtime; required = fail if there is none
@@ -256,11 +261,18 @@ fi
 log "Signing ($CODESIGN_ID)"
 if [ "$CODESIGN_ID" = "-" ]; then
   codesign --force --sign - "$APP"
+  codesign --verify "$APP"
 else
-  codesign --force --options runtime --timestamp --sign "$CODESIGN_ID" "$APP"
+  # Everything in the bundle, the runtime included, with the hardened runtime (sign-app.sh).
+  "$HERE/scripts/sign-app.sh" "$APP" "$CODESIGN_ID"
 fi
-codesign --verify "$APP"
 ok "signature verifies"
+
+if [ "${NOTARIZE:-0}" = "1" ]; then
+  log "Notarizing"
+  "$HERE/scripts/notarize-app.sh" "$APP"
+  ok "notarized and stapled"
+fi
 
 log "Done -> $APP"
 echo "  open \"$APP\""
