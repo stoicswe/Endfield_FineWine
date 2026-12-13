@@ -891,6 +891,13 @@
 "config.tune_compile_desc" = "Metal may use as many compiler threads as this Mac allows, and Unreal Engine games compile their shaders ahead of time with %@ threads, one per performance core.";
 "config.skip_unreal_setup_title" = "Skip Unreal Engine shader setup";
 "config.skip_unreal_setup_desc" = "Unreal Engine games start without compiling all their shaders first (\"Setup in progress\"). They start sooner, but stutter while playing as each shader is built when it is first needed.";
+"shaderoverlay.card" = "Shader compile overlay";
+"shaderoverlay.footnote" = "Shown in a FineWine game's window while it compiles shaders. Detailed counts whole pipelines where the graphics driver reports them (KosmicKrisp): built, per second, from the shader cache and in progress. Applies to running games at once.";
+"shaderoverlay.scope" = "This choice is the same for every prefix, and in Window > Metal HUD.";
+"shaderoverlay.show" = "Show the overlay";
+"shaderoverlay.detail" = "Detail";
+"shaderoverlay.compact" = "Compact";
+"shaderoverlay.detailed" = "Detailed";
 "shadercache.card" = "Compiled shaders";
 "shadercache.footnote" = "Removing a cache only costs time: the shaders are compiled again the next time a game needs them.";
 "shadercache.none" = "No compiled shaders are kept for this prefix yet.";

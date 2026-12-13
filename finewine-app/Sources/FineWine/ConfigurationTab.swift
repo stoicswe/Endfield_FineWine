@@ -508,6 +508,8 @@ struct ConfigurationTab: View {
                 .disabled(lacks(.metalHUD))
             }
 
+            ShaderOverlayCard(showsScope: true)
+
             ShaderCacheCard(prefix: prefix)
             }
 
