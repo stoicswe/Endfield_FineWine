@@ -401,12 +401,12 @@ public struct ValveClientFiles: Sendable {
 
     public static func systemDownload(_ url: URL, to file: URL) throws {
         let done = DispatchSemaphore(value: 0)
-        let result = LockedBox<Result<Void, Error>>(.failure(FineWineError("The download did not finish.")))
+        let result = LockedBox<Result<Void, Error>>(.failure(FineWineError(tr("error.download_unfinished"))))
         let task = URLSession.shared.downloadTask(with: url) { location, response, error in
             defer { done.signal() }
             if let error { result.set(.failure(error)); return }
             guard let location, (response as? HTTPURLResponse)?.statusCode == 200 else {
-                result.set(.failure(FineWineError("The server answered \((response as? HTTPURLResponse)?.statusCode ?? 0) for \(url.lastPathComponent).")))
+                result.set(.failure(FineWineError(tr("error.download_status", (response as? HTTPURLResponse)?.statusCode ?? 0, url.lastPathComponent))))
                 return
             }
             do {

@@ -42,7 +42,7 @@ public struct VolumeInfo: Equatable, Sendable {
     public static func fileSystemName(_ type: String) -> String {
         switch type.lowercased() {
         case "apfs": return "APFS"
-        case "hfs": return "Mac OS Extended"
+        case "hfs": return tr("volume.format_hfs")
         case "exfat": return "ExFAT"
         case "msdos": return "MS-DOS (FAT)"
         case "ntfs": return "NTFS"

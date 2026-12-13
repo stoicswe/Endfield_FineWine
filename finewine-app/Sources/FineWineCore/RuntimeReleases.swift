@@ -104,7 +104,7 @@ public enum RuntimeCatalog {
         let destination = store.paths.runtimes.appendingPathComponent(id, isDirectory: true)
         let problems = WineRuntime(manifest: manifest, root: unpacked, kind: .managed).problems()
         guard problems.isEmpty else {
-            throw FineWineError("“\(manifest.name)” is not a usable Wine runtime: " + problems.joined(separator: " "))
+            throw FineWineError(tr("error.runtime_unusable", manifest.name, problems.joined(separator: " ")))
         }
         if fm.fileExists(atPath: destination.path) { try fm.removeItem(at: destination) }
         try fm.moveItem(at: unpacked, to: destination)

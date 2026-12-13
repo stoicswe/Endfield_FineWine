@@ -694,7 +694,7 @@ enum SettingsCategory: String, CaseIterable, Identifiable {
     private var keys: [String] {
         switch self {
         case .general: return ["app.show_in_finder", "settings.currently_opens_with", "settings.general_card", "settings.language_card", "settings.language_label", "settings.login_item", "settings.open_with_finewine_desc", "settings.open_with_finewine_title", "settings.prefixes_logs_row", "settings.shortcuts_row", "settings.status_card", "settings.status_toggle_desc", "settings.status_toggle_title", "settings.when_opened_desc", "settings.when_opened_label", "settings.win_files_card", "settings.win_files_footnote"]
-        case .appearance: return []
+        case .appearance: return ["config.appearance_card", "settings.accent_color", "settings.appearance_footnote", "settings.appearance_preview"]
         case .runtimes: return ["dialog.choose_runtime_folder", "main.add_runtime_btn", "runtime_regen.action_btn", "settings.no_runtimes", "settings.runtimes_card", "settings.runtimes_footnote"]
         case .updates: return ["update.automatic_desc", "update.automatic_title", "update.card", "update.card_footnote", "update.channel_beta", "update.channel_detail", "update.channel_label", "update.channel_nightly", "update.channel_release", "update.check_now", "update.checking", "update.current_build", "update.downloading_title", "update.installing_title", "update.last_checked", "update.never_checked", "update.status_available", "update.view"]
         case .shaders: return ["shaderprep.card", "shaderprep.footnote", "shaderprep.icloud_desc", "shaderprep.icloud_title", "shaderprep.icloud_unavailable", "shaderprep.notify_import", "shaderprep.offer", "shaderprep.prepare_desc", "shaderprep.prepare_title"]
@@ -708,8 +708,6 @@ enum SettingsCategory: String, CaseIterable, Identifiable {
     func matches(_ search: String) -> Bool {
         let needle = search.trimmingCharacters(in: .whitespaces)
         if needle.isEmpty || title.localizedCaseInsensitiveContains(needle) { return true }
-        // The Appearance card is not translated yet: its English words count as well.
-        if self == .appearance, ["Appearance", "Accent color", "Preview"].contains(where: { $0.localizedCaseInsensitiveContains(needle) }) { return true }
         return keys.contains { tr($0).localizedCaseInsensitiveContains(needle) }
     }
 }
@@ -838,10 +836,10 @@ struct SettingsView: View {
                             }
                         }
                     case .appearance:
-                        Card(title: "Appearance", symbol: "paintpalette",
-                             footnote: "Changes FineWine's background glow, glass tint and prominent buttons. It does not change your macOS accent colour.") {
-                            Row(label: "Accent color") {
-                                Picker("Accent color", selection: $accentPalette) {
+                        Card(title: l10n.tr("config.appearance_card"), symbol: "paintpalette",
+                             footnote: l10n.tr("settings.appearance_footnote")) {
+                            Row(label: l10n.tr("settings.accent_color")) {
+                                Picker(l10n.tr("settings.accent_color"), selection: $accentPalette) {
                                     ForEach(AccentPalette.allCases) { palette in
                                         Label {
                                             Text(palette.name)
@@ -857,11 +855,11 @@ struct SettingsView: View {
                             }
                             HStack(spacing: 8) {
                                 Circle().fill(Look.wine).frame(width: 18, height: 18)
-                                Text("Preview")
+                                Text(l10n.tr("settings.appearance_preview"))
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                                 Spacer()
-                                Button("Prominent button") { }
+                                Button(l10n.tr("settings.appearance_prominent_button")) { }
                                     .fwProminentButton()
                                     .controlSize(.small)
                             }
@@ -972,7 +970,7 @@ private struct RuntimeRow: View {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
                     Text(runtime.name).fontWeight(.medium)
-                    if !runtime.manifest.wineVersion.isEmpty { Pill(text: "Wine \(runtime.manifest.wineVersion)") }
+                    if !runtime.manifest.wineVersion.isEmpty { Pill(text: l10n.tr("runtime.wine_version", runtime.manifest.wineVersion)) }
                     if runtime.kind == .external { Pill(text: l10n.tr("settings.external"), symbol: "folder") }
                     if runtime.kind == .bundled { Pill(text: l10n.tr("settings.builtin"), symbol: "shippingbox") }
                     Pill(text: model.volumeName(for: runtime.root),

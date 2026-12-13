@@ -30,27 +30,9 @@ public enum RuntimeRegenerationMode: String, CaseIterable, Identifiable, Sendabl
 
     public var id: String { rawValue }
 
-    public var displayName: String {
-        switch self {
-        case .quickPackage: return "Regenerate & Package Runtime (Fast)"
-        case .copyExisting: return "Install Pre-built Runtime"
-        case .rebuildAndPackage: return "Recompile & Package Runtime"
-        case .fullBuild: return "Full Build from Source"
-        }
-    }
+    public var displayName: String { tr("runtime_regen.mode.\(rawValue)") }
 
-    public var description: String {
-        switch self {
-        case .quickPackage:
-            return "Packages compiled Wine binaries, MoltenVK, and helpers into the runtime without full recompilation (~15 seconds)."
-        case .copyExisting:
-            return "Copies the existing built runtime directly from the repository build folder without running build scripts."
-        case .rebuildAndPackage:
-            return "Runs make in the build directory to compile modified source files, then packages the runtime."
-        case .fullBuild:
-            return "Downloads dependencies, checks out Wine, applies patches, configures, and builds everything from scratch."
-        }
-    }
+    public var description: String { tr("runtime_regen.mode.\(rawValue)_desc") }
 }
 
 /// Discovers the Endfield_FineWine repository, runs runtime build/package scripts, streams output,
@@ -150,7 +132,7 @@ public actor RuntimeRegenerator {
                            logHandler: @Sendable @escaping (String) -> Void) async throws -> WineRuntime {
         isCancelled = false
         guard Self.isRepository(at: repo) else {
-            throw FineWineError("“\(repo.path)” is not a valid Endfield_FineWine repository.")
+            throw FineWineError(tr("error.regen_bad_repo", repo.path))
         }
 
         let repo = repo.standardizedFileURL
@@ -161,7 +143,7 @@ public actor RuntimeRegenerator {
         case .copyExisting:
             logHandler("==> Using existing runtime build at \(packagedRuntimeDir.path)...")
             guard let manifest = RuntimeStore.readManifest(in: packagedRuntimeDir) else {
-                throw FineWineError("No packaged runtime found at \(packagedRuntimeDir.path). Please run Regenerate & Package first.")
+                throw FineWineError(tr("error.regen_no_package", packagedRuntimeDir.path))
             }
             logHandler("Found \(manifest.name) (\(manifest.id)).")
 
@@ -184,11 +166,11 @@ public actor RuntimeRegenerator {
 
         // Verify the generated runtime
         guard let manifest = RuntimeStore.readManifest(in: packagedRuntimeDir) else {
-            throw FineWineError("The build completed, but no runtime.json was produced at \(packagedRuntimeDir.path).")
+            throw FineWineError(tr("error.regen_no_manifest", packagedRuntimeDir.path))
         }
 
         guard let targetDir = runtimeStore.targetDirectory(for: destinationPlace, runtimeID: manifest.id, volumes: volumes) else {
-            throw FineWineError("The destination location is not available or the disk is disconnected.")
+            throw FineWineError(tr("error.regen_destination"))
         }
 
         logHandler("==> Installing \(manifest.name) to \(targetDir.path)...")
@@ -259,7 +241,7 @@ public actor RuntimeRegenerator {
         }
 
         if process.terminationStatus != 0 {
-            throw FineWineError("Command ‘scripts/build-finewine-runtime.sh \(argument)’ failed with exit code \(process.terminationStatus).")
+            throw FineWineError(tr("error.regen_command", argument, Int(process.terminationStatus)))
         }
     }
 }

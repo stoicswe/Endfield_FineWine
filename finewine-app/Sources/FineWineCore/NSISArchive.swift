@@ -67,18 +67,18 @@ public final class NSISArchive {
         file = try FileHandle(forReadingFrom: url)
         let size = try file.seekToEnd()
         guard let start = Self.firstHeaderOffset(in: file, size: size) else {
-            throw Unsupported(reason: "This is not an NSIS installer.")
+            throw Unsupported(reason: tr("nsis.not_nsis"))
         }
         try file.seek(toOffset: start)
         guard let first = try file.read(upToCount: 28), first.count == 28 else {
-            throw Unsupported(reason: "The installer's data is cut short.")
+            throw Unsupported(reason: tr("nsis.data_short"))
         }
         let headerLength = Int(first.le32(at: 20))
         let body = start + 28
         try file.seek(toOffset: body)
         guard let probe = try file.read(upToCount: 16), probe.count == 16,
               headerLength > 0, headerLength < 64 << 20 else {
-            throw Unsupported(reason: "The installer's data is cut short.")
+            throw Unsupported(reason: tr("nsis.data_short"))
         }
 
         func looksLikeLZMA(_ d: Data, _ at: Int) -> Bool {
@@ -109,7 +109,7 @@ public final class NSISArchive {
             method = .deflate
         }
         guard method != .bzip2 else {
-            throw Unsupported(reason: "This installer is compressed with bzip2, which FineWine cannot unpack yet.")
+            throw Unsupported(reason: tr("nsis.bzip2"))
         }
         compression = method
         isSolid = solid
@@ -146,7 +146,7 @@ public final class NSISArchive {
                   let data = try reader.read(upToCount: headerLength), data.count == headerLength else {
                 try? reader.close()
                 try? FileManager.default.removeItem(at: target)
-                throw Unsupported(reason: "The installer's header could not be read.")
+                throw Unsupported(reason: tr("nsis.header_unreadable"))
             }
             header = data
             dataBase = UInt64(4 + headerLength)
@@ -156,7 +156,7 @@ public final class NSISArchive {
             let stored = Int(firstWord & 0x7FFF_FFFF)
             try file.seek(toOffset: body + 4)
             guard let raw = try file.read(upToCount: stored), raw.count == stored else {
-                throw Unsupported(reason: "The installer's header is cut short.")
+                throw Unsupported(reason: tr("nsis.header_short"))
             }
             if firstWord & 0x8000_0000 != 0 {
                 header = try Self.decode(method, filterByte: filterByte, data: raw, limit: headerLength)
@@ -164,7 +164,7 @@ public final class NSISArchive {
                 header = raw
             }
             guard header.count == headerLength else {
-                throw Unsupported(reason: "The installer's header could not be read.")
+                throw Unsupported(reason: tr("nsis.header_unreadable"))
             }
             dataBase = body + 4 + UInt64(stored)
         }
@@ -180,19 +180,19 @@ public final class NSISArchive {
 
     /// Writes the file stored at `offset` (an instruction's data offset) to `destination`.
     public func extract(dataOffset offset: Int, to destination: URL) throws {
-        guard offset >= 0 else { throw Unsupported(reason: "The installer refers to data that is not there.") }
+        guard offset >= 0 else { throw Unsupported(reason: tr("nsis.missing_data")) }
         FileManager.default.createFile(atPath: destination.path, contents: nil)
         let out = try FileHandle(forWritingTo: destination)
         defer { try? out.close() }
         if let unpacked {
             try unpacked.seek(toOffset: dataBase + UInt64(offset))
             guard let field = try unpacked.read(upToCount: 4), field.count == 4 else {
-                throw Unsupported(reason: "The installer's data is cut short.")
+                throw Unsupported(reason: tr("nsis.data_short"))
             }
             var left = Int(field.le32(at: 0) & 0x7FFF_FFFF)
             while left > 0 {
                 guard let chunk = try unpacked.read(upToCount: min(left, 4 << 20)), !chunk.isEmpty else {
-                    throw Unsupported(reason: "The installer's data is cut short.")
+                    throw Unsupported(reason: tr("nsis.data_short"))
                 }
                 try out.write(contentsOf: chunk)
                 left -= chunk.count
@@ -201,7 +201,7 @@ public final class NSISArchive {
         }
         try file.seek(toOffset: dataBase + UInt64(offset))
         guard let field = try file.read(upToCount: 4), field.count == 4 else {
-            throw Unsupported(reason: "The installer's data is cut short.")
+            throw Unsupported(reason: tr("nsis.data_short"))
         }
         let word = field.le32(at: 0)
         var left = Int(word & 0x7FFF_FFFF)
@@ -251,7 +251,7 @@ public final class NSISArchive {
         case .lzma:
             try LZMADecoder.decode(skipFilterByte: filterByte, read: read, write: write)
         case .bzip2:
-            throw Unsupported(reason: "This installer is compressed with bzip2, which FineWine cannot unpack yet.")
+            throw Unsupported(reason: tr("nsis.bzip2"))
         }
     }
 
@@ -260,7 +260,7 @@ public final class NSISArchive {
         let stream = UnsafeMutablePointer<compression_stream>.allocate(capacity: 1)
         defer { stream.deallocate() }
         guard compression_stream_init(stream, COMPRESSION_STREAM_DECODE, COMPRESSION_ZLIB) == COMPRESSION_STATUS_OK else {
-            throw Unsupported(reason: "The decompressor could not be started.")
+            throw Unsupported(reason: tr("nsis.decompressor"))
         }
         defer { compression_stream_destroy(stream) }
         let capacity = 1 << 20
@@ -283,7 +283,7 @@ public final class NSISArchive {
                     if produced > 0 { try write(Data(bytes: buffer, count: produced)) }
                     if status == COMPRESSION_STATUS_END { finished = true; return }
                     if status == COMPRESSION_STATUS_ERROR {
-                        throw Unsupported(reason: "The installer's data is damaged or compressed in a way FineWine does not know.")
+                        throw Unsupported(reason: tr("nsis.damaged"))
                     }
                 }
                 // drain what is still buffered inside the decoder
@@ -295,7 +295,7 @@ public final class NSISArchive {
                     if produced > 0 { try write(Data(bytes: buffer, count: produced)) }
                     if status == COMPRESSION_STATUS_END { finished = true; return }
                     if status == COMPRESSION_STATUS_ERROR {
-                        throw Unsupported(reason: "The installer's data is damaged or compressed in a way FineWine does not know.")
+                        throw Unsupported(reason: tr("nsis.damaged"))
                     }
                     if produced < capacity { break }
                 }
@@ -320,7 +320,7 @@ enum LZMADecoder {
               let initSymbol = dlsym(library, "lzma_alone_decoder"),
               let codeSymbol = dlsym(library, "lzma_code"),
               let endSymbol = dlsym(library, "lzma_end") else {
-            throw NSISArchive.Unsupported(reason: "This installer is compressed with LZMA, and this Mac's LZMA library could not be loaded.")
+            throw NSISArchive.Unsupported(reason: tr("nsis.lzma_library"))
         }
         let start = unsafeBitCast(initSymbol, to: AloneDecoder.self)
         let code = unsafeBitCast(codeSymbol, to: Code.self)
@@ -332,7 +332,7 @@ enum LZMADecoder {
         stream.initializeMemory(as: UInt8.self, repeating: 0, count: 256)
         defer { stream.deallocate() }
         guard start(stream, UInt64.max) == 0 else {
-            throw NSISArchive.Unsupported(reason: "The LZMA decompressor could not be started.")
+            throw NSISArchive.Unsupported(reason: tr("nsis.lzma_start"))
         }
         defer { end(stream) }
 
@@ -340,7 +340,7 @@ enum LZMADecoder {
         if skipFilterByte, !first.isEmpty { first = first.dropFirst() }
         while first.count < 5 {
             let more = read()
-            if more.isEmpty { throw NSISArchive.Unsupported(reason: "The installer's data is cut short.") }
+            if more.isEmpty { throw NSISArchive.Unsupported(reason: tr("nsis.data_short")) }
             first.append(more)
         }
         var pending = Data(first.prefix(5)) + Data(repeating: 0xFF, count: 8) + first.dropFirst(5)
@@ -366,7 +366,7 @@ enum LZMADecoder {
                     if status == 1 { done = true; return }          // LZMA_STREAM_END
                     // LZMA_BUF_ERROR (10) only says that nothing more can be done with this input
                     if status != 0 && status != 10 {
-                        throw NSISArchive.Unsupported(reason: "The installer's LZMA data is damaged.")
+                        throw NSISArchive.Unsupported(reason: tr("nsis.lzma_damaged"))
                     }
                     if stream.load(fromByteOffset: 8, as: Int.self) == 0 && produced < capacity { return }
                 }

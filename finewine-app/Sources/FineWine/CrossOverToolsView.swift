@@ -6,14 +6,7 @@ import FineWineCore
 enum CrossOverTool: String {
     case bottleSettings, efmi, notProton, metalHUD
 
-    var title: String {
-        switch self {
-        case .bottleSettings: return "Bottle Settings"
-        case .efmi: return "Mod Framework (EFMI)"
-        case .notProton: return "Steam / NotProton"
-        case .metalHUD: return "Metal HUD"
-        }
-    }
+    var title: String { tr("crossover.tool.\(rawValue)") }
     var symbol: String {
         switch self {
         case .bottleSettings: return "slider.horizontal.3"
@@ -28,6 +21,7 @@ enum CrossOverTool: String {
 /// only the selected live CrossOver bottle, never a FineWine-managed prefix.
 struct CrossOverToolsView: View {
     let tool: CrossOverTool
+    @ObservedObject private var l10n = LanguageManager.shared
     @State private var bottles: [CrossOverToolBottle] = []
     @State private var selectedBottle: CrossOverToolBottle?
     @State private var settings = CrossOverBottleSettings()
@@ -71,8 +65,8 @@ struct CrossOverToolsView: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text(tool.title).font(.title2.weight(.semibold))
                 Text(tool == .metalHUD
-                     ? "The shader overlay is for FineWine's games. The Metal HUD below works with a selected CrossOver bottle."
-                     : "Works with a selected CrossOver bottle. FineWine prefixes are not changed.")
+                     ? tr("crossover.hud_scope")
+                     : tr("crossover.scope"))
                     .font(.callout).foregroundStyle(.secondary)
             }
             Spacer()
@@ -80,12 +74,12 @@ struct CrossOverToolsView: View {
     }
 
     private var bottlePicker: some View {
-        Card(title: "CrossOver bottle", symbol: "shippingbox") {
+        Card(title: tr("crossover.bottle_card"), symbol: "shippingbox") {
             HStack {
                 if bottles.isEmpty {
-                    Text("No CrossOver bottles found automatically.").foregroundStyle(.secondary)
+                    Text(tr("crossover.no_bottles")).foregroundStyle(.secondary)
                 } else {
-                    Picker("Bottle", selection: $selectedBottle) {
+                    Picker(tr("crossover.bottle"), selection: $selectedBottle) {
                         ForEach(bottles) { bottle in
                             Text(bottle.name).tag(Optional(bottle))
                         }
@@ -93,67 +87,67 @@ struct CrossOverToolsView: View {
                     .labelsHidden()
                     .frame(maxWidth: .infinity)
                 }
-                Button("Choose…", action: chooseBottle).fwButton()
+                Button(tr("crossover.choose"), action: chooseBottle).fwButton()
                 Button { refresh() } label: { Image(systemName: "arrow.clockwise") }
-                    .fwButton().help("Rescan CrossOver bottles")
+                    .fwButton().help(tr("crossover.rescan"))
             }
         }
     }
 
     private var settingsContent: some View {
-        Card(title: "Graphics and performance", symbol: "display") {
-            Picker("Graphics backend", selection: $settings.backend) {
+        Card(title: tr("crossover.graphics_card"), symbol: "display") {
+            Picker(tr("crossover.backend"), selection: $settings.backend) {
                 ForEach(CrossOverBackend.allCases) { backend in
                     Text(backend.title).tag(backend)
                 }
             }
-            Toggle("Enable MSync", isOn: $settings.msync)
+            Toggle(tr("crossover.msync"), isOn: $settings.msync)
             if let key = settings.backend.upscalerKey {
-                Toggle("Enable \(key == "D3DM_ENABLE_METALFX" ? "MetalFX" : "NV extension") upscaling", isOn: $settings.upscaling)
+                Toggle(tr("crossover.upscaling", key == "D3DM_ENABLE_METALFX" ? "MetalFX" : tr("crossover.nv_extension")), isOn: $settings.upscaling)
             }
-            Toggle("Enable Metal Performance HUD", isOn: $settings.metalHUD)
-            Picker("D3DMetal FPS cap", selection: Binding(get: { settings.fpsCap ?? "uncapped" }, set: { settings.fpsCap = $0 == "uncapped" ? nil : $0 })) {
-                Text("Uncapped").tag("uncapped")
-                Text("60 FPS").tag("60")
-                Text("120 FPS").tag("120")
+            Toggle(tr("crossover.enable_hud"), isOn: $settings.metalHUD)
+            Picker(tr("crossover.fps_cap"), selection: Binding(get: { settings.fpsCap ?? "uncapped" }, set: { settings.fpsCap = $0 == "uncapped" ? nil : $0 })) {
+                Text(tr("crossover.uncapped")).tag("uncapped")
+                Text(tr("crossover.fps", 60)).tag("60")
+                Text(tr("crossover.fps", 120)).tag("120")
             }
             Divider()
             HStack {
-                Button("Apply to Bottle", action: saveSettings)
+                Button(tr("crossover.apply"), action: saveSettings)
                     .fwProminentButton()
                     .disabled(selectedBottle == nil || working)
-                Text("A backup is kept beside cxbottle.conf before the first change.")
+                Text(tr("crossover.backup_note"))
                     .font(.caption).foregroundStyle(.secondary)
             }
         }
     }
 
     private var efmiContent: some View {
-        Card(title: "EFMI D3D11 chain", symbol: "puzzlepiece.extension",
-             footnote: "This points EFMI's proxy at the selected patched CrossOver backend, avoiding WineD3D. Reapply after updating EFMI or CrossOver.") {
+        Card(title: tr("crossover.efmi_card"), symbol: "puzzlepiece.extension",
+             footnote: tr("crossover.efmi_footnote")) {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("EFMI folder")
-                    Text(efmiFolder?.path ?? "Not found").font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                    Text(tr("crossover.efmi_folder"))
+                    Text(efmiFolder?.path ?? tr("crossover.not_found")).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
                 }
                 Spacer()
-                Button("Choose…", action: chooseEFMI).fwButton()
+                Button(tr("crossover.choose"), action: chooseEFMI).fwButton()
             }
             Divider()
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Patched CrossOver app")
-                    Text(patchedApp?.path ?? "Choose the app containing the backend DLL").font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                    Text(tr("crossover.patched_app"))
+                    Text(patchedApp?.path ?? tr("crossover.patched_app_hint")).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
                 }
                 Spacer()
-                Button("Choose…", action: choosePatchedApp).fwButton()
+                Button(tr("crossover.choose"), action: choosePatchedApp).fwButton()
             }
             Divider()
             HStack {
-                Button(efmiFolder.map(CrossOverTools.efmiApplied) == true ? "Reapply chain" : "Apply chain", action: applyEFMI)
+                Button(efmiFolder.map(CrossOverTools.efmiApplied) == true ? tr("crossover.reapply_chain") : tr("crossover.apply_chain"), action: applyEFMI)
                     .fwProminentButton()
                     .disabled(selectedBottle == nil || efmiFolder == nil || patchedApp == nil || working)
-                Button("Revert", action: revertEFMI)
+                Button(tr("crossover.revert"), action: revertEFMI)
                     .fwButton()
                     .disabled(efmiFolder.map(CrossOverTools.efmiApplied) != true || working)
             }
@@ -161,57 +155,57 @@ struct CrossOverToolsView: View {
     }
 
     private var hudContent: some View {
-        Card(title: "Metal Performance HUD", symbol: "speedometer",
-             footnote: "Adds MTL_HUD_ENABLED=1 to this bottle. Restart its Wine processes after changing it.") {
+        Card(title: tr("crossover.hud_card"), symbol: "speedometer",
+             footnote: tr("crossover.hud_footnote")) {
             let enabled = settings.metalHUD
             HStack {
-                Label(enabled ? "HUD enabled" : "HUD disabled", systemImage: enabled ? "checkmark.circle.fill" : "circle.dashed")
+                Label(enabled ? tr("crossover.hud_enabled") : tr("crossover.hud_disabled"), systemImage: enabled ? "checkmark.circle.fill" : "circle.dashed")
                     .foregroundStyle(enabled ? .green : .secondary)
                 Spacer()
-                Button(enabled ? "Disable HUD" : "Enable HUD") {
+                Button(enabled ? tr("crossover.disable_hud") : tr("crossover.enable_hud_button")) {
                     settings.metalHUD.toggle(); saveSettings()
                 }
                 .fwProminentButton()
                 .disabled(selectedBottle == nil || working)
             }
-            Picker("D3DMetal FPS cap", selection: Binding(get: { settings.fpsCap ?? "uncapped" }, set: { settings.fpsCap = $0 == "uncapped" ? nil : $0 })) {
-                Text("Uncapped").tag("uncapped")
-                Text("60 FPS").tag("60")
-                Text("120 FPS").tag("120")
+            Picker(tr("crossover.fps_cap"), selection: Binding(get: { settings.fpsCap ?? "uncapped" }, set: { settings.fpsCap = $0 == "uncapped" ? nil : $0 })) {
+                Text(tr("crossover.uncapped")).tag("uncapped")
+                Text(tr("crossover.fps", 60)).tag("60")
+                Text(tr("crossover.fps", 120)).tag("120")
             }
-            Button("Save FPS cap", action: saveSettings).fwButton().disabled(selectedBottle == nil || working)
+            Button(tr("crossover.save_fps_cap"), action: saveSettings).fwButton().disabled(selectedBottle == nil || working)
         }
     }
 
     private var notProtonContent: some View {
-        Card(title: "NotProton runner", symbol: "steamlogo",
-             footnote: "Installs a dedicated FineWine-patched CrossOver runner into NotProton and a Steam compatibility-tool entry. Restart Steam after registering.") {
+        Card(title: tr("crossover.notproton_card"), symbol: "steamlogo",
+             footnote: tr("crossover.notproton_footnote")) {
             let status = CrossOverTools.notProtonStatus()
-            LabeledContent("Steam", value: status.steamInstalled ? "Detected" : "Not installed")
-            LabeledContent("NotProton", value: status.notProtonInstalled ? "Detected" : "Not installed")
-            LabeledContent("Runner", value: status.isRegistered ? "Registered" : "Not registered")
+            LabeledContent(tr("crossover.steam"), value: status.steamInstalled ? tr("crossover.detected") : tr("crossover.not_installed"))
+            LabeledContent(tr("crossover.notproton"), value: status.notProtonInstalled ? tr("crossover.detected") : tr("crossover.not_installed"))
+            LabeledContent(tr("crossover.runner"), value: status.isRegistered ? tr("crossover.registered") : tr("crossover.not_registered"))
             Divider()
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Patched CrossOver app")
-                    Text(patchedApp?.path ?? "Choose the app to register").font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                    Text(tr("crossover.patched_app"))
+                    Text(patchedApp?.path ?? tr("crossover.patched_app_register_hint")).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
                 }
                 Spacer()
-                Button("Choose…", action: choosePatchedApp).fwButton()
+                Button(tr("crossover.choose"), action: choosePatchedApp).fwButton()
             }
             HStack {
-                Button(status.isRegistered ? "Update registration" : "Register in Steam Play", action: registerNotProton)
+                Button(status.isRegistered ? tr("crossover.update_registration") : tr("crossover.register"), action: registerNotProton)
                     .fwProminentButton()
                     .disabled(patchedApp == nil || !status.steamInstalled || working)
                 if status.isRegistered {
-                    Button("Unregister", role: .destructive, action: unregisterNotProton).fwButton().disabled(working)
+                    Button(tr("crossover.unregister"), role: .destructive, action: unregisterNotProton).fwButton().disabled(working)
                 }
             }
         }
     }
 
     @ViewBuilder private var result: some View {
-        if working { HStack { ProgressView(); Text("Working…").foregroundStyle(.secondary) }.glassCard(padding: 12) }
+        if working { HStack { ProgressView(); Text(tr("crossover.working")).foregroundStyle(.secondary) }.glassCard(padding: 12) }
         if let notice { Label(notice, systemImage: "checkmark.circle.fill").foregroundStyle(.green).glassCard(padding: 12) }
         if let error { Label(error, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange).glassCard(padding: 12) }
     }
@@ -236,12 +230,12 @@ struct CrossOverToolsView: View {
 
     private func chooseBottle() {
         let panel = NSOpenPanel()
-        panel.title = "Choose a CrossOver bottle or Bottles folder"
-        panel.message = "Choose a bottle containing cxbottle.conf, or its Bottles folder."
+        panel.title = tr("crossover.choose_bottle_title")
+        panel.message = tr("crossover.choose_bottle_msg")
         panel.canChooseDirectories = true; panel.canChooseFiles = false; panel.allowsMultipleSelection = false
         guard panel.runModal() == .OK, let url = panel.url else { return }
         let found = CrossOverToolBottle.fromSelection(url)
-        guard !found.isEmpty else { error = "No CrossOver bottle was found at \(url.path)."; return }
+        guard !found.isEmpty else { error = tr("crossover.err_no_bottle", url.path); return }
         for bottle in found where !bottles.contains(bottle) { bottles.append(bottle) }
         bottles.sort { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
         selectedBottle = found.first
@@ -249,39 +243,39 @@ struct CrossOverToolsView: View {
 
     private func chooseEFMI() {
         let panel = NSOpenPanel()
-        panel.title = "Choose the EFMI folder"; panel.message = "Choose the folder that contains d3dx.ini."
+        panel.title = tr("crossover.choose_efmi_title"); panel.message = tr("crossover.choose_efmi_msg")
         panel.canChooseDirectories = true; panel.canChooseFiles = false; panel.allowsMultipleSelection = false
         if panel.runModal() == .OK, let url = panel.url {
-            guard FileManager.default.fileExists(atPath: url.appendingPathComponent("d3dx.ini").path) else { error = "That folder does not contain d3dx.ini."; return }
+            guard FileManager.default.fileExists(atPath: url.appendingPathComponent("d3dx.ini").path) else { error = tr("crossover.err_no_d3dx"); return }
             efmiFolder = url; error = nil
         }
     }
 
     private func choosePatchedApp() {
         let panel = NSOpenPanel()
-        panel.title = "Choose a patched CrossOver app"; panel.message = "Choose the CrossOver app that contains the FineWine backend."
+        panel.title = tr("crossover.choose_app_title"); panel.message = tr("crossover.choose_app_msg")
         panel.allowedContentTypes = [.applicationBundle]; panel.canChooseFiles = false; panel.canChooseDirectories = false; panel.allowsMultipleSelection = false
         if panel.runModal() == .OK, let url = panel.url {
-            guard CrossOverTools.patchedAppIsUsable(url) else { error = "That app does not contain an executable CrossOver Wine runner."; return }
+            guard CrossOverTools.patchedAppIsUsable(url) else { error = tr("crossover.err_no_runner"); return }
             patchedApp = url; error = nil
         }
     }
 
     private func saveSettings() {
         guard let bottle = selectedBottle else { return }
-        do { try settings.write(to: bottle.url); notice = "Saved settings for \(bottle.name). Restart the bottle for changes to take effect."; error = nil }
+        do { try settings.write(to: bottle.url); notice = tr("crossover.saved", bottle.name); error = nil }
         catch { self.error = error.localizedDescription }
     }
 
     private func applyEFMI() {
         guard let bottle = selectedBottle, let importer = efmiFolder, let app = patchedApp else { return }
-        do { try CrossOverTools.applyEFMI(bottle: bottle.url, importer: importer, patchedApp: app); notice = "Applied the EFMI chain. Reapply after EFMI or CrossOver updates."; error = nil }
+        do { try CrossOverTools.applyEFMI(bottle: bottle.url, importer: importer, patchedApp: app); notice = tr("crossover.efmi_applied"); error = nil }
         catch { self.error = error.localizedDescription }
     }
 
     private func revertEFMI() {
         guard let importer = efmiFolder else { return }
-        do { try CrossOverTools.revertEFMI(importer: importer); notice = "Removed FineWine's EFMI chain; existing EFMI settings were left in place."; error = nil }
+        do { try CrossOverTools.revertEFMI(importer: importer); notice = tr("crossover.efmi_removed"); error = nil }
         catch { self.error = error.localizedDescription }
     }
 
@@ -291,13 +285,13 @@ struct CrossOverToolsView: View {
         Task.detached {
             do {
                 try CrossOverTools.registerNotProton(patchedApp: app)
-                await MainActor.run { working = false; notice = "Registered. Quit and reopen Steam, then choose the FineWine tool in Compatibility." }
+                await MainActor.run { working = false; notice = tr("crossover.registered_notice") }
             } catch { await MainActor.run { working = false; self.error = error.localizedDescription } }
         }
     }
 
     private func unregisterNotProton() {
-        do { try CrossOverTools.unregisterNotProton(); notice = "Removed FineWine's NotProton runner and Steam tool."; error = nil }
+        do { try CrossOverTools.unregisterNotProton(); notice = tr("crossover.unregistered_notice"); error = nil }
         catch { self.error = error.localizedDescription }
     }
 }

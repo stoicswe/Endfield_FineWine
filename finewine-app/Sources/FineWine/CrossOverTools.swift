@@ -40,7 +40,7 @@ enum CrossOverBackend: String, CaseIterable, Identifiable {
         case .dxmt: return "DXMT"
         case .dxvk: return "DXVK"
         case .wined3d: return "WineD3D"
-        case .auto: return "Automatic"
+        case .auto: return tr("app.automatic")
         }
     }
     var bottleValue: String? { self == .auto ? nil : rawValue }
@@ -137,11 +137,11 @@ enum CrossOverTools {
 
     static func applyEFMI(bottle: URL, importer: URL, patchedApp: URL) throws {
         guard let backend = CrossOverBackend.from(bottle), let backendPath = backend.backendDLLPath else {
-            throw CrossOverToolError("Choose a bottle using D3DMetal, DXMT, or DXVK before applying the EFMI chain.")
+            throw CrossOverToolError(tr("crossover.err_efmi_backend"))
         }
         let source = patchedApp.appendingPathComponent("Contents/SharedSupport/CrossOver/\(backendPath)")
         guard FileManager.default.fileExists(atPath: source.path) else {
-            throw CrossOverToolError("The selected app does not contain the \(backend.title) D3D11 backend.")
+            throw CrossOverToolError(tr("crossover.err_no_backend", backend.title))
         }
         let ini = importer.appendingPathComponent("d3dx.ini")
         var text = try String(contentsOf: ini, encoding: .utf8)
@@ -207,11 +207,11 @@ enum CrossOverTools {
     }
 
     static func registerNotProton(patchedApp: URL) throws {
-        guard patchedAppIsUsable(patchedApp) else { throw CrossOverToolError("Choose a valid patched CrossOver app.") }
+        guard patchedAppIsUsable(patchedApp) else { throw CrossOverToolError(tr("crossover.err_invalid_app")) }
         let fm = FileManager.default
         let home = fm.homeDirectoryForCurrentUser
         let steam = home.appendingPathComponent("Library/Application Support/Steam")
-        guard fm.fileExists(atPath: steam.path) else { throw CrossOverToolError("Steam is not installed for this user.") }
+        guard fm.fileExists(atPath: steam.path) else { throw CrossOverToolError(tr("crossover.err_no_steam")) }
         let notProton = home.appendingPathComponent("Library/Application Support/notproton")
         let runner = notProton.appendingPathComponent("runners/crossover-finewine-26.3")
         let runnerTarget = runner.appendingPathComponent("CrossOver")
@@ -222,7 +222,7 @@ enum CrossOverTools {
         ditto.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
         ditto.arguments = ["--noextattr", "--noqtn", source.path, runnerTarget.path]
         try ditto.run(); ditto.waitUntilExit()
-        guard ditto.terminationStatus == 0 else { throw CrossOverToolError("Could not copy the CrossOver runner (status \(ditto.terminationStatus)).") }
+        guard ditto.terminationStatus == 0 else { throw CrossOverToolError(tr("crossover.err_copy_runner", Int(ditto.terminationStatus))) }
         let tool = steam.appendingPathComponent("compatibilitytools.d/notproton-finewine-rosetta")
         if fm.fileExists(atPath: tool.path) { try fm.removeItem(at: tool) }
         try fm.createDirectory(at: tool, withIntermediateDirectories: true)

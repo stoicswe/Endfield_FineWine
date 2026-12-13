@@ -236,7 +236,7 @@ public struct PrefixStore {
                        place: PrefixPlace = .thisMac) throws -> Prefix {
         let name = try Self.validatedName(name)
         guard !takenNames().contains(where: { $0.caseInsensitiveCompare(name) == .orderedSame }) else {
-            throw FineWineError("A prefix named “\(name)” already exists.")
+            throw FineWineError(tr("error.prefix_exists", name))
         }
         if case .customFolder(let url) = place {
             try drives.addCustomFolder(url)
@@ -273,7 +273,7 @@ public struct PrefixStore {
     public func rename(_ prefix: Prefix, to newName: String) throws -> Prefix {
         let name = try Self.validatedName(newName)
         guard !takenNames(except: prefix.id).contains(where: { $0.caseInsensitiveCompare(name) == .orderedSame }) else {
-            throw FineWineError("A prefix named “\(name)” already exists.")
+            throw FineWineError(tr("error.prefix_exists", name))
         }
         var renamed = prefix
         renamed.metadata.name = name
@@ -286,7 +286,7 @@ public struct PrefixStore {
     public func duplicate(_ prefix: Prefix, as newName: String) throws -> Prefix {
         let name = try Self.validatedName(newName)
         guard !takenNames().contains(where: { $0.caseInsensitiveCompare(name) == .orderedSame }) else {
-            throw FineWineError("A prefix named “\(name)” already exists.")
+            throw FineWineError(tr("error.prefix_exists", name))
         }
         var metadata = prefix.metadata
         metadata.id = UUID()
@@ -311,7 +311,7 @@ public struct PrefixStore {
     public func delete(_ prefix: Prefix) throws {
         let path = prefix.directory.standardizedFileURL.path
         guard availableFolders().contains(where: { path.hasPrefix($0.folder.standardizedFileURL.path + "/") }) else {
-            throw FineWineError("“\(prefix.name)” is not inside FineWine's Prefixes folder, so it was left alone.")
+            throw FineWineError(tr("error.prefix_outside", prefix.name))
         }
         try fm.removeItem(at: prefix.directory)
     }
@@ -324,8 +324,8 @@ public struct PrefixStore {
 
     static func validatedName(_ raw: String) throws -> String {
         let name = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty else { throw FineWineError("The prefix needs a name.") }
-        guard name.count <= 80 else { throw FineWineError("The prefix name is too long (80 characters at most).") }
+        guard !name.isEmpty else { throw FineWineError(tr("error.prefix_no_name")) }
+        guard name.count <= 80 else { throw FineWineError(tr("error.prefix_name_long", 80)) }
         return name
     }
 

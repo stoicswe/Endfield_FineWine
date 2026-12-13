@@ -59,7 +59,7 @@ public struct PrefixService {
         }
         let problems = runtime.problems()
         guard problems.isEmpty else {
-            throw FineWineError("The runtime “\(runtime.name)” can't be used: " + problems.joined(separator: " "))
+            throw FineWineError(tr("error.runtime_cant_use", runtime.name, problems.joined(separator: " ")))
         }
         return runtime
     }
@@ -72,7 +72,7 @@ public struct PrefixService {
         let result = try runner.run(plan)
         guard result.status == 0 else {
             let tail = result.output.split(separator: "\n").suffix(6).joined(separator: "\n")
-            throw FineWineError("\(what) failed (exit status \(result.status))." + (tail.isEmpty ? "" : "\n\(tail)"))
+            throw FineWineError(tr("error.step_failed", what, Int(result.status)) + (tail.isEmpty ? "" : "\n\(tail)"))
         }
     }
 
@@ -86,7 +86,7 @@ public struct PrefixService {
                              progress: (@Sendable (String) -> Void)? = nil) throws -> Prefix {
         let problems = runtime.problems()
         guard problems.isEmpty else {
-            throw FineWineError("The runtime “\(runtime.name)” can't be used: " + problems.joined(separator: " "))
+            throw FineWineError(tr("error.runtime_cant_use", runtime.name, problems.joined(separator: " ")))
         }
         var prefix = try prefixes.create(name: name, runtimeID: runtime.id, profile: profile, place: place)
         do {
@@ -100,7 +100,7 @@ public struct PrefixService {
                 try prefixes.save(prefix)
             }
             progress?(tr("setup.creating_windows_env"))
-            try runChecked(try planner(for: prefix).plan(for: .initialize), what: "Setting up the prefix")
+            try runChecked(try planner(for: prefix).plan(for: .initialize), what: tr("error.step_setup_prefix"))
             keepDesktopInPrefix(prefix)
             progress?(tr("setup.applying_settings"))
             return try applySettings(to: prefix, appearance: appearance)
@@ -217,7 +217,7 @@ public struct PrefixService {
         let file = prefix.directory.appendingPathComponent(".finewine-settings.reg")
         try RegistryFile.data(edits).write(to: file, options: .atomic)
         defer { try? FileManager.default.removeItem(at: file) }
-        try runChecked(try planner(for: prefix).plan(importingRegistryFile: file), what: "Applying the settings")
+        try runChecked(try planner(for: prefix).plan(importingRegistryFile: file), what: tr("error.step_apply_settings"))
 
         // Direct3D drawn another way: the shaders compiled for the old way go, so that nothing
         // of it is left for the new one. They are built again as games run.
@@ -438,7 +438,7 @@ public struct PrefixService {
     @discardableResult
     public func createShortcut(for programID: UUID, in prefix: Prefix) throws -> Prefix {
         guard let index = prefix.metadata.programs.firstIndex(where: { $0.id == programID }) else {
-            throw FineWineError("That program is no longer in “\(prefix.name)”.")
+            throw FineWineError(tr("error.program_gone", prefix.name))
         }
         let program = prefix.metadata.programs[index]
         let icon = Self.iconData(for: program, in: prefix)
@@ -586,11 +586,11 @@ public struct PrefixService {
     public func launch(programID: UUID, in prefix: Prefix, memoryTrace: Bool = false,
                        onExit: @escaping @Sendable (Int32) -> Void = { _ in }) throws -> Int32 {
         guard let program = prefix.program(id: programID) else {
-            throw FineWineError("That program is no longer in “\(prefix.name)”.")
+            throw FineWineError(tr("error.program_gone", prefix.name))
         }
         guard let exe = WindowsPath.macURL(for: program.windowsPath, inPrefix: prefix.directory),
               FileManager.default.fileExists(atPath: exe.path) else {
-            throw FineWineError("“\(program.windowsPath)” doesn't exist in “\(prefix.name)”. It may have been moved or uninstalled.")
+            throw FineWineError(tr("error.program_missing", program.windowsPath, prefix.name))
         }
         let log = logFile(for: prefix, name: program.name)
         var planner = try planner(for: prefix)

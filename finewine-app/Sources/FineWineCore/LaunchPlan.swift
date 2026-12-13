@@ -117,7 +117,7 @@ public struct LaunchPlanner {
 
     private func wine() throws -> URL {
         guard let wine = runtime.wineBinary else {
-            throw FineWineError("The runtime “\(runtime.name)” has no wine program in its bin folder.")
+            throw FineWineError(tr("error.runtime_no_wine", runtime.name))
         }
         return wine
     }
@@ -648,7 +648,7 @@ public struct LaunchPlanner {
     /// already it changes nothing and exits with a status that is not 0.
     public func warmServerPlan() throws -> LaunchPlan {
         guard let server = runtime.wineserverBinary else {
-            throw FineWineError("The runtime “\(runtime.name)” has no wineserver in its bin folder.")
+            throw FineWineError(tr("error.runtime_no_wineserver", runtime.name))
         }
         // The server stays with the standard error it was given: that must not be a pipe the
         // app waits on.
@@ -800,7 +800,7 @@ public struct LaunchPlanner {
     /// Stops every process in the prefix at once.
     public func killPlan() throws -> LaunchPlan {
         guard let server = runtime.wineserverBinary else {
-            throw FineWineError("The runtime “\(runtime.name)” has no wineserver in its bin folder.")
+            throw FineWineError(tr("error.runtime_no_wineserver", runtime.name))
         }
         return LaunchPlan(executable: server, arguments: ["-k"], environment: environment(),
                           workingDirectory: prefix.directory)

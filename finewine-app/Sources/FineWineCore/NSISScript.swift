@@ -116,7 +116,7 @@ public final class NSISScript {
         fs = WindowsFiles(driveC: driveC)
         self.userName = userName
         self.productName = productName
-        guard header.count >= 300 else { throw NSISArchive.Unsupported(reason: "The installer's header is too short.") }
+        guard header.count >= 300 else { throw NSISArchive.Unsupported(reason: tr("nsis.header_too_short")) }
 
         func block(_ index: Int) -> (offset: Int, count: Int) {
             (header.leInt32(at: 4 + 8 * index), header.leInt32(at: 8 + 8 * index))
@@ -124,12 +124,12 @@ public final class NSISScript {
         let sectionBlock = block(1), entryBlock = block(2), stringBlock = block(3), langBlock = block(4)
         guard entryBlock.offset > 0, entryBlock.count >= 0, stringBlock.offset >= entryBlock.offset + entryBlock.count * 28,
               langBlock.offset >= stringBlock.offset, langBlock.offset <= header.count else {
-            throw NSISArchive.Unsupported(reason: "The installer's script is laid out in a way FineWine does not know.")
+            throw NSISArchive.Unsupported(reason: tr("nsis.script_layout"))
         }
         if sectionBlock.count > 0 {
             let size = (entryBlock.offset - sectionBlock.offset) / sectionBlock.count
             guard size == 24 + 1024 * 2 || size == 24 + 8192 * 2 else {
-                throw NSISArchive.Unsupported(reason: "This installer was made with an ANSI build of NSIS, which FineWine cannot read yet.")
+                throw NSISArchive.Unsupported(reason: tr("nsis.ansi"))
             }
             for i in 0..<sectionBlock.count {
                 sections.append((0..<6).map { header.leInt32(at: sectionBlock.offset + i * size + 4 * $0) })
@@ -192,7 +192,7 @@ public final class NSISScript {
         for handle in openFiles.values { try? handle.close() }
         guard !installedFiles.isEmpty else {
             cleanUp()
-            throw NSISArchive.Unsupported(reason: "FineWine read this installer's script but could not find the part that installs the program. The installer does its work in 32-bit add-ons, which cannot run here.")
+            throw NSISArchive.Unsupported(reason: tr("nsis.addons_only"))
         }
 
         report.installDirectory = installDirectory()

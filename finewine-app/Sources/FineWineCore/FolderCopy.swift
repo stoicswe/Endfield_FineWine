@@ -61,7 +61,7 @@ public enum FolderCopy {
         let fm = FileManager.default
         if progress.totalBytes == 0 { progress.setTotal(measure(source).bytes) }
         guard !fm.fileExists(atPath: destination.path) else {
-            throw FineWineError("“\(destination.path)” already exists.")
+            throw FineWineError(tr("error.path_exists", destination.path))
         }
         do {
             try copyTree(source, to: destination, progress: progress)
@@ -80,7 +80,7 @@ public enum FolderCopy {
         // The enumerator does not go into linked folders.
         guard let walk = fm.enumerator(at: source, includingPropertiesForKeys: keys, options: [],
                                        errorHandler: { _, _ in false }) else {
-            throw FineWineError("“\(source.path)” can't be read.")
+            throw FineWineError(tr("error.path_unreadable", source.path))
         }
         let base = source.standardizedFileURL.path
         for case let url as URL in walk {
@@ -119,7 +119,7 @@ public enum FolderCopy {
     /// Copies one file: a clone where the file system allows it, else a copy of the data,
     /// with its permissions, dates and extended attributes.
     private static func copyFile(_ source: URL, to destination: URL, progress: CopyProgress) throws {
-        guard let state = copyfile_state_alloc() else { throw FineWineError("Out of memory.") }
+        guard let state = copyfile_state_alloc() else { throw FineWineError(tr("error.out_of_memory")) }
         defer { copyfile_state_free(state) }
         let context = Unmanaged.passUnretained(progress).toOpaque()
         copyfile_state_set(state, UInt32(COPYFILE_STATE_STATUS_CTX), context)
@@ -139,7 +139,7 @@ public enum FolderCopy {
         if copyfile(source.path, destination.path, state, flags) != 0 {
             let code = errno
             if progress.isCancelled { throw FineWineError(cancelledMessage) }
-            throw FineWineError("“\(source.lastPathComponent)” couldn't be copied: \(String(cString: strerror(code))).")
+            throw FineWineError(tr("error.copy_failed", source.lastPathComponent, String(cString: strerror(code))))
         }
     }
 }

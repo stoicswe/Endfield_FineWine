@@ -327,7 +327,7 @@ extension PrefixStore {
         try longOperation {
             let name = try Self.validatedName(rawName)
             guard !takenNames().contains(where: { $0.caseInsensitiveCompare(name) == .orderedSame }) else {
-                throw FineWineError("A prefix named “\(name)” already exists.")
+                throw FineWineError(tr("error.prefix_exists", name))
             }
             guard var made = load(directory: snapshot.contents) else { throw FineWineError(tr("snapshot.err_damaged")) }
             let place = drives.prefixesFolder(for: snapshot.place) == nil ? PrefixPlace.thisMac : snapshot.place

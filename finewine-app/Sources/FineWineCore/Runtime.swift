@@ -635,7 +635,7 @@ public struct RuntimeStore {
         let runtime = WineRuntime(manifest: manifest, root: root, kind: .external)
         let problems = runtime.problems()
         guard problems.isEmpty else {
-            throw FineWineError("“\(root.lastPathComponent)” is not a usable Wine runtime: " + problems.joined(separator: " "))
+            throw FineWineError(tr("error.runtime_unusable", root.lastPathComponent, problems.joined(separator: " ")))
         }
         var list = externalPaths()
         if !list.contains(root.path) { list.append(root.path) }
@@ -659,7 +659,7 @@ public struct RuntimeStore {
     @discardableResult
     public func installManaged(from source: URL) throws -> WineRuntime {
         guard let manifest = Self.readManifest(in: source) else {
-            throw FineWineError("“\(source.lastPathComponent)” has no runtime.json, so it isn't a FineWine runtime.")
+            throw FineWineError(tr("error.runtime_no_manifest", source.lastPathComponent))
         }
         try paths.ensureDirectories()
         let destination = paths.runtimes.appendingPathComponent(manifest.id, isDirectory: true)
@@ -672,10 +672,10 @@ public struct RuntimeStore {
     @discardableResult
     public func install(from source: URL, to destination: URL) throws -> WineRuntime {
         guard let manifest = Self.readManifest(in: source) else {
-            throw FineWineError("“\(source.lastPathComponent)” has no runtime.json, so it isn't a FineWine runtime.")
+            throw FineWineError(tr("error.runtime_no_manifest", source.lastPathComponent))
         }
         guard Self.isSafeIdentifier(manifest.id) else {
-            throw FineWineError("The runtime's id “\(manifest.id)” can't be used as a folder name.")
+            throw FineWineError(tr("error.runtime_bad_id", manifest.id))
         }
 
         let parent = destination.deletingLastPathComponent()
@@ -691,7 +691,7 @@ public struct RuntimeStore {
 
         let problems = WineRuntime(manifest: manifest, root: source, kind: kind).problems()
         guard problems.isEmpty else {
-            throw FineWineError("“\(manifest.name)” is not a usable Wine runtime: " + problems.joined(separator: " "))
+            throw FineWineError(tr("error.runtime_unusable", manifest.name, problems.joined(separator: " ")))
         }
 
         let staging = parent.appendingPathComponent(".installing-\(UUID().uuidString)", isDirectory: true)
@@ -721,10 +721,10 @@ public struct RuntimeStore {
     @discardableResult
     public func install(from source: URL, to place: RuntimePlace, volumes: VolumeProviding = SystemVolumes()) throws -> WineRuntime {
         guard let manifest = Self.readManifest(in: source) else {
-            throw FineWineError("“\(source.lastPathComponent)” has no runtime.json, so it isn't a FineWine runtime.")
+            throw FineWineError(tr("error.runtime_no_manifest", source.lastPathComponent))
         }
         guard let target = targetDirectory(for: place, runtimeID: manifest.id, volumes: volumes) else {
-            throw FineWineError("The destination volume or directory is not available.")
+            throw FineWineError(tr("error.destination_unavailable"))
         }
         return try install(from: source, to: target)
     }
@@ -733,7 +733,7 @@ public struct RuntimeStore {
     @discardableResult
     public func move(runtime: WineRuntime, to destination: URL) throws -> WineRuntime {
         guard runtime.kind != .bundled else {
-            throw FineWineError("The built-in runtime inside FineWine.app cannot be moved.")
+            throw FineWineError(tr("error.runtime_builtin_move"))
         }
         let destination = destination.standardizedFileURL
         guard runtime.folder.standardizedFileURL.path != destination.path else {
@@ -763,13 +763,13 @@ public struct RuntimeStore {
     @discardableResult
     public func move(runtime: WineRuntime, to place: RuntimePlace, volumes: VolumeProviding = SystemVolumes()) throws -> WineRuntime {
         guard let target = targetDirectory(for: place, runtimeID: runtime.id, volumes: volumes) else {
-            throw FineWineError("The destination volume or directory is not available.")
+            throw FineWineError(tr("error.destination_unavailable"))
         }
         return try move(runtime: runtime, to: target)
     }
 
     public func removeManaged(id: String) throws {
-        guard Self.isSafeIdentifier(id) else { throw FineWineError("“\(id)” is not a managed runtime.") }
+        guard Self.isSafeIdentifier(id) else { throw FineWineError(tr("error.runtime_not_managed", id)) }
         let dir = paths.runtimes.appendingPathComponent(id, isDirectory: true)
         guard fm.fileExists(atPath: dir.path) else { return }
         try fm.removeItem(at: dir)

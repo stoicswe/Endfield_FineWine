@@ -61,28 +61,28 @@ struct FineWineApp: App {
         .handlesExternalEvents(matching: [])
         .commandsRemoved()
 
-        Window("Bottle Settings", id: "bottle-settings") {
+        Window(CrossOverTool.bottleSettings.title, id: "bottle-settings") {
             CrossOverToolsView(tool: .bottleSettings).tint(Look.accent)
         }
         .defaultSize(width: 640, height: 570)
         .windowResizability(.contentMinSize)
         .commandsRemoved()
 
-        Window("Mod Framework (EFMI)", id: "efmi-tools") {
+        Window(CrossOverTool.efmi.title, id: "efmi-tools") {
             CrossOverToolsView(tool: .efmi).tint(Look.accent)
         }
         .defaultSize(width: 640, height: 570)
         .windowResizability(.contentMinSize)
         .commandsRemoved()
 
-        Window("Steam / NotProton", id: "notproton-tools") {
+        Window(CrossOverTool.notProton.title, id: "notproton-tools") {
             CrossOverToolsView(tool: .notProton).tint(Look.accent)
         }
         .defaultSize(width: 640, height: 510)
         .windowResizability(.contentMinSize)
         .commandsRemoved()
 
-        Window("Metal HUD", id: "metal-hud") {
+        Window(CrossOverTool.metalHUD.title, id: "metal-hud") {
             CrossOverToolsView(tool: .metalHUD).tint(Look.accent)
         }
         .defaultSize(width: 640, height: 460)
@@ -272,10 +272,10 @@ struct FineWineCommands: Commands {
             Button(l10n.tr("menu_bar.prefix_manager")) { model.openMainWindow() }
                 .keyboardShortcut("0", modifiers: [.command, .shift])
             Divider()
-            Button("Bottle Settings") { openWindow(id: "bottle-settings"); NSApp.activate() }
-            Button("Mod Framework (EFMI)") { openWindow(id: "efmi-tools"); NSApp.activate() }
-            Button("Steam / NotProton") { openWindow(id: "notproton-tools"); NSApp.activate() }
-            Button("Metal HUD") { openWindow(id: "metal-hud"); NSApp.activate() }
+            Button(CrossOverTool.bottleSettings.title) { openWindow(id: "bottle-settings"); NSApp.activate() }
+            Button(CrossOverTool.efmi.title) { openWindow(id: "efmi-tools"); NSApp.activate() }
+            Button(CrossOverTool.notProton.title) { openWindow(id: "notproton-tools"); NSApp.activate() }
+            Button(CrossOverTool.metalHUD.title) { openWindow(id: "metal-hud"); NSApp.activate() }
             Divider()
         }
 

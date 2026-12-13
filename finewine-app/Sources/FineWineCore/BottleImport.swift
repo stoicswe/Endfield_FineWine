@@ -84,7 +84,7 @@ extension PrefixService {
         let fm = FileManager.default
         let problems = runtime.problems()
         guard problems.isEmpty else {
-            throw FineWineError("The runtime “\(runtime.name)” can't be used: " + problems.joined(separator: " "))
+            throw FineWineError(tr("error.runtime_cant_use", runtime.name, problems.joined(separator: " ")))
         }
         guard bottle.is64Bit else { throw FineWineError(tr("bottle.err_32bit", bottle.name)) }
         // The registry files of a bottle in use are behind what its programs have changed.
@@ -127,7 +127,7 @@ extension PrefixService {
             }
 
             stage?(tr("bottle.stage_updating"))
-            try runChecked(try planner(for: imported).plan(for: .update), what: "Updating the imported bottle")
+            try runChecked(try planner(for: imported).plan(for: .update), what: tr("error.step_update_bottle"))
             installEmulatorIfMissing(in: imported, from: runtime)
             keepDesktopInPrefix(imported)
             stage?(tr("setup.applying_settings"))

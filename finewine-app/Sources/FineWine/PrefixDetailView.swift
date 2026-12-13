@@ -512,13 +512,13 @@ struct EnvironmentEditor: View {
         VStack(alignment: .leading, spacing: 8) {
             ForEach($variables) { $variable in
                 HStack {
-                    TextField("NAME", text: $variable.name)
+                    TextField(l10n.tr("config.env_name_placeholder"), text: $variable.name)
                         .textFieldStyle(.roundedBorder)
                         .font(.body.monospaced())
                         .frame(width: 190)
                         .foregroundStyle(isRefused(variable.name) ? Color.red : Color.primary)
                     Text("=").foregroundStyle(.secondary)
-                    TextField("value", text: $variable.value)
+                    TextField(l10n.tr("config.env_value_placeholder"), text: $variable.value)
                         .textFieldStyle(.roundedBorder)
                         .font(.body.monospaced())
                     Button {
