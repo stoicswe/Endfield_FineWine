@@ -1345,3 +1345,18 @@
 "app.show" = "顯示";
 "app.hide" = "隱藏";
 "app.done" = "完成";
+
+/* Diagnostics: hang snapshot (HangSnapshot) */
+"config.hang_card" = "程式沒有回應";
+"config.hang_desc" = "遊戲或程式沒有回應時，請在強制結束之前拍攝當機快照。FineWine 會將它的每個執行緒短暫暫停 20 次，查看它正在執行哪段程式碼以及由誰呼叫，並附上一段簡短的 macOS 取樣。程式會繼續執行。";
+"config.hang_footnote" = "儲存在此前綴的記錄檔中並在 Finder 中顯示；「收集記錄檔」會附上最新的兩份。快照只列出程式的檔案和它所在的程式碼位址，不包含你的文件內容。";
+"config.hang_capture" = "拍攝當機快照";
+"config.hang_show" = "顯示快照";
+"config.hang_not_running" = "此前綴中沒有正在執行的程式。請在沒有回應的程式仍然開啟時拍攝快照。";
+"config.hang_runtime_lacks" = "執行環境「%@」不包含當機快照工具。較新的 FineWine 執行環境包含它。";
+"config.hang_no_runtime" = "此前綴沒有執行環境。";
+"context.capture_hang_snapshot" = "拍攝當機快照";
+"splash.capturing_hang_snapshot" = "正在拍攝當機快照…";
+"dialog.err_hang_snapshot" = "無法拍攝當機快照";
+"error.hang_snapshot_missing" = "執行環境「%@」不包含當機快照工具。";
+"error.hang_snapshot_not_running" = "此前綴中沒有正在執行的程式。";

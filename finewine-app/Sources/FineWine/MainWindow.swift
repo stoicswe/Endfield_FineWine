@@ -1065,6 +1065,8 @@ struct PrefixContextMenu: View {
             NSWorkspace.shared.open(logs)
         }
         Button(l10n.tr("context.collect_logs")) { Task { await model.collectLogs(for: prefix) } }
+        Button(l10n.tr("context.capture_hang_snapshot")) { Task { await model.captureHangSnapshot(for: prefix) } }
+            .disabled(busy || model.hangSnapshotBlocker(for: prefix) != nil)
         Divider()
         Button(l10n.tr("context.shut_down")) { Task { await model.shutDown(prefix) } }.disabled(busy || !model.isRunning(prefix))
         Button(l10n.tr("context.force_shut_down")) { Task { await model.forceShutDown(prefix) } }.disabled(busy)

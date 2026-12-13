@@ -1342,3 +1342,18 @@
 "app.show" = "Show";
 "app.hide" = "Hide";
 "app.done" = "Done";
+
+/* Diagnostics: hang snapshot (HangSnapshot) */
+"config.hang_card" = "Frozen Program";
+"config.hang_desc" = "When a game or program stops responding, take a hang snapshot before you force it to quit. FineWine pauses each of its threads for a moment, 20 times, to see which code it is running and what called it, and adds a short macOS sample. The program keeps running.";
+"config.hang_footnote" = "Saved in this prefix's logs and shown in the Finder; Collect Logs adds the two newest. A snapshot lists the program's files and the code addresses it was at, nothing from your documents.";
+"config.hang_capture" = "Take Hang Snapshot";
+"config.hang_show" = "Show Snapshots";
+"config.hang_not_running" = "Nothing is running in this prefix. Take the snapshot while the frozen program is still open.";
+"config.hang_runtime_lacks" = "The runtime “%@” does not include the hang snapshot tool. A newer FineWine runtime has it.";
+"config.hang_no_runtime" = "This prefix has no runtime.";
+"context.capture_hang_snapshot" = "Take Hang Snapshot";
+"splash.capturing_hang_snapshot" = "Taking a hang snapshot…";
+"dialog.err_hang_snapshot" = "The hang snapshot couldn't be taken";
+"error.hang_snapshot_missing" = "The runtime “%@” does not include the hang snapshot tool.";
+"error.hang_snapshot_not_running" = "Nothing is running in this prefix.";

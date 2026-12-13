@@ -606,6 +606,27 @@ final class AppModel: ObservableObject {
         if done != nil { NSWorkspace.shared.activateFileViewerSelecting([target]) }
     }
 
+    /// Whether a hang snapshot can be taken of the prefix now: something runs in it and its
+    /// runtime has the tool. Nil when it can; otherwise why not, for the button's help.
+    func hangSnapshotBlocker(for prefix: Prefix) -> String? {
+        guard let runtime = runtime(for: prefix) else { return tr("config.hang_no_runtime") }
+        guard runtime.hangSnapshotTool != nil else { return tr("config.hang_runtime_lacks", runtime.name) }
+        guard isRunning(prefix) else { return tr("config.hang_not_running") }
+        return nil
+    }
+
+    /// Takes a hang snapshot of the prefix's busiest program (`HangSnapshot`): where each of
+    /// its threads is, for a program that froze. The files go to the prefix's log folder,
+    /// where Collect Logs adds them, and are shown in the Finder.
+    func captureHangSnapshot(for prefix: Prefix) async {
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
+        let files = await work(on: prefix.id, tr("splash.capturing_hang_snapshot"),
+                               failure: tr("dialog.err_hang_snapshot"), splash: true) { service in
+            try service.captureHangSnapshot(of: prefix, appVersion: version)
+        }
+        if let files, !files.isEmpty { NSWorkspace.shared.activateFileViewerSelecting(files) }
+    }
+
     // MARK: Discord
 
     private static let discordEnabledKey = "DiscordPresence"

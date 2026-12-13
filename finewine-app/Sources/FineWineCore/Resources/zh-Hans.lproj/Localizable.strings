@@ -1345,3 +1345,18 @@
 "app.show" = "显示";
 "app.hide" = "隐藏";
 "app.done" = "完成";
+
+/* Diagnostics: hang snapshot (HangSnapshot) */
+"config.hang_card" = "程序无响应";
+"config.hang_desc" = "游戏或程序无响应时，请在强制退出之前拍摄卡死快照。FineWine 会将它的每个线程短暂暂停 20 次，查看它正在运行哪段代码以及由谁调用，并附上一段简短的 macOS 采样。程序会继续运行。";
+"config.hang_footnote" = "保存在此前缀的日志中并在访达中显示；“收集日志”会附上最新的两份。快照只列出程序的文件和它所在的代码地址，不包含你的文稿内容。";
+"config.hang_capture" = "拍摄卡死快照";
+"config.hang_show" = "显示快照";
+"config.hang_not_running" = "此前缀中没有正在运行的程序。请在无响应的程序仍然打开时拍摄快照。";
+"config.hang_runtime_lacks" = "运行时“%@”不包含卡死快照工具。较新的 FineWine 运行时包含它。";
+"config.hang_no_runtime" = "此前缀没有运行时。";
+"context.capture_hang_snapshot" = "拍摄卡死快照";
+"splash.capturing_hang_snapshot" = "正在拍摄卡死快照…";
+"dialog.err_hang_snapshot" = "无法拍摄卡死快照";
+"error.hang_snapshot_missing" = "运行时“%@”不包含卡死快照工具。";
+"error.hang_snapshot_not_running" = "此前缀中没有正在运行的程序。";

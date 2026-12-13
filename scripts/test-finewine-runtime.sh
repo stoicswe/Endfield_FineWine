@@ -8,7 +8,8 @@
 #   4. runs x64 programs through FEX (tests/runtime/x64-hello.c, x64-stress.c), if FEX is installed
 #   4a. creates 300 x64 threads that stay alive, quickly (tests/runtime/threads.c)
 #   4b. suspends an x64 thread spinning in a tight loop and reads its registers
-#      (tests/runtime/suspend-spin.c)
+#      (tests/runtime/suspend-spin.c), and the hang snapshot names where a spinning program is
+#      (tests/runtime/hang-target.c, runtime-extras/hang-snapshot)
 #   4c. writes a memory log when asked: large allocations with their caller, and totals
 #      (tests/runtime/memtrace.c)
 #   4d. never runs x86 code in its old form after a program rewrote it without notice
@@ -205,6 +206,30 @@ else
       *) fail "suspending a spinning x64 thread hangs or fails: $out" ;; esac
   else
     fail "could not build tests/runtime/suspend-spin.c"; tail -n 3 "$WORK/suspend-spin-build.log"
+  fi
+  # The hang snapshot (runtime-extras/hang-snapshot, scripts/capture-hang.sh) names the code a
+  # frozen x64 program is spinning in, which macOS's sample cannot. Its target spins in
+  # hang_spin, called by hang_middle and hang_outer, while three threads wait: the snapshot must
+  # put the main thread, and only it, among the busy threads, with those three names.
+  SNAPSHOT="$RT/lib/finewine/hang-snapshot/x86_64-windows/finewine-hang-snapshot.exe"
+  if [ ! -f "$SNAPSHOT" ]; then
+    echo "  - hang snapshot check skipped: not in this runtime (scripts/build-hang-snapshot.sh)"
+  elif "$MINGW" -O1 -o "$WORK/hang-target.exe" "$REPO/tests/runtime/hang-target.c" >"$WORK/hang-target-build.log" 2>&1; then
+    ( "$RT/bin/wine" "$WORK/hang-target.exe" </dev/null >"$WORK/hang-target.out" 2>/dev/null & )
+    for _ in $(seq 1 100); do grep -q spinning "$WORK/hang-target.out" 2>/dev/null && break; sleep 0.2; done
+    "$RT/bin/wine" "$SNAPSHOT" --samples 10 --interval 50 hang-target.exe </dev/null 2>/dev/null | tr -d '\r' >"$WORK/hang-snapshot.txt"
+    "$RT/bin/wine" taskkill /f /im hang-target.exe >/dev/null 2>&1
+    busy="$(sed -n '/^==== threads that look busy/,/^==== threads that could not/p' "$WORK/hang-snapshot.txt")"
+    nbusy="$(printf '%s\n' "$busy" | grep -c '^-- thread ' || true)"
+    if [ "$nbusy" = 1 ] && printf '%s\n' "$busy" | grep -q 'RIP  hang-target.exe+0x[0-9a-f]* (hang_spin+' \
+       && printf '%s\n' "$busy" | grep -q 'ret hang-target.exe+0x[0-9a-f]* (hang_middle+' \
+       && printf '%s\n' "$busy" | grep -q 'ret hang-target.exe+0x[0-9a-f]* (hang_outer+'; then
+      pass "hang snapshot: names the x64 loop a frozen program spins in (hang_spin <- hang_middle <- hang_outer) and leaves waiting threads out"
+    else
+      fail "hang snapshot did not find the spinning thread ($nbusy busy threads):"; head -n 30 "$WORK/hang-snapshot.txt"
+    fi
+  else
+    fail "could not build tests/runtime/hang-target.c"; tail -n 3 "$WORK/hang-target-build.log"
   fi
   # A program that reads through its own memory (anti-cheat does) must not turn FEX's lookup
   # tables (272 MB a thread) or Wine's ARM64EC code map (4 GB) into real memory; Arknights:

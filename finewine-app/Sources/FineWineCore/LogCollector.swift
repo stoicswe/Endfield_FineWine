@@ -19,6 +19,7 @@ import Foundation
 ///   `AppData` folders and beside its programs. A launcher or a game that catches its own
 ///   crashes writes them here and nothing reaches Wine.
 /// - `crash-reports/`: macOS' reports of crashed Wine processes.
+/// - `hang-snapshots/`: the newest hang snapshots (`HangSnapshot`) and their macOS samples.
 ///
 /// What stays out: anything that is not text (crash dumps hold a program's memory), browser
 /// storage of embedded web views (it has sign-in data, in files named `.log`), files older
@@ -54,6 +55,8 @@ public struct LogCollector {
     public var programLogLimit = 40
     /// How many crash reports are taken, newest first.
     public var crashReportLimit = 10
+    /// How many hang snapshots go in (each with its macOS sample).
+    public var hangSnapshotLimit = 2
     /// Files changed longer ago than this are left out (launch logs excepted).
     public var maximumAge: TimeInterval = 14 * 24 * 3600
     /// The most that is kept of one file: its end, and for a launch log also its start.
@@ -167,6 +170,18 @@ public struct LogCollector {
         .sorted { modified($0) > modified($1) }
         .prefix(layerLogLimit)
         .map { Item(source: $0, path: "finewine/layers/" + $0.lastPathComponent) }
+    }
+
+    /// The newest hang snapshots of the prefix that are not too old, each with its macOS
+    /// sample: the files of the newest `hangSnapshotLimit` times in the folder.
+    public func hangSnapshots(for prefix: Prefix) -> [URL] {
+        let folder = logFolder(for: prefix).appendingPathComponent(HangSnapshot.folderName, isDirectory: true)
+        let files = ((try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.contentModificationDateKey])) ?? [])
+            .filter { HangSnapshot.isSnapshotFileName($0.lastPathComponent) && isRegularFile($0)
+                      && now.timeIntervalSince(modified($0)) <= maximumAge }
+        let stamps = Set(files.map { String($0.lastPathComponent.prefix(19)) }).sorted(by: >).prefix(hangSnapshotLimit)
+        return files.filter { stamps.contains(String($0.lastPathComponent.prefix(19))) }
+            .sorted { $0.lastPathComponent > $1.lastPathComponent }
     }
 
     /// The time in a launch log's or Debug logging folder's name (local time), if it has one.
@@ -308,6 +323,7 @@ public struct LogCollector {
             out.append(Item(source: streamline, path: "programs/" + PrefixSettings.streamlineLogName))
         }
         out += crashReports().map { Item(source: $0, path: "crash-reports/" + $0.lastPathComponent) }
+        out += hangSnapshots(for: prefix).map { Item(source: $0, path: "hang-snapshots/" + $0.lastPathComponent) }
         return out
     }
 
@@ -569,8 +585,11 @@ public struct LogCollector {
         var taken = Set<String>()
         for item in items(for: prefix) {
             let isShader = item.source.pathExtension.lowercased() == "metal"
+            // A hang snapshot puts what matters first (the busy threads, the busiest stacks).
+            let isSnapshot = item.path.hasPrefix("hang-snapshots/")
             guard let text = isShader ? textStart(of: item.source, limit: maximumShaderSize)
-                                      : text(of: item.source, keepStart: item.path.hasPrefix("finewine/")),
+                           : isSnapshot ? textStart(of: item.source, limit: maximumFileSize)
+                                        : text(of: item.source, keepStart: item.path.hasPrefix("finewine/")),
                   taken.insert(item.path.lowercased()).inserted else { continue }
             let target = folder.appendingPathComponent(item.path)
             try fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)

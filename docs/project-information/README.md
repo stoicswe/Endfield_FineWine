@@ -107,6 +107,7 @@ Written before the fix existed. Several claims were later corrected; [13](13-wor
 | [55](55-native-mac-ui-by-default.md) | Wine's own UI uses native Mac components by default; toggles become escape hatches. | ✅ Committed. |
 | [56](56-runtime-releases-and-upgrades.md) | Runtimes as release assets, downloads in Settings, per-prefix upgrades. | ✅ Committed. |
 | [57](57-main-window-redesign.md) | The main window redesign: Home, plain sidebar, floating toolbar, Spotlight-style panels. | 🔄 Committed; hand checks open. |
+| [58](58-hang-snapshot.md) | Hang snapshot: names the x64 code a frozen program's threads are in (Genshin world-entry freeze). | 🔄 Uncommitted; not yet run on the game. |
 
 ## Reference
 

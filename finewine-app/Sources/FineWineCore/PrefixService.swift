@@ -10,6 +10,10 @@ public struct PrefixService {
     /// How a helper started beside a game is ended once the game has: asked to end, not killed.
     public var endProcess: @Sendable (Int32) -> Void = { _ = kill($0, SIGTERM) }
     public var commandsOfProcesses: @Sendable ([Int32]) -> [String] = { RunningPrograms.systemCommands(of: $0) }
+    /// `ps -o pid=,rss=` for these processes, and macOS's `sample` of one for some seconds into
+    /// a file: what a hang snapshot uses (`captureHangSnapshot`). Replaced in tests.
+    public var processSizes: @Sendable ([Int32]) -> String = { HangSnapshotSystem.processSizes($0) }
+    public var sampleProcess: @Sendable (Int32, Int, URL) -> Void = { HangSnapshotSystem.sample($0, seconds: $1, into: $2) }
 
     /// The shader caches cleared when a prefix changes what draws Direct3D. Metal's and DXMT's
     /// are in macOS' cache folder, outside anything a prefix owns, so a service only touches

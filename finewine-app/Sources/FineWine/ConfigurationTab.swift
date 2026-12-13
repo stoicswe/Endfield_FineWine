@@ -1,9 +1,10 @@
 import SwiftUI
+import AppKit
 import FineWineCore
 
 /// The groups of a prefix's settings, listed beside them as in the Mac's System Settings.
 enum ConfigCategory: String, CaseIterable, Identifiable {
-    case general, graphics, performance, appearance, folders, input, advanced
+    case general, graphics, performance, appearance, folders, input, advanced, diagnostics
     var id: String { rawValue }
 
     var title: String {
@@ -15,6 +16,7 @@ enum ConfigCategory: String, CaseIterable, Identifiable {
         case .folders: return tr("config.folders_card")
         case .input: return tr("shell.config_input")
         case .advanced: return tr("shell.config_advanced")
+        case .diagnostics: return tr("detail.diagnostics")
         }
     }
 
@@ -27,6 +29,7 @@ enum ConfigCategory: String, CaseIterable, Identifiable {
         case .folders: return "folder.fill"
         case .input: return "keyboard.fill"
         case .advanced: return "wrench.and.screwdriver.fill"
+        case .diagnostics: return "stethoscope"
         }
     }
 
@@ -40,6 +43,7 @@ enum ConfigCategory: String, CaseIterable, Identifiable {
         case .folders: return .cyan
         case .input: return .green
         case .advanced: return .indigo
+        case .diagnostics: return .red
         }
     }
 
@@ -52,7 +56,8 @@ enum ConfigCategory: String, CaseIterable, Identifiable {
         case .appearance: return ["config.appearance_card", "config.appearance_footnote", "config.live_controls_desc", "config.live_controls_title", "config.mac_appearance_desc", "config.mac_appearance_title", "config.mac_file_dialogs_desc", "config.mac_file_dialogs_title", "config.mac_font_desc", "config.mac_font_title", "config.mac_icons_desc", "config.mac_icons_title", "config.mac_menu_bar_desc", "config.mac_menu_bar_title", "config.mac_menus_desc", "config.mac_menus_title", "config.mac_message_boxes_desc", "config.mac_message_boxes_title", "config.mac_pickers_desc", "config.mac_pickers_title", "config.mac_progress_desc", "config.mac_progress_title", "config.mac_shell_desc", "config.mac_shell_title", "config.native_troubleshooting_desc", "config.native_troubleshooting_title"]
         case .folders: return ["config.folder_keep_desc", "config.folder_keep_title", "config.folders_card", "config.folders_footnote"]
         case .input: return ["config.ds_bluetooth_desc", "config.ds_bluetooth_title", "config.ds_ds4_desc", "config.ds_ds4_title", "config.ds_edge_desc", "config.ds_edge_title", "config.ds_rumble_improved_desc", "config.ds_rumble_improved_title", "config.ds_trigger_l2_label", "config.ds_trigger_r2_label", "config.ds_trigger_replace_desc", "config.ds_trigger_replace_title", "config.ds_xinput_detail", "config.ds_xinput_label", "config.ds_xinput_pad_note", "config.dualsense_card", "config.dualsense_footnote", "config.keyboard_card", "config.left_opt_alt", "config.raw_mouse_desc", "config.raw_mouse_title", "config.right_opt_alt"]
-        case .advanced: return ["config.add_override", "config.debug_card", "config.debug_footnote", "config.debug_logging_desc", "config.debug_logging_title", "config.dll_overrides_card", "config.dll_overrides_footnote", "config.env_card", "config.env_footnote", "config.order_label", "config.remove_override", "config.streamline_log_desc", "config.streamline_log_title"]
+        case .advanced: return ["config.add_override", "config.dll_overrides_card", "config.dll_overrides_footnote", "config.env_card", "config.env_footnote", "config.order_label", "config.remove_override"]
+        case .diagnostics: return ["config.debug_card", "config.debug_footnote", "config.debug_logging_desc", "config.debug_logging_title", "config.hang_capture", "config.hang_card", "config.hang_desc", "config.hang_footnote", "config.hang_show", "config.streamline_log_desc", "config.streamline_log_title"]
         }
     }
 
@@ -693,6 +698,11 @@ struct ConfigurationTab: View {
                 EnvironmentEditor(variables: $draft.environment)
             }
 
+            }
+
+            if category == .diagnostics {
+            HangSnapshotCard(prefix: prefix)
+
             Card(title: l10n.tr("config.debug_card"), symbol: "ladybug",
                  footnote: l10n.tr("config.debug_footnote")) {
                 TextField("-all", text: $draft.debugChannels)
@@ -746,6 +756,7 @@ struct ConfigurationTab: View {
             Divider()
             triggerRow(label: l10n.tr("config.ds_trigger_r2_label"),
                        effect: $draft.dualSenseTriggerR2, strength: $draft.dualSenseTriggerR2Strength)
+            Divider()
             triggerRow(label: l10n.tr("config.ds_trigger_l2_label"),
                        effect: $draft.dualSenseTriggerL2, strength: $draft.dualSenseTriggerL2Strength)
             Toggle(isOn: $draft.dualSenseTriggerReplace) {
@@ -777,9 +788,18 @@ struct ConfigurationTab: View {
         }
     }
 
+    /// The effect menu is as wide as its longest choice, so with the strength menu beside it
+    /// there is no room left for the label: the two menus go on a line of their own under it.
     private func triggerRow(label: String, effect: Binding<DualSenseTriggerEffect>, strength: Binding<Int>) -> some View {
-        Row(label: label, detail: l10n.tr("config.ds_trigger_detail")) {
-            HStack(spacing: 8) {
+        VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(label)
+                Text(l10n.tr("config.ds_trigger_detail"))
+                    .font(.footnote).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            HStack(spacing: 12) {
+                Spacer(minLength: 0)
                 Picker(label, selection: effect) {
                     ForEach(DualSenseTriggerEffect.allCases, id: \.self) { Text($0.displayName).tag($0) }
                 }
@@ -792,6 +812,7 @@ struct ConfigurationTab: View {
                 .disabled(effect.wrappedValue == .off)
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .disabled(lacks(.dualSense))
     }
 
@@ -977,6 +998,48 @@ struct ShaderCacheCard: View {
             } label: { Image(systemName: "magnifyingglass") }
             .buttonStyle(.borderless)
             .help(l10n.tr("shadercache.show"))
+        }
+    }
+}
+
+/// Diagnostics: a hang snapshot of the prefix's frozen program (`HangSnapshot`). It acts at once
+/// (nothing to apply): the button works while something runs in the prefix and its runtime has
+/// the tool; its help says why when it does not.
+struct HangSnapshotCard: View {
+    @EnvironmentObject private var model: AppModel
+    @ObservedObject private var l10n = LanguageManager.shared
+    let prefix: Prefix
+
+    var body: some View {
+        let blocker = model.hangSnapshotBlocker(for: prefix)
+        let busy = model.busy[prefix.id] != nil
+        let folder = model.service.hangSnapshotFolder(for: prefix)
+        Card(title: l10n.tr("config.hang_card"), symbol: "waveform.path.ecg",
+             footnote: l10n.tr("config.hang_footnote")) {
+            Text(l10n.tr("config.hang_desc"))
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 8) {
+                Button {
+                    Task { await model.captureHangSnapshot(for: prefix) }
+                } label: {
+                    Label(l10n.tr("config.hang_capture"), systemImage: "camera.metering.matrix")
+                }
+                .fwProminentButton()
+                .disabled(blocker != nil || busy)
+                .help(blocker ?? l10n.tr("config.hang_desc"))
+                Button(l10n.tr("config.hang_show")) { NSWorkspace.shared.open(folder) }
+                    .fwButton()
+                    .disabled(!FileManager.default.fileExists(atPath: folder.path))
+                Spacer()
+                if busy { ProgressView().controlSize(.small) }
+            }
+            if let blocker {
+                Label(blocker, systemImage: "info.circle")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
         }
     }
 }

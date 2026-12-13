@@ -291,6 +291,8 @@ struct ProgramTile: View {
                 NSWorkspace.shared.open(logs)
             }
             Button(l10n.tr("context.collect_logs")) { Task { await model.collectLogs(for: prefix) } }
+            Button(l10n.tr("context.capture_hang_snapshot")) { Task { await model.captureHangSnapshot(for: prefix) } }
+                .disabled(model.hangSnapshotBlocker(for: prefix) != nil)
         }
         Divider()
         Button(l10n.tr("detail.remove_from_finewine"), role: .destructive) { confirmingRemoval = true }

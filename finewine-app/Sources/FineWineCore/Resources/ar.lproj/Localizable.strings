@@ -1330,3 +1330,18 @@
 "app.show" = "إظهار";
 "app.hide" = "إخفاء";
 "app.done" = "تم";
+
+/* Diagnostics: hang snapshot (HangSnapshot) */
+"config.hang_card" = "برنامج لا يستجيب";
+"config.hang_desc" = "عندما تتوقف لعبة أو برنامج عن الاستجابة، التقط لقطة التجمّد قبل فرض إنهائه. يوقف FineWine كل خيط من خيوطه لحظة واحدة، 20 مرة، ليرى الشيفرة التي يشغّلها ومن استدعاها، ويضيف عيّنة macOS قصيرة. يبقى البرنامج قيد التشغيل.";
+"config.hang_footnote" = "تُحفظ في سجلات هذه البادئة وتظهر في Finder؛ ويضيف جمع السجلات أحدث لقطتين. تذكر اللقطة ملفات البرنامج وعناوين الشيفرة التي كان عندها فقط، ولا شيء من مستنداتك.";
+"config.hang_capture" = "التقاط لقطة التجمّد";
+"config.hang_show" = "عرض اللقطات";
+"config.hang_not_running" = "لا شيء يعمل في هذه البادئة. التقط اللقطة والبرنامج المتجمّد ما زال مفتوحًا.";
+"config.hang_runtime_lacks" = "بيئة التشغيل “%@” لا تتضمن أداة لقطة التجمّد. بيئة تشغيل FineWine أحدث تتضمنها.";
+"config.hang_no_runtime" = "ليست لهذه البادئة بيئة تشغيل.";
+"context.capture_hang_snapshot" = "التقاط لقطة التجمّد";
+"splash.capturing_hang_snapshot" = "جارٍ التقاط لقطة التجمّد…";
+"dialog.err_hang_snapshot" = "تعذّر التقاط لقطة التجمّد";
+"error.hang_snapshot_missing" = "بيئة التشغيل “%@” لا تتضمن أداة لقطة التجمّد.";
+"error.hang_snapshot_not_running" = "لا شيء يعمل في هذه البادئة.";

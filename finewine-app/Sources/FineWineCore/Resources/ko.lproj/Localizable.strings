@@ -1329,3 +1329,18 @@
 "app.show" = "표시";
 "app.hide" = "숨기기";
 "app.done" = "완료";
+
+/* Diagnostics: hang snapshot (HangSnapshot) */
+"config.hang_card" = "응답 없는 프로그램";
+"config.hang_desc" = "게임이나 프로그램이 응답하지 않으면 강제 종료하기 전에 멈춤 스냅샷을 찍으세요. FineWine이 각 스레드를 잠깐씩 20번 멈춰 실행 중인 코드와 호출한 곳을 확인하고, 짧은 macOS 샘플을 함께 저장합니다. 프로그램은 계속 실행됩니다.";
+"config.hang_footnote" = "이 프리픽스의 로그에 저장되고 Finder에 표시됩니다. 로그 수집에는 최신 두 개가 포함됩니다. 스냅샷에는 프로그램의 파일과 코드 주소만 있고 문서 내용은 없습니다.";
+"config.hang_capture" = "멈춤 스냅샷 찍기";
+"config.hang_show" = "스냅샷 보기";
+"config.hang_not_running" = "이 프리픽스에서 실행 중인 것이 없습니다. 응답 없는 프로그램이 열려 있을 때 찍으세요.";
+"config.hang_runtime_lacks" = "런타임 “%@”에는 멈춤 스냅샷 도구가 없습니다. 최신 FineWine 런타임에 포함되어 있습니다.";
+"config.hang_no_runtime" = "이 프리픽스에는 런타임이 없습니다.";
+"context.capture_hang_snapshot" = "멈춤 스냅샷 찍기";
+"splash.capturing_hang_snapshot" = "멈춤 스냅샷을 찍는 중…";
+"dialog.err_hang_snapshot" = "멈춤 스냅샷을 찍을 수 없습니다";
+"error.hang_snapshot_missing" = "런타임 “%@”에는 멈춤 스냅샷 도구가 없습니다.";
+"error.hang_snapshot_not_running" = "이 프리픽스에서 실행 중인 것이 없습니다.";

@@ -196,6 +196,10 @@ For example an unsupported `launch-endfield.sh` start plus one from the launcher
 
 The memory-pressure freeze described in [14-performance-on-16gb-macs.md](14-performance-on-16gb-macs.md#the-memory-pressure-freeze). Force-quit, free memory, relaunch.
 
+### A game freezes for good (FineWine)
+
+While it is frozen, open the prefix's settings → **Diagnostics** and press **Take Hang Snapshot** (or choose it from the prefix's right-click menu); then use Collect Logs, which includes it. Without the app, run [`scripts/capture-hang.sh`](../scripts/capture-hang.sh). It saves a report on the Desktop that names the code each of the game's threads is in, which macOS's own sample cannot do for x64 games. Attach it to the issue together with the log bundle. Details: [58-hang-snapshot.md](project-information/58-hang-snapshot.md).
+
 ### Something else?
 
 Capture a failure log with [`scripts/01-capture-failure.sh`](../scripts/01-capture-failure.sh) and open an issue. How the capture loop was used to find the original failure: [10-milestone-1-results.md](project-information/10-milestone-1-results.md).

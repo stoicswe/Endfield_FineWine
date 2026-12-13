@@ -1329,3 +1329,18 @@
 "app.show" = "表示";
 "app.hide" = "非表示";
 "app.done" = "完了";
+
+/* Diagnostics: hang snapshot (HangSnapshot) */
+"config.hang_card" = "応答しないプログラム";
+"config.hang_desc" = "ゲームやプログラムが応答しなくなったら、強制終了する前にハングスナップショットを撮ってください。FineWine は各スレッドを一瞬ずつ 20 回停止して、実行中のコードと呼び出し元を調べ、短い macOS サンプルを添えます。プログラムは動き続けます。";
+"config.hang_footnote" = "このプレフィックスのログに保存され、Finder に表示されます。「ログを収集」には最新の 2 つが含まれます。スナップショットにはプログラムのファイルとコードのアドレスだけが含まれ、書類の内容は含まれません。";
+"config.hang_capture" = "ハングスナップショットを撮る";
+"config.hang_show" = "スナップショットを表示";
+"config.hang_not_running" = "このプレフィックスでは何も実行されていません。応答しないプログラムが開いているうちに撮ってください。";
+"config.hang_runtime_lacks" = "ランタイム「%@」にはハングスナップショットのツールがありません。新しい FineWine ランタイムに含まれています。";
+"config.hang_no_runtime" = "このプレフィックスにはランタイムがありません。";
+"context.capture_hang_snapshot" = "ハングスナップショットを撮る";
+"splash.capturing_hang_snapshot" = "ハングスナップショットを撮っています…";
+"dialog.err_hang_snapshot" = "ハングスナップショットを撮れませんでした";
+"error.hang_snapshot_missing" = "ランタイム「%@」にはハングスナップショットのツールがありません。";
+"error.hang_snapshot_not_running" = "このプレフィックスでは何も実行されていません。";

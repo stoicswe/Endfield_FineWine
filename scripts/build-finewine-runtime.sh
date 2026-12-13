@@ -446,6 +446,9 @@ JSON
   "$REPO/scripts/lib/build-notification-helper.sh" "$OUT" "$MACOS_MIN" || die "could not build the notification helper"
   # The program that answers Call of Duty's start-up questions (runtime-extras/dialog-answerer).
   "$REPO/scripts/build-dialog-answerer.sh" "$OUT" || die "could not build the dialog answerer"
+  # The tool that names where a frozen program's threads are (runtime-extras/hang-snapshot,
+  # run by scripts/capture-hang.sh).
+  "$REPO/scripts/build-hang-snapshot.sh" "$OUT" || die "could not build the hang snapshot"
   # The stand-in for Paradox's dowser.exe, which cannot load on macOS ARM64 (runtime-extras/paradox-dowser).
   "$REPO/scripts/build-paradox-dowser.sh" "$OUT" || die "could not build the Paradox dowser stand-in"
   # Wine Mono, Wine's .NET Framework, which installers' .NET custom actions and .NET programs need.
