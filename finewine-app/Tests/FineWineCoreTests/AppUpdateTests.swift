@@ -237,6 +237,20 @@ final class AppUpdateTests: XCTestCase {
         XCTAssertThrowsError(try UpdateInstaller.unpack(zip: junk, into: home.appendingPathComponent("w3")) { _ in })
     }
 
+    func testSignatureErrorMessageDetectsBlockedOrMissingResources() {
+        let perm = UpdateInstaller.signatureErrorMessage(codesignOutput: "/tmp/FineWine.app: Operation not permitted")
+        XCTAssertTrue(perm.contains("Operation not permitted"))
+        XCTAssertTrue(perm.contains("antivirus") || perm.contains("real-time scanning"))
+
+        let missing = UpdateInstaller.signatureErrorMessage(codesignOutput: "/tmp/FineWine.app: a sealed resource is missing or invalid\nfile missing: .../cryptxml.dll")
+        XCTAssertTrue(missing.contains("a sealed resource is missing or invalid"))
+        XCTAssertTrue(missing.contains("antivirus") || missing.contains("real-time scanning"))
+
+        let generic = UpdateInstaller.signatureErrorMessage(codesignOutput: "invalid signature (code or signature have been modified)")
+        XCTAssertTrue(generic.contains("invalid signature"))
+        XCTAssertFalse(generic.contains("antivirus"))
+    }
+
     // MARK: Release notes
 
     func testReleaseNotesAreSplitIntoBlocks() {
