@@ -370,13 +370,26 @@ public enum UpdateInstaller {
         }
         log(tr("update.log_checking_signature"))
         let sign = try run("/usr/bin/codesign", ["--verify", "--deep", "--strict", app.path])
-        guard sign.status == 0 else { throw FineWineError(tr("update.err_signature", sign.output)) }
+        guard sign.status == 0 else { throw FineWineError(signatureErrorMessage(codesignOutput: sign.output)) }
         // It came from FineWine's own download, not through a browser: nothing to be asked about.
         _ = try? run("/usr/bin/xattr", ["-dr", "com.apple.quarantine", app.path])
         let version = bundle.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
         let commit = (bundle.infoDictionary?["FineWineCommit"] as? String).map { String($0.prefix(8)) } ?? ""
         log(tr("update.log_unpacked", commit.isEmpty ? version : "\(version) (\(commit))"))
         return app
+    }
+
+    /// Formats a `codesign --verify` failure, adding a hint when security or antivirus software
+    /// appears to have blocked or quarantined files inside the unpacked bundle.
+    public static func signatureErrorMessage(codesignOutput: String) -> String {
+        let lower = codesignOutput.lowercased()
+        let likelyBlocked = lower.contains("operation not permitted")
+            || lower.contains("a sealed resource is missing or invalid")
+            || lower.contains("file missing:")
+        if likelyBlocked {
+            return tr("update.err_signature_blocked", codesignOutput)
+        }
+        return tr("update.err_signature", codesignOutput)
     }
 
     /// Puts `newApp` where `installed` is. The old app is moved aside first and put back if the

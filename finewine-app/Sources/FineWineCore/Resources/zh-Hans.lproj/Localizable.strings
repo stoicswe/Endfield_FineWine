@@ -673,6 +673,7 @@
 "update.err_wrong_app" = "下载内容不是 FineWine（而是 %@）。";
 "update.err_needs_macos" = "此更新需要 macOS %@ 或更高版本。";
 "update.err_signature" = "更新的签名不完整：%@";
+"update.err_signature_blocked" = "更新的签名校验失败（%@）。此 Mac 上的安全或杀毒软件可能在解压期间拦截或隔离了 Wine 的 Windows 文件——请尝试将 FineWine 添加到实时扫描排除列表，或在更新时暂时关闭扫描。";
 "update.err_not_writable" = "FineWine 无法写入 %@。请将 FineWine 移到你可以修改的文件夹（例如“应用程序”），或从发布页面手动安装更新。";
 "update.err_replace" = "无法将新版本放置到位：%@。你原来的版本已恢复原位。";
 "update.err_not_an_app" = "这份 FineWine 不是作为应用运行的，因此无法替换自身。";

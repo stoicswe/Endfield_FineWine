@@ -674,6 +674,7 @@
 "update.err_wrong_app" = "The download is not FineWine (it is %@).";
 "update.err_needs_macos" = "This update needs macOS %@ or later.";
 "update.err_signature" = "The update's signature is not intact: %@";
+"update.err_signature_blocked" = "The update's signature check failed (%@). Security or antivirus software on this Mac may be blocking or quarantining Wine's Windows files during unpack—try excluding FineWine from real-time scanning or pausing it while updating.";
 "update.err_not_writable" = "FineWine cannot write to %@. Move FineWine to a folder you can change, such as Applications, or install the update by hand from the releases page.";
 "update.err_replace" = "The new version could not be put in place: %@. The version you had is back where it was.";
 "update.err_not_an_app" = "This copy of FineWine is not running from an app, so it cannot replace itself.";

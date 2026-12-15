@@ -673,6 +673,7 @@
 "update.err_wrong_app" = "다운로드가 FineWine이 아닙니다(%@입니다).";
 "update.err_needs_macos" = "이 업데이트에는 macOS %@ 이상이 필요합니다.";
 "update.err_signature" = "업데이트의 서명이 온전하지 않습니다: %@";
+"update.err_signature_blocked" = "업데이트 서명 확인에 실패했습니다(%@). 이 Mac의 보안 또는 백신 소프트웨어가 압축 해제 중 Wine의 Windows 파일을 차단하거나 격리하고 있을 수 있습니다. 실시간 검사 예외에 FineWine을 추가하거나 업데이트하는 동안 검사를 일시 중지해 보세요.";
 "update.err_not_writable" = "FineWine이 %@에 쓸 수 없습니다. FineWine을 응용 프로그램처럼 변경할 수 있는 폴더로 옮기거나, 릴리스 페이지에서 직접 설치하세요.";
 "update.err_replace" = "새 버전을 제자리에 둘 수 없습니다: %@. 사용하던 버전은 원래 자리로 돌아왔습니다.";
 "update.err_not_an_app" = "이 FineWine은 앱으로 실행되고 있지 않아 스스로를 교체할 수 없습니다.";
