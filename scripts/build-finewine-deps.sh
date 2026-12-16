@@ -50,6 +50,39 @@ die(){ echo "ERROR: $*" >&2; exit 1; }
 case "$BUILD_DIR" in *[[:space:]]*) die "the build folder's path has a space in it ($BUILD_DIR); FFmpeg cannot be built there" ;; esac
 mkdir -p "$BUILD_DIR"; : > "$LOG"
 
+# The libraries' text files (pkg-config .pc files, libtool .la files, scripts) name the folder
+# they were built into. A built folder that has moved since (a moved checkout, or CI's cache
+# restored after the repository was renamed, which moves the runner's workspace) would send a
+# later build, such as gst-libav after FFmpeg is rebuilt, to headers that are no longer there.
+# So the old path is replaced by the current one in every text file that has it.
+if [ -d "$PREFIX/lib/pkgconfig" ]; then
+  old_prefix="$(cat "$PREFIX/.prefix" 2>/dev/null || true)"
+  if [ -z "$old_prefix" ]; then
+    for pc in "$PREFIX"/lib/pkgconfig/*.pc; do
+      [ -f "$pc" ] && old_prefix="$(sed -n 's/^prefix=//p' "$pc")"; break
+    done
+  fi
+  if [ -n "$old_prefix" ] && [ "$old_prefix" != "$PREFIX" ]; then
+    log "Moving the built libraries from $old_prefix to $PREFIX"
+    { grep -rlIF -- "$old_prefix" "$PREFIX" || true; } | while IFS= read -r f; do
+      OLD="$old_prefix" NEW="$PREFIX" perl -pi -e 's/\Q$ENV{OLD}\E/$ENV{NEW}/g' "$f"
+    done
+    # The libraries name themselves and each other by full path too (see "Install names" below),
+    # and the tools in bin, which later builds may run, load them by those paths.
+    for f in "$PREFIX"/lib/*.dylib "$PREFIX"/lib/gstreamer-1.0/*.dylib "$PREFIX"/bin/*; do
+      [ -f "$f" ] && [ ! -L "$f" ] || continue
+      file -b "$f" | grep -q Mach-O || continue
+      id="$(otool -D "$f" | sed -n 2p)"
+      case "$id" in "$old_prefix"/*) install_name_tool -id "$PREFIX${id#"$old_prefix"}" "$f" 2>/dev/null ;; esac
+      { otool -L "$f" | awk 'NR>1{print $1}' | grep -F -- "$old_prefix/" || true; } | while IFS= read -r dep; do
+        install_name_tool -change "$dep" "$PREFIX${dep#"$old_prefix"}" "$f" 2>/dev/null
+      done
+      codesign --force --sign - "$f" 2>/dev/null
+    done
+  fi
+  printf '%s' "$PREFIX" > "$PREFIX/.prefix"
+fi
+
 if [ ! -f "$ARCHIVE" ]; then
   log "Downloading CrossOver's source archive $CROSSOVER_SOURCES_VERSION"
   curl -fsSL -o "$ARCHIVE.part" "$URL" || die "download failed: $URL"
@@ -74,7 +107,8 @@ if [ ! -d "$SRC/sources/gnutls" ] || [ ! -d "$SRC/sources/freetype" ] || [ ! -d 
   tar xzf "$NETTLE_ARCHIVE" -C "$SRC"
 fi
 
-run(){ local what="$1"; shift; echo "  $what"; "$@" >>"$LOG" 2>&1 || die "$what failed, see $LOG"; }
+# On a failure the end of the log is shown too: on CI the log file is gone with the runner.
+run(){ local what="$1"; shift; echo "  $what"; "$@" >>"$LOG" 2>&1 || { tail -n 60 "$LOG" >&2; die "$what failed, see $LOG"; }; }
 
 build_autotools(){   # <name> <source folder> <configure arguments...>
   local name="$1" dir="$2"; shift 2
