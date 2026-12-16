@@ -118,8 +118,13 @@ final class RedistributableInstallerTests: XCTestCase {
         XCTAssertTrue(installPlan.arguments.contains("/quiet"))
         XCTAssertTrue(installPlan.arguments.contains("/norestart"))
 
-        XCTAssertEqual(updated.metadata.settings.dllOverrides.count, 1)
-        XCTAssertEqual(updated.metadata.settings.dllOverrides.first?.order, .native)
+        XCTAssertEqual(updated.metadata.settings.dllOverrides.count, 2)
+        XCTAssertEqual(updated.metadata.settings.dllOverrides.first {
+            DLLOverride.normalizedName($0.name) == "msvcp140"
+        }?.order, .native)
+        XCTAssertEqual(updated.metadata.settings.dllOverrides.first {
+            DLLOverride.normalizedName($0.name) == "vcruntime140_1"
+        }?.order, .nativeThenBuiltin)
     }
 
     func testInstallRedistributableAcceptsRebootAndAlreadyInstalledExitCodes() throws {

@@ -396,9 +396,10 @@ public struct PrefixService {
         progress?(tr("splash.redist_installing", package.shortName))
         let planner = try self.planner(for: prefix)
         refreshEmulator(in: prefix, from: planner.runtime)
+        let args = isRedistributableInstalled(package, in: prefix) ? package.repairArguments : package.silentArguments
         let plan = try planner.plan(
             forExecutableAt: installerURL,
-            arguments: package.silentArguments,
+            arguments: args,
             extraEnvironment: [RedistributableInstaller.noStandInVariable: "1"]
         )
         let result = try runner.run(plan)
@@ -410,12 +411,17 @@ public struct PrefixService {
             throw FineWineError(tr("error.redist_failed_detail", package.displayName, result.status, detail))
         }
 
-        // Microsoft's vc_redist.x64.exe (14.44+) writes Aarch64/ARM64X DLLs into system32 that
-        // x64 processes under FEX cannot load. Restore Wine's ARM64EC built-in copies over any
-        // matching DLLs while keeping the registry keys and extra files the installer wrote.
+        // Restore Wine's ARM64EC built-in copies for core VC++ DLLs while keeping Microsoft's
+        // vcruntime140_1.dll on disk and overridden to native,builtin for UE5 version checks.
         restoreBuiltinRedistDLLs(in: prefix, from: runtime, for: package)
 
-        return prefix
+        var updated = prefix
+        let merged = RedistributableInstaller.mergedDLLOverrides(updated.metadata.settings.dllOverrides, for: package)
+        if merged != updated.metadata.settings.dllOverrides {
+            updated.metadata.settings.dllOverrides = merged
+            updated = try applySettings(to: updated)
+        }
+        return updated
     }
 
     private func restoreBuiltinRedistDLLs(in prefix: Prefix, from runtime: WineRuntime, for package: RedistributablePackage) {
@@ -423,7 +429,7 @@ public struct PrefixService {
         let runtimeDLLs = runtime.root.appendingPathComponent("lib/wine/aarch64-windows", isDirectory: true)
         let system32 = prefix.directory.appendingPathComponent("drive_c/windows/system32", isDirectory: true)
         guard fm.fileExists(atPath: runtimeDLLs.path), fm.fileExists(atPath: system32.path) else { return }
-        for name in package.dllOverrideNames {
+        for name in package.builtinRetainedDLLNames {
             let fileName = "\(name).dll"
             let source = runtimeDLLs.appendingPathComponent(fileName)
             let target = system32.appendingPathComponent(fileName)

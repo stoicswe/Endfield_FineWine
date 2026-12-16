@@ -38,6 +38,9 @@ public enum RedistributablePackage: String, CaseIterable, Identifiable, Sendable
     /// Arguments for a silent, unattended WiX Burn installation with no simulated reboot.
     public var silentArguments: [String] { ["/install", "/quiet", "/norestart"] }
 
+    /// Arguments for repairing/reinstalling an already-registered WiX Burn package.
+    public var repairArguments: [String] { ["/repair", "/quiet", "/norestart"] }
+
     /// Arguments for a passive (progress-only) WiX Burn installation with no simulated reboot.
     public var passiveArguments: [String] { ["/install", "/passive", "/norestart"] }
 
@@ -45,23 +48,24 @@ public enum RedistributablePackage: String, CaseIterable, Identifiable, Sendable
     /// 1638 = same or newer version already installed).
     public static let acceptableExitCodes: Set<Int32> = [0, 3010, 1638]
 
-    /// Visual C++ 2015–2022 runtime DLLs that should prefer the installed Microsoft copy over
-    /// Wine's built-in one when present.
+    /// Visual C++ 2015–2022 DLLs that should prefer the installed Microsoft copy (`native,builtin`)
+    /// so version checks (such as Unreal Engine's `vcruntime140_1.dll` check) see Microsoft's
+    /// version info, while keeping core `msvcp140`/`vcruntime140` on Wine's ARM64EC builtins.
     public var dllOverrideNames: [String] {
+        ["vcruntime140_1"]
+    }
+
+    /// Core VC++ DLLs where Wine's ARM64EC built-in copies should be kept in `system32`.
+    public var builtinRetainedDLLNames: [String] {
         [
             "concrt140",
-            "mfc140",
-            "mfc140u",
             "msvcp140",
             "msvcp140_1",
             "msvcp140_2",
             "msvcp140_atomic_wait",
             "msvcp140_codecvt_ids",
-            "vccorlib140",
             "vcomp140",
             "vcruntime140",
-            "vcruntime140_1",
-            "vcruntime140_threads",
         ]
     }
 
