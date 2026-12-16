@@ -1,0 +1,43 @@
+frontend: an instruction running into a page it cannot read reports that page (FineWine)
+
+Local patch. FEX does not accept AI-written code: this is not to be sent upstream.
+
+When an instruction begins in executable memory and runs into memory that is not, the decoder
+reads the bytes it cannot fetch as 0 and marks the instruction as partly decoded, so the fault is
+raised at the first byte it could not read. That only worked when decoding reached its end: the
+instruction length is recorded there. A made-up 0 that turns the instruction into an invalid
+opcode stops decoding early, the length stayed 0, the instruction counted as not executable at
+all, and the access violation named the instruction's first byte.
+
+Windows names the first inaccessible byte. Silver Palace's protector decrypts code a page at a
+time from its access violation handler, using that address. Entering the world, an instruction at
+0x144924FFE ran into the still-encrypted page at 0x144925000; the handler was told 0x144924FFE,
+whose page it had already decrypted, did nothing and resumed, and the main thread faulted on the
+same instruction forever (one core at 100%, millions of "NoExec instruction in entry block").
+
+DecodeInstruction now records the bytes read so far as the length when an unreadable byte ended
+the decode early, so the instruction is reported as partly decoded at the right address. The
+length limit (15 bytes) is not an unreadable byte and keeps the old report. Both front ends.
+
+diff --git a/FEXCore/Source/Interface/Core/Frontend.cpp b/FEXCore/Source/Interface/Core/Frontend.cpp
+index c445fd7..629e27e 100644
+--- a/FEXCore/Source/Interface/Core/Frontend.cpp
++++ b/FEXCore/Source/Interface/Core/Frontend.cpp
+@@ -1177,6 +1177,17 @@ Decoder::DecodedBlockStatus Decoder::DecodeInstruction(uint64_t PC) {
+     // A decode error can be caused by substituting zero for an inaccessible
+     // instruction byte, so the instruction fetch fault takes priority.
+     if (HitNonExecutableRange) {
++      // FineWine: InstSize is only recorded when decoding reaches its end. The 0 that stands in
++      // for an unreadable byte can make decoding stop earlier (an invalid opcode), which left
++      // InstSize at 0 and reported the fault at the start of the instruction. An instruction that
++      // begins in an executable page and runs into a page that is not must report the first byte
++      // it could not read, as Windows does: a protector that unlocks the faulting page otherwise
++      // unlocks the first page again, which is already unlocked, and the fault repeats forever.
++      // InstructionSize stops at the first unreadable byte (ReadByte and ReadData only count bytes
++      // they read); the length limit is not an unreadable byte, so it keeps the old report.
++      if (DecodeInst->InstSize == 0 && InstructionSize < MAX_INST_SIZE) {
++        DecodeInst->InstSize = InstructionSize;
++      }
+       return DecodeInst->InstSize ? DecodedBlockStatus::PARTIAL_DECODE_INST : DecodedBlockStatus::NOEXEC_INST;
+     }
+ 
