@@ -43,6 +43,8 @@ public enum RuntimeCapability: String, CaseIterable, Codable, Sendable {
     /// FineWine's FEX and the settings it reads (`FEX_*`).
     case emulator
     case zeroPages
+    /// Calling an anti-cheat kernel driver's callbacks, with a switch to stop it (runtime patch 0150).
+    case aceCallbacks
     /// Windows icons redrawn in the Mac's shape for the Dock.
     case macIcons
     /// The Mac's open and save panels in place of Wine's file dialogs.

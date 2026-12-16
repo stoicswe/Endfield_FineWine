@@ -505,6 +505,11 @@ struct ConfigurationTab: View {
                     Text(l10n.tr("config.hide_wine_desc"))
                 }
                 .disabled(lacks(.compatSwitches))
+                Toggle(isOn: $draft.aceKernelCallbacks) {
+                    Text(l10n.tr("config.ace_callbacks_title"))
+                    Text(l10n.tr("config.ace_callbacks_desc"))
+                }
+                .disabled(lacks(.aceCallbacks))
                 Divider()
                 Toggle(isOn: $draft.metalHUD) {
                     Text(l10n.tr("config.metal_hud_title"))
@@ -549,6 +554,18 @@ struct ConfigurationTab: View {
                 Toggle(isOn: $draft.fastX87) {
                     Text(l10n.tr("config.fast_x87_title"))
                     Text(l10n.tr("config.fast_x87_desc"))
+                }
+                .disabled(lacks(.emulator))
+                Divider()
+                Toggle(isOn: $draft.checkRewrittenCode) {
+                    Text(l10n.tr("config.check_code_title"))
+                    Text(l10n.tr("config.check_code_desc"))
+                }
+                .disabled(lacks(.emulator))
+                Divider()
+                Toggle(isOn: $draft.translateSingleBlocks) {
+                    Text(l10n.tr("config.single_blocks_title"))
+                    Text(l10n.tr("config.single_blocks_desc"))
                 }
                 .disabled(lacks(.emulator))
                 Divider()

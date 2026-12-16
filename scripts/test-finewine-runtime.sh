@@ -12,6 +12,8 @@
 #      (tests/runtime/hang-target.c, runtime-extras/hang-snapshot)
 #   4c. writes a memory log when asked: large allocations with their caller, and totals
 #      (tests/runtime/memtrace.c)
+#   4c2. enforces 4K no-access pages of a program's image inside 16K host pages
+#      (tests/runtime/precise-pages.c)
 #   4d. never runs x86 code in its old form after a program rewrote it without notice
 #      (tests/runtime/code-rewrite-silent.c)
 #   5. creates a Vulkan device and renders with Direct3D 12, both through MoltenVK, from ARM64 and
@@ -185,6 +187,15 @@ else
       *) fail "decommitted memory kept its contents (ARM64: '$one', x64: '$two')" ;; esac
   else
     fail "could not build tests/runtime/decommit.c"; tail -n 3 "$WORK/decommit-build.log"
+  fi
+  if "$MINGW" -O1 -o "$WORK/precise-pages-x64.exe" "$REPO/tests/runtime/precise-pages.c" >"$WORK/precise-pages-build.log" 2>&1 \
+     && "$MINGWA" -O1 -o "$WORK/precise-pages-arm64.exe" "$REPO/tests/runtime/precise-pages.c" >>"$WORK/precise-pages-build.log" 2>&1; then
+    one="$("$RT/bin/wine" "$WORK/precise-pages-arm64.exe" </dev/null 2>/dev/null | tr -d '\r' | tail -n 1)"
+    two="$("$RT/bin/wine" "$WORK/precise-pages-x64.exe" </dev/null 2>/dev/null | tr -d '\r' | tail -n 1)"
+    case "$one|$two" in "precise-pages: ok|precise-pages: ok") pass "a 4K no-access page of a program's image faults inside a 16K host page; its neighbours keep working: ARM64 and x64" ;;
+      *) fail "4K no-access pages of an image are not enforced (ARM64: '$one', x64: '$two')" ;; esac
+  else
+    fail "could not build tests/runtime/precise-pages.c"; tail -n 3 "$WORK/precise-pages-build.log"
   fi
   # Each x64 thread gets an emulator stack above 4 GB, past macOS's own mappings. Finding room
   # for it stepped over those 64K at a time: 300 threads took 420 seconds, with all other memory

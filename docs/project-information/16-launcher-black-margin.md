@@ -148,3 +148,15 @@ The last row was measured with no registry setting in the bottle, so the patched
 
 Dragging, resizing, minimising, the launcher's settings dialogs, and machines other than the one
 this was developed on.
+
+## FineWine runtime: OpenGL launchers (runtime patch 0149)
+
+The FineWine runtime carries the fix as runtime patch 0026, but that only covered the Direct3D
+path (DXMT's Metal layers). The Silver Palace launcher (2026-12-16) is a Qt 6 Widgets app with a
+`QOpenGLWidget`, so Qt composites the whole window with OpenGL. It asks for blur behind and is
+marked, but its CGL surface stayed opaque and the window surface was still drawn behind it,
+so the margin came out black. Runtime patch 0149 does for OpenGL what 0026 does for Metal: the
+OpenGL contexts on a marked window's views get surface opacity 0, and the window surface is not
+drawn once an OpenGL view exists below the content view. These are the two things the CrossOver
+ARM shim had to fix for the Gryphline launcher on OpenGL. Not yet checked against the launcher
+by hand.

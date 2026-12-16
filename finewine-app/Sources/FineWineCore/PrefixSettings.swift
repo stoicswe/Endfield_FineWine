@@ -426,6 +426,20 @@ public struct PrefixSettings: Codable, Equatable, Sendable {
     /// each piece of translated code each thread has run, gigabytes in a large game with many
     /// threads. On by default since v2.1; can be turned off if a game stutters more or misbehaves.
     public var compactBlockRecords: Bool = true
+    /// Have the x64 emulator check, before running translated code, that the code it came from
+    /// has not been rewritten (`FEX_SMCCHECKS=full`). Off, it notices rewrites by write-protecting
+    /// the pages it translated, which a protector that decrypts or patches game code as it runs
+    /// can slip past. Slower; for games that crash or exit silently soon after starting.
+    public var checkRewrittenCode: Bool = false
+    /// Have the x64 emulator translate one block of code at a time instead of joining blocks
+    /// that follow each other (`FEX_MULTIBLOCK=0`). Slower; for games whose protection jumps into
+    /// the middle of code.
+    public var translateSingleBlocks: Bool = false
+    /// Call the callbacks an anti-cheat (ACE) kernel driver registers, as Windows does (runtime
+    /// patch 0150; off sets `FINEWINE_ACE_CALLBACKS=0`). ACE-CORE in Arknights: Endfield needs
+    /// them; they do nothing unless a driver registers some. Off gives upstream Wine's behaviour
+    /// (registered, never called), for a game whose anti-cheat does worse with them.
+    public var aceKernelCallbacks: Bool = true
     /// Keep the GPU code of the pipelines KosmicKrisp builds in an archive in the prefix
     /// (KosmicKrisp patch 0036, `FW_KK_PIPELINE_ARCHIVE_DIR`), so that the next start finds it
     /// there instead of having Metal compile it again. Beside Metal's own cache, which is shared
@@ -686,6 +700,9 @@ public struct PrefixSettings: Codable, Equatable, Sendable {
         hideHypervisor = try c.decodeIfPresent(Bool.self, forKey: .hideHypervisor) ?? d.hideHypervisor
         zeroPages = try c.decodeIfPresent(Bool.self, forKey: .zeroPages) ?? d.zeroPages
         compactBlockRecords = try c.decodeIfPresent(Bool.self, forKey: .compactBlockRecords) ?? d.compactBlockRecords
+        checkRewrittenCode = try c.decodeIfPresent(Bool.self, forKey: .checkRewrittenCode) ?? d.checkRewrittenCode
+        translateSingleBlocks = try c.decodeIfPresent(Bool.self, forKey: .translateSingleBlocks) ?? d.translateSingleBlocks
+        aceKernelCallbacks = try c.decodeIfPresent(Bool.self, forKey: .aceKernelCallbacks) ?? d.aceKernelCallbacks
         metalPipelineArchive = try c.decodeIfPresent(Bool.self, forKey: .metalPipelineArchive) ?? d.metalPipelineArchive
         tuneShaderCompilation = try c.decodeIfPresent(Bool.self, forKey: .tuneShaderCompilation) ?? d.tuneShaderCompilation
         skipUnrealShaderSetup = try c.decodeIfPresent(Bool.self, forKey: .skipUnrealShaderSetup) ?? d.skipUnrealShaderSetup
@@ -942,6 +959,9 @@ public struct PrefixSettings: Codable, Equatable, Sendable {
         if has(.emulator), hideHypervisor { out.append(("FEX_HIDEHYPERVISORBIT", "1")) }
         if has(.zeroPages), zeroPages { out.append(("FINEWINE_ZERO_PAGES", "1")) }
         if has(.emulator), compactBlockRecords { out.append(("FEX_COMPACTBLOCKRECORDS", "1")) }
+        if has(.emulator), checkRewrittenCode { out.append(("FEX_SMCCHECKS", "full")) }
+        if has(.emulator), translateSingleBlocks { out.append(("FEX_MULTIBLOCK", "0")) }
+        if has(.aceCallbacks), !aceKernelCallbacks { out.append(("FINEWINE_ACE_CALLBACKS", "0")) }
         if has(.emulator), fastX87 { out.append(("FEX_X87REDUCEDPRECISION", "1")) }
         if has(.rawMouse), rawMouse { out.append(("FINEWINE_RAW_MOUSE", "1")) }
         if has(.audioDevicePeriod), !matchAudioDevicePeriod { out.append(("FINEWINE_AUDIO_DEVICE_PERIOD", "0")) }

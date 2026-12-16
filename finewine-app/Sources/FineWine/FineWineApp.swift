@@ -66,6 +66,8 @@ struct FineWineApp: App {
         }
         .defaultSize(width: 640, height: 570)
         .windowResizability(.contentMinSize)
+        // Not a window for opened files or links (see the manager window).
+        .handlesExternalEvents(matching: [])
         .commandsRemoved()
 
         Window(CrossOverTool.efmi.title, id: "efmi-tools") {
@@ -73,6 +75,8 @@ struct FineWineApp: App {
         }
         .defaultSize(width: 640, height: 570)
         .windowResizability(.contentMinSize)
+        // Not a window for opened files or links (see the manager window).
+        .handlesExternalEvents(matching: [])
         .commandsRemoved()
 
         Window(CrossOverTool.notProton.title, id: "notproton-tools") {
@@ -80,6 +84,8 @@ struct FineWineApp: App {
         }
         .defaultSize(width: 640, height: 510)
         .windowResizability(.contentMinSize)
+        // Not a window for opened files or links (see the manager window).
+        .handlesExternalEvents(matching: [])
         .commandsRemoved()
 
         Window(CrossOverTool.metalHUD.title, id: "metal-hud") {
@@ -87,6 +93,8 @@ struct FineWineApp: App {
         }
         .defaultSize(width: 640, height: 460)
         .windowResizability(.contentMinSize)
+        // Not a window for opened files or links (see the manager window).
+        .handlesExternalEvents(matching: [])
         .commandsRemoved()
 
         Settings {

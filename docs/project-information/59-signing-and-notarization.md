@@ -93,7 +93,9 @@ restricted, and FineWine does not use it; see 20.)
 
 Add these repository secrets (Settings › Secrets and variables › Actions). With none of them a
 build is ad-hoc as before; with only the first two it is signed but not notarized (the job
-warns).
+warns). If the certificate secret holds no Developer ID Application identity (an Apple
+Development certificate, say), the build is ad hoc and not notarized too, and the job warns,
+naming the identities it did find: such a signature would not pass Gatekeeper.
 
 | Secret | What |
 |---|---|

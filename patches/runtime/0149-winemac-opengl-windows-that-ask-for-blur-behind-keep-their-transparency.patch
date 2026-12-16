@@ -1,0 +1,77 @@
+winemac: OpenGL windows that ask for blur behind keep their transparency
+
+Patch 0026 has the window server composite the alpha of a window that asked for "blur behind"
+(DwmEnableBlurBehindWindow), which is how a launcher gets a rounded or translucent window, but
+it only made the window's Metal views non-opaque: the Direct3D path through DXMT. A launcher
+that draws with OpenGL kept a black margin around its window. Seen with the Silver Palace
+launcher (Qt 6 Widgets with a QOpenGLWidget, so Qt composites the whole window with OpenGL and
+asks for blur behind for its translucent window).
+
+Two things stayed opaque, the same two the CrossOver ARM shim (patches/ARM/winemac-shim/fwalpha.m)
+had to fix there:
+
+- The OpenGL surface. A CGL surface is opaque unless its surface opacity is 0, which Wine only
+  sets for OpenGLSurfaceMode=transparent, for every context. In a window that composites its
+  alpha, each OpenGL context on its views now gets opacity 0, when it is added and when the
+  window starts or stops compositing; elsewhere it stays as before.
+- The window surface behind it, which has no alpha. It is no longer drawn once an OpenGL view
+  is below the content view, as 0026 already does for a Metal view.
+
+Generated-by: LLM
+
+diff --git a/dlls/winemac.drv/cocoa_window.m b/dlls/winemac.drv/cocoa_window.m
+index 551a8f0..f73109f 100644
+--- a/dlls/winemac.drv/cocoa_window.m
++++ b/dlls/winemac.drv/cocoa_window.m
+@@ -459,7 +459,7 @@ - (void) updateLayer
+ 
+         /* FineWine: the window surface sits behind the Metal view and has no alpha, so it
+          * would show (white) wherever the swap chain's picture is transparent. */
+-        if (window.compositesAlpha && [self hasMetalDescendant])
++        if (window.compositesAlpha && ([self hasMetalDescendant] || [self hasGLDescendant]))
+         {
+             layer.contents = nil;
+             return;
+@@ -540,9 +540,34 @@ - (void) addGLContext:(WineOpenGLContext*)context
+         _everHadGLContext = YES;
+         if (!hadContext)
+             [self invalidateHasGLDescendant];
++        if (((WineWindow*)self.window).compositesAlpha)
++        {
++            [self updateGLSurfaceOpacity:context];
++            [[self.window contentView] setNeedsDisplay:YES];
++        }
+         [(WineWindow*)[self window] updateForGLSubviews];
+     }
+ 
++    /* FineWine (runtime patch 0149): an OpenGL surface is opaque unless told otherwise. In a
++     * window that composites its alpha (it asked for "blur behind"; see
++     * macdrv_window_composite_alpha) it is made non-opaque, so the window server blends the
++     * alpha OpenGL draws, as it does for a Metal layer. Otherwise it stays as Wine's
++     * OpenGLSurfaceMode setting has it. */
++    - (void) updateGLSurfaceOpacity:(WineOpenGLContext*)context
++    {
++        GLint opacity = (((WineWindow*)self.window).compositesAlpha ||
++                         gl_surface_mode == GL_SURFACE_IN_FRONT_TRANSPARENT) ? 0 : 1;
++        [context setValues:&opacity forParameter:NSOpenGLContextParameterSurfaceOpacity];
++    }
++
++    - (void) updateGLSurfaceOpacities
++    {
++        for (WineOpenGLContext* context in glContexts)
++            [self updateGLSurfaceOpacity:context];
++        for (WineOpenGLContext* context in pendingGlContexts)
++            [self updateGLSurfaceOpacity:context];
++    }
++
+     - (void) removeGLContext:(WineOpenGLContext*)context
+     {
+         [glContexts removeObjectIdenticalTo:context];
+@@ -629,6 +654,7 @@ - (BOOL) hasMetalDescendant
+     - (void) updateCompositesAlpha
+     {
+         [_metalView updateCompositesAlpha];
++        [self updateGLSurfaceOpacities];
+         for (WineContentView* view in [self subviews])
+         {
+             if ([view isKindOfClass:[WineContentView class]])

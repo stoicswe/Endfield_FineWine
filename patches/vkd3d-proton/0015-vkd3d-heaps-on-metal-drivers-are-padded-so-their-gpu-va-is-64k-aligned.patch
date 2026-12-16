@@ -1,0 +1,40 @@
+vkd3d: heaps on the Metal drivers are padded so their GPU VA is 64k aligned
+
+vkd3d-proton assumes every driver but Turnip gives allocations 64k-aligned buffer device
+addresses, and pads (overallocates by 64k and shifts the heap's start) only on Turnip. KosmicKrisp
+and MoltenVK hand out the GPU address of a Metal buffer, which is only aligned to the host page
+(32k seen on an M-series Mac): "Requested alignment of 10000, but got GPU VA of 100103c8000 for
+intended start of heap".
+
+Unreal Engine 5 places resources by aligning GPU VAs to 64k and subtracting the heap's GPU VA, so
+every offset it computed was 32k off a 64k boundary. CreatePlacedResource refused them ("Heap
+offset 0x48000 not a multiple of resource alignment 0x10000"), and the game ended with a D3D12
+fatal error (E_INVALIDARG from D3D12Resources.cpp) as the first map loaded (Silver Palace). It came
+and went with how the Metal allocations happened to fall.
+
+The two Metal drivers now count as not aligning, so the existing padding is used for them as well.
+
+--- a/libs/vkd3d/memory.c
++++ b/libs/vkd3d/memory.c
+@@ -1377,8 +1377,20 @@
+ {
+     /* Only seems to affect Turnip for now at least.
+      * TODO: We really should just have an extension for this.
++     * FineWine: the drivers on Metal (KosmicKrisp, MoltenVK) hand out buffer device addresses of
++     * Metal buffers, which are only aligned to the host page (16K, 32K seen). UE5 places resources
++     * by aligning GPU VAs to 64k and subtracting the heap's GPU VA (Silver Palace), so those heaps
++     * have to be padded and realigned as on Turnip.
+      */
+-    return device->device_info.vulkan_1_2_properties.driverID != VK_DRIVER_ID_MESA_TURNIP;
++    switch (device->device_info.vulkan_1_2_properties.driverID)
++    {
++        case VK_DRIVER_ID_MESA_TURNIP:
++        case VK_DRIVER_ID_MESA_KOSMICKRISP:
++        case VK_DRIVER_ID_MOLTENVK:
++            return false;
++        default:
++            return true;
++    }
+ }
+ 
+ static HRESULT vkd3d_memory_allocation_init(struct vkd3d_memory_allocation *allocation, struct d3d12_device *device,

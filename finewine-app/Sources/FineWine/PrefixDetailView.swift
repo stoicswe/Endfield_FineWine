@@ -62,7 +62,7 @@ struct PrefixDetailView: View {
                 } primaryAction: {
                     Task { await model.shutDown(prefix) }
                 }
-                .menuStyle(.button)
+                .menuStyle(.button).buttonStyle(.glass)
                 .fwButton()
                 .fixedSize()
                 .help(l10n.tr("detail.stop_prefix_help"))
@@ -95,7 +95,7 @@ struct PrefixTagLine: View {
             } label: {
                 Pill(text: model.placeName(prefix.place), symbol: model.placeSymbol(prefix.place))
             }
-            .menuStyle(.button)
+            .menuStyle(.button).buttonStyle(.glass)
             .buttonStyle(.plain)
             .menuIndicator(.hidden)
             .fixedSize()
@@ -111,7 +111,7 @@ struct PrefixTagLine: View {
                     Pill(text: l10n.tr("detail.no_runtime"), symbol: "exclamationmark.triangle", tint: .orange)
                 }
             }
-            .menuStyle(.button)
+            .menuStyle(.button).buttonStyle(.glass)
             .buttonStyle(.plain)
             .menuIndicator(.hidden)
             .fixedSize()
@@ -510,6 +510,37 @@ struct EnvironmentEditor: View {
         !name.isEmpty && (!EnvironmentVariable.isValidName(name) || (refusesPrefixOnly && EnvironmentVariable.isPrefixOnly(name)))
     }
 
+    /// The runtime's switches no setting covers, by group; one already in the list is left out.
+    private var knownVariablesMenu: some View {
+        let present = Set(variables.map { $0.name.uppercased() })
+        return Menu {
+            ForEach(KnownVariable.Group.allCases, id: \.self) { group in
+                let entries = KnownVariable.all.filter {
+                    $0.group == group && !present.contains($0.name)
+                        && !(refusesPrefixOnly && EnvironmentVariable.isPrefixOnly($0.name))
+                }
+                if !entries.isEmpty {
+                    Section(l10n.tr(group.titleKey)) {
+                        ForEach(entries) { known in
+                            Button {
+                                variables.append(EnvironmentVariable(name: known.name, value: known.value))
+                            } label: {
+                                Text("\(known.name)=\(known.value)")
+                                Text(l10n.tr(known.descriptionKey))
+                            }
+                        }
+                    }
+                }
+            }
+        } label: {
+            Label(l10n.tr("editor.known_variables"), systemImage: "list.bullet.rectangle")
+        }
+        .menuStyle(.button).buttonStyle(.glass)
+        .fixedSize()
+        .controlSize(.small)
+        .help(l10n.tr("editor.known_variables_help"))
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             ForEach($variables) { $variable in
@@ -532,6 +563,12 @@ struct EnvironmentEditor: View {
                     .foregroundStyle(.secondary)
                     .help(l10n.tr("editor.remove_variable"))
                 }
+                if let known = KnownVariable.named(variable.name) {
+                    Text(l10n.tr(known.descriptionKey))
+                        .font(.footnote).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.leading, 4)
+                }
             }
             if refusesPrefixOnly {
                 ForEach(EnvironmentVariable.perProgramProblems(variables), id: \.self) { problem in
@@ -540,13 +577,16 @@ struct EnvironmentEditor: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
-            Button {
-                variables.append(EnvironmentVariable(name: "", value: ""))
-            } label: {
-                Label(l10n.tr("editor.add_variable"), systemImage: "plus")
+            HStack {
+                Button {
+                    variables.append(EnvironmentVariable(name: "", value: ""))
+                } label: {
+                    Label(l10n.tr("editor.add_variable"), systemImage: "plus")
+                }
+                .fwButton()
+                .controlSize(.small)
+                knownVariablesMenu
             }
-            .fwButton()
-            .controlSize(.small)
         }
     }
 }
