@@ -297,6 +297,11 @@ public struct PrefixService {
                               programs: prefix.metadata.programs)
     }
 
+    /// Lowercased `.exe` file names of user programs running in the prefix right now.
+    public func runningExecutableNames(in prefix: Prefix) -> [String] {
+        RunningPrograms.executableNames(commands: commandsOfProcesses(findProcesses(prefix.directory)))
+    }
+
     /// Closes everything in the given prefixes: every program is asked to close, as a Windows
     /// shut down asks; whatever is still there once `grace` seconds have passed is ended
     /// without asking. Returns the prefixes that had to be forced.

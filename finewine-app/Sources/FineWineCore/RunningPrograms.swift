@@ -9,6 +9,34 @@ public enum RunningPrograms {
     /// several per window), crash reporters, FineWine's Steam stand-in and its dialog answerer.
     public static func names(commands: [String], programs: [Program]) -> [String] {
         var names: [String] = []
+        for entry in userExecutables(in: commands) {
+            let lower = entry.path.lowercased()
+            // A listed program is recognised by its file. A game that only a launcher can start
+            // is listed with the launcher's file, so it is also recognised by its folder: the
+            // innermost folder on the path that is named like a listed program
+            // (…\games\Arknights Endfield\Endfield.exe is "Arknights Endfield").
+            let listed = programs.first { normalized($0.windowsPath) == lower }?.name
+                ?? entry.path.split(separator: "\\").dropLast().reversed().lazy
+                    .compactMap { folder in programs.first { folded($0.name) == folded(String(folder)) }?.name }.first
+            let name = listed ?? entry.stem
+            if !names.contains(name) { names.append(name) }
+        }
+        return names
+    }
+
+    /// Lowercased `.exe` file names of user programs running in `commands` (excluding Wine's
+    /// own processes, Steam, crash handlers, and browser helpers).
+    public static func executableNames(commands: [String]) -> [String] {
+        var files: [String] = []
+        for entry in userExecutables(in: commands) {
+            let file = entry.file.lowercased()
+            if !files.contains(file) { files.append(file) }
+        }
+        return files
+    }
+
+    private static func userExecutables(in commands: [String]) -> [(path: String, file: String, stem: String)] {
+        var entries: [(path: String, file: String, stem: String)] = []
         for command in commands {
             guard let path = windowsProgramPath(in: command) else { continue }
             let lower = path.lowercased()
@@ -18,17 +46,9 @@ public enum RunningPrograms {
             let stem = String(file.dropLast(4))
             if lower.hasSuffix("\\steam\\steam.exe") || stem.lowercased().contains("crashhandler") { continue }
             if stem.lowercased() == Self.dialogAnswererName { continue }
-            // A listed program is recognised by its file. A game that only a launcher can start
-            // is listed with the launcher's file, so it is also recognised by its folder: the
-            // innermost folder on the path that is named like a listed program
-            // (…\games\Arknights Endfield\Endfield.exe is "Arknights Endfield").
-            let listed = programs.first { normalized($0.windowsPath) == lower }?.name
-                ?? path.split(separator: "\\").dropLast().reversed().lazy
-                    .compactMap { folder in programs.first { folded($0.name) == folded(String(folder)) }?.name }.first
-            let name = listed ?? stem
-            if !names.contains(name) { names.append(name) }
+            entries.append((path, file, stem))
         }
-        return names
+        return entries
     }
 
     /// FineWine's own program that answers a game's start-up questions: it comes and goes with

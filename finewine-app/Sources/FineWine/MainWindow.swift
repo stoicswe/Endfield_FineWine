@@ -700,7 +700,7 @@ enum SettingsCategory: String, CaseIterable, Identifiable {
         case .shaders: return ["shaderprep.card", "shaderprep.footnote", "shaderprep.icloud_desc", "shaderprep.icloud_title", "shaderprep.icloud_unavailable", "shaderprep.notify_import", "shaderprep.offer", "shaderprep.prepare_desc", "shaderprep.prepare_title"]
         case .storage: return ["app.show_in_finder", "drive.card", "drive.card_footnote", "drive.default_detail", "drive.default_label", "drive.forget", "drive.forget_help", "drive.free", "drive.name_not_connected", "drive.prefix_count", "drive.prefix_count_single", "drive.show_disconnected_desc", "drive.show_disconnected_title", "drive.status_connected", "drive.status_not_connected", "drive.this_mac", "snapshot.card", "snapshot.count", "snapshot.on_this_mac", "snapshot.orphans_title", "snapshot.settings_footnote"]
         case .steam: return ["app.remove", "shell.search", "shell.search_clear", "steam.card", "steam.footnote", "steam.hide_prefixes_desc", "steam.hide_prefixes_title", "steam.install", "steam.install_again", "steam.launch_options_problem", "steam.status_installed", "steam.status_no_bridge", "steam.status_no_enabler", "steam.status_no_steam", "steam.status_ready", "steam.tool_label", "steamsettings.launch_options_hint", "steamsettings.status_no_notproton", "steamsettings.status_off", "steamsettings.status_on", "steamsettings.status_too_old"]
-        case .discord: return ["settings.discord_app_id", "settings.discord_app_id_placeholder", "settings.discord_card", "settings.discord_footnote", "settings.discord_toggle_desc", "settings.discord_toggle_title"]
+        case .discord: return ["settings.discord_app_id", "settings.discord_app_id_placeholder", "settings.discord_auto_desc", "settings.discord_auto_title", "settings.discord_card", "settings.discord_choose_btn", "settings.discord_footnote", "settings.discord_toggle_desc", "settings.discord_toggle_title"]
         case .support: return ["menu.donate", "settings.donate_row_desc", "settings.donate_row_label", "settings.donate_tooltip", "settings.support_card", "settings.support_footnote"]
         }
     }
@@ -733,6 +733,7 @@ struct SettingsView: View {
     @ObservedObject private var l10n = LanguageManager.shared
     @AppStorage(AccentPalette.defaultsKey) private var accentPalette = AccentPalette.wine.rawValue
     @State private var showingRegenerateRuntime = false
+    @State private var showingDiscordAppPicker = false
     @State private var category: SettingsCategory = .general
     @State private var search = ""
 
@@ -740,12 +741,23 @@ struct SettingsView: View {
 
     private var discordStatus: String {
         if !model.showsDiscordPresence { return l10n.tr("settings.discord_status_off") }
-        if model.discordApplicationID.isEmpty { return l10n.tr("settings.discord_status_needed") }
+        if !model.automaticDiscordApplicationID && model.discordApplicationID.isEmpty {
+            return l10n.tr("settings.discord_status_needed")
+        }
         switch model.discordState {
-        case .idle: return l10n.tr("settings.discord_status_ready")
+        case .idle:
+            let base = l10n.tr("settings.discord_status_ready")
+            if !model.automaticDiscordApplicationID, let selected = model.selectedDiscordApplicationName {
+                return "\(selected) · \(base)"
+            }
+            return base
         case .noDiscord: return l10n.tr("settings.discord_status_not_running")
         case .refused: return l10n.tr("settings.discord_status_refused")
-        case .showing(let game): return l10n.tr("settings.discord_status_showing", game)
+        case .showing(let game):
+            if let matched = model.activeDiscordApplicationName {
+                return l10n.tr("settings.discord_status_showing_as", game, matched)
+            }
+            return l10n.tr("settings.discord_status_showing", game)
         }
     }
 
@@ -905,13 +917,32 @@ struct SettingsView: View {
                                 Text(l10n.tr("settings.discord_toggle_desc"))
                             }
                             Divider()
+                            Toggle(isOn: Binding(get: { model.automaticDiscordApplicationID }, set: { model.automaticDiscordApplicationID = $0 })) {
+                                Text(l10n.tr("settings.discord_auto_title"))
+                                Text(l10n.tr("settings.discord_auto_desc"))
+                            }
+                            Divider()
                             Row(label: l10n.tr("settings.discord_app_id"), detail: discordStatus) {
-                                TextField(l10n.tr("settings.discord_app_id_placeholder"),
-                                          text: Binding(get: { model.customDiscordApplicationID },
-                                                        set: { model.customDiscordApplicationID = $0 }))
-                                    .textFieldStyle(.roundedBorder)
-                                    .frame(width: 200)
-                                    .labelsHidden()
+                                if model.automaticDiscordApplicationID {
+                                    Pill(text: l10n.tr("settings.discord_auto_badge"), symbol: "sparkles", tint: Look.accent)
+                                } else {
+                                    HStack(spacing: 8) {
+                                        TextField(l10n.tr("settings.discord_app_id_placeholder"),
+                                                  text: Binding(get: { model.customDiscordApplicationID },
+                                                                set: { model.customDiscordApplicationID = $0 }))
+                                            .textFieldStyle(.roundedBorder)
+                                            .frame(width: 180)
+                                            .labelsHidden()
+                                        Button(l10n.tr("settings.discord_choose_btn")) {
+                                            showingDiscordAppPicker = true
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        .onAppear {
+                            if !model.customDiscordApplicationID.isEmpty || model.automaticDiscordApplicationID {
+                                model.ensureDiscordApplicationsLoaded()
                             }
                         }
                     case .support:
@@ -946,6 +977,9 @@ struct SettingsView: View {
         }
         .sheet(isPresented: $showingRegenerateRuntime) {
             RegenerateRuntimeSheet().environmentObject(model)
+        }
+        .sheet(isPresented: $showingDiscordAppPicker) {
+            DiscordApplicationPickerSheet().environmentObject(model)
         }
     }
 
@@ -1349,5 +1383,129 @@ struct ExpandingSearchField: View {
         text = ""
         focused = false
         withAnimation(.snappy(duration: 0.2)) { expanded = false }
+    }
+}
+
+/// Searchable list of Discord's detectable applications so the user can pick a game's
+/// Application ID without looking it up manually.
+private struct DiscordApplicationPickerSheet: View {
+    @EnvironmentObject private var model: AppModel
+    @ObservedObject private var l10n = LanguageManager.shared
+    @Environment(\.dismiss) private var dismiss
+    @State private var query = ""
+
+    private var matches: [DiscordApplication] {
+        DiscordApplicationCatalog.search(model.discordApplications, query: query, limit: 150)
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Text(l10n.tr("settings.discord_picker_title"))
+                    .font(.headline)
+                Spacer()
+                if model.isLoadingDiscordApplications {
+                    ProgressView().controlSize(.small)
+                } else {
+                    Button {
+                        model.ensureDiscordApplicationsLoaded(forceRefresh: true)
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
+                    }
+                    .buttonStyle(.borderless)
+                    .help(l10n.tr("settings.discord_picker_refresh"))
+                    .accessibilityLabel(l10n.tr("settings.discord_picker_refresh"))
+                }
+            }
+            .padding()
+
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                TextField(l10n.tr("settings.discord_picker_search"), text: $query)
+                    .textFieldStyle(.plain)
+                if !query.isEmpty {
+                    Button { query = "" } label: {
+                        Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(l10n.tr("shell.search_clear"))
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(.quaternary.opacity(0.6), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .padding(.horizontal)
+            .padding(.bottom, 10)
+
+            Divider()
+
+            Group {
+                if model.isLoadingDiscordApplications && model.discordApplications.isEmpty {
+                    VStack(spacing: 10) {
+                        ProgressView()
+                        Text(l10n.tr("settings.discord_picker_loading"))
+                            .foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else if let error = model.discordApplicationsError, model.discordApplications.isEmpty {
+                    VStack(spacing: 10) {
+                        Text(error)
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                            .padding(.horizontal)
+                        Button(l10n.tr("settings.discord_picker_retry")) {
+                            model.ensureDiscordApplicationsLoaded(forceRefresh: true)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else if matches.isEmpty {
+                    Text(l10n.tr("settings.discord_picker_empty"))
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    List(matches) { app in
+                        Button {
+                            model.customDiscordApplicationID = app.id
+                            dismiss()
+                        } label: {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(app.name)
+                                        .foregroundStyle(.primary)
+                                    Text(app.id)
+                                        .font(.caption.monospaced())
+                                        .foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                if app.id == model.customDiscordApplicationID {
+                                    Image(systemName: "checkmark")
+                                        .foregroundStyle(Look.accent)
+                                }
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .listStyle(.inset)
+                }
+            }
+
+            Divider()
+
+            HStack {
+                if !model.customDiscordApplicationID.isEmpty {
+                    Button(l10n.tr("settings.discord_picker_use_builtin")) {
+                        model.customDiscordApplicationID = ""
+                        dismiss()
+                    }
+                }
+                Spacer()
+                Button(l10n.tr("app.cancel")) { dismiss() }
+                    .keyboardShortcut(.cancelAction)
+            }
+            .padding()
+        }
+        .frame(width: 460, height: 500)
+        .onAppear { model.ensureDiscordApplicationsLoaded() }
     }
 }
