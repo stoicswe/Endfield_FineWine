@@ -230,6 +230,16 @@ cmd_install(){
   done
   mv "$RUNTIME_DIR/lib/mtld3d/aarch64-unix/mtld3d.so" "$RUNTIME_DIR/lib/wine/aarch64-unix/mtld3d.so"
   rmdir "$RUNTIME_DIR/lib/mtld3d/aarch64-unix"
+  # The release's DLLs can carry DWARF debug sections, and this runs after the
+  # runtime's own strip pass, so the archive step refused them. Strip them here, like Wine's.
+  local strip f
+  strip="$(brew --prefix llvm 2>/dev/null)/bin/llvm-strip" || true
+  [ -x "$strip" ] || strip="$(command -v llvm-strip || true)"
+  [ -n "$strip" ] || die "no llvm-strip: install it with 'brew install llvm'"
+  for f in "$RUNTIME_DIR"/lib/mtld3d/*-windows/*.dll \
+           "$RUNTIME_DIR/lib/wine/aarch64-windows/mtld3d.dll" "$RUNTIME_DIR/lib/wine/i386-windows/mtld3d.dll"; do
+    if [ -f "$f" ]; then "$strip" --strip-debug "$f" || die "could not strip $f"; fi
+  done
   python3 - "$RUNTIME_DIR/runtime.json" <<'PY'
 import json, sys
 path = sys.argv[1]
