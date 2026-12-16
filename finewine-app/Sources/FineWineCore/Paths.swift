@@ -37,6 +37,8 @@ public struct FineWinePaths: Equatable, Sendable {
     public var logs: URL { root.appendingPathComponent("Logs", isDirectory: true) }
     /// The list of runtimes that live outside `runtimes` (added by the user from a folder).
     public var externalRuntimes: URL { root.appendingPathComponent("external-runtimes.json") }
+    /// Cached list of Discord's detectable applications for Rich Presence.
+    public var discordApplicationsCache: URL { root.appendingPathComponent("discord-applications.json") }
 
     public func ensureDirectories() throws {
         for dir in [root, prefixes, runtimes, logs] {

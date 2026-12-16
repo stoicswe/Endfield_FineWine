@@ -75,6 +75,15 @@ final class AppModel: ObservableObject {
 
     /// What Discord was last told, for the settings to show.
     @Published var discordState: DiscordConnection.State = .idle
+    /// Discord's detectable applications list, loaded from cache or Discord's API.
+    @Published var discordApplications: [DiscordApplication] = []
+    @Published var isLoadingDiscordApplications = false
+    @Published var discordApplicationsError: String?
+    /// The matched Discord application's name when automatic matching is active.
+    @Published var activeDiscordApplicationName: String?
+    private var discordCatalogLoadedFromCache = false
+    private var discordCatalogFetchedAt: Date?
+    private var discordCatalogTask: Task<Void, Never>?
     /// The program last started in each prefix, and when: what "is being played" there.
     private var playing: [UUID: (name: String, since: Date)] = [:]
     private var discordTimer: Timer?
@@ -631,6 +640,7 @@ final class AppModel: ObservableObject {
 
     private static let discordEnabledKey = "DiscordPresence"
     private static let discordApplicationKey = "DiscordApplicationID"
+    private static let discordAutoApplicationKey = "DiscordAutoApplicationID"
 
     /// Whether the game being played is shown as the user's Discord activity. Off until the
     /// user turns it on: it tells other people what they are doing.
@@ -646,6 +656,18 @@ final class AppModel: ObservableObject {
     /// FineWine's own Discord application (its name and icon are what Discord shows).
     static let builtInDiscordApplicationID = "1572416361274015815"
 
+    /// Whether FineWine automatically picks a game's Discord Application ID from Discord's
+    /// detectable-applications catalog based on what is currently playing.
+    var automaticDiscordApplicationID: Bool {
+        get { UserDefaults.standard.bool(forKey: Self.discordAutoApplicationKey) }
+        set {
+            objectWillChange.send()
+            UserDefaults.standard.set(newValue, forKey: Self.discordAutoApplicationKey)
+            if newValue { ensureDiscordApplicationsLoaded() }
+            refreshDiscord()
+        }
+    }
+
     /// The id of the Discord application the activity is filed under: the user's own if they
     /// entered one in Settings, else FineWine's.
     var discordApplicationID: String {
@@ -660,6 +682,51 @@ final class AppModel: ObservableObject {
             objectWillChange.send()
             UserDefaults.standard.set(newValue.filter(\.isNumber), forKey: Self.discordApplicationKey)
             refreshDiscord()
+        }
+    }
+
+    /// The catalog name for `customDiscordApplicationID`, if known.
+    var selectedDiscordApplicationName: String? {
+        DiscordApplicationCatalog.application(id: customDiscordApplicationID, in: discordApplications)?.name
+    }
+
+    /// Loads Discord's detectable applications from disk cache and refreshes from Discord when
+    /// missing, stale, or explicitly requested.
+    func ensureDiscordApplicationsLoaded(forceRefresh: Bool = false) {
+        let cacheURL = service.paths.discordApplicationsCache
+        if !discordCatalogLoadedFromCache {
+            discordCatalogLoadedFromCache = true
+            if let cached = DiscordApplicationCatalog.loadCache(from: cacheURL) {
+                discordApplications = cached.applications
+                discordCatalogFetchedAt = cached.fetchedAt
+            }
+        }
+        let isStale = discordCatalogFetchedAt.map {
+            Date().timeIntervalSince($0) > DiscordApplicationCatalog.cacheLifetime
+        } ?? true
+        guard forceRefresh || discordApplications.isEmpty || isStale else { return }
+        guard discordCatalogTask == nil else { return }
+
+        isLoadingDiscordApplications = true
+        discordApplicationsError = nil
+        discordCatalogTask = Task { @MainActor in
+            defer {
+                isLoadingDiscordApplications = false
+                discordCatalogTask = nil
+            }
+            do {
+                let apps = try await Task.detached(priority: .utility) {
+                    let fetched = try await DiscordApplicationCatalog.fetch()
+                    try? DiscordApplicationCatalog.saveCache(fetched, to: cacheURL)
+                    return fetched
+                }.value
+                discordApplications = apps
+                discordCatalogFetchedAt = Date()
+                discordApplicationsError = nil
+                if automaticDiscordApplicationID { refreshDiscord() }
+            } catch {
+                discordApplicationsError = error.localizedDescription
+            }
         }
     }
 
@@ -680,26 +747,35 @@ final class AppModel: ObservableObject {
     func refreshDiscord() {
         guard showsDiscordPresence, !discordApplicationID.isEmpty, !playing.isEmpty else {
             discord.show(game: nil, since: nil, others: 0, applicationID: "")
+            activeDiscordApplicationName = nil
             if playing.isEmpty { discordTimer?.invalidate(); discordTimer = nil }
             if !showsDiscordPresence || discordApplicationID.isEmpty { discordState = .idle }
             return
         }
+        if automaticDiscordApplicationID { ensureDiscordApplicationsLoaded() }
         let sessions = playing
         let known = prefixes
         let service = UncheckedBox(service)
-        let applicationID = discordApplicationID
+        let automatic = automaticDiscordApplicationID
+        let fallbackID = discordApplicationID
         Task { @MainActor in
             // Which sessions still have something running, and what: a launcher may have
             // started the game and gone.
-            let current = await Task.detached(priority: .utility) { () -> [(id: UUID, game: String, since: Date)] in
+            let current = await Task.detached(priority: .utility) {
+                () -> [(id: UUID, game: String, since: Date, executables: [String], steamAppID: String?)] in
                 sessions.compactMap { id, session in
                     guard let prefix = known.first(where: { $0.id == id }) else { return nil }
                     let running = service.value.runningProgramNames(in: prefix)
+                    let executables = service.value.runningExecutableNames(in: prefix)
                     // a program takes a while to appear after it is started
-                    if running.isEmpty { return Date().timeIntervalSince(session.since) < 60 ? (id, session.name, session.since) : nil }
+                    if running.isEmpty {
+                        guard Date().timeIntervalSince(session.since) < 60 else { return nil }
+                        let plannedExe = prefix.metadata.programs.first { $0.name == session.name }?.windowsPath
+                        return (id, session.name, session.since, plannedExe.map { [$0] } ?? [], prefix.metadata.steamAppID)
+                    }
                     guard let game = DiscordPresence.game(started: session.name, running: running,
                                                           listed: prefix.metadata.programs.map(\.name)) else { return nil }
-                    return (id, game, session.since)
+                    return (id, game, session.since, executables, prefix.metadata.steamAppID)
                 }
             }.value
             for id in sessions.keys where !current.contains(where: { $0.id == id }) {
@@ -708,8 +784,25 @@ final class AppModel: ObservableObject {
             }
             guard let latest = current.max(by: { $0.since < $1.since }) else {
                 discord.show(game: nil, since: nil, others: 0, applicationID: "")
+                activeDiscordApplicationName = nil
                 discordTimer?.invalidate(); discordTimer = nil
                 return
+            }
+            let applicationID: String
+            if automatic {
+                let matched = DiscordApplicationCatalog.match(
+                    in: discordApplications,
+                    game: latest.game,
+                    executableNames: latest.executables,
+                    steamAppID: latest.steamAppID
+                )
+                applicationID = matched?.id ?? Self.builtInDiscordApplicationID
+                activeDiscordApplicationName = matched?.name
+            } else {
+                applicationID = fallbackID
+                activeDiscordApplicationName = customDiscordApplicationID.isEmpty
+                    ? nil
+                    : DiscordApplicationCatalog.application(id: customDiscordApplicationID, in: discordApplications)?.name
             }
             discord.show(game: latest.game, since: latest.since, others: current.count - 1, applicationID: applicationID)
         }
