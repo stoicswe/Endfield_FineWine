@@ -673,6 +673,7 @@
 "update.err_wrong_app" = "ダウンロードは FineWine ではありません（%@ です）。";
 "update.err_needs_macos" = "このアップデートには macOS %@ 以降が必要です。";
 "update.err_signature" = "アップデートの署名が正しくありません：%@";
+"update.err_signature_blocked" = "アップデートの署名検証に失敗しました（%@）。お使いの Mac のセキュリティソフトやウイルス対策ソフトが、展開中に Wine の Windows ファイルをブロックまたは隔離している可能性があります。FineWine をリアルタイムスキャンの除外対象に追加するか、アップデート中のみスキャンを一時停止してください。";
 "update.err_not_writable" = "FineWine は %@ に書き込めません。FineWine を「アプリケーション」など変更可能なフォルダに移動するか、リリースページから手動でインストールしてください。";
 "update.err_replace" = "新しいバージョンを配置できませんでした：%@。元のバージョンは元の場所に戻されました。";
 "update.err_not_an_app" = "この FineWine はアプリとして実行されていないため、自身を置き換えられません。";
