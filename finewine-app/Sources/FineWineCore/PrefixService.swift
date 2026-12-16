@@ -369,8 +369,8 @@ public struct PrefixService {
     }
 
     /// Downloads (if needed) and installs a Microsoft runtime redistributable into `prefix`,
-    /// bypassing runtime patch 0014's do-nothing stand-in and configuring `native,builtin` DLL
-    /// overrides for the installed libraries so games load them instead of Wine's built-in copies.
+    /// bypassing runtime patch 0014's do-nothing stand-in so the real installer runs and
+    /// registers the runtime in the prefix.
     public func installRedistributable(_ package: RedistributablePackage, in prefix: Prefix,
                                        localInstaller: URL? = nil,
                                        progress: (@Sendable (String) -> Void)? = nil) throws -> Prefix {
@@ -410,14 +410,7 @@ public struct PrefixService {
             throw FineWineError(tr("error.redist_failed_detail", package.displayName, result.status, detail))
         }
 
-        progress?(tr("splash.redist_configuring"))
-        var updated = prefix
-        let merged = RedistributableInstaller.mergedDLLOverrides(updated.metadata.settings.dllOverrides, for: package)
-        if merged != updated.metadata.settings.dllOverrides {
-            updated.metadata.settings.dllOverrides = merged
-            updated = try applySettings(to: updated)
-        }
-        return updated
+        return prefix
     }
 
     /// True when `package` is recorded as installed in `prefix`'s Windows registry.

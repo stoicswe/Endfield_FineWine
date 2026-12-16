@@ -1391,7 +1391,7 @@
 "splash.redist_installed" = "%@ installed";
 "dialog.err_redist_install" = "%@ couldn't be installed";
 "config.redist_card" = "Runtime Components";
-"config.redist_footnote" = "Downloads and installs Microsoft's Visual C++ Redistributable into this prefix, and sets its libraries to load native first (native,builtin) so games use the installed versions.";
+"config.redist_footnote" = "Downloads and installs Microsoft's Visual C++ Redistributable into this prefix.";
 "config.redist_installed" = "Installed";
 "config.redist_install" = "Install";
 "config.redist_reinstall" = "Reinstall";

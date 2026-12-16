@@ -93,7 +93,7 @@ final class RedistributableInstallerTests: XCTestCase {
         XCTAssertThrowsError(try badInstaller.ensureDownloaded(.vcRedistX86, cacheDirectory: cacheDir))
     }
 
-    func testInstallRedistributableRunsQuietlyWithStandInDisabledAndAddsOverrides() throws {
+    func testInstallRedistributableRunsQuietlyWithStandInDisabledAndPreservesOverrides() throws {
         let sandbox = Sandbox()
         let runtime = make32BitCapableRuntime(in: sandbox)
         let runner = RecordingRunner()
@@ -104,7 +104,8 @@ final class RedistributableInstallerTests: XCTestCase {
         }
 
         var prefix = try service.createPrefix(name: "Game", runtime: runtime)
-        // Existing user override for msvcp140 should be preserved, not overwritten.
+        // Existing user overrides should be preserved, and Wine's ARM64EC builtins should not
+        // be forced to native,builtin (which would fail to load in x64 processes).
         prefix.metadata.settings.dllOverrides = [DLLOverride(name: "msvcp140", order: .native)]
         try service.prefixes.save(prefix)
 
@@ -117,15 +118,8 @@ final class RedistributableInstallerTests: XCTestCase {
         XCTAssertTrue(installPlan.arguments.contains("/quiet"))
         XCTAssertTrue(installPlan.arguments.contains("/norestart"))
 
-        let msvcp = updated.metadata.settings.dllOverrides.first {
-            DLLOverride.normalizedName($0.name) == "msvcp140"
-        }
-        XCTAssertEqual(msvcp?.order, .native)
-
-        let vcruntime = updated.metadata.settings.dllOverrides.first {
-            DLLOverride.normalizedName($0.name) == "vcruntime140"
-        }
-        XCTAssertEqual(vcruntime?.order, .nativeThenBuiltin)
+        XCTAssertEqual(updated.metadata.settings.dllOverrides.count, 1)
+        XCTAssertEqual(updated.metadata.settings.dllOverrides.first?.order, .native)
     }
 
     func testInstallRedistributableAcceptsRebootAndAlreadyInstalledExitCodes() throws {
