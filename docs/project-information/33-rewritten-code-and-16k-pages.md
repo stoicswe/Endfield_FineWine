@@ -196,3 +196,29 @@ The failure came and went: a run with an empty vkd3d pipeline cache reproduced i
 did not. To reproduce, move `vkd3d-proton.cache*` out of the game's Binaries/Win64 folder. With
 0015 the same empty-cache run loads the first map without the error. The DWProton tree of
 2026-12-14 has nothing for this: it pins the same vkd3d-proton commit and carries no patches for it.
+
+### Entering the world: the fault named the wrong page (fex patch 0019)
+
+With all of the above, Silver Palace reached its world-entry button and then froze for good: the
+main thread at 100% of one core, and the debug log filling with millions of
+`NoExec instruction in entry block: 144924FFE` / `Passing through exception`, with no protector
+`VirtualProtect` in between.
+
+The protector decrypts code a page at a time from its access violation handler, using the address
+the violation names. The instruction at `0x144924FFE` begins two bytes before the page boundary,
+in a page already decrypted, and runs into `0x144925000`, which was not. Windows names the first
+byte it could not fetch (`0x144925000`). FEX named `0x144924FFE`, so the handler found its page
+already decrypted, did nothing and resumed, and the same fault came back forever.
+
+FEX's decoder reads a byte it cannot fetch as 0 and reports the instruction as partly decoded at
+the first missing byte, using the instruction length. That length was only recorded when decoding
+reached its end. When the made-up 0 made decoding stop early (a VEX prefix with no map, `0F 3A`
+with no opcode), the length stayed 0. The instruction then counted as not executable at all and
+the fault named its first byte. fex 0019 records the bytes read so far as the length in that case.
+The 15-byte length limit is not a missing byte and keeps the old report.
+
+**Test.** `tests/runtime/straddle-fault.c`, in `test-finewine-runtime.sh` next to `suspend-spin`.
+It places five instructions across a page boundary at every split and makes the second page
+no-access; its handler unlocks only the page it is told about. FEX without 0019 fails 6 of the 25
+cases (vxorps VEX3 after 1-3 bytes, palignr after 3, pfmul after 2-3), all naming the
+instruction's own page; with 0019 all 25 pass.

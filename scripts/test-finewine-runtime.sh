@@ -218,6 +218,17 @@ else
   else
     fail "could not build tests/runtime/suspend-spin.c"; tail -n 3 "$WORK/suspend-spin-build.log"
   fi
+  # An instruction that begins in executable memory and runs into a page that is not must name
+  # that page in its access violation, as Windows does: protectors decrypt the page it names.
+  # FEX named the instruction's start when the decode stopped early, and Silver Palace faulted on
+  # one instruction forever entering its world. patches/fex/0019.
+  if "$MINGW" -O1 -o "$WORK/straddle-fault.exe" "$REPO/tests/runtime/straddle-fault.c" >"$WORK/straddle-fault-build.log" 2>&1; then
+    out="$("$RT/bin/wine" "$WORK/straddle-fault.exe" </dev/null 2>/dev/null | tr -d '\r' | tail -n 1)"
+    case "$out" in "straddle-fault: ok "*) pass "x64: an instruction running into a no-access page names that page" ;;
+      *) fail "an x64 instruction across a page boundary names the wrong address: $out" ;; esac
+  else
+    fail "could not build tests/runtime/straddle-fault.c"; tail -n 3 "$WORK/straddle-fault-build.log"
+  fi
   # The hang snapshot (runtime-extras/hang-snapshot, scripts/capture-hang.sh) names the code a
   # frozen x64 program is spinning in, which macOS's sample cannot. Its target spins in
   # hang_spin, called by hang_middle and hang_outer, while three threads wait: the snapshot must
