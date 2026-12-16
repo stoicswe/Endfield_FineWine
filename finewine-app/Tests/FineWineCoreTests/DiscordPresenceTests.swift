@@ -140,4 +140,73 @@ final class DiscordPresenceTests: XCTestCase {
         connection.flush()
         XCTAssertEqual(states.last, .noDiscord)
     }
+
+    func testDecodeSearchCacheAndMatchDiscordApplications() throws {
+        let json = """
+        [
+          {
+            "id": "111",
+            "name": "Zenless Zone Zero",
+            "aliases": ["ZZZ"],
+            "executables": [
+              {"name": "ZenlessZoneZero.exe", "os": "win32", "is_launcher": false},
+              {"name": "HYP.exe", "os": "win32", "is_launcher": true},
+              {"name": "zzz.app", "os": "darwin", "is_launcher": false}
+            ],
+            "third_party_skus": []
+          },
+          {
+            "id": "222",
+            "name": "Overwatch",
+            "aliases": ["Overwatch 2"],
+            "executables": [{"name": "_retail_/Overwatch.exe", "os": "win32", "is_launcher": false}],
+            "third_party_skus": [{"distributor": "steam", "id": "2357570"}]
+          },
+          {
+            "id": "333",
+            "name": "Arknights: Endfield",
+            "aliases": [],
+            "executables": [{"name": "Endfield.exe", "os": "win32", "is_launcher": false}],
+            "third_party_skus": []
+          }
+        ]
+        """
+        let apps = try DiscordApplicationCatalog.decodeDetectableJSON(Data(json.utf8))
+        XCTAssertEqual(apps.map(\.name), ["Arknights: Endfield", "Overwatch", "Zenless Zone Zero"])
+        XCTAssertEqual(apps.first { $0.id == "111" }?.executables, ["zenlesszonezero.exe"])
+        XCTAssertEqual(apps.first { $0.id == "222" }?.executables, ["overwatch.exe"])
+        XCTAssertEqual(apps.first { $0.id == "222" }?.steamAppIDs, ["2357570"])
+
+        // Cache round-trip
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("fw-discord-cache-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let cacheURL = tempDir.appendingPathComponent("discord-applications.json")
+        let savedAt = Date(timeIntervalSince1970: 1_750_000_000)
+        try DiscordApplicationCatalog.saveCache(apps, fetchedAt: savedAt, to: cacheURL)
+        let loaded = try XCTUnwrap(DiscordApplicationCatalog.loadCache(from: cacheURL))
+        XCTAssertEqual(loaded.fetchedAt, savedAt)
+        XCTAssertEqual(loaded.applications, apps)
+
+        // Search by name, alias, and id
+        XCTAssertEqual(DiscordApplicationCatalog.search(apps, query: "endfield").map(\.id), ["333"])
+        XCTAssertEqual(DiscordApplicationCatalog.search(apps, query: "zzz").map(\.id), ["111"])
+        XCTAssertEqual(DiscordApplicationCatalog.search(apps, query: "222").map(\.id), ["222"])
+
+        // Match by Steam App ID, folded name, alias, and executable name
+        XCTAssertEqual(DiscordApplicationCatalog.match(in: apps, game: "Unrelated", steamAppID: "2357570")?.id, "222")
+        XCTAssertEqual(DiscordApplicationCatalog.match(in: apps, game: "Arknights Endfield")?.id, "333")
+        XCTAssertEqual(DiscordApplicationCatalog.match(in: apps, game: "ZZZ")?.id, "111")
+        XCTAssertEqual(DiscordApplicationCatalog.match(in: apps, game: "My Shortcut", executableNames: ["C:\\Games\\Endfield.exe"])?.id, "333")
+        XCTAssertNil(DiscordApplicationCatalog.match(in: apps, game: "Unknown Game", executableNames: ["game.exe"]))
+    }
+
+    func testRunningProgramsExecutableNamesExtractsUserExesOnly() {
+        let commands = [
+            "C:\\windows\\system32\\services.exe",
+            "C:\\Program Files (x86)\\Steam\\steam.exe",
+            "C:\\Games\\Endfield\\Endfield.exe -popupwindow",
+            "C:\\Games\\Endfield\\Endfield.exe --type=renderer",
+        ]
+        XCTAssertEqual(RunningPrograms.executableNames(commands: commands), ["endfield.exe"])
+    }
 }

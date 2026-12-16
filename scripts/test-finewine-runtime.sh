@@ -210,7 +210,9 @@ else
   # The hang snapshot (runtime-extras/hang-snapshot, scripts/capture-hang.sh) names the code a
   # frozen x64 program is spinning in, which macOS's sample cannot. Its target spins in
   # hang_spin, called by hang_middle and hang_outer, while three threads wait: the snapshot must
-  # put the main thread, and only it, among the busy threads, with those three names.
+  # put the main thread, and only it, among the busy threads, with those three names; show each
+  # sample with the memory a register points to (the target's "HANGSTAT" structure); and write
+  # out the loop's whole code: hang_spin is a leaf (no unwind entry), hang_middle is in the table.
   SNAPSHOT="$RT/lib/finewine/hang-snapshot/x86_64-windows/finewine-hang-snapshot.exe"
   if [ ! -f "$SNAPSHOT" ]; then
     echo "  - hang snapshot check skipped: not in this runtime (scripts/build-hang-snapshot.sh)"
@@ -223,8 +225,12 @@ else
     nbusy="$(printf '%s\n' "$busy" | grep -c '^-- thread ' || true)"
     if [ "$nbusy" = 1 ] && printf '%s\n' "$busy" | grep -q 'RIP  hang-target.exe+0x[0-9a-f]* (hang_spin+' \
        && printf '%s\n' "$busy" | grep -q 'ret hang-target.exe+0x[0-9a-f]* (hang_middle+' \
-       && printf '%s\n' "$busy" | grep -q 'ret hang-target.exe+0x[0-9a-f]* (hang_outer+'; then
-      pass "hang snapshot: names the x64 loop a frozen program spins in (hang_spin <- hang_middle <- hang_outer) and leaves waiting threads out"
+       && printf '%s\n' "$busy" | grep -q 'ret hang-target.exe+0x[0-9a-f]* (hang_outer+' \
+       && printf '%s\n' "$busy" | grep -q '^   sample 10  RIP hang-target.exe' \
+       && printf '%s\n' "$busy" | grep -q '48414e4753544154' \
+       && grep -q '^-- hang-target.exe+0x[0-9a-f]*,.* bytes (no unwind entry (a leaf function)' "$WORK/hang-snapshot.txt" \
+       && grep -q '^-- hang-target.exe+0x[0-9a-f]* (hang_middle+0x0), 0x[0-9a-f]* bytes (from the unwind table)' "$WORK/hang-snapshot.txt"; then
+      pass "hang snapshot: names the x64 loop a frozen program spins in (hang_spin <- hang_middle <- hang_outer), leaves waiting threads out, and writes out each sample's memory and the loop's whole function"
     else
       fail "hang snapshot did not find the spinning thread ($nbusy busy threads):"; head -n 30 "$WORK/hang-snapshot.txt"
     fi

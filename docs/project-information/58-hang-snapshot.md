@@ -33,18 +33,21 @@ program's prefix, it:
 1. picks the process (a pid, a file name, or `--busiest`: most threads, not one of Wine's own);
 2. reads its modules (Toolhelp) and threads (with their names);
 3. 20 times, 100 ms apart, stops each thread in turn (`SuspendThread` from a worker with a 3 s
-   timeout), reads its x64 registers (`GetThreadContext`), the code around RIP and the top
-   16 KB of its stack, and lets it go;
-4. reports busy threads first, then threads it could not stop, then every thread's first sample,
-   then the module list.
+   timeout), reads its x64 registers (`GetThreadContext`), the code around RIP, 64 bytes at every
+   register that points to memory and the top 16 KB of its stack, and lets it go;
+4. reports busy threads first (with every sample), then the whole code of the functions they
+   were in, then threads waiting with a timeout, threads it could not stop, every thread's first
+   sample, and the module list.
 
 Under FEX, an x64 tool's `GetThreadContext` on another ARM64EC process's emulated thread gives
 that thread's x64 registers (FEX 0004 lets loops be stopped).
 
 **Busy or waiting.** Wine on macOS cannot report another process's per-thread processor time
 (`get_thread_times` is Linux-only). A waiting thread is stopped inside a system call, in
-`ntdll.dll` or `win32u.dll`, with the same registers every time. So a thread counts as busy when
-it was stopped outside those, or its registers changed between samples. Its instruction pointer
+`ntdll.dll` or `win32u.dll`. So a thread counts as busy when it was stopped outside those at least
+once. A thread always in system call code whose registers changed is a wait with a timeout that
+comes round again (a sleep loop): version 1 counted those as busy, which filled the first Genshin
+report with 20 waiting threads; version 2 lists them in a short section of their own. Its instruction pointer
 alone does not tell: FEX stops a thread only at certain points of its generated code, so the test
 loop was seen at the top of the loop 20 times out of 20.
 
@@ -54,9 +57,24 @@ so an old return address can show up; the call check keeps most noise out. Addre
 `module+offset`, plus the nearest export before them when it is close (labelled "nearest export
 before it" when it is more than 0x200 bytes away).
 
-For busy threads the report also gives every distinct stack with counts, one set of registers,
-and 256 bytes of code around RIP in hex (`llvm-mc --disassemble --triple=x86_64` or
-`llvm-objdump` can read it).
+For busy threads the report also gives every distinct stack with counts and 256 bytes of code
+around RIP, then **each sample** (version 2): the registers, 512 bytes of stack from rsp (a loop's
+local variables live there) and 64 bytes at each register that points to memory, all read while
+the thread was stopped. A sample identical to the one before is one line. Comparing samples shows
+which values a loop changes (a counter, an index, a list's size) and which it never does (the
+value its exit waits for).
+
+**Whole functions** (version 2). For every place a busy thread was stopped, and the two nearest
+return addresses of each stack, the report writes out the whole function's code, up to 32 KB each
+and 24 functions. Bounds come from the module's unwind table (`.pdata`, read from the running
+process; a function in several pieces is followed to its first piece). A leaf function (no calls,
+no stack of its own) has no unwind entry, so it is taken as the gap between the entries before
+and after it (at most 4 KB, which can include padding or another leaf); without an unwind table,
+2 KB either side. The hex is in rows of 32 bytes labelled `module+offset`.
+
+To disassemble a function: put its hex into `.byte` lines of an assembler file, assemble it with
+`x86_64-w64-mingw32-clang -c`, and run `llvm-objdump -d --adjust-vma=<offset>` on the object
+(`build/llvm-mingw/bin`).
 
 ## Running it
 
@@ -103,8 +121,12 @@ The settings screen itself has not been looked at on screen yet.
 ## Check
 
 `tests/runtime/hang-target.c` spins in `hang_spin` ← `hang_middle` ← `hang_outer` while three
-threads wait. `test-finewine-runtime.sh` runs the snapshot on it and wants exactly one busy
-thread with those three names. Passed on a copy of the installed runtime.
+threads wait; the loop counts in a structure (marker "HANGSTAT") it reaches through a pointer.
+`test-finewine-runtime.sh` runs the snapshot on it and wants exactly one busy thread with those
+three names, ten samples, the marker in a register's memory, `hang_spin` written out as a leaf
+and `hang_middle` from the unwind table. Version 2 passed on the build runtime; the counter could
+be seen going up from sample to sample. A snapshot of `explorer.exe` (native ARM64, all threads
+waiting) listed no busy threads.
 
 ## What the Genshin snapshot should answer
 
