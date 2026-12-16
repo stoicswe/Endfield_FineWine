@@ -410,7 +410,33 @@ public struct PrefixService {
             throw FineWineError(tr("error.redist_failed_detail", package.displayName, result.status, detail))
         }
 
+        // Microsoft's vc_redist.x64.exe (14.44+) writes Aarch64/ARM64X DLLs into system32 that
+        // x64 processes under FEX cannot load. Restore Wine's ARM64EC built-in copies over any
+        // matching DLLs while keeping the registry keys and extra files the installer wrote.
+        restoreBuiltinRedistDLLs(in: prefix, from: runtime, for: package)
+
         return prefix
+    }
+
+    private func restoreBuiltinRedistDLLs(in prefix: Prefix, from runtime: WineRuntime, for package: RedistributablePackage) {
+        let fm = FileManager.default
+        let runtimeDLLs = runtime.root.appendingPathComponent("lib/wine/aarch64-windows", isDirectory: true)
+        let system32 = prefix.directory.appendingPathComponent("drive_c/windows/system32", isDirectory: true)
+        guard fm.fileExists(atPath: runtimeDLLs.path), fm.fileExists(atPath: system32.path) else { return }
+        for name in package.dllOverrideNames {
+            let fileName = "\(name).dll"
+            let source = runtimeDLLs.appendingPathComponent(fileName)
+            let target = system32.appendingPathComponent(fileName)
+            guard fm.fileExists(atPath: source.path) else { continue }
+            let staging = target.appendingPathExtension("new")
+            try? fm.removeItem(at: staging)
+            guard (try? fm.copyItem(at: source, to: staging)) != nil else { continue }
+            if fm.fileExists(atPath: target.path) {
+                _ = try? fm.replaceItemAt(target, withItemAt: staging)
+            } else {
+                try? fm.moveItem(at: staging, to: target)
+            }
+        }
     }
 
     /// True when `package` is recorded as installed in `prefix`'s Windows registry.
