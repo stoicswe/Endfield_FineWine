@@ -1,0 +1,207 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: FineWine
+Subject: [PATCH] ntdll: ARM64EC memory calls copy their arguments before the emulator is notified.
+
+NtAllocateVirtualMemory(Ex), NtFreeVirtualMemory and NtProtectVirtualMemory tell the emulator
+about the change before and after making it, and the emulator holds a lock between the two.
+The caller's address and size variables can sit in memory the call itself makes inaccessible
+(with 0151, a 4 KB piece of the program's image): reading or writing them between the two
+notifications then faulted with that lock held. The wrappers now read the arguments once into
+locals (an unreadable argument returns STATUS_ACCESS_VIOLATION, as the system call would), use the
+locals for both notifications and the call, and write the results back after the notifications,
+ignoring a fault there. The old protection is written back only on success.
+---
+diff --git a/dlls/ntdll/signal_arm64ec.c b/dlls/ntdll/signal_arm64ec.c
+index 4e0da76..ed211da 100644
+--- a/dlls/ntdll/signal_arm64ec.c
++++ b/dlls/ntdll/signal_arm64ec.c
+@@ -626,28 +626,72 @@ DEFINE_SYSCALL(NtWriteRequestData, (HANDLE handle, LPC_MESSAGE *request, ULONG i
+ DEFINE_SYSCALL(NtWriteVirtualMemory, (HANDLE process, void *addr, const void *buffer, SIZE_T size, SIZE_T *bytes_written))
+ DEFINE_SYSCALL(NtYieldExecution, (void))
+ 
++/* FineWine: the emulator's memory notifications come in pairs, before and after the system call,
++ * and it holds a lock in between. The wrappers below work on copies of the caller's address and
++ * size, so nothing between the two can fault: the caller's variables may sit in the very 4 KB
++ * page the call makes inaccessible (copy protection does this), and reading them back for the
++ * second notification faulted, skipped it and left the emulator's lock held, which froze every
++ * other thread that faulted. The results are written back last; as on Windows, a result that
++ * cannot be written back is dropped. */
++static BOOL read_mem_args( PVOID *addr_ptr, SIZE_T *size_ptr, PVOID *addr, SIZE_T *size )
++{
++    __TRY
++    {
++        *addr = *addr_ptr;
++        *size = *size_ptr;
++    }
++    __EXCEPT_PAGE_FAULT
++    {
++        return FALSE;
++    }
++    __ENDTRY
++    return TRUE;
++}
++
++static void write_mem_args( PVOID *addr_ptr, SIZE_T *size_ptr, PVOID addr, SIZE_T size, ULONG *old_ptr, ULONG old )
++{
++    __TRY
++    {
++        *addr_ptr = addr;
++        *size_ptr = size;
++        if (old_ptr) *old_ptr = old;
++    }
++    __EXCEPT_PAGE_FAULT
++    {
++    }
++    __ENDTRY
++}
++
+ NTSTATUS SYSCALL_API NtAllocateVirtualMemory( HANDLE process, PVOID *ret, ULONG_PTR zero_bits,
+                                               SIZE_T *size_ptr, ULONG type, ULONG protect )
+ {
+     BOOL is_current = RtlIsCurrentProcess( process );
+     NTSTATUS status;
++    PVOID addr;
++    SIZE_T size;
+ 
+     if (!enter_syscall_callback())
+         return syscall_NtAllocateVirtualMemory( process, ret, zero_bits, size_ptr, type, protect );
+ 
+-    if (!*ret && (type & MEM_COMMIT)) type |= MEM_RESERVE;
++    if (!read_mem_args( ret, size_ptr, &addr, &size ))
++    {
++        leave_syscall_callback();
++        return STATUS_ACCESS_VIOLATION;
++    }
++    if (!addr && (type & MEM_COMMIT)) type |= MEM_RESERVE;
+ 
+     if (!is_current) send_cross_process_notification( process, CrossProcessPreVirtualAlloc,
+-                                                      *ret, *size_ptr, 3, type, protect, 0 );
+-    else if (pNotifyMemoryAlloc) pNotifyMemoryAlloc( *ret, *size_ptr, type, protect, FALSE, 0 );
++                                                      addr, size, 3, type, protect, 0 );
++    else if (pNotifyMemoryAlloc) pNotifyMemoryAlloc( addr, size, type, protect, FALSE, 0 );
+ 
+-    status = syscall_NtAllocateVirtualMemory( process, ret, zero_bits, size_ptr, type, protect );
++    status = syscall_NtAllocateVirtualMemory( process, &addr, zero_bits, &size, type, protect );
+ 
+     if (!is_current) send_cross_process_notification( process, CrossProcessPostVirtualAlloc,
+-                                                      *ret, *size_ptr, 3, type, protect, status );
+-    else if (pNotifyMemoryAlloc) pNotifyMemoryAlloc( *ret, *size_ptr, type, protect, TRUE, status );
++                                                      addr, size, 3, type, protect, status );
++    else if (pNotifyMemoryAlloc) pNotifyMemoryAlloc( addr, size, type, protect, TRUE, status );
+ 
+     leave_syscall_callback();
++    write_mem_args( ret, size_ptr, addr, size, NULL, 0 );
+     return status;
+ }
+ 
+@@ -656,23 +700,31 @@ NTSTATUS SYSCALL_API NtAllocateVirtualMemoryEx( HANDLE process, PVOID *ret, SIZE
+ {
+     BOOL is_current = RtlIsCurrentProcess( process );
+     NTSTATUS status;
++    PVOID addr;
++    SIZE_T size;
+ 
+     if (!enter_syscall_callback())
+         return syscall_NtAllocateVirtualMemoryEx( process, ret, size_ptr, type, protect, parameters, count );
+ 
+-    if (!*ret && (type & MEM_COMMIT)) type |= MEM_RESERVE;
++    if (!read_mem_args( ret, size_ptr, &addr, &size ))
++    {
++        leave_syscall_callback();
++        return STATUS_ACCESS_VIOLATION;
++    }
++    if (!addr && (type & MEM_COMMIT)) type |= MEM_RESERVE;
+ 
+     if (!is_current) send_cross_process_notification( process, CrossProcessPreVirtualAlloc,
+-                                                      *ret, *size_ptr, 3, type, protect, 0 );
+-    else if (pNotifyMemoryAlloc) pNotifyMemoryAlloc( *ret, *size_ptr, type, protect, FALSE, 0 );
++                                                      addr, size, 3, type, protect, 0 );
++    else if (pNotifyMemoryAlloc) pNotifyMemoryAlloc( addr, size, type, protect, FALSE, 0 );
+ 
+-    status = syscall_NtAllocateVirtualMemoryEx( process, ret, size_ptr, type, protect, parameters, count );
++    status = syscall_NtAllocateVirtualMemoryEx( process, &addr, &size, type, protect, parameters, count );
+ 
+     if (!is_current) send_cross_process_notification( process, CrossProcessPostVirtualAlloc,
+-                                                      *ret, *size_ptr, 3, type, protect, status );
+-    else if (pNotifyMemoryAlloc) pNotifyMemoryAlloc( *ret, *size_ptr, type, protect, TRUE, status );
++                                                      addr, size, 3, type, protect, status );
++    else if (pNotifyMemoryAlloc) pNotifyMemoryAlloc( addr, size, type, protect, TRUE, status );
+ 
+     leave_syscall_callback();
++    write_mem_args( ret, size_ptr, addr, size, NULL, 0 );
+     return status;
+ }
+ 
+@@ -718,21 +770,30 @@ NTSTATUS SYSCALL_API NtFreeVirtualMemory( HANDLE process, PVOID *addr_ptr, SIZE_
+ {
+     BOOL is_current = RtlIsCurrentProcess( process );
+     NTSTATUS status;
++    PVOID addr;
++    SIZE_T size;
+ 
+     if (!enter_syscall_callback())
+         return syscall_NtFreeVirtualMemory( process, addr_ptr, size_ptr, type );
+ 
++    if (!read_mem_args( addr_ptr, size_ptr, &addr, &size ))
++    {
++        leave_syscall_callback();
++        return STATUS_ACCESS_VIOLATION;
++    }
++
+     if (!is_current) send_cross_process_notification( process, CrossProcessPreVirtualFree,
+-                                                      *addr_ptr, *size_ptr, 2, type, 0 );
+-    else if (pNotifyMemoryFree) pNotifyMemoryFree( *addr_ptr, *size_ptr, type, FALSE, 0 );
++                                                      addr, size, 2, type, 0 );
++    else if (pNotifyMemoryFree) pNotifyMemoryFree( addr, size, type, FALSE, 0 );
+ 
+-    status = syscall_NtFreeVirtualMemory( process, addr_ptr, size_ptr, type );
++    status = syscall_NtFreeVirtualMemory( process, &addr, &size, type );
+ 
+     if (!is_current) send_cross_process_notification( process, CrossProcessPostVirtualFree,
+-                                                      *addr_ptr, *size_ptr, 2, type, status );
+-    else if (pNotifyMemoryFree) pNotifyMemoryFree( *addr_ptr, *size_ptr, type, TRUE, status );
++                                                      addr, size, 2, type, status );
++    else if (pNotifyMemoryFree) pNotifyMemoryFree( addr, size, type, TRUE, status );
+ 
+     leave_syscall_callback();
++    write_mem_args( addr_ptr, size_ptr, addr, size, NULL, 0 );
+     return status;
+ }
+ 
+@@ -946,21 +1007,31 @@ NTSTATUS SYSCALL_API NtProtectVirtualMemory( HANDLE process, PVOID *addr_ptr, SI
+ {
+     BOOL is_current = RtlIsCurrentProcess( process );
+     NTSTATUS status;
++    PVOID addr;
++    SIZE_T size;
++    ULONG old = 0;
+ 
+     if (!enter_syscall_callback())
+         return syscall_NtProtectVirtualMemory( process, addr_ptr, size_ptr, new_prot, old_prot );
+ 
++    if (!read_mem_args( addr_ptr, size_ptr, &addr, &size ))
++    {
++        leave_syscall_callback();
++        return STATUS_ACCESS_VIOLATION;
++    }
++
+     if (!is_current) send_cross_process_notification( process, CrossProcessPreVirtualProtect,
+-                                                      *addr_ptr, *size_ptr, 2, new_prot, 0 );
+-    else if (pNotifyMemoryProtect) pNotifyMemoryProtect( *addr_ptr, *size_ptr, new_prot, FALSE, 0 );
++                                                      addr, size, 2, new_prot, 0 );
++    else if (pNotifyMemoryProtect) pNotifyMemoryProtect( addr, size, new_prot, FALSE, 0 );
+ 
+-    status = syscall_NtProtectVirtualMemory( process, addr_ptr, size_ptr, new_prot, old_prot );
++    status = syscall_NtProtectVirtualMemory( process, &addr, &size, new_prot, old_prot ? &old : NULL );
+ 
+     if (!is_current) send_cross_process_notification( process, CrossProcessPostVirtualProtect,
+-                                                      *addr_ptr, *size_ptr, 2, new_prot, status );
+-    else if (pNotifyMemoryProtect) pNotifyMemoryProtect( *addr_ptr, *size_ptr, new_prot, TRUE, status );
++                                                      addr, size, 2, new_prot, status );
++    else if (pNotifyMemoryProtect) pNotifyMemoryProtect( addr, size, new_prot, TRUE, status );
+ 
+     leave_syscall_callback();
++    write_mem_args( addr_ptr, size_ptr, addr, size, status ? NULL : old_prot, old );
+     return status;
+ }
+ 

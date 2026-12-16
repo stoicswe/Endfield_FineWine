@@ -1,6 +1,9 @@
 import XCTest
 @testable import FineWineCore
 
+/// The entry every launch has: Microsoft's Visual C++ libraries first, the runtime's as fallback.
+let defaultVisualCpp = LaunchPlanner.defaultVisualCppEntry(LaunchPlanner.visualCppLibraries)
+
 final class LaunchPlannerTests: XCTestCase {
     private struct Fixture {
         let sandbox = Sandbox()
@@ -29,7 +32,7 @@ final class LaunchPlannerTests: XCTestCase {
         XCTAssertEqual(env["PATH"], f.runtime.root.appendingPathComponent("bin").path + ":/usr/bin")
         XCTAssertEqual(env["HOME"], "/Users/me")
         XCTAssertEqual(env["WINEDEBUG"], "-all")
-        XCTAssertEqual(env["WINEDLLOVERRIDES"], "winemenubuilder.exe=d")
+        XCTAssertEqual(env["WINEDLLOVERRIDES"], "winemenubuilder.exe=d;" + defaultVisualCpp)
         XCTAssertEqual(env["DYLD_FALLBACK_LIBRARY_PATH"], f.runtime.root.appendingPathComponent("lib").path + ":/usr/local/lib:/usr/lib")
         XCTAssertNil(env["WINEDLLPATH"])
     }
@@ -41,7 +44,7 @@ final class LaunchPlannerTests: XCTestCase {
         XCTAssertNil(env["DYLD_INSERT_LIBRARIES"])
         XCTAssertNil(env["SECRET_TOKEN"])
         XCTAssertEqual(env["WINEPREFIX"], f.prefix.directory.path)
-        XCTAssertEqual(env["WINEDLLOVERRIDES"], "winemenubuilder.exe=d")
+        XCTAssertEqual(env["WINEDLLOVERRIDES"], "winemenubuilder.exe=d;" + defaultVisualCpp)
         XCTAssertEqual(env["LANG"], "ja_JP.UTF-8")
     }
 
@@ -55,14 +58,14 @@ final class LaunchPlannerTests: XCTestCase {
                                                                overrides: ["dxgi": "n,b", "d3d11": "n,b"])])
         var env = f.planner().environment()
         XCTAssertEqual(env["WINEDLLPATH"], f.runtime.root.appendingPathComponent("lib/dxmt").path)
-        XCTAssertEqual(env["WINEDLLOVERRIDES"], "winemenubuilder.exe=d;d3d11=n,b;dxgi=n,b")
+        XCTAssertEqual(env["WINEDLLOVERRIDES"], "winemenubuilder.exe=d;d3d11=n,b;dxgi=n,b;" + defaultVisualCpp)
 
         // A backend the runtime doesn't ship changes nothing.
         f.prefix.metadata.settings.graphicsBackend = .dxvk
         env = f.planner().environment()
         XCTAssertNil(env["WINEDLLPATH"])
         XCTAssertNil(f.planner().activeGraphicsSpec)
-        XCTAssertEqual(env["WINEDLLOVERRIDES"], "winemenubuilder.exe=d")
+        XCTAssertEqual(env["WINEDLLOVERRIDES"], "winemenubuilder.exe=d;" + defaultVisualCpp)
     }
 
     private static let allDirect3D9 = ["dxmt": GraphicsBackendSpec(dllPath: "lib/dxmt", overrides: [:]),
@@ -145,7 +148,7 @@ final class LaunchPlannerTests: XCTestCase {
         let env = f.planner().environment(extra: [EnvironmentVariable(name: "DXMT_LOG_LEVEL", value: "debug"),
                                                   EnvironmentVariable(name: "not valid", value: "x")])
         XCTAssertEqual(env["WINEMSYNC"], "1")
-        XCTAssertEqual(env["WINEDLLOVERRIDES"], "winemenubuilder.exe=d;dinput8=n,b")
+        XCTAssertEqual(env["WINEDLLOVERRIDES"], "winemenubuilder.exe=d;dinput8=n,b;" + defaultVisualCpp)
         XCTAssertEqual(env["DXMT_LOG_LEVEL"], "debug", "a program's own variable beats the prefix's")
         XCTAssertNil(env["not valid"])
     }
@@ -237,11 +240,15 @@ final class LaunchPlannerTests: XCTestCase {
         XCTAssertEqual(try f.planner().plan(for: WinebootAction.restart).arguments, ["wineboot", "--restart"])
         // Setting a prefix up must not stop on Wine's Mono and Gecko download prompts.
         XCTAssertEqual(try f.planner().plan(for: WinebootAction.initialize).environment["WINEDLLOVERRIDES"],
-                       "winemenubuilder.exe=d;mscoree=d;mshtml=d")
+                       "winemenubuilder.exe=d;" + defaultVisualCpp + ";mscoree=d;mshtml=d")
         XCTAssertEqual(try f.planner().plan(for: WinebootAction.update).environment["WINEDLLOVERRIDES"],
-                       "winemenubuilder.exe=d;mscoree=d;mshtml=d")
+                       "winemenubuilder.exe=d;" + defaultVisualCpp + ";mscoree=d;mshtml=d")
         XCTAssertEqual(try f.planner().plan(for: WinebootAction.restart).environment["WINEDLLOVERRIDES"],
-                       "winemenubuilder.exe=d", "other wineboot actions are left alone")
+                       "winemenubuilder.exe=d;" + defaultVisualCpp, "other wineboot actions are left alone")
+        // Only the first-time setup leaves out wineboot's own wait window (FineWine shows its own).
+        XCTAssertEqual(try f.planner().plan(for: WinebootAction.initialize).environment[LaunchPlanner.winebootWaitVariable], "0")
+        XCTAssertNil(try f.planner().plan(for: WinebootAction.update).environment[LaunchPlanner.winebootWaitVariable])
+        XCTAssertNil(try f.planner().plan(for: WinebootAction.restart).environment[LaunchPlanner.winebootWaitVariable])
         XCTAssertEqual(try f.planner().plan(importingRegistryFile: URL(fileURLWithPath: "/tmp/a.reg")).arguments,
                        ["regedit", "/S", "/tmp/a.reg"])
         let kill = try f.planner().killPlan()

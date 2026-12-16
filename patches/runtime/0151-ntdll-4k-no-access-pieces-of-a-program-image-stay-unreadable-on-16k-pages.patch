@@ -1,0 +1,389 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: FineWine
+Subject: [PATCH] ntdll: 4 KB no-access pieces of a program's image stay unreadable on 16 KB pages.
+
+Windows protects memory in 4 KB pages; Apple silicon's are 16 KB, and Wine gives a host page
+the union of its four pages' protections. Copy protection that keeps 4 KB pieces of the
+program's image unreadable until first touched (decrypting code and tables on demand) then
+reads the placeholder bytes of a locked piece instead of faulting. Silver Palace's protector
+reads a switch table this way, gets 0xCCCCCCCC, and jumps to image base + 0xCCCCCCCC during
+C++ start-up. Under Rosetta (4 KB pages) it works.
+
+A host page that has both a committed no-access piece and an accessible one, in an image or in
+the memory holding the program's own image (protectors rebuild it in allocated memory), is now
+mapped with no access. A load or store to one of its accessible pieces faults; the SIGSEGV
+handler works out the access's real range, checks every piece it touches allows it, opens the
+host page, performs it with emulate_memory_access and locks the page again. Pages without such
+a mix, and all other memory, are mapped as before, so programs that never set 4 KB no-access
+pieces in their image are unaffected.
+
+An access the handler cannot perform (an atomic, say) turns this off for the process and goes
+back to the union. FINEWINE_PRECISE_PAGES=0 turns it off from the start.
+
+Wine's and the emulator's own code (a fault whose pc is in a loaded image other than the
+program's) keeps the union: the emulator reads guest code and data for the guest, and a piece
+it may see under the union must not start faulting there.
+---
+diff --git a/dlls/ntdll/unix/signal_arm64.c b/dlls/ntdll/unix/signal_arm64.c
+index d9f6862..153d476 100644
+--- a/dlls/ntdll/unix/signal_arm64.c
++++ b/dlls/ntdll/unix/signal_arm64.c
+@@ -1398,6 +1398,136 @@ done:
+ }
+ 
+ 
++/***********************************************************************
++ *           memory_access_range
++ *
++ * FineWine: the address and size of the load or store at the faulting instruction, for the
++ * forms emulate_memory_access handles. The fault address alone is not enough: for an access
++ * that starts in the page before, it is the first byte of the faulting page.
++ */
++static BOOL memory_access_range( ucontext_t *sigcontext, ULONG_PTR *addr, SIZE_T *len, BOOL *store )
++{
++    DWORD insn;
++    unsigned int rn, size, bytes, count = 1;
++    ULONG64 base;
++    LONG64 offset = 0;
++
++    memcpy( &insn, (void *)PC_sig(sigcontext), sizeof(insn) );
++    rn = (insn >> 5) & 31;
++    size = insn >> 30;
++    base = rn == 31 ? SP_sig(sigcontext) : REGn_sig( rn, sigcontext );
++    *store = FALSE;
++
++    if ((insn & 0x3a000000) == 0x38000000 &&
++        ((insn & 0x01000000) || !(insn & 0x00200000) || (insn & 0x00200c00) == 0x00200800))
++    {
++        unsigned int opc = (insn >> 22) & 3, vector = (insn >> 26) & 1, scale;
++
++        if (vector)
++        {
++            if (opc == 0 || opc == 1) bytes = 1 << size;
++            else if (size == 0) bytes = 16;
++            else return FALSE;
++            *store = !(opc & 1);
++        }
++        else
++        {
++            if (opc == 2 && size == 3) return FALSE;              /* prefetch */
++            if (opc == 3 && size >= 2) return FALSE;
++            bytes = 1 << size;
++            *store = (opc == 0);
++        }
++        scale = bytes == 16 ? 4 : size;
++        if (insn & 0x01000000) offset = (LONG64)((insn >> 10) & 0xfff) << scale;
++        else if (!(insn & 0x00200000))
++        {
++            unsigned int mode = (insn >> 10) & 3;
++            if (mode == 2) return FALSE;
++            if (mode != 1) offset = ((LONG)(insn << 11)) >> 23;   /* not post-indexed */
++        }
++        else
++        {
++            unsigned int rm = (insn >> 16) & 31, option = (insn >> 13) & 7;
++            ULONG64 index = rm == 31 ? 0 : REGn_sig( rm, sigcontext );
++
++            switch (option)
++            {
++            case 2: index = (DWORD)index; break;                   /* UXTW */
++            case 3: break;                                         /* LSL */
++            case 6: index = (LONG64)(LONG)index; break;            /* SXTW */
++            case 7: break;                                         /* SXTX */
++            default: return FALSE;
++            }
++            offset = (LONG64)(index << (((insn >> 12) & 1) ? scale : 0));
++        }
++    }
++    else if ((insn & 0x3a000000) == 0x28000000)
++    {
++        unsigned int opc = insn >> 30, mode = (insn >> 23) & 3, vector = (insn >> 26) & 1;
++
++        *store = !((insn >> 22) & 1);
++        count = 2;
++        if (vector) { if (opc == 3) return FALSE; bytes = 4 << opc; }
++        else if (opc == 0) bytes = 4;
++        else if (opc == 2) bytes = 8;
++        else if (opc == 1 && !*store) bytes = 4;
++        else return FALSE;
++        if (mode == 0) return FALSE;
++        if (mode != 1) offset = (((LONG)(insn << 10)) >> 25) * (LONG64)bytes;
++    }
++    else if ((insn & 0x3ffffc00) == 0x08dffc00 || (insn & 0x3ffffc00) == 0x38bfc000)
++    {
++        bytes = 1 << size;
++    }
++    else if ((insn & 0x3f200c00) == 0x19000000)
++    {
++        unsigned int opc = (insn >> 22) & 3;
++
++        if (opc == 3 && size >= 2) return FALSE;
++        bytes = 1 << size;
++        *store = (opc == 0);
++        offset = ((LONG)(insn << 11)) >> 23;
++    }
++    else return FALSE;
++
++    *addr = base + offset;
++    *len = (SIZE_T)bytes * count;
++    return TRUE;
++}
++
++
++/***********************************************************************
++ *           emulate_locked_page_access
++ *
++ * FineWine: an access to an accessible 4 KB piece of a host page that is locked because another
++ * of its pieces is not (see is_locked_host_page in virtual.c). Performs it with the page opened
++ * for the moment. An access that cannot be performed turns the locking off for the process.
++ */
++static BOOL emulate_locked_page_access( ucontext_t *sigcontext, const void *fault_addr )
++{
++    ULONG_PTR addr;
++    SIZE_T len;
++    BOOL store, ret;
++
++    if (!memory_access_range( sigcontext, &addr, &len, &store ))
++    {
++        if (!virtual_begin_locked_access( fault_addr, 1, FALSE, (void *)PC_sig( sigcontext ) )) return FALSE;
++        virtual_end_locked_access( fault_addr );
++        virtual_unlock_locked_pages( fault_addr );
++        return TRUE;  /* run the instruction again against the unlocked page */
++    }
++    if (!virtual_begin_locked_access( (void *)addr, len, store, (void *)PC_sig( sigcontext ) )) return FALSE;
++    ret = emulate_memory_access( sigcontext, (BYTE *)addr, len, TRUE );
++    virtual_end_locked_access( (void *)addr );
++    if (!ret)
++    {
++        virtual_unlock_locked_pages( (void *)addr );
++        return TRUE;
++    }
++    return TRUE;
++}
++
++
+ /***********************************************************************
+  *           emulate_shared_data_read
+  *
+@@ -1567,6 +1697,12 @@ static void segv_handler( int signal, siginfo_t *siginfo, void *_sigcontext )
+         leave_handler( data, sigcontext );
+         return;
+     }
++    if (rec.ExceptionInformation[0] != EXCEPTION_EXECUTE_FAULT &&
++        emulate_locked_page_access( sigcontext, siginfo->si_addr ))
++    {
++        leave_handler( data, sigcontext );
++        return;
++    }
+ #endif
+ 
+     if (!thread_has_teb( data ))
+diff --git a/dlls/ntdll/unix/unix_private.h b/dlls/ntdll/unix/unix_private.h
+index b89ca92..9fbb3f6 100644
+--- a/dlls/ntdll/unix/unix_private.h
++++ b/dlls/ntdll/unix/unix_private.h
+@@ -350,6 +350,11 @@ extern void virtual_map_user_shared_data(void);
+ extern void virtual_init_user_shared_data(void);
+ extern NTSTATUS virtual_handle_fault( struct thread_data *data, EXCEPTION_RECORD *rec, void *stack );
+ extern BOOL virtual_is_image_address( const void *addr );
++#if defined(__APPLE__) && defined(__aarch64__)
++extern BOOL virtual_begin_locked_access( const void *addr, SIZE_T len, BOOL write, const void *pc );
++extern void virtual_end_locked_access( const void *addr );
++extern void virtual_unlock_locked_pages( const void *addr );
++#endif
+ extern unsigned int virtual_locked_server_call( void *req_ptr );
+ extern ssize_t virtual_locked_read( int fd, void *addr, size_t size );
+ extern ssize_t virtual_locked_pread( int fd, void *addr, size_t size, off_t offset );
+diff --git a/dlls/ntdll/unix/virtual.c b/dlls/ntdll/unix/virtual.c
+index 801823a..ad517c2 100644
+--- a/dlls/ntdll/unix/virtual.c
++++ b/dlls/ntdll/unix/virtual.c
+@@ -951,6 +951,63 @@ static BYTE get_host_page_vprot( const void *addr )
+ }
+ 
+ 
++#if defined(__APPLE__) && defined(__aarch64__)
++/* FineWine: Windows protects memory in 4 KB pages; the Mac's are 16 KB, and a host page gets the
++ * union of its four pages' protections. A program that keeps 4 KB pieces of its image
++ * unreadable until it first touches them (copy protection that decrypts code and tables on
++ * demand) then reads the placeholder bytes of a locked piece instead of faulting. A host page
++ * of an image that has both a no-access piece and an accessible one is therefore locked whole;
++ * accesses to its accessible pieces fault and are performed by the signal handler
++ * (virtual_begin_locked_access). Only images, and the memory holding the program's own image
++ * (protectors rebuild it in allocated memory), are concerned: elsewhere no-access pieces are
++ * mostly guard regions next to busy data. FINEWINE_PRECISE_PAGES=0 turns this off; so does an
++ * access the handler cannot perform, for the rest of the process. */
++static struct file_view *find_view( const void *addr, size_t size );
++static int precise_pages = -1;
++
++static BOOL precise_pages_enabled(void)
++{
++    if (precise_pages < 0)
++    {
++        const char *env = getenv( "FINEWINE_PRECISE_PAGES" );
++        precise_pages = host_page_size > page_size && !(env && env[0] == '0' && !env[1]);
++    }
++    return precise_pages;
++}
++
++static BOOL is_piece_accessible( BYTE vprot )
++{
++    return (vprot & VPROT_COMMITTED) && !(vprot & VPROT_GUARD) &&
++           (vprot & (VPROT_READ | VPROT_WRITE | VPROT_WRITECOPY | VPROT_EXEC));
++}
++
++/* A host page of an image with a committed no-access piece and an accessible one. */
++static BOOL is_locked_host_page( const void *addr )
++{
++    char *page = ROUND_ADDR( addr, host_page_mask );
++    BOOL locked = FALSE, open = FALSE;
++    struct file_view *view;
++    void *image;
++    size_t i;
++
++    if (!precise_pages_enabled()) return FALSE;
++    for (i = 0; i < host_page_size; i += page_size)
++    {
++        BYTE vprot = get_page_vprot( page + i );
++        if (is_piece_accessible( vprot )) open = TRUE;
++        else if ((vprot & VPROT_COMMITTED) && !(vprot & VPROT_GUARD)) locked = TRUE;
++    }
++    if (!locked || !open) return FALSE;
++    view = find_view( page, 0 );
++    if (!view || (char *)view->base > page || page + host_page_size > (char *)view->base + view->size) return FALSE;
++    if (view->protect & SEC_IMAGE) return TRUE;
++    /* Protectors often rebuild the program's image in memory they allocate at its address. */
++    image = NtCurrentTeb()->Peb ? NtCurrentTeb()->Peb->ImageBaseAddress : NULL;
++    return image && (char *)view->base <= (char *)image && (char *)image < (char *)view->base + view->size;
++}
++#endif
++
++
+ /***********************************************************************
+  *           get_vprot_range_size
+  *
+@@ -1902,10 +1959,16 @@ static int mprotect_range( void *base, size_t size, BYTE set, BYTE clear )
+ 
+     vprot = get_host_page_vprot( addr );
+     prot = get_unix_prot( (vprot & ~clear) | set );
++#if defined(__APPLE__) && defined(__aarch64__)
++    if (prot != PROT_NONE && is_locked_host_page( addr )) prot = PROT_NONE;
++#endif
+     for (count = i = 1; i < size / host_page_size; i++, count++)
+     {
+         vprot = get_host_page_vprot( addr + count * host_page_size );
+         next = get_unix_prot( (vprot & ~clear) | set );
++#if defined(__APPLE__) && defined(__aarch64__)
++        if (next != PROT_NONE && is_locked_host_page( addr + count * host_page_size )) next = PROT_NONE;
++#endif
+         if (next == prot) continue;
+         if (mprotect_exec( addr, count * host_page_size, prot )) return -1;
+         addr += count * host_page_size;
+@@ -5070,7 +5133,7 @@ NTSTATUS virtual_handle_fault( struct thread_data *data, EXCEPTION_RECORD *rec,
+      * Mac side. Running it while it is writable, or writing it while it is executable, lands
+      * here; flip the host page and let the instruction run again. This is what lets programs
+      * that generate code (JIT compilers, x64 emulators, some copy protection) work. */
+-    if (is_exec_write_toggle_page( vprot ))
++    if (is_exec_write_toggle_page( vprot ) && !is_locked_host_page( page ))
+     {
+         int unix_prot = 0;
+ 
+@@ -5139,6 +5202,98 @@ NTSTATUS virtual_handle_fault( struct thread_data *data, EXCEPTION_RECORD *rec,
+ }
+ 
+ 
++#if defined(__APPLE__) && defined(__aarch64__)
++/***********************************************************************
++ *           virtual_begin_locked_access
++ *
++ * FineWine: called from the SIGSEGV handler for a load or store of 'len' bytes at 'addr'. When
++ * that is in a locked host page (see is_locked_host_page) and every 4 KB piece it touches
++ * allows it, opens the host page for it and returns TRUE with virtual_mutex held, for the
++ * handler to perform the access and call virtual_end_locked_access. Other threads that touch
++ * the page meanwhile see it open, as one could on a Mac before this existed.
++ *
++ * 'pc' is the faulting instruction. Only the program's own code is held to the 4 KB pieces: x64
++ * code (run from the emulator's generated code, outside any image) and code of the program's
++ * own image. Native code of the runtime's DLLs and the emulator (Wine's call checks peeking at a
++ * call target, the emulator decoding x86 code, memcpy) keeps the union of the four pieces, as
++ * before: those DLLs are not written to take a fault there, and the emulator leaks a lock when
++ * one comes while it handles another fault, which hangs every other thread that faults.
++ */
++static BOOL is_runtime_code( const void *pc )
++{
++    struct file_view *view = find_view( pc, 0 );
++    void *image = NtCurrentTeb()->Peb ? NtCurrentTeb()->Peb->ImageBaseAddress : NULL;
++
++    if (!view || !(view->protect & SEC_IMAGE)) return FALSE;
++    return !(image && (char *)view->base <= (char *)image && (char *)image < (char *)view->base + view->size);
++}
++
++BOOL virtual_begin_locked_access( const void *addr, SIZE_T len, BOOL write, const void *pc )
++{
++    char *page = ROUND_ADDR( addr, host_page_mask );
++    const char *ptr = ROUND_ADDR( addr, page_mask ), *end = (const char *)addr + len;
++
++    if (!len || (char *)ROUND_ADDR( end - 1, host_page_mask ) != page) return FALSE;
++    mutex_lock( &virtual_mutex );  /* no need for signal masking inside signal handler */
++    if (!is_locked_host_page( page )) goto refuse;
++    if (is_runtime_code( pc ))
++    {
++        BYTE vprot = get_host_page_vprot( page );
++        if (write ? !(vprot & (VPROT_WRITE | VPROT_WRITECOPY)) || (vprot & VPROT_WRITEWATCH)
++                  : !(vprot & (VPROT_READ | VPROT_WRITE | VPROT_WRITECOPY | VPROT_EXEC))) goto refuse;
++        ptr = end;
++    }
++    for (; ptr < end; ptr += page_size)
++    {
++        BYTE vprot = get_page_vprot( ptr );
++        if (!is_piece_accessible( vprot )) goto refuse;
++        if (write ? !(vprot & (VPROT_WRITE | VPROT_WRITECOPY)) || (vprot & VPROT_WRITEWATCH)
++                  : !(vprot & (VPROT_READ | VPROT_WRITE | VPROT_WRITECOPY | VPROT_EXEC))) goto refuse;
++    }
++    if (!mprotect( page, host_page_size, write ? PROT_READ | PROT_WRITE : PROT_READ )) return TRUE;
++refuse:
++    mutex_unlock( &virtual_mutex );
++    return FALSE;
++}
++
++/***********************************************************************
++ *           virtual_end_locked_access
++ */
++void virtual_end_locked_access( const void *addr )
++{
++    mprotect( ROUND_ADDR( addr, host_page_mask ), host_page_size, PROT_NONE );
++    mutex_unlock( &virtual_mutex );
++}
++
++/***********************************************************************
++ *           virtual_unlock_locked_pages
++ *
++ * FineWine: the handler met an access to a locked page it cannot perform. Turns the locking off
++ * for the process and gives the page the union of its protections again, as before.
++ */
++void virtual_unlock_locked_pages( const void *addr )
++{
++    char *page = ROUND_ADDR( addr, host_page_mask );
++
++    mutex_lock( &virtual_mutex );
++    if (precise_pages > 0)
++    {
++        ERR( "FineWine: cannot perform an access to %p in a page with 4 KB protections; "
++             "using the 16 KB page's combined protection from now on\n", addr );
++        precise_pages = 0;
++    }
++    mprotect_range( page, host_page_size, 0, 0 );
++    {
++        /* every other locked page: only images and the program's own image can have one */
++        struct file_view *view;
++        WINE_RB_FOR_EACH_ENTRY( view, &views_tree, struct file_view, entry )
++            mprotect_range( view->base, view->size, 0, 0 );
++    }
++    mutex_unlock( &virtual_mutex );
++}
++#endif
++
++
+ /***********************************************************************
+  *           virtual_is_image_address
+  *

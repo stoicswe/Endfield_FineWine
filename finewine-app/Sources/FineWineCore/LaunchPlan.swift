@@ -200,6 +200,14 @@ public struct LaunchPlanner {
         // set below (with the settings).
         env.removeValue(forKey: PrefixSettings.vulkanDriverVariable)
 
+        // A game's own installers come first, the runtime's built-in runtimes are the fallback.
+        // With a runtime that runs 32-bit programs, the real set-up programs of the Visual C++
+        // and DirectX runtimes run (they write the files and registry keys launchers check for)
+        // instead of runtime patch 0014's do-nothing stand-in, which stays for runtimes that
+        // cannot run them. A FINEWINE_NO_REDIST_STANDIN of the prefix's or the program's own,
+        // "0" included, comes later and wins.
+        if runtime.runs32BitPrograms { env[Self.noRedistStandInVariable] = "1" }
+
         // FineWine makes its own shortcut apps, so Wine's menu builder is switched off.
         var overrides = ["winemenubuilder.exe=d"]
         if let spec = activeGraphicsSpec {
@@ -290,6 +298,14 @@ public struct LaunchPlanner {
             else { env[name] = value }
         }
         if let userOverrides, !userOverrides.isEmpty { overrides.append(userOverrides) }
+        // Microsoft's Visual C++ libraries before the runtime's: a copy a game's installer put in
+        // system32/syswow64 is loaded, and where there is none (or it does not load) Wine's
+        // built-in one is. A DLL the user set an order for, in WINEDLLOVERRIDES or in the
+        // prefix's DLL overrides (the registry, which WINEDLLOVERRIDES would beat), keeps it.
+        let named = overrides.reduce(into: Set<String>()) { $0.formUnion(Self.overrideNames($1)) }
+            .union(prefix.metadata.settings.dllOverrides.map { DLLOverride.normalizedName($0.name) })
+        let visualCpp = Self.visualCppLibraries.filter { !named.contains($0) }
+        if !visualCpp.isEmpty { overrides.append(Self.defaultVisualCppEntry(visualCpp)) }
         let mtld3dEntries = [mtld3dConfig, userMtld3dConfig]
             .compactMap { $0 }.filter { !$0.isEmpty }
         if !mtld3dEntries.isEmpty { env[Self.mtld3dConfigVariable] = mtld3dEntries.joined(separator: ";") }
@@ -344,6 +360,38 @@ public struct LaunchPlanner {
         if env["MESA_KK_FAILED_MSL_DIR"] == nil {
             env["MESA_KK_FAILED_MSL_DIR"] = folder.appendingPathComponent(Self.kosmicKrispFailedShaderFolder).path
         }
+    }
+
+    /// "0" leaves out wineboot's "the configuration is being updated" window (runtime patch 0148).
+    public static let winebootWaitVariable = "FINEWINE_WINEBOOT_WAIT"
+
+    /// Turns off runtime patch 0014's do-nothing stand-in for the set-up programs of the Visual
+    /// C++ and DirectX runtimes ("1"); "0" or unset keeps it.
+    public static let noRedistStandInVariable = "FINEWINE_NO_REDIST_STANDIN"
+
+    /// The Visual C++ 2015-2022 libraries the runtime has built in, loaded `native,builtin`:
+    /// Microsoft's copy first when an installer put one in the prefix, Wine's otherwise.
+    public static let visualCppLibraries = [
+        "concrt140", "msvcp140", "msvcp140_1", "msvcp140_2", "msvcp140_atomic_wait",
+        "msvcp140_codecvt_ids", "vccorlib140", "vcomp140", "vcruntime140", "vcruntime140_1",
+    ]
+
+    /// The entry `environment()` adds for `visualCppLibraries`, for the names it covers.
+    static func defaultVisualCppEntry(_ names: [String]) -> String {
+        names.joined(separator: ",") + "=n,b"
+    }
+
+    /// `overrides` with `names` taken out of FineWine's own Visual C++ entry (the entry is
+    /// dropped when nothing is left in it). Other entries, the user's included, are kept.
+    static func removingDefaultVisualCpp(_ names: Set<String>, from overrides: String) -> String {
+        overrides.split(separator: ";", omittingEmptySubsequences: true).compactMap { entry -> String? in
+            let parts = entry.split(separator: "=", maxSplits: 1)
+            guard parts.count == 2, parts[1] == "n,b" else { return String(entry) }
+            let libraries = parts[0].split(separator: ",").map(String.init)
+            guard !libraries.isEmpty, libraries.allSatisfy(visualCppLibraries.contains) else { return String(entry) }
+            let kept = libraries.filter { !names.contains($0) }
+            return kept.isEmpty ? nil : defaultVisualCppEntry(kept)
+        }.joined(separator: ";")
     }
 
     /// The variable that has Wine load another KosmicKrisp than the runtime's (runtime patch 0095).
@@ -722,7 +770,9 @@ public struct LaunchPlanner {
             env[Self.nativeMessageBoxesVariable] = "0"
         }
         if !fixes.dllOverrides.isEmpty {
-            let existing = env["WINEDLLOVERRIDES"] ?? ""
+            // A fix's order for a Visual C++ library replaces FineWine's own native-first one.
+            let fixed = Set(fixes.dllOverrides.keys.map { $0.lowercased() })
+            let existing = Self.removingDefaultVisualCpp(fixed, from: env["WINEDLLOVERRIDES"] ?? "")
             let named = Self.overrideNames(existing)
             let added = fixes.dllOverrides.sorted { $0.key < $1.key }
                 .filter { !named.contains($0.key.lowercased()) }.map { "\($0.key)=\($0.value)" }
@@ -783,6 +833,10 @@ public struct LaunchPlanner {
             // the DLLs off for this one run skips the offer (`addonOverrides`).
             env["WINEDLLOVERRIDES"] = (env["WINEDLLOVERRIDES"].map { $0 + ";" } ?? "") + addonOverrides
         }
+        // A new prefix gets FineWine's own "Setting up" panel, so wineboot's "the configuration
+        // is being updated" window is left out (runtime patch 0148; a runtime without it
+        // ignores the variable). Updates of an existing prefix still show it.
+        if action == .initialize { env[Self.winebootWaitVariable] = "0" }
         var arguments = ["wineboot", action.rawValue]
         if action == .initialize, let setup = runtime.manifest.prefixSetup, !setup.isEmpty {
             arguments = setup.map { runtime.expand($0, prefix: prefix.directory) }

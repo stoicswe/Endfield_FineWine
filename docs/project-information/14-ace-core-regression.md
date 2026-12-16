@@ -924,3 +924,19 @@ but the user-mode ACE path keeps the game fully playable. `0019` is kept as a co
 > pre-operation callback and the driver host busy for the whole session. `0020` records which
 > process registered each manager and no longer reports that process's own opens. Not tested with
 > the game; whether it changes `Tace` or the flash-and-close start in #132 is unknown.
+
+## 14. A prefix switch for the ACE callbacks (2026-12-16, runtime patch 0150)
+
+Reports said the ACE-CORE work for Endfield might have broken other ACE games. The piece of it
+that changes behaviour for every driver is the callback dispatch: `ace-core/0015` (ObRegisterCallbacks)
+and `ace-core/0017` (process and thread notify routines) call what a driver registers, where
+upstream Wine only records it. The other patches add missing exports or stubs, or are gated by
+process name (the int3 `GetProcAddress` hack: Endfield.exe / EM-Win64-Shipping.exe only), and
+don't change anything for a game that doesn't use them.
+
+Runtime patch 0150 reads `FINEWINE_ACE_CALLBACKS`. `0` skips all four dispatch points, which gives
+upstream's behaviour back. The app writes it from the prefix setting "Anti-cheat kernel callbacks (ACE)"
+(Configuration → Graphics page, beside the other compatibility switches, on by default; runtime capability `aceCallbacks`). It does nothing in a
+game whose drivers register no callbacks, so "automatic" means on. Once a game is known to need it
+off, a GameFix can turn it off for that game. Not yet tested with any game: Silver Palace's
+first crash (2026-12-16) was in the game's own x64 code under FEX, not in a driver.

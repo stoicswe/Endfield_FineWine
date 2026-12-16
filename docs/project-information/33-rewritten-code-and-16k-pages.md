@@ -122,3 +122,77 @@ browser engine, which generates code constantly, runs as before. No game was mea
   page's combined permission. That is Wine's behaviour and was not changed here.
 
 Both FEX patches are local: FEX does not take AI-written code.
+
+## Fourth bug of the class: 4 KB no-access pieces of a program's image (2026-12-16, runtime patch 0151)
+
+**Symptom.** Silver Palace (Unreal Engine with ACE's protector) exited silently a few seconds after Play, with no window. The log ended with
+`NoExec instruction in entry block: 20CCCCCCC` and then `Exception frame is not in stack limits`. It crashed the same way every time; FEX's `FEX_SMCCHECKS=full` made it hang, and `FEX_MULTIBLOCK=0` changed nothing. It worked under patcher 1.x, which ran x64 Wine under Rosetta (4 KB pages).
+
+**Cause.** The protector rebuilds the game's image in memory it allocates at 0x140000000. It keeps each 4 KB piece `PAGE_NOACCESS` until first touched, then decrypts that piece in its exception handler. During C++ start-up (`_initterm`), a `switch` at `0x141821DC0` reads its jump table from `0x141822348`. That piece was still no-access, but it shares a 16 KB host page with two executable pieces, and Wine gives the host page the union of the four protections. So the read succeeded and returned the placeholder `0xCC` bytes. The game then jumped to `0x140000000 + 0xCCCCCCCC` on a stack the protector had switched, and the exception could not be dispatched. The ACE-CORE patches were not involved: no ACE driver runs in that prefix.
+
+**Fix.** Runtime patch 0151, in `ntdll/unix`:
+- `virtual.c` maps a host page with no access when it has both a committed no-access piece and an accessible piece, and lies in an image or in the view that holds the program's own image (`Peb->ImageBaseAddress`).
+- In `signal_arm64.c`, the SIGSEGV handler works out the faulting load or store's real range (`memory_access_range`). It checks that every 4 KB piece it touches allows the access (`virtual_begin_locked_access`), opens the host page, performs the access with the existing `emulate_memory_access`, and locks the page again.
+- An access it cannot perform (an LSE atomic, say) turns the locking off for the process and goes back to the union (`virtual_unlock_locked_pages`).
+- `FINEWINE_PRECISE_PAGES=0` turns it off from the start. It is listed under Known Variables in the app.
+
+**Scope.** Only host pages with such a mix are affected, and only inside images and the program's own image. Ordinary allocations (browser engines' guard regions next to busy data) are left alone. A program that never makes 4 KB pieces of its image no-access behaves exactly as before, so Endfield is unaffected unless its protector does the same, in which case it now gets Windows' behaviour.
+
+**Test.** `tests/runtime/precise-pages.c`, in `test-finewine-runtime.sh` step 4c2, run for ARM64 and x64. Also checked by hand with the 32-bit build and with the switch off.
+
+How it was found:
+- A temporary register and stack dump in `call_seh_handlers` (ARM64EC) for exceptions that cannot be dispatched.
+- A dump of the decrypted code at the return address and of the memory map around it, via `NtQueryVirtualMemory`.
+- The game started directly (`SilverPalaceClient-Win64-Shipping.exe SilverPalace`, no launcher) reproduces the crash in seconds.
+
+### After 0151: the freeze (fex patch 0018, runtime patch 0152)
+
+With 0151 Silver Palace no longer crashed at start-up, but it froze a few seconds later: every
+thread timed out in `RtlpWaitForCriticalSection` on a section inside `xtajit64.dll`, FEX's
+`ThreadCreationMutex`. A diagnostic build that recorded the owner of that lock, and had a waiting
+thread read the owner's saved system-call frame from its TEB (suspending it hangs, because FEX's
+suspend needs the same lock), showed a lock-order inversion between two FEX locks:
+
+- The game thread handling its own access violation decrypts a code page with `VirtualProtect`.
+  FEX's after-notification (`NotifyMemoryProtect`) takes the thread creation lock, then wants the
+  code invalidation lock exclusively (`InvalidateIntervalInternal`).
+- Other threads were decoding guest code next to that page with the code invalidation lock held
+  shared. FEX's executable ranges are only updated after a protection change, so the page was
+  still listed as executable but was already no-access: the decoder faulted
+  (`DecodeInstructionImpl`), and FEX's fault handler took the thread creation lock for every
+  access violation.
+
+fex 0018 reads guest code through `FEXReadGuestCode`. The fault handler moves a fault on that
+routine's single load to a failure return before taking any lock, and the decoder treats the
+bytes as not executable, which it already handles. The handler also takes the thread creation
+lock only for faults on trapped (RWX) code. Runtime 0152 makes the ARM64EC memory wrappers copy
+their arguments before notifying FEX. That alone did not cure the freeze, but it removes a fault
+that could happen with the lock held.
+
+Two things tried along the way did not help:
+- taking FEX's lock only after the system call instead of across it;
+- the theory that FEX's own ntdll calls reach the game's x64 hooks. They don't: FEX's `CheckCall`
+  ignores hot-patches.
+
+Diagnostic gotchas:
+- `thread_local` in xtajit64.dll breaks the process (x18 is zeroed on macOS).
+- kernel32 is not loaded when FEX first takes its lock; use ntdll calls only.
+- Silver Palace's crash watchdog ends the game right after the first 60 s critical-section timeout.
+
+After these fixes the game gets past the freeze and fails in D3D12: `CreatePlacedResource`
+returns E_INVALIDARG for UAV buffers in default heaps created with `CREATE_NOT_ZEROED`
+(vkd3d-proton on KosmicKrisp; the pinned vkd3d-proton is upstream master as of 2026-12-16).
+
+That one is not a page-size bug in Wine but the same kind of assumption one layer down, fixed by
+vkd3d-proton patch 0015. With `VKD3D_DEBUG=warn` every refused offset was 32K-aligned but not
+64K-aligned ("Heap offset 0x48000 not a multiple of resource alignment 0x10000"). The heap's own GPU
+address was also only 32K-aligned ("Requested alignment of 10000, but got GPU VA of ...3c8000").
+UE5 places resources by aligning GPU addresses to 64K and subtracting the heap's address.
+vkd3d-proton already pads and realigns heaps for drivers that don't give 64K-aligned buffer device
+addresses, but only for Turnip. KosmicKrisp and MoltenVK hand out Metal buffer addresses, aligned
+only to the host page, so 0015 treats them like Turnip.
+
+The failure came and went: a run with an empty vkd3d pipeline cache reproduced it, and later runs
+did not. To reproduce, move `vkd3d-proton.cache*` out of the game's Binaries/Win64 folder. With
+0015 the same empty-cache run loads the first map without the error. The DWProton tree of
+2026-12-14 has nothing for this: it pins the same vkd3d-proton commit and carries no patches for it.

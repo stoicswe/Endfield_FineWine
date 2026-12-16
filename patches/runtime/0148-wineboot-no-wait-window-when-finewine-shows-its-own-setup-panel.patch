@@ -1,0 +1,46 @@
+wineboot: no wait window when FineWine shows its own setup panel
+
+When FineWine's app makes a prefix it shows its own "Setting up" panel. wineboot's "The Wine
+configuration in %s is being updated, please wait..." window (a Mac panel since patch 0130)
+then showed as well, a second panel on top of the first. FINEWINE_WINEBOOT_WAIT=0 leaves out
+both the panel and the classic dialog. The app sets it only for wineboot --init, the first-time
+setup; updates of an existing prefix (wineboot --update, or the update Wine starts by itself
+after a runtime change) still show the window.
+
+Generated-by: LLM
+
+diff --git a/programs/wineboot/wineboot.c b/programs/wineboot/wineboot.c
+index b5bd181..4e36d04 100644
+--- a/programs/wineboot/wineboot.c
++++ b/programs/wineboot/wineboot.c
+@@ -1593,6 +1593,18 @@ static ULONGLONG show_wait_panel(void)
+     return panel;
+ }
+ 
++/* FineWine (runtime patch 0148): FineWine's app shows its own "Setting up" panel while it
++ * makes a prefix, so the first-time configuration does not need wineboot's as well.
++ * FINEWINE_WINEBOOT_WAIT=0 leaves out both the panel and the dialog. Updates of an existing
++ * prefix still show it. */
++static BOOL wait_window_wanted(void)
++{
++    WCHAR value[8];
++    DWORD len = GetEnvironmentVariableW( L"FINEWINE_WINEBOOT_WAIT", value, ARRAY_SIZE(value) );
++
++    return !(len == 1 && value[0] == '0');
++}
++
+ static HWND show_wait_window(void)
+ {
+     HWND hwnd = CreateDialogParamW( GetModuleHandleW(0), MAKEINTRESOURCEW(IDD_WAITDLG), 0,
+@@ -1749,8 +1761,9 @@ static void update_wineprefix( BOOL force )
+ 
+         if ((process = start_rundll32( inf_path, L"PreInstall", IMAGE_FILE_MACHINE_TARGET_HOST )))
+         {
+-            ULONGLONG panel = show_wait_panel();
+-            HWND hwnd = panel ? 0 : show_wait_window();
++            BOOL wanted = wait_window_wanted();
++            ULONGLONG panel = wanted ? show_wait_panel() : 0;
++            HWND hwnd = (!wanted || panel) ? 0 : show_wait_window();
+             for (;;)
+             {
+                 if (process)

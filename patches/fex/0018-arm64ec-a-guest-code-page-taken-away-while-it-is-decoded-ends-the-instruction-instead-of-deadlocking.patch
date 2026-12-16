@@ -1,0 +1,172 @@
+arm64ec: guest code taken away while it is decoded ends the instruction instead of deadlocking (FineWine)
+
+Local patch. FEX does not accept AI-written code: this is not to be sent upstream.
+
+The decoder asks the invalidation tracker whether guest code is executable, but the tracker learns
+of a protection change only after the change has been made (the "after" notification). A page can
+therefore already be inaccessible while it is still listed as executable. Games whose protector
+decrypts code on first touch and takes it away again (Silver Palace) do this constantly from
+several threads, so the decoder faulted on guest code.
+
+The decoder runs with the code invalidation lock held, and the fault handler took the thread
+creation lock for every access violation. The thread changing the protection held the thread
+creation lock (NotifyMemoryProtect) and waited for the code invalidation lock
+(InvalidateIntervalInternal): every thread of the game stopped, timing out in
+RtlpWaitForCriticalSection on a section in xtajit64.dll.
+
+- Guest code is read through FEXReadGuestCode, a byte copy whose only load the ARM64EC fault
+  handler moves to a failure return before taking any lock. The decoder treats bytes it could not
+  read as not executable, as it already does for code outside the executable ranges, so the block
+  ends before them; running that code later raises the guest's own access violation, which the
+  game handles.
+- The fault handler takes the thread creation lock only for a fault on trapped (RWX) code, the one
+  case HandleRWXAccessViolation handles; IsRWXAddress asks that under IntervalsLock alone.
+
+Other platforms and the WOW64 front end are unchanged.
+
+--- a/FEXCore/Source/Interface/Core/Frontend.cpp
++++ b/FEXCore/Source/Interface/Core/Frontend.cpp
+@@ -86,7 +86,38 @@
+     VEXTable = &FEXCore::X86Tables::VEXTableOps_AVX128;
+     VEXTableGroup = &FEXCore::X86Tables::VEXTableGroupOps_AVX128;
+   }
++}
++
++#ifdef _M_ARM64EC
++// FineWine: guest code is read through this copy, so that a page the guest has just made
++// inaccessible ends the instruction instead of faulting inside the decoder. The executable ranges
++// the decoder checks are only brought up to date after a protection change has been made, so a
++// page can already be inaccessible while it is still listed as executable: games whose code is
++// decrypted on first touch, and taken away again, do this all the time from several threads. A
++// fault in the decoder used to be handled with the code invalidation lock held, and the handler
++// waited for the thread creation lock, which the thread making the protection change held while it
++// waited for the code invalidation lock: every thread stopped. The load below is the only one in
++// the copy, and the fault handler (FEX::Windows, ARM64EC) moves a fault on it to the failure return.
++extern "C" __attribute__((naked, noinline)) bool FEXReadGuestCode(void* Dst, const void* Src, size_t Size) {
++  asm volatile(".globl FEXReadGuestCodeLoad\n"
++               ".globl FEXReadGuestCodeFailed\n"
++               "  cbz x2, 2f\n"
++               "1:\n"
++               "FEXReadGuestCodeLoad:\n"
++               "  ldrb w3, [x1]\n"
++               "  strb w3, [x0]\n"
++               "  add x1, x1, #1\n"
++               "  add x0, x0, #1\n"
++               "  subs x2, x2, #1\n"
++               "  b.ne 1b\n"
++               "2:\n"
++               "  mov w0, #1\n"
++               "  ret\n"
++               "FEXReadGuestCodeFailed:\n"
++               "  mov w0, #0\n"
++               "  ret\n");
+ }
++#endif
+ 
+ int32_t Decoder::CheckRangeExecutable(uint64_t Address, uint64_t Size) {
+   // Check for wraparound
+@@ -152,7 +183,15 @@
+ std::optional<uint8_t> Decoder::PeekByte(uint8_t Offset) {
+   uint64_t ByteAddress = reinterpret_cast<uint64_t>(InstStream.InstStream + InstructionSize + Offset);
+   if (CheckRangeExecutable(ByteAddress, 1) == 1) {
++#ifdef _M_ARM64EC
++    uint8_t Byte;
++    if (!FEXReadGuestCode(&Byte, &InstStream.AdjustedInstStream[InstructionSize + Offset], 1)) {
++      return std::nullopt;
++    }
++    return Byte;
++#else
+     return InstStream.AdjustedInstStream[InstructionSize + Offset];
++#endif
+   } else {
+     return std::nullopt;
+   }
+@@ -166,8 +205,17 @@
+   LastFieldReadOffset = (uint8_t)InstructionSize;
+   LastFieldReadSize = Size;
+   auto ReadableSize = CheckRangeExecutable(Address, Size);
++#ifdef _M_ARM64EC
++  if (ReadableSize == Size && !FEXReadGuestCode(&Res, &InstStream.AdjustedInstStream[InstructionSize], Size)) {
++    // FineWine: the page became inaccessible after the check (see FEXReadGuestCode).
++    ReadableSize = 0;
++    Res = 0;
++  }
+   if (ReadableSize == Size) {
++#else
++  if (ReadableSize == Size) {
+     std::memcpy(&Res, &InstStream.AdjustedInstStream[InstructionSize], Size);
++#endif
+   } else {
+     HitNonExecutableRange = true;
+     // See PeekByte, this specific case may cause some executable memory to read as 0 but it doesn't matter as the entire instruction will be rolled back anyway.
+--- a/Source/Windows/ARM64EC/Module.cpp
++++ b/Source/Windows/ARM64EC/Module.cpp
+@@ -92,6 +92,9 @@
+ uint64_t WineNtRaiseExceptionSyscallId;
+ 
+ NTSTATUS NtContinueNative(ARM64_NT_CONTEXT* NativeContext, BOOLEAN Alert);
++// FineWine: the one load in the decoder's guest code copy, and where a fault on it goes (Frontend.cpp).
++extern char FEXReadGuestCodeLoad[];
++extern char FEXReadGuestCodeFailed[];
+ NTSTATUS NtAllocateVirtualMemoryNative(HANDLE, PVOID*, ULONG_PTR, SIZE_T*, ULONG, ULONG);
+ NTSTATUS NtProtectVirtualMemoryNative(HANDLE, PVOID*, SIZE_T*, ULONG, ULONG*);
+ NTSTATUS NtRaiseExceptionNative(EXCEPTION_RECORD*, ARM64_NT_CONTEXT*, BOOL);
+@@ -919,6 +922,14 @@
+ 
+   if (Exception->ExceptionCode == EXCEPTION_ACCESS_VIOLATION) {
+     const auto FaultAddress = static_cast<uint64_t>(Exception->ExceptionInformation[1]);
++
++    // FineWine: the decoder read guest code that has just been made inaccessible (see
++    // FEXReadGuestCode); the read fails and the decoder stops before that code. No lock may be
++    // taken here, as the decoder runs with the code invalidation lock held.
++    if (NativeContext->Pc == reinterpret_cast<uint64_t>(&FEXReadGuestCodeLoad)) {
++      NativeContext->Pc = reinterpret_cast<uint64_t>(&FEXReadGuestCodeFailed);
++      return true;
++    }
+ 
+     if (FEX::Windows::CallRetStack::HandleAccessViolation(Thread, FaultAddress, NativeContext->X17)) {
+       return true;
+@@ -929,8 +940,15 @@
+       return true;
+     }
+ 
+-    std::scoped_lock Lock(ThreadCreationMutex);
+-    if (InvalidationTracker && InvalidationTracker->HandleRWXAccessViolation(Thread, NativeContext->Pc, FaultAddress)) {
++    // FineWine: only a fault on trapped code needs the thread creation lock. A fault on anything else
++    // (guest memory FEX reads for the guest, for one) is passed on without it: the thread may be
++    // holding the code invalidation lock, which a thread holding the thread creation lock can be
++    // waiting for.
++    std::unique_lock Lock(ThreadCreationMutex, std::defer_lock);
++    if (InvalidationTracker && InvalidationTracker->IsRWXAddress(FaultAddress)) {
++      Lock.lock();
++    }
++    if (Lock.owns_lock() && InvalidationTracker->HandleRWXAccessViolation(Thread, NativeContext->Pc, FaultAddress)) {
+       FEXCORE_PROFILE_INSTANT_INCREMENT(Thread, AccumulatedSMCCount, 1);
+       if (CTX->IsAddressInCodeBuffer(Thread, NativeContext->Pc) && !CTX->IsCurrentBlockSingleInst(CPUArea.ThreadState()) &&
+           CTX->IsAddressInCurrentBlock(Thread, FaultAddress & FEXCore::Utils::FEX_PAGE_MASK, FEXCore::Utils::FEX_PAGE_SIZE)) {
+--- a/Source/Windows/Common/InvalidationTracker.cpp
++++ b/Source/Windows/Common/InvalidationTracker.cpp
+@@ -276,6 +276,11 @@
+   ProtectRWXIntervalsInternal(Base, TrapGranuleEnd(Address + Size) - Base, false);
+ }
+ 
++bool InvalidationTracker::IsRWXAddress(uint64_t Address) {
++  std::shared_lock Lock(IntervalsLock);
++  return RWXIntervals.Query(Address).Enclosed;
++}
++
+ bool InvalidationTracker::HandleRWXAccessViolation(FEXCore::Core::InternalThreadState* Thread, uint64_t HostPc, uint64_t FaultAddress) {
+   const auto [NeedsInvalidate, UntrapProt] = [&](uint64_t Address) -> std::pair<bool, ULONG> {
+     std::shared_lock Lock(IntervalsLock);
+--- a/Source/Windows/Common/InvalidationTracker.h
++++ b/Source/Windows/Common/InvalidationTracker.h
+@@ -34,6 +34,9 @@
+   void InvalidateAlignedInterval(uint64_t Address, uint64_t Size, bool Free);
+   void ReprotectRWXIntervals(uint64_t Address, uint64_t Size);
+   bool HandleRWXAccessViolation(FEXCore::Core::InternalThreadState* Thread, uint64_t HostPC, uint64_t FaultAddress);
++  // FineWine: whether a fault at this address can be one HandleRWXAccessViolation handles; needs no
++  // lock other than IntervalsLock, so it can be asked before the thread creation lock is taken.
++  bool IsRWXAddress(uint64_t Address);
+ 
+   // Unprotects any RWX intervals in the input interval and invalidates code
+   // NOTE: CodeInvalidationMutex must be locked when calling this, and if true is returned, kept locked until the write ends.

@@ -13,6 +13,12 @@ struct MenuBarView: View {
     @AppStorage("MenuPanelLayout") private var layout = "grid"
     @State private var dragOffset: Double = 0
     @State private var contentHeight: Double = 200
+    /// Whether the grid has icons scrolled out of sight above or below: those edges fade out.
+    @State private var fadesTop = false
+    @State private var fadesBottom = false
+
+    /// How far the grid fades into the panel at an edge with more icons beyond it.
+    private static let fadeHeight: CGFloat = 28
 
     private static let heightRange: ClosedRange<Double> = 140...900
 
@@ -77,6 +83,18 @@ struct MenuBarView: View {
                     })
                 }
                 .scrollIndicators(.never)
+                .onScrollGeometryChange(for: [Bool].self) { geometry in
+                    [geometry.contentOffset.y > 1,
+                     geometry.contentOffset.y + geometry.containerSize.height < geometry.contentSize.height - 1]
+                } action: { _, edges in
+                    withAnimation(.easeOut(duration: 0.2)) {
+                        fadesTop = edges[0]
+                        fadesBottom = edges[1]
+                    }
+                }
+                // The grid sits straight on the panel: instead of a card around it, it fades out
+                // at an edge where more icons are scrolled out of sight.
+                .mask { layout == "grid" ? AnyView(edgeFade) : AnyView(Color.black) }
                 .onPreferenceChange(ListHeightKey.self) { contentHeight = $0 }
                 .frame(height: max(60, min(contentHeight, listLimit + dragOffset)))
                 resizeHandle
@@ -88,6 +106,17 @@ struct MenuBarView: View {
         // the same glows as the windows, so the panel carries the accent too
         .background { Backdrop(opaque: false) }
         .onAppear { model.reload() }
+    }
+
+    /// The grid's mask: opaque, with a fade at the top and bottom while icons are beyond them.
+    private var edgeFade: some View {
+        VStack(spacing: 0) {
+            LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom)
+                .frame(height: fadesTop ? Self.fadeHeight : 0)
+            Color.black
+            LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
+                .frame(height: fadesBottom ? Self.fadeHeight : 0)
+        }
     }
 
     /// A bar to drag: down for a taller list, up for a shorter one. Only shown when there is
@@ -211,9 +240,8 @@ private struct MenuProgramGrid: View {
                     }
                 }
             }
-            .padding(.vertical, 4)
+            .padding(.vertical, 8)
             .frame(maxWidth: .infinity)
-            .glassCard(padding: 12)
         }
     }
 }

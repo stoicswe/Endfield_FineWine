@@ -33,7 +33,7 @@ final class VulkanDriverTests: XCTestCase {
             "WINESERVER": root.appendingPathComponent("bin/wineserver").path,
             "DYLD_FALLBACK_LIBRARY_PATH": root.appendingPathComponent("lib").path + ":/usr/local/lib:/usr/lib",
             "WINEDLLPATH": root.appendingPathComponent("lib/dxmt").path,
-            "WINEDLLOVERRIDES": "winemenubuilder.exe=d",
+            "WINEDLLOVERRIDES": "winemenubuilder.exe=d;" + defaultVisualCpp,
             "WINEDEBUG": "-all",
             "WINEMSYNC": "1",
             "MTL_HUD_ENABLED": "1",
@@ -316,7 +316,7 @@ final class VulkanDriverTests: XCTestCase {
         XCTAssertEqual(env["WINEDLLPATH"], f.lib("vkd3d-proton") + ":" + f.lib("dxmt"), "before DXMT, whose DXGI stays in use")
         XCTAssertEqual(env["VKD3D_SHADER_CACHE_PATH"], f.cachePath)
         XCTAssertTrue(f.cachePath.hasPrefix("Z:\\"), "a Windows path: \(f.cachePath)")
-        XCTAssertEqual(env["WINEDLLOVERRIDES"], "winemenubuilder.exe=d", "no DLL overrides: the files are marked as Wine's own")
+        XCTAssertEqual(env["WINEDLLOVERRIDES"], "winemenubuilder.exe=d;" + defaultVisualCpp, "no graphics DLL overrides: the files are marked as Wine's own")
 
         // with DXVK for Direct3D 9 as well: still first
         f.prefix.metadata.settings.direct3D9Backend = .dxvk

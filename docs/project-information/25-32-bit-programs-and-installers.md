@@ -130,13 +130,35 @@ missed pointer conversion shows as a crash in whatever program uses that call;
 
 | Case | What happens |
 |---|---|
-| The 32-bit set-up program of the Visual C++ or DirectX runtime, started by another installer | A program that does nothing and succeeds runs in its place (`patches/runtime/0014`); the runtime has those libraries already. `FINEWINE_NO_REDIST_STANDIN=1` runs the real one. |
+| The 32-bit set-up program of the Visual C++ or DirectX runtime, started by another installer | With a runtime that runs 32-bit programs, the real one runs: the app sets `FINEWINE_NO_REDIST_STANDIN=1` for every launch (`LaunchPlanner.environment`). Only a runtime without a 32-bit side still gets the do-nothing program in its place (`patches/runtime/0014`). A prefix or program variable `FINEWINE_NO_REDIST_STANDIN=0` brings the stand-in back. |
 | A 32-bit installer made with NSIS | FineWine carries out the installer's script itself (below). If that fails and the runtime runs 32-bit programs, the installer is started as a program instead. |
 | Any other 32-bit program | Runs. With a runtime that has no 32-bit side (`lib/wine/i386-windows` and `xtajit.dll`; an older or a foreign one), an alert says so. |
 
 A prefix made before this gets its `syswow64` folder from Wine's own update step the first
 time the new runtime starts it, and its `xtajit.dll` from FineWine (`PrefixService.refreshEmulator`):
 a prefix keeps its own copy of the emulator, and Wine loads that copy.
+
+### A game's own installers first, the runtime's libraries as fallback
+
+Decided 2026-12-16: what a game's installer or launcher installs is used first, and the
+runtime's built-in libraries are the fallback.
+
+- **Set-up programs.** The real Visual C++, DirectX and Unreal prerequisite installers run
+  (above), so the files and registry keys a launcher checks for (`HKLM\Software\Microsoft\VisualStudio\14.0\VC\Runtimes\X64`,
+  `Installed = 1`) are Microsoft's own.
+- **Visual C++ 2015-2022 libraries.** Every launch loads `concrt140`, `msvcp140*`,
+  `vccorlib140`, `vcomp140` and `vcruntime140*` as `native,builtin`
+  (`LaunchPlanner.visualCppLibraries`). Microsoft's copy in `system32`/`syswow64` loads when an
+  installer put one there; otherwise the file there is Wine's own and Wine loads its built-in,
+  as before. A copy next to the game was already loaded first (Wine's default for a DLL outside
+  the system folders).
+- **What keeps the last word.** A DLL the user set an order for, in `WINEDLLOVERRIDES` or in
+  the prefix's DLL overrides, is left out of FineWine's entry: `WINEDLLOVERRIDES` would beat the
+  registry. A GameFixes order for one of these libraries replaces FineWine's for that library.
+- **Cost, not yet measured.** Microsoft's libraries are x64 code that FEX runs; Wine's are built
+  for ARM64EC and run natively. STL-heavy code in a game using Microsoft's copy runs emulated.
+- **Not verified with a game yet** (Silver Palace is the first test). PR 164's author reported
+  `native,builtin` failing to load for these libraries in x64 processes; not reproduced.
 
 ### NSIS installers: carried out by FineWine
 
