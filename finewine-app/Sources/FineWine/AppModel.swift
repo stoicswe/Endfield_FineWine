@@ -1090,8 +1090,52 @@ final class AppModel: ObservableObject {
         if WindowsExecutable.is32BitProgram(url) {
             let runsIt = (try? service.runtime(for: prefix))?.runs32BitPrograms == true
             if !runsIt || NSISArchive.isNSISInstaller(url) { return install32Bit(url, in: prefix) }
+            if RedistributableInstaller.isVCRedist(url) {
+                let package: RedistributablePackage = url.lastPathComponent.lowercased().contains("x86")
+                    ? .vcRedistX86 : .vcRedistX64
+                installRedistributable(package, in: prefix, localInstaller: url)
+                return
+            }
         }
         startInstaller(url, in: prefix)
+    }
+
+    /// True when `package` is recorded as installed in `prefix`'s registry.
+    func isRedistributableInstalled(_ package: RedistributablePackage, in prefix: Prefix) -> Bool {
+        service.isRedistributableInstalled(package, in: prefix)
+    }
+
+    /// Downloads (when `localInstaller` is nil) and installs a Microsoft runtime redistributable
+    /// into `prefix`, then configures `native,builtin` DLL overrides for it.
+    func installRedistributable(_ package: RedistributablePackage, in prefix: Prefix, localInstaller: URL? = nil) {
+        let prefixID = prefix.id
+        Task { @MainActor in
+            busy[prefixID] = tr("splash.installing")
+            let token = StatusSplash.shared.show(
+                title: tr("splash.installing_redist", package.shortName, prefix.name),
+                message: tr("splash.preparing")
+            )
+            let service = UncheckedBox(service)
+            let outcome: Result<Prefix, Error> = await Task.detached(priority: .userInitiated) {
+                Result {
+                    try service.value.installRedistributable(package, in: prefix, localInstaller: localInstaller) { stage in
+                        Task { @MainActor in StatusSplash.shared.update(token, message: stage) }
+                    }
+                }
+            }.value
+            busy[prefixID] = nil
+            switch outcome {
+            case .failure(let error):
+                StatusSplash.shared.hide(token)
+                show(error, title: tr("dialog.err_redist_install", package.shortName))
+            case .success(let updated):
+                replace(updated)
+                StatusSplash.shared.update(token, message: tr("splash.redist_installed", package.shortName))
+                StatusSplash.shared.retitle(token, tr("splash.installed_title", updated.name))
+                try? await Task.sleep(nanoseconds: 2_500_000_000)
+                StatusSplash.shared.hide(token)
+            }
+        }
     }
 
     /// Starts the installer as a Windows program.

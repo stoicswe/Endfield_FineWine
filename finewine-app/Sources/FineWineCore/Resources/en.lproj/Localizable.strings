@@ -1357,3 +1357,31 @@
 "dialog.err_hang_snapshot" = "The hang snapshot couldn't be taken";
 "error.hang_snapshot_missing" = "The runtime “%@” does not include the hang snapshot tool.";
 "error.hang_snapshot_not_running" = "Nothing is running in this prefix.";
+
+/* Runtime redistributables (RedistributableInstaller) */
+"redist.vcredist_x64" = "Visual C++ 2015–2022 Redistributable (x64)";
+"redist.vcredist_x86" = "Visual C++ 2015–2022 Redistributable (x86)";
+"redist.vcredist_x64_short" = "Visual C++ (x64)";
+"redist.vcredist_x86_short" = "Visual C++ (x86)";
+"error.redist_invalid_download" = "The downloaded “%@” installer is not a valid Windows executable.";
+"error.redist_invalid_file" = "“%@” is not a valid Windows executable.";
+"error.redist_download_http" = "Download failed with HTTP status %d.";
+"error.redist_download_empty" = "Download finished with no file.";
+"error.redist_needs_32bit" = "“%@” uses a 32-bit installer, which the runtime “%@” cannot run. Switch this prefix to a FineWine runtime that supports 32-bit programs.";
+"error.redist_failed_code" = "Installing “%@” failed with exit code %d.";
+"error.redist_failed_detail" = "Installing “%@” failed with exit code %d:\n\n%@";
+"splash.installing_redist" = "Installing %@ in “%@”";
+"splash.preparing" = "Preparing…";
+"splash.redist_downloading" = "Downloading %@…";
+"splash.redist_installing" = "Running %@ installer…";
+"splash.redist_configuring" = "Configuring DLL overrides…";
+"splash.redist_installed" = "%@ installed";
+"dialog.err_redist_install" = "%@ couldn't be installed";
+"config.redist_card" = "Runtime Components";
+"config.redist_footnote" = "Downloads and installs Microsoft's Visual C++ Redistributable into this prefix, and sets its libraries to load native first (native,builtin) so games use the installed versions.";
+"config.redist_installed" = "Installed";
+"config.redist_install" = "Install";
+"config.redist_reinstall" = "Reinstall";
+"config.redist_needs_32bit" = "The selected runtime cannot run 32-bit installers, which Microsoft's Visual C++ setup uses.";
+"context.install_redist" = "Install Runtime Components";
+"shell.install_vcredist_x64" = "Install Visual C++ (x64)";

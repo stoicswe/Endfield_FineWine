@@ -754,11 +754,21 @@ public struct LaunchPlanner {
     }
 
     /// Runs any executable or installer from the Mac filesystem inside the prefix.
-    public func plan(forExecutableAt url: URL, arguments: [String] = []) throws -> LaunchPlan {
+    /// When the executable is a redistributable setup program that FineWine's runtime normally
+    /// replaces with a do-nothing stand-in (patch 0014), `FINEWINE_NO_REDIST_STANDIN=1` is set
+    /// so running it explicitly executes the real installer.
+    public func plan(forExecutableAt url: URL, arguments: [String] = [],
+                     extraEnvironment: [String: String] = [:]) throws -> LaunchPlan {
         let isInstallerPackage = url.pathExtension.lowercased() == "msi"
         let command = isInstallerPackage ? ["msiexec", "/i", url.path] : [url.path]
+        var env = environment()
+        if RedistributableInstaller.isProvidedRedistributable(url),
+           env[RedistributableInstaller.noStandInVariable] == nil {
+            env[RedistributableInstaller.noStandInVariable] = "1"
+        }
+        for (name, value) in extraEnvironment { env[name] = value }
         return LaunchPlan(executable: try wine(), arguments: command + arguments,
-                          environment: environment(), workingDirectory: url.deletingLastPathComponent())
+                          environment: env, workingDirectory: url.deletingLastPathComponent())
     }
 
     public func plan(for tool: WineTool) throws -> LaunchPlan {

@@ -1038,6 +1038,15 @@ struct PrefixContextMenu: View {
             }
         }
         .disabled(busy)
+        Menu(l10n.tr("context.install_redist")) {
+            ForEach(RedistributablePackage.allCases) { package in
+                Button(package.displayName) {
+                    model.selection = prefix.id
+                    model.installRedistributable(package, in: prefix)
+                }
+            }
+        }
+        .disabled(busy)
         Button(l10n.tr("context.find_programs")) {
             model.selection = prefix.id
             model.findInstalledPrograms(in: prefix)

@@ -20,6 +20,9 @@ public struct PrefixService {
     /// them when it is told where that folder is: the app does (`withSystemShaderCaches()`).
     public var shaderCaches = ShaderCaches(systemCacheDirectory: nil)
 
+    /// Downloads and caches Windows redistributable installers (`installRedistributable`). Replaced in tests.
+    public var redistributableInstaller = RedistributableInstaller()
+
     /// The Mac's macOS (26 for macOS 26), for what a new prefix starts with
     /// (`newPrefixSettings`). Replaced in tests.
     public var macOSMajorVersion = ProcessInfo.processInfo.operatingSystemVersion.majorVersion
@@ -358,6 +361,63 @@ public struct PrefixService {
                                              workingDirectory: folder), to: updated)
         }
         return (updated, report)
+    }
+
+    /// Downloads (if needed) and installs a Microsoft runtime redistributable into `prefix`,
+    /// bypassing runtime patch 0014's do-nothing stand-in and configuring `native,builtin` DLL
+    /// overrides for the installed libraries so games load them instead of Wine's built-in copies.
+    public func installRedistributable(_ package: RedistributablePackage, in prefix: Prefix,
+                                       localInstaller: URL? = nil,
+                                       progress: (@Sendable (String) -> Void)? = nil) throws -> Prefix {
+        let runtime = try self.runtime(for: prefix)
+        let needs32Bit = localInstaller.map { WindowsExecutable.is32BitProgram($0) } ?? true
+        if needs32Bit && !runtime.runs32BitPrograms {
+            throw FineWineError(tr("error.redist_needs_32bit", package.displayName, runtime.name))
+        }
+
+        keepDesktopInPrefix(prefix)
+        let installerURL: URL
+        if let localInstaller {
+            guard RedistributableInstaller.isValidExecutable(localInstaller) else {
+                throw FineWineError(tr("error.redist_invalid_file", localInstaller.lastPathComponent))
+            }
+            installerURL = localInstaller
+        } else {
+            progress?(tr("splash.redist_downloading", package.shortName))
+            let cacheDir = paths.root.appendingPathComponent("Redistributables", isDirectory: true)
+            installerURL = try redistributableInstaller.ensureDownloaded(package, cacheDirectory: cacheDir)
+        }
+
+        progress?(tr("splash.redist_installing", package.shortName))
+        let planner = try self.planner(for: prefix)
+        refreshEmulator(in: prefix, from: planner.runtime)
+        let plan = try planner.plan(
+            forExecutableAt: installerURL,
+            arguments: package.silentArguments,
+            extraEnvironment: [RedistributableInstaller.noStandInVariable: "1"]
+        )
+        let result = try runner.run(plan)
+        guard RedistributablePackage.acceptableExitCodes.contains(result.status) else {
+            let detail = result.output.trimmingCharacters(in: .whitespacesAndNewlines)
+            if detail.isEmpty {
+                throw FineWineError(tr("error.redist_failed_code", package.displayName, result.status))
+            }
+            throw FineWineError(tr("error.redist_failed_detail", package.displayName, result.status, detail))
+        }
+
+        progress?(tr("splash.redist_configuring"))
+        var updated = prefix
+        let merged = RedistributableInstaller.mergedDLLOverrides(updated.metadata.settings.dllOverrides, for: package)
+        if merged != updated.metadata.settings.dllOverrides {
+            updated.metadata.settings.dllOverrides = merged
+            updated = try applySettings(to: updated)
+        }
+        return updated
+    }
+
+    /// True when `package` is recorded as installed in `prefix`'s Windows registry.
+    public func isRedistributableInstalled(_ package: RedistributablePackage, in prefix: Prefix) -> Bool {
+        RedistributableInstaller.isInstalled(package, in: prefix)
     }
 
     // MARK: Programs
@@ -764,7 +824,7 @@ public struct PrefixService {
 
     /// Runs an installer or any other executable from the Mac filesystem in the prefix.
     @discardableResult
-    public func launch(executable: URL, in prefix: Prefix,
+    public func launch(executable: URL, in prefix: Prefix, arguments: [String] = [],
                        onExit: @escaping @Sendable (Int32) -> Void = { _ in }) throws -> Int32 {
         keepDesktopInPrefix(prefix)
         let log = logFile(for: prefix, name: executable.lastPathComponent)
@@ -772,7 +832,7 @@ public struct PrefixService {
         let debugFolder = plannedDebugLogFolder(forLog: log, in: prefix)
         planner.debugLogFolder = debugFolder
         refreshEmulator(in: prefix, from: planner.runtime)
-        var plan = try planner.plan(forExecutableAt: executable)
+        var plan = try planner.plan(forExecutableAt: executable, arguments: arguments)
         if let debugFolder { plan.notes.append(Self.debugLoggingNote(folder: debugFolder)) }
         prepareToStart(plan, planner: planner, in: prefix)
         return try start(plan, log: log, debugFolder: debugFolder, onExit: onExit)

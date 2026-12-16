@@ -279,6 +279,9 @@ struct SpotlightPanel: View {
                     guard let p, let url = Panels.chooseExecutable(message: l10n.tr("dialog.choose_executable", p.name)) else { return }
                     model.runInstaller(url, in: p)
                 },
+                Item(id: "vcredist-x64", title: l10n.tr("shell.install_vcredist_x64"), symbol: "shippingbox.and.arrow.backward", enabled: idle) {
+                    if let p { model.installRedistributable(.vcRedistX64, in: p) }
+                },
                 Item(id: "program", title: l10n.tr("detail.add_program"), symbol: "plus.app", enabled: idle) {
                     guard let p, let url = Panels.chooseExecutable(in: p.driveC, message: l10n.tr("dialog.choose_program_in_prefix")) else { return }
                     let name = url.deletingPathExtension().lastPathComponent

@@ -56,7 +56,7 @@ enum ConfigCategory: String, CaseIterable, Identifiable {
         case .appearance: return ["config.appearance_card", "config.appearance_footnote", "config.live_controls_desc", "config.live_controls_title", "config.mac_appearance_desc", "config.mac_appearance_title", "config.mac_file_dialogs_desc", "config.mac_file_dialogs_title", "config.mac_font_desc", "config.mac_font_title", "config.mac_icons_desc", "config.mac_icons_title", "config.mac_menu_bar_desc", "config.mac_menu_bar_title", "config.mac_menus_desc", "config.mac_menus_title", "config.mac_message_boxes_desc", "config.mac_message_boxes_title", "config.mac_pickers_desc", "config.mac_pickers_title", "config.mac_progress_desc", "config.mac_progress_title", "config.mac_shell_desc", "config.mac_shell_title", "config.native_troubleshooting_desc", "config.native_troubleshooting_title"]
         case .folders: return ["config.folder_keep_desc", "config.folder_keep_title", "config.folders_card", "config.folders_footnote"]
         case .input: return ["config.ds_bluetooth_desc", "config.ds_bluetooth_title", "config.ds_ds4_desc", "config.ds_ds4_title", "config.ds_edge_desc", "config.ds_edge_title", "config.ds_rumble_improved_desc", "config.ds_rumble_improved_title", "config.ds_trigger_l2_label", "config.ds_trigger_r2_label", "config.ds_trigger_replace_desc", "config.ds_trigger_replace_title", "config.ds_xinput_detail", "config.ds_xinput_label", "config.ds_xinput_pad_note", "config.dualsense_card", "config.dualsense_footnote", "config.keyboard_card", "config.left_opt_alt", "config.raw_mouse_desc", "config.raw_mouse_title", "config.right_opt_alt"]
-        case .advanced: return ["config.add_override", "config.dll_overrides_card", "config.dll_overrides_footnote", "config.env_card", "config.env_footnote", "config.order_label", "config.remove_override"]
+        case .advanced: return ["config.add_override", "config.dll_overrides_card", "config.dll_overrides_footnote", "config.env_card", "config.env_footnote", "config.order_label", "config.redist_card", "config.redist_footnote", "config.remove_override"]
         case .diagnostics: return ["config.debug_card", "config.debug_footnote", "config.debug_logging_desc", "config.debug_logging_title", "config.hang_capture", "config.hang_card", "config.hang_desc", "config.hang_footnote", "config.hang_show", "config.streamline_log_desc", "config.streamline_log_title"]
         }
     }
@@ -664,6 +664,38 @@ struct ConfigurationTab: View {
             }
 
             if category == .advanced {
+            Card(title: l10n.tr("config.redist_card"), symbol: "shippingbox.and.arrow.backward",
+                 footnote: l10n.tr("config.redist_footnote")) {
+                let canRun32Bit = selectedRuntime?.runs32BitPrograms == true
+                ForEach(RedistributablePackage.allCases) { package in
+                    let installed = model.isRedistributableInstalled(package, in: prefix)
+                    HStack(spacing: 10) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(package.displayName)
+                            if installed {
+                                Label(l10n.tr("config.redist_installed"), systemImage: "checkmark.circle.fill")
+                                    .font(.footnote)
+                                    .foregroundStyle(.green)
+                            }
+                        }
+                        Spacer()
+                        Button(installed ? l10n.tr("config.redist_reinstall") : l10n.tr("config.redist_install")) {
+                            model.installRedistributable(package, in: prefix)
+                        }
+                        .fwButton()
+                        .controlSize(.small)
+                        .disabled(!canRun32Bit || model.busy[prefix.id] != nil)
+                    }
+                    if package != RedistributablePackage.allCases.last { Divider() }
+                }
+                if selectedRuntime?.runs32BitPrograms != true {
+                    Label(l10n.tr("config.redist_needs_32bit"), systemImage: "exclamationmark.triangle")
+                        .font(.footnote)
+                        .foregroundStyle(.orange)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+
             Card(title: l10n.tr("config.dll_overrides_card"), symbol: "puzzlepiece.extension",
                  footnote: l10n.tr("config.dll_overrides_footnote")) {
                 ForEach($draft.dllOverrides) { $override in
