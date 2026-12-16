@@ -288,10 +288,11 @@ jobs:
       # 50 MB. scripts/build-kosmickrisp.sh uses a restored copy when its stamp file
       # (.finewine-built-from: the pins, the LLVM version, the Python packages) matches, and
       # remakes only the links into Homebrew (libzstd, the environment's python) when those lead
-      # nowhere. The translator is built against Homebrew's LLVM, so its exact version is in the
-      # key. Homebrew's LLVM itself is not cached: it is a bottle that the runtime's deps step
-      # installs in a minute or two. Saved right after the build step, even when a later step
-      # fails.
+      # nowhere. Its .pc and CMake files name the folder it was built in, so the repository's
+      # name (which sets the runner's workspace path) is in the key too. The translator is built
+      # against Homebrew's LLVM, so its exact version is in the key. Homebrew's LLVM itself is
+      # not cached: it is a bottle that the runtime's deps step installs in a minute or two.
+      # Saved right after the build step, even when a later step fails.
       - name: Identify KosmicKrisp's host tools
         id: kktools
         if: env.KOSMICKRISP != '0'
@@ -309,7 +310,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: build/kosmickrisp-deps
-          key: kosmickrisp-deps-${{ runner.arch }}-${{ steps.toolchain.outputs.hash }}-${{ steps.kktools.outputs.hash }}-${{ hashFiles('finewine-sources.lock', 'scripts/build-kosmickrisp.sh') }}
+          key: kosmickrisp-deps-${{ runner.arch }}-${{ github.event.repository.name || github.repository }}-${{ steps.toolchain.outputs.hash }}-${{ steps.kktools.outputs.hash }}-${{ hashFiles('finewine-sources.lock', 'scripts/build-kosmickrisp.sh') }}
 
       # A keychain of its own for this job, holding only the Developer ID certificate; deleted
       # at the end. Its SHA-1 becomes CODESIGN_ID, which build-app.sh hands to sign-app.sh.
