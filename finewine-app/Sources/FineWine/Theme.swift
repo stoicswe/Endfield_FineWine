@@ -224,22 +224,90 @@ struct Card<Content: View>: View {
     }
 }
 
-/// A label on the left and a control on the right.
+/// A label on the left and a control on the right. When the control is so wide that the label
+/// would be squeezed into a narrow column (a menu showing a long choice, a long translation),
+/// the control goes on a line of its own under the label, at the trailing edge.
 struct Row<Content: View>: View {
     let label: String
     var detail: String?
     @ViewBuilder var content: () -> Content
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 12) {
+        LabelControlLayout {
             VStack(alignment: .leading, spacing: 2) {
                 Text(label)
                 if let detail {
                     Text(detail).font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
             }
-            Spacer(minLength: 12)
             content()
+        }
+    }
+}
+
+/// Lays out a label (first subview) and a control (second): side by side, baselines aligned,
+/// while the label keeps a readable width; otherwise the control under the label.
+struct LabelControlLayout: Layout {
+    /// The narrowest the label column may get beside the control (less when the label needs less).
+    var minimumLabelWidth: CGFloat = 240
+    var spacing: CGFloat = 12
+    var lineSpacing: CGFloat = 8
+
+    private struct Plan {
+        var sideBySide: Bool
+        var labelSize: CGSize
+        var controlSize: CGSize
+        var labelBaseline: CGFloat
+        var controlBaseline: CGFloat
+    }
+
+    private func plan(_ width: CGFloat?, _ subviews: Subviews) -> Plan? {
+        guard subviews.count >= 2 else { return nil }
+        let label = subviews[0], control = subviews[1]
+        let controlSize = control.sizeThatFits(.unspecified)
+        let labelIdeal = label.sizeThatFits(.unspecified).width
+        let total = width ?? (labelIdeal + spacing + controlSize.width)
+        let room = total - controlSize.width - spacing
+        if room >= min(labelIdeal, minimumLabelWidth) {
+            let proposal = ProposedViewSize(width: room, height: nil)
+            let labelSize = label.sizeThatFits(proposal)
+            return Plan(sideBySide: true, labelSize: labelSize, controlSize: controlSize,
+                        labelBaseline: label.dimensions(in: proposal)[.firstTextBaseline],
+                        controlBaseline: control.dimensions(in: .unspecified)[.firstTextBaseline])
+        }
+        let proposal = ProposedViewSize(width: total, height: nil)
+        return Plan(sideBySide: false, labelSize: label.sizeThatFits(proposal),
+                    controlSize: CGSize(width: min(controlSize.width, total), height: controlSize.height),
+                    labelBaseline: 0, controlBaseline: 0)
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let p = plan(proposal.width, subviews) else { return .zero }
+        if p.sideBySide {
+            let shift = p.labelBaseline - p.controlBaseline
+            let top = min(0, shift), bottom = max(p.labelSize.height, shift + p.controlSize.height)
+            return CGSize(width: proposal.width ?? p.labelSize.width + spacing + p.controlSize.width,
+                          height: bottom - top)
+        }
+        return CGSize(width: proposal.width ?? max(p.labelSize.width, p.controlSize.width),
+                      height: p.labelSize.height + lineSpacing + p.controlSize.height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard let p = plan(bounds.width, subviews) else { return }
+        let label = subviews[0], control = subviews[1]
+        if p.sideBySide {
+            let shift = p.labelBaseline - p.controlBaseline
+            let top = min(0, shift)
+            label.place(at: CGPoint(x: bounds.minX, y: bounds.minY - top), anchor: .topLeading,
+                        proposal: ProposedViewSize(width: bounds.width - p.controlSize.width - spacing, height: nil))
+            control.place(at: CGPoint(x: bounds.maxX, y: bounds.minY - top + shift), anchor: .topTrailing,
+                          proposal: .unspecified)
+        } else {
+            label.place(at: CGPoint(x: bounds.minX, y: bounds.minY), anchor: .topLeading,
+                        proposal: ProposedViewSize(width: bounds.width, height: nil))
+            control.place(at: CGPoint(x: bounds.maxX, y: bounds.minY + p.labelSize.height + lineSpacing),
+                          anchor: .topTrailing, proposal: ProposedViewSize(width: p.controlSize.width, height: nil))
         }
     }
 }
