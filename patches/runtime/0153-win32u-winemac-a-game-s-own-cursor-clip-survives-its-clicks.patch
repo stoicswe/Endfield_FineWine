@@ -1,0 +1,71 @@
+win32u, winemac: a game's own cursor clip survives its clicks; Wine's full-screen clip leaves a free cursor alone
+
+Since Wine 12 the Mac driver sends mouse input straight from the Mac's main thread instead of
+from the window's own thread (upstream 97ef6847c6, "winemac.drv: Send mouse input directly").
+Every left or right button press calls clip_fullscreen_window, which leaves a program's own clip
+alone only when the calling thread's state says it is clipping. The main thread's never does, so
+the first click replaced the game's clip (Unity's locked cursor is a few pixels at the window's
+centre) with a clip to the whole display, which the Mac driver does not confine. The cursor was
+free again while the game was steering its camera: in a full-screen Space it opened the Dock and
+the menu bar; in Exclusive mode, where the game window is above the Dock, it could reach a hot
+corner or another display, and a click there took the keyboard away from the game until the
+user clicked it again (Arknights: Endfield testers after the update to Wine 12). Before Wine 12
+the click was sent from the window's thread, which knew about its clip.
+
+A click sent from a thread other than the window's now posts the full-screen clip request to the
+window, so the check runs on the thread that owns the clip, as display changes already do.
+
+Also: in Space mode a display with a camera housing is, for Windows programs, the part below
+the housing (runtime patch 0025). Wine clips the cursor of every full-screen window to its
+display; the Mac driver compared that rectangle with the whole Mac screen, found it smaller and
+confined a free cursor below the menu bar. A clip covering a display's Windows part is now no
+clip, as on displays without a housing. A program's own smaller clip still confines the pointer.
+
+Checked with tests/runtime/focus-clip.c (a full-screen window that clips a 2x2 square like
+Unity, clicked from outside): with 3.5.0's runtime the clip was gone after the first click; with
+this change it stays, and a full-screen window without a clip of its own leaves the cursor free.
+
+Generated-by: LLM
+
+diff --git a/dlls/win32u/message.c b/dlls/win32u/message.c
+index 563c0e2..635a117 100644
+--- a/dlls/win32u/message.c
++++ b/dlls/win32u/message.c
+@@ -3945,7 +3945,17 @@ NTSTATUS server_send_hardware_message( HWND hwnd, UINT flags, const INPUT *input
+     info.params   = NULL;
+ 
+     if (input->type == INPUT_MOUSE && (input->mi.dwFlags & (MOUSEEVENTF_LEFTDOWN | MOUSEEVENTF_RIGHTDOWN)))
+-        clip_fullscreen_window( hwnd, FALSE );
++    {
++        /* FineWine (runtime patch 0153): clip_fullscreen_window looks at the calling thread's
++         * clipping state to leave a program's own clip alone. The Mac driver sends mouse input
++         * from the Mac's main thread, whose state never says it is clipping, so every click
++         * replaced the game's clip with the whole screen, which the Mac driver does not
++         * confine. The check is done on the window's own thread instead. */
++        if (hwnd && get_window_thread( hwnd, NULL ) != GetCurrentThreadId())
++            NtUserPostMessage( hwnd, WM_WINE_CLIPCURSOR, SET_CURSOR_FSCLIP, 0 );
++        else
++            clip_fullscreen_window( hwnd, FALSE );
++    }
+ 
+     SERVER_START_REQ( send_hardware_message )
+     {
+diff --git a/dlls/winemac.drv/cocoa_app.m b/dlls/winemac.drv/cocoa_app.m
+index d8a73e4..e554f06 100644
+--- a/dlls/winemac.drv/cocoa_app.m
++++ b/dlls/winemac.drv/cocoa_app.m
+@@ -4088,7 +4088,13 @@ int macdrv_clip_cursor(CGRect r)
+             clipping = FALSE;
+             for (screen in [NSScreen screens])
+             {
+-                if (!NSContainsRect(nsrect, [screen frame]))
++                /* FineWine (runtime patch 0153): in Space mode a display with a camera
++                   housing is, for Windows programs, the part below it. Wine clips the cursor
++                   of every full-screen window to its display; that is no clip of the
++                   program's own and must not keep a free cursor from the menu bar. */
++                NSRect frame = [screen frame];
++                frame.size.height -= macdrv_finewine_display_top_inset([[screen deviceDescription][@"NSScreenNumber"] unsignedIntValue]);
++                if (!NSContainsRect(nsrect, frame))
+                 {
+                     clipping = TRUE;
+                     break;

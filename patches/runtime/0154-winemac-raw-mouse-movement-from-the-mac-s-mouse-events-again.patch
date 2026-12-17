@@ -1,0 +1,40 @@
+winemac: raw mouse movement from the Mac's mouse events again; GameController behind a switch
+
+Wine 12 takes a game's raw mouse input (WM_INPUT) from GameController's GCMouse
+(upstream cb34d5d2d9). GameController gives the mouse's own counts, without the Mac's pointer
+speed and acceleration, while before Wine 12 the raw movement came from the Mac's mouse events,
+which have both. Players found mouse look much slower after the update, with the same in-game
+sensitivity ("like playing an FPS with a low sensitivity"). Runtime patch 0144 also switched
+between the two sources, whose scales differ.
+
+GameController is no longer set up, so the Mac's mouse events carry the raw movement, as before
+Wine 12. FINEWINE_GCMOUSE=1 sets it up again, with runtime patch 0144's fallback.
+
+Generated-by: LLM
+
+diff --git a/dlls/winemac.drv/cocoa_gcmouse.m b/dlls/winemac.drv/cocoa_gcmouse.m
+index 0bca030..f62f811 100644
+--- a/dlls/winemac.drv/cocoa_gcmouse.m
++++ b/dlls/winemac.drv/cocoa_gcmouse.m
+@@ -116,9 +116,21 @@ static void start_gcmouse_input(void)
+ 
+ #endif
+ 
++/* FineWine (runtime patch 0154): GameController's moves are the mouse's own counts, without the
++ * Mac's pointer speed and acceleration. Before Wine 12, a game's raw mouse input came from the
++ * Mac's mouse events, which have both, and players found mouse look much slower after the
++ * update with the same in-game sensitivity. The Mac's mouse events carry the raw movement again;
++ * FINEWINE_GCMOUSE=1 takes it from GameController, as Wine 12 does. */
++static BOOL use_gcmouse(void)
++{
++    const char *value = getenv("FINEWINE_GCMOUSE");
++    return value && value[0] == '1';
++}
++
+ void macdrv_start_gcmouse_input(void)
+ {
+ #ifdef MAC_OS_VERSION_11_0
++    if (!use_gcmouse()) return;
+     dispatch_async(dispatch_get_main_queue(), ^{ start_gcmouse_input(); });
+ #endif
+ }
