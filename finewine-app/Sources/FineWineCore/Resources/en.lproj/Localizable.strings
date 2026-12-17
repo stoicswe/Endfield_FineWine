@@ -923,6 +923,7 @@
 "shadercache.running" = "Quit the programs in this prefix to clear its caches.";
 "shadercache.show" = "Show in Finder";
 "shadercache.kind.kosmicKrispArchive" = "KosmicKrisp pipeline archive";
+"shadercache.kind.kosmicKrispShaders" = "KosmicKrisp shader cache";
 "shadercache.kind.vkd3dProton" = "vkd3d-proton (Direct3D 12)";
 "shadercache.kind.dxvk" = "DXVK (Direct3D 9)";
 "shadercache.kind.dxmt" = "DXMT and Metal, per program";
@@ -1408,4 +1409,5 @@
 "env_known.FINEWINE_MAC_DROPDOWNS" = "0 shows drop-down lists the Windows way instead of as Mac menus.";
 "env_known.FINEWINE_AUDIO_FOLLOW_OUTPUT" = "0 keeps sound on the device it started on when the Mac's output changes.";
 "env_known.FINEWINE_GAME_PRESENCE" = "0 stops Discord from being shown the game being played.";
+"env_known.MESA_SHADER_CACHE_MAX_SIZE" = "Size limit of each prefix's KosmicKrisp shader cache (default 8G). Raise it if a large game still compiles shaders on every start.";
 "env_known.FINEWINE_PRECISE_PAGES" = "0 stops enforcing Windows' 4 KB no-access pieces of a program's image on the Mac's 16 KB pages (needed by protection such as Silver Palace's).";

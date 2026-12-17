@@ -57,6 +57,7 @@ public struct KnownVariable: Identifiable, Equatable, Sendable {
         // Sound and the rest.
         KnownVariable("FINEWINE_AUDIO_FOLLOW_OUTPUT", "0", .other),
         KnownVariable("FINEWINE_GAME_PRESENCE", "0", .other),
+        KnownVariable("MESA_SHADER_CACHE_MAX_SIZE", "16G", .other),
     ]
 
     public static func named(_ name: String) -> KnownVariable? {

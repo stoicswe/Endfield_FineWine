@@ -127,6 +127,9 @@ final class ShaderCacheEntriesTests: XCTestCase {
         let archive = ShaderCaches.kosmicKrispArchiveDirectory(inPrefix: prefixDir)
         try fm.createDirectory(at: archive, withIntermediateDirectories: true)
         try Data(count: 5000).write(to: archive.appendingPathComponent("a.mtl4archive"))
+        let mesa = ShaderCaches.mesaDirectory(inPrefix: prefixDir).appendingPathComponent("mesa_shader_cache/00")
+        try fm.createDirectory(at: mesa, withIntermediateDirectories: true)
+        try Data(count: 3000).write(to: mesa.appendingPathComponent("entry"))
         let dxmt = system.appendingPathComponent("dxmt/MGSDelta-Win64-Shipping.exe/com.apple.metal")
         try fm.createDirectory(at: dxmt, withIntermediateDirectories: true)
         try Data(count: 9000).write(to: dxmt.appendingPathComponent("libraries.data"))
@@ -138,12 +141,13 @@ final class ShaderCacheEntriesTests: XCTestCase {
         prefix.metadata.programs = [Program(name: "MGS", windowsPath: WindowsPath.windowsPath(for: game.launcher, inPrefix: prefixDir))]
         let caches = ShaderCaches(systemCacheDirectory: system)
         let entries = caches.entries(for: prefix)
-        XCTAssertEqual(Set(entries.map(\.kind)), Set<ShaderCaches.Kind>([.kosmicKrispArchive, .dxmt, .metal]))
+        XCTAssertEqual(Set(entries.map(\.kind)), Set<ShaderCaches.Kind>([.kosmicKrispArchive, .kosmicKrispShaders, .dxmt, .metal]))
         XCTAssertTrue(entries.allSatisfy { $0.bytes > 0 })
         XCTAssertEqual(entries.filter(\.shared).map(\.kind), [.metal])
 
         caches.clear(for: prefix, includingShared: false)
         XCTAssertFalse(fm.fileExists(atPath: archive.path))
+        XCTAssertFalse(fm.fileExists(atPath: ShaderCaches.mesaDirectory(inPrefix: prefixDir).path))
         XCTAssertFalse(fm.fileExists(atPath: dxmt.deletingLastPathComponent().path))
         XCTAssertTrue(fm.fileExists(atPath: shared.path))
     }

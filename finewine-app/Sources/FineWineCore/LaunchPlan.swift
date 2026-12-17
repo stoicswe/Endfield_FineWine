@@ -260,6 +260,14 @@ public struct LaunchPlanner {
         if vulkan.driver == .kosmickrisp, prefix.metadata.settings.metalPipelineArchive {
             env[Self.pipelineArchiveVariable] = ShaderCaches.kosmicKrispArchiveDirectory(inPrefix: prefix.directory).path
         }
+        // Mesa's disk cache for KosmicKrisp's compiled shaders (patch 0044) in the prefix, with
+        // room for a large game: in Mesa's shared default folder, at its default 1 GB, one
+        // Unreal Engine game pushes its own shaders out, so every start compiles again. Set
+        // before the settings and the program's variables, so that the user's own still win.
+        if vulkan.driver == .kosmickrisp {
+            env[Self.mesaCacheVariable] = ShaderCaches.mesaDirectory(inPrefix: prefix.directory).path
+            env[Self.mesaCacheSizeVariable] = Self.mesaCacheSize
+        }
         // The lists of what KosmicKrisp builds (patch 0038), for shader preparation and the
         // shared shader lists: only when one of those app-wide switches is on.
         if vulkan.driver == .kosmickrisp, ShaderPreparation.records {
@@ -406,6 +414,11 @@ public struct LaunchPlanner {
     public static let vkd3dProtonCacheVariable = "VKD3D_SHADER_CACHE_PATH"
     /// The folder KosmicKrisp keeps its pipeline archive in (a Mac path).
     public static let pipelineArchiveVariable = "FW_KK_PIPELINE_ARCHIVE_DIR"
+    /// The folder Mesa keeps KosmicKrisp's compiled shaders in (a Mac path), and its limit.
+    public static let mesaCacheVariable = "MESA_SHADER_CACHE_DIR"
+    public static let mesaCacheSizeVariable = "MESA_SHADER_CACHE_MAX_SIZE"
+    /// Per prefix. Mesa only takes what is used; a game that needs more evicts its oldest.
+    public static let mesaCacheSize = "8G"
     /// Asks Metal for as many compiler threads as it can use, in KosmicKrisp.
     public static let maximumCompilationVariable = "FW_KK_MAX_CONCURRENT_COMPILATION"
     /// The folder Mesa reads its per-game settings from.

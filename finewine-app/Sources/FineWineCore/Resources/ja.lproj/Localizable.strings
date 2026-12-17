@@ -861,6 +861,7 @@
 "shadercache.running" = "キャッシュを削除するには、このプレフィックスのプログラムを終了してください。";
 "shadercache.show" = "Finder で表示";
 "shadercache.kind.kosmicKrispArchive" = "KosmicKrisp パイプラインアーカイブ";
+"shadercache.kind.kosmicKrispShaders" = "KosmicKrisp シェーダーキャッシュ";
 "shadercache.kind.vkd3dProton" = "vkd3d-proton（Direct3D 12）";
 "shadercache.kind.dxvk" = "DXVK（Direct3D 9）";
 "shadercache.kind.dxmt" = "DXMT と Metal（プログラムごと）";
@@ -1383,4 +1384,5 @@
 "env_known.FINEWINE_MAC_DROPDOWNS" = "0 にすると、ドロップダウンリストを Mac のメニューではなく Windows の形で表示します。";
 "env_known.FINEWINE_AUDIO_FOLLOW_OUTPUT" = "0 にすると、Mac の出力先が変わってもサウンドを元の装置に残します。";
 "env_known.FINEWINE_GAME_PRESENCE" = "0 にすると、プレイ中のゲームを Discord に表示しません。";
+"env_known.MESA_SHADER_CACHE_MAX_SIZE" = "プレフィックスごとの KosmicKrisp シェーダーキャッシュの上限（既定 8G）。大きなゲームが起動のたびにシェーダーをコンパイルする場合は増やしてください。";
 "env_known.FINEWINE_PRECISE_PAGES" = "0 にすると、プログラムのイメージ内の Windows の 4 KB アクセス禁止部分を Mac の 16 KB ページ上で守らなくなります（Silver Palace などの保護機構に必要です）。";

@@ -260,14 +260,16 @@ final class VulkanDriverTests: XCTestCase {
         // Wine's vkd3d stays: nothing of vkd3d-proton
         XCTAssertEqual(env["WINEDLLPATH"], f.lib("dxmt"))
         XCTAssertNil(env["VKD3D_SHADER_CACHE_PATH"])
-        // Mesa's shader cache variable is not set: KosmicKrisp opens no cache on disk
-        XCTAssertNil(env["MESA_SHADER_CACHE_DIR"])
+        // Mesa's disk cache for KosmicKrisp's shaders (patch 0044) in the prefix, with room for a large game
+        XCTAssertEqual(env["MESA_SHADER_CACHE_DIR"], f.prefix.directory.appendingPathComponent(".finewine-mesa-cache").path)
+        XCTAssertEqual(env["MESA_SHADER_CACHE_MAX_SIZE"], "8G")
         // KosmicKrisp's pipeline archive in the prefix, and Metal's compiler threads (patch 0036)
         XCTAssertEqual(env["FW_KK_PIPELINE_ARCHIVE_DIR"], f.prefix.directory.appendingPathComponent(".finewine-metal-pipelines").path)
         XCTAssertEqual(env["FW_KK_MAX_CONCURRENT_COMPILATION"], "1")
         // and nothing else differs from a prefix on MoltenVK
         var rest = env
-        for name in ["FINEWINE_VULKAN_DRIVER", "DRIRC_CONFIGDIR", "FW_KK_PIPELINE_ARCHIVE_DIR", "FW_KK_MAX_CONCURRENT_COMPILATION"] {
+        for name in ["FINEWINE_VULKAN_DRIVER", "DRIRC_CONFIGDIR", "FW_KK_PIPELINE_ARCHIVE_DIR", "FW_KK_MAX_CONCURRENT_COMPILATION",
+                     "MESA_SHADER_CACHE_DIR", "MESA_SHADER_CACHE_MAX_SIZE"] {
             rest.removeValue(forKey: name)
         }
         var expected = before

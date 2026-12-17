@@ -11,7 +11,9 @@ import Foundation
 /// move it. vkd3d-proton (Direct3D 12 on KosmicKrisp) keeps one file per program name, in the
 /// prefix when FineWine starts it. KosmicKrisp keeps the GPU code of the pipelines it built in
 /// an archive in the prefix (patch 0036, the `metalPipelineArchive` setting); what Metal
-/// compiles for it is also in Metal's own caches. GLDirect (OpenGL on Direct3D 9, chosen per program) keeps its compiled effects in
+/// compiles for it is also in Metal's own caches. KosmicKrisp also keeps the NIR and MSL work of
+/// each shader in Mesa's disk cache (patch 0044), in the prefix when FineWine starts it, so that
+/// one game cannot push another's shaders out of Mesa's shared default folder. GLDirect (OpenGL on Direct3D 9, chosen per program) keeps its compiled effects in
 /// the prefix, and they are also cleared when the runtime changes (`GLDirect.prepareCache`).
 ///
 /// A cache is only ever a shortcut: removing one costs a recompilation the next time a game
@@ -56,6 +58,14 @@ public struct ShaderCaches {
         prefix.appendingPathComponent(".finewine-metal-pipelines", isDirectory: true)
     }
 
+    /// Where Mesa keeps KosmicKrisp's compiled shaders for a prefix (`MESA_SHADER_CACHE_DIR`,
+    /// patch 0044). Mesa makes the folder itself, and its own `mesa_shader_cache` folder in it.
+    /// Without the variable every prefix would share `~/.cache/mesa_shader_cache`, whose 1 GB
+    /// limit one Unreal Engine game fills alone: each start then loses shaders to the next.
+    public static func mesaDirectory(inPrefix prefix: URL) -> URL {
+        prefix.appendingPathComponent(".finewine-mesa-cache", isDirectory: true)
+    }
+
     /// The file mtld3d keeps its shaders and pipelines in, in the executable's folder.
     public static let mtld3dCacheName = "mtld3d_shaders.bin"
 
@@ -80,7 +90,7 @@ public struct ShaderCaches {
 
     /// What keeps a cache, as the app shows it.
     public enum Kind: String, CaseIterable, Sendable {
-        case kosmicKrispArchive, vkd3dProton, dxvk, dxmt, mtld3d, glDirect, metal
+        case kosmicKrispArchive, kosmicKrispShaders, vkd3dProton, dxvk, dxmt, mtld3d, glDirect, metal
     }
 
     /// One cache on disk, for the app to show.
@@ -98,6 +108,7 @@ public struct ShaderCaches {
     public func labeledLocations(for prefix: Prefix) -> [(kind: Kind, url: URL)] {
         var out: [(kind: Kind, url: URL)] = [
             (.kosmicKrispArchive, Self.kosmicKrispArchiveDirectory(inPrefix: prefix.directory)),
+            (.kosmicKrispShaders, Self.mesaDirectory(inPrefix: prefix.directory)),
             (.dxvk, Self.dxvkDirectory(inPrefix: prefix.directory)),
             // GLDirect's compiled effects (GLD_SHADER_CACHE), for programs that have it on.
             (.glDirect, GLDirect.cacheDirectory(inPrefix: prefix.directory)),

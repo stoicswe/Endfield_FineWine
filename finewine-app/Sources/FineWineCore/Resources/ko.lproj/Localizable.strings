@@ -861,6 +861,7 @@
 "shadercache.running" = "캐시를 지우려면 이 프리픽스의 프로그램을 종료하세요.";
 "shadercache.show" = "Finder에서 보기";
 "shadercache.kind.kosmicKrispArchive" = "KosmicKrisp 파이프라인 아카이브";
+"shadercache.kind.kosmicKrispShaders" = "KosmicKrisp 셰이더 캐시";
 "shadercache.kind.vkd3dProton" = "vkd3d-proton (Direct3D 12)";
 "shadercache.kind.dxvk" = "DXVK (Direct3D 9)";
 "shadercache.kind.dxmt" = "DXMT 및 Metal (프로그램별)";
@@ -1383,4 +1384,5 @@
 "env_known.FINEWINE_MAC_DROPDOWNS" = "0이면 드롭다운 목록을 Mac 메뉴 대신 Windows 방식으로 표시합니다.";
 "env_known.FINEWINE_AUDIO_FOLLOW_OUTPUT" = "0이면 Mac의 출력 장치가 바뀌어도 소리를 원래 장치에 유지합니다.";
 "env_known.FINEWINE_GAME_PRESENCE" = "0이면 Discord에 플레이 중인 게임을 표시하지 않습니다.";
+"env_known.MESA_SHADER_CACHE_MAX_SIZE" = "프리픽스별 KosmicKrisp 셰이더 캐시의 크기 한도(기본 8G). 큰 게임이 시작할 때마다 셰이더를 컴파일하면 늘리세요.";
 "env_known.FINEWINE_PRECISE_PAGES" = "0이면 Mac의 16KB 페이지에서 프로그램 이미지의 Windows 4KB 접근 금지 조각을 더 이상 지키지 않습니다(Silver Palace 같은 보호 기능에 필요).";

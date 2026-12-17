@@ -854,6 +854,7 @@
 "shadercache.running" = "أغلق البرامج في هذه الحاوية لمسح ذاكرتها المؤقتة.";
 "shadercache.show" = "إظهار في فايندر";
 "shadercache.kind.kosmicKrispArchive" = "أرشيف خط معالجة (Pipeline) KosmicKrisp";
+"shadercache.kind.kosmicKrispShaders" = "ذاكرة تخزين التظليل المؤقتة لـ KosmicKrisp";
 "shadercache.kind.vkd3dProton" = "vkd3d-proton (Direct3D 12)";
 "shadercache.kind.dxvk" = "DXVK (Direct3D 9)";
 "shadercache.kind.dxmt" = "DXMT و Metal، لكل برنامج";
@@ -1384,4 +1385,5 @@
 "env_known.FINEWINE_MAC_DROPDOWNS" = "‏0 يعرض القوائم المنسدلة بطريقة Windows بدلاً من قوائم Mac.";
 "env_known.FINEWINE_AUDIO_FOLLOW_OUTPUT" = "‏0 يُبقي الصوت على الجهاز الذي بدأ عليه عندما يتغير مخرج الصوت في Mac.";
 "env_known.FINEWINE_GAME_PRESENCE" = "‏0 يمنع Discord من عرض اللعبة التي تُلعب.";
+"env_known.MESA_SHADER_CACHE_MAX_SIZE" = "حد حجم ذاكرة تخزين التظليل المؤقتة لـ KosmicKrisp لكل بادئة (الافتراضي 8G). ارفعه إذا ظلت لعبة كبيرة تُترجم التظليل عند كل تشغيل.";
 "env_known.FINEWINE_PRECISE_PAGES" = "‏0 يوقف فرض أجزاء Windows ذات 4 كيلوبايت الممنوع الوصول إليها في صورة البرنامج على صفحات Mac ذات 16 كيلوبايت (تحتاجها حماية مثل حماية Silver Palace).";

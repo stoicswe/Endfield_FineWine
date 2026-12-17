@@ -1308,3 +1308,25 @@ signed shim from `build-dxmt.sh install`:
   returns `eOk` for DLSS and DLSS-G (Reflex and PCL `eOk` as before). DLSS-RR stays unsupported
   (the shim has no ray reconstruction). No DLSS evaluate was run, and nothing was tried with the
   game itself.
+
+## Mesa's shader cache per prefix (2026-12-16)
+
+KosmicKrisp patch 0044 keeps each shader's NIR and MSL work in Mesa's disk cache. The app set
+no location, so every prefix shared `~/.cache/mesa_shader_cache` at Mesa's default 1 GB limit.
+Silver Palace (Unreal Engine, Direct3D 12 through vkd3d-proton) filled it alone: 36,174 of its
+36,283 entries had been written that day, so each start lost shaders to Mesa's eviction and the
+next start compiled them again.
+
+The launch planner now sets, for every program on KosmicKrisp:
+
+- `MESA_SHADER_CACHE_DIR` = `<prefix>/.finewine-mesa-cache` (`ShaderCaches.mesaDirectory`). Mesa
+  makes the folder and its own `mesa_shader_cache` folder in it.
+- `MESA_SHADER_CACHE_MAX_SIZE` = `8G` (`LaunchPlanner.mesaCacheSize`). Mesa only takes the space
+  it uses.
+
+Both are set before the settings and the program's variables, so the user's own win.
+`MESA_SHADER_CACHE_MAX_SIZE` is listed in Known Variables (Sound and Other) for games that need
+more. The folder shows in the prefix's shader caches as "KosmicKrisp shader cache"
+(`ShaderCaches.Kind.kosmicKrispShaders`) and is cleared with them. The old shared folder is left
+alone: nothing uses it any more for FineWine's programs, and it can be deleted by hand.
+Tests: VulkanDriverTests (KosmicKrisp environment), UnrealEngineConfigTests (cache kinds).

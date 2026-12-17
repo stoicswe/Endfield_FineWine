@@ -861,6 +861,7 @@
 "shadercache.running" = "請先結束此前綴中的程式再清除快取。";
 "shadercache.show" = "在 Finder 中顯示";
 "shadercache.kind.kosmicKrispArchive" = "KosmicKrisp 管線封存";
+"shadercache.kind.kosmicKrispShaders" = "KosmicKrisp 著色器快取";
 "shadercache.kind.vkd3dProton" = "vkd3d-proton（Direct3D 12）";
 "shadercache.kind.dxvk" = "DXVK（Direct3D 9）";
 "shadercache.kind.dxmt" = "DXMT 與 Metal（依程式）";
@@ -1399,4 +1400,5 @@
 "env_known.FINEWINE_MAC_DROPDOWNS" = "0 以 Windows 方式顯示下拉式清單，而不是 Mac 選單。";
 "env_known.FINEWINE_AUDIO_FOLLOW_OUTPUT" = "0 在 Mac 輸出裝置變更時，聲音仍留在原本的裝置上。";
 "env_known.FINEWINE_GAME_PRESENCE" = "0 不讓 Discord 顯示正在玩的遊戲。";
+"env_known.MESA_SHADER_CACHE_MAX_SIZE" = "每個前綴的 KosmicKrisp 著色器快取大小上限（預設 8G）。若大型遊戲每次啟動仍在編譯著色器，請調高。";
 "env_known.FINEWINE_PRECISE_PAGES" = "0 不再在 Mac 的 16 KB 頁面上強制執行程式映像中 Windows 4 KB 的禁止存取區塊（《Silver Palace》等遊戲的保護需要它）。";
