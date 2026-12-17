@@ -2,20 +2,17 @@ import SwiftUI
 import AppKit
 import FineWineCore
 
-// FineWine's look: Liquid Glass surfaces over a soft wine-coloured backdrop. Controls that float
+// FineWine's look: Liquid Glass surfaces over a plain frosted window. Controls that float
 // (cards, pills, buttons) are glass; content inside them stays plain so it reads clearly.
 
 enum Look {
     static let cardRadius: CGFloat = 20
     /// The app-level colour choice, independently persisted from macOS's system accent.
-    /// Keeping it here means the background, glass tints and prominent controls all change
-    /// together rather than only recolouring one kind of button.
+    /// Keeping it here means the glass tints and prominent controls all change together rather
+    /// than only recolouring one kind of button.
     static var palette: AccentPalette { AccentPalette.stored }
     static var wine: Color { palette.primary }
     static var rose: Color { palette.secondary }
-    /// The third backdrop glow used to be a fixed indigo, which made the background remain
-    /// pink/purple after choosing another accent. It is now part of every palette too.
-    static var backdropHighlight: Color { palette.backdropHighlight }
     /// For symbols and small accents: wine on light backgrounds, a lighter rose on dark ones,
     /// where wine itself is too dim to read.
     static var accent: Color { Color(nsColor: NSColor(name: nil) { appearance in
@@ -87,11 +84,6 @@ enum AccentPalette: String, CaseIterable, Identifiable {
                        brightness: min(max(brightness(b), 0), 1), alpha: 1)
     }
 
-    /// The third glow of the window background, a neighbour of the accent.
-    var backdropHighlight: Color {
-        if self == .wine { return .indigo }
-        return Color(nsColor: toned(saturation: { $0 * 1.2 }, brightness: { max($0, 0.6) }, hueShift: 0.08))
-    }
     /// Deep enough for white text on it and to read on a light window.
     var lightAccent: NSColor {
         if self == .wine { return base }
@@ -121,38 +113,14 @@ struct WindowFrost: NSViewRepresentable {
     func updateNSView(_ view: NSVisualEffectView, context: Context) {}
 }
 
-/// The window background: frosted glass showing what is behind the window, with soft accent
-/// glows for the Liquid Glass controls to refract.
+/// The window background: plain frosted glass showing what is behind the window, with no
+/// colour of its own (the user's decision, 2026-12-17: the accent glows that used to be drawn
+/// here are gone). The accent stays on the glass controls and prominent buttons.
 struct Backdrop: View {
-    @Environment(\.colorScheme) private var colorScheme
-    // read so the glows are drawn again when another accent is chosen
-    @AppStorage(AccentPalette.defaultsKey) private var accentPalette = AccentPalette.wine.rawValue
-    /// Off where there is a material behind already (the menu bar panel): only the glows.
-    var opaque = true
-
     var body: some View {
-        // Fainter over the frosted window, so what is behind it still shows through.
-        let strength = (colorScheme == .dark ? 0.42 : 0.26) * (opaque ? 0.55 : 1)
-        ZStack {
-            if opaque { WindowFrost() }
-            GeometryReader { geo in
-                let side = max(geo.size.width, geo.size.height)
-                Circle().fill(Look.wine.opacity(strength))
-                    .frame(width: side * 0.9, height: side * 0.9)
-                    .blur(radius: side * 0.2)
-                    .position(x: geo.size.width * 0.1, y: 0)
-                Circle().fill(Look.rose.opacity(strength * 0.6))
-                    .frame(width: side * 0.6, height: side * 0.6)
-                    .blur(radius: side * 0.2)
-                    .position(x: geo.size.width, y: geo.size.height)
-                Circle().fill(Look.backdropHighlight.opacity(strength * 0.45))
-                    .frame(width: side * 0.5, height: side * 0.5)
-                    .blur(radius: side * 0.18)
-                    .position(x: geo.size.width * 0.75, y: geo.size.height * 0.1)
-            }
-        }
-        .ignoresSafeArea()
-        .accessibilityHidden(true)
+        WindowFrost()
+            .ignoresSafeArea()
+            .accessibilityHidden(true)
     }
 }
 

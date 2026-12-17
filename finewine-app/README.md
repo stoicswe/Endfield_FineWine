@@ -483,6 +483,10 @@ The runtime carries the licences of the libraries `build-finewine-deps.sh` build
 GStreamer, FFmpeg and the others above), with the source archive and checksum of each, in
 `share/finewine/licenses`; vkd3d-proton's are in `lib/vkd3d-proton/licenses`.
 
+The app shows all of these, and every other upstream licence, in **Settings › About**: the texts are
+gathered from the pinned sources by `scripts/collect-licenses.py` and shipped in
+`Contents/Resources/Licenses` ([doc 60](../docs/project-information/60-about-and-licences.md)).
+
 Windows-side code is compiled with [llvm-mingw](https://github.com/mstorsjo/llvm-mingw), whose
 runtime libraries (mingw-w64, compiler-rt, libc++) are linked into those modules under their own
 permissive licences.

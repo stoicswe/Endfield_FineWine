@@ -103,8 +103,7 @@ struct MenuBarView: View {
         }
         .padding(14)
         .frame(width: 380)
-        // the same glows as the windows, so the panel carries the accent too
-        .background { Backdrop(opaque: false) }
+        // no background of its own: the menu bar panel's system material shows through
         .onAppear { model.reload() }
     }
 
@@ -178,6 +177,14 @@ struct MenuBarView: View {
             .accessibilityLabel(l10n.tr("menu.manage_prefixes"))
             Spacer()
             Button {
+                Self.askToOpenDonationPage()
+            } label: {
+                Image(systemName: "heart")
+            }
+            .fwButton()
+            .help(l10n.tr("menu.support_wine_help"))
+            .accessibilityLabel(l10n.tr("menu.support_wine"))
+            Button {
                 openSettings()
                 NSApp.activate()
             } label: {
@@ -187,6 +194,21 @@ struct MenuBarView: View {
             .help(l10n.tr("menu.settings"))
             .accessibilityLabel(l10n.tr("menu.settings"))
         }
+    }
+
+    /// Says what Wine's donation page is and which address opens, then opens it in the default
+    /// browser only if the user agrees.
+    @MainActor private static func askToOpenDonationPage() {
+        let url = WineProject.donationURL
+        let alert = NSAlert()
+        alert.alertStyle = .informational
+        alert.messageText = tr("donate.title")
+        alert.informativeText = tr("donate.msg", LanguageManager.bidiIsolated(url.absoluteString))
+        alert.addButton(withTitle: tr("donate.open_btn"))
+        alert.addButton(withTitle: tr("app.cancel"))
+        NSApp.activate()
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        NSWorkspace.shared.open(url)
     }
 }
 

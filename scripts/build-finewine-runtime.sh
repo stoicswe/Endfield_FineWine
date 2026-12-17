@@ -304,6 +304,8 @@ cmd_archive(){
   [ -z "$leftovers" ] || { echo "$leftovers" | head -n 10; die "these files still carry debug information; not archiving"; }
   leftovers="$(find_build_paths)"
   [ -z "$leftovers" ] || { echo "$leftovers" | head -n 10; die "these files still refer to Homebrew or the build folder; not archiving: $BUILD_PATHS_HINT"; }
+  # The upstream versions in it, now that every add-on is in (Settings > About shows them).
+  BUILD_DIR="$BUILD_DIR" "$REPO/scripts/lib/runtime-components.sh" "$OUT" || die "could not record the runtime's components"
   id="$(sed -n 's/.*"id": *"\([^"]*\)".*/\1/p' "$OUT/runtime.json")"
   archive="$BUILD_DIR/$id.tar.xz"
   # Only the runtime folder goes in, under its id; the symbols folder is a sibling, not a child.
@@ -406,7 +408,8 @@ cmd_package(){
   # from one nightly to the next, and log bundles need to tell the builds apart.
   local source commit last_patch
   commit="$(git -C "$REPO" rev-parse --short HEAD 2>/dev/null || echo unknown)"
-  [ -n "$(git -C "$REPO" status --porcelain -- patches scripts 2>/dev/null)" ] && commit="$commit+changes"
+  # runtime-extras too: its tools (the hang snapshot) are built into the runtime by this script
+  [ -n "$(git -C "$REPO" status --porcelain -- patches scripts runtime-extras 2>/dev/null)" ] && commit="$commit+changes"
   last_patch="$(ls "$REPO"/patches/runtime/*.patch 2>/dev/null | sort | tail -1 | xargs -n1 basename 2>/dev/null | cut -c1-4)"
   source="FineWine $commit, runtime patches to ${last_patch:-none}"
   cat > "$OUT/runtime.json" <<JSON
@@ -495,6 +498,9 @@ JSON
           "$OUT/lib/wine/i386-windows/steam.exe" "$OUT/lib/wine/i386-windows/lsteamclient.dll"
     echo "note: no Steam bridge; games started from Steam will not reach it (scripts/build-steam-bridge.sh all)"
   fi
+  # Which upstream versions it holds, from finewine-sources.lock, for Settings > About
+  # (runtime.json "components"; 'archive' records them again once every add-on is in).
+  BUILD_DIR="$BUILD_DIR" "$REPO/scripts/lib/runtime-components.sh" "$OUT" || die "could not record the runtime's components"
   echo "runtime: $OUT ($id, $(du -sh "$OUT" | cut -f1))"
   # Every Mac binary in the runtime must run on macOS $MACOS_MIN, except the KosmicKrisp driver
   # (macOS 26), which nothing else may be linked to.

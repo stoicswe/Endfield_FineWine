@@ -1,0 +1,2596 @@
+{
+  "format": 1,
+  "lockSHA256": "890e13bad802bbf986cef7c70c31462e2482f88985bebb97513502acbcca8c8a",
+  "finewineCommit": "f02c9c6",
+  "projects": [
+    {
+      "id": "finewine",
+      "name": "FineWine",
+      "group": "app",
+      "license": "GPL-3.0-or-later",
+      "homepage": "https://github.com/stoicswe/FineWine",
+      "note": "The app, its runtime patches, build scripts and runtime-extras. The app uses no Swift packages besides Apple's own frameworks.",
+      "files": [
+        {
+          "title": "LICENSE",
+          "path": "texts/finewine--LICENSE.txt",
+          "origin": "FineWine repository: LICENSE"
+        }
+      ]
+    },
+    {
+      "id": "wine",
+      "name": "Wine",
+      "group": "wine",
+      "license": "LGPL-2.1-or-later",
+      "version": "wine-12.0-rc1",
+      "commit": "42c95e676ec8d00245af5839d39ba330dc6576d0",
+      "homepage": "https://www.winehq.org/",
+      "files": [
+        {
+          "title": "LICENSE",
+          "path": "texts/wine--LICENSE.txt",
+          "origin": "https://gitlab.winehq.org/wine/wine/-/blob/42c95e676ec8d00245af5839d39ba330dc6576d0/LICENSE"
+        },
+        {
+          "title": "COPYING.LIB",
+          "path": "texts/wine--COPYING.LIB.txt",
+          "origin": "https://gitlab.winehq.org/wine/wine/-/blob/42c95e676ec8d00245af5839d39ba330dc6576d0/COPYING.LIB"
+        },
+        {
+          "title": "AUTHORS",
+          "path": "texts/wine--AUTHORS.txt",
+          "origin": "https://gitlab.winehq.org/wine/wine/-/blob/42c95e676ec8d00245af5839d39ba330dc6576d0/AUTHORS"
+        }
+      ]
+    },
+    {
+      "id": "wine-c++",
+      "name": "libc++",
+      "group": "wine",
+      "license": "Apache-2.0 WITH LLVM-exception",
+      "version": "in Wine 12.0-rc1",
+      "commit": "42c95e676ec8d00245af5839d39ba330dc6576d0",
+      "homepage": "https://gitlab.winehq.org/wine/wine/-/tree/42c95e676ec8d00245af5839d39ba330dc6576d0/libs/c++",
+      "files": [
+        {
+          "title": "LICENSE.TXT",
+          "path": "texts/wine-c++--LICENSE.TXT.txt",
+          "origin": "https://gitlab.winehq.org/wine/wine/-/blob/42c95e676ec8d00245af5839d39ba330dc6576d0/libs/c++/LICENSE.TXT"
+        }
+      ]
+    },
+    {
+      "id": "wine-c++abi",
+      "name": "libc++abi",
+      "group": "wine",
+      "license": "Apache-2.0 WITH LLVM-exception",
+      "version": "in Wine 12.0-rc1",
+      "commit": "42c95e676ec8d00245af5839d39ba330dc6576d0",
+      "homepage": "https://gitlab.winehq.org/wine/wine/-/tree/42c95e676ec8d00245af5839d39ba330dc6576d0/libs/c++abi",
+      "files": [
+        {
+          "title": "LICENSE.TXT",
+          "path": "texts/wine-c++abi--LICENSE.TXT.txt",
+          "origin": "https://gitlab.winehq.org/wine/wine/-/blob/42c95e676ec8d00245af5839d39ba330dc6576d0/libs/c++abi/LICENSE.TXT"
+        }
+      ]
+    },
+    {
+      "id": "wine-capstone",
+      "name": "Capstone",
+      "group": "wine",
+      "license": "BSD-3-Clause",
+      "version": "in Wine 12.0-rc1",
+      "commit": "42c95e676ec8d00245af5839d39ba330dc6576d0",
+      "homepage": "https://gitlab.winehq.org/wine/wine/-/tree/42c95e676ec8d00245af5839d39ba330dc6576d0/libs/capstone",
+      "files": [
+        {
+          "title": "LICENSE.TXT",
+          "path": "texts/wine-capstone--LICENSE.TXT.txt",
+          "origin": "https://gitlab.winehq.org/wine/wine/-/blob/42c95e676ec8d00245af5839d39ba330dc6576d0/libs/capstone/LICENSE.TXT"
+        },
+        {
+          "title": "LICENSE_LLVM.TXT",
+          "path": "texts/wine-capstone--LICENSE_LLVM.TXT.txt",
+          "origin": "https://gitlab.winehq.org/wine/wine/-/blob/42c95e676ec8d00245af5839d39ba330dc6576d0/libs/capstone/LICENSE_LLVM.TXT"
+        }
+      ]
+    },
+    {
+      "id": "wine-compiler-rt",
+      "name": "compiler-rt",
+      "group": "wine",
+      "license": "Apache-2.0 WITH LLVM-exception",
+      "version": "in Wine 12.0-rc1",
+      "commit": "42c95e676ec8d00245af5839d39ba330dc6576d0",
+      "homepage": "https://gitlab.winehq.org/wine/wine/-/tree/42c95e676ec8d00245af5839d39ba330dc6576d0/libs/compiler-rt",
+      "files": [
+        {
+          "title": "LICENSE.TXT",
+          "path": "texts/wine-compiler-rt--LICENSE.TXT.txt",
+          "origin": "https://gitlab.winehq.org/wine/wine/-/blob/42c95e676ec8d00245af5839d39ba330dc6576d0/libs/compiler-rt/LICENSE.TXT"
+        }
+      ]
+    },
+    {
+      "id": "wine-faudio",
+      "name": "FAudio",
+      "group": "wine",
+      "license": "Zlib",
+      "version": "in Wine 12.0-rc1",
+      "commit": "42c95e676ec8d00245af5839d39ba330dc6576d0",
+      "homepage": "https://gitlab.winehq.org/wine/wine/-/tree/42c95e676ec8d00245af5839d39ba330dc6576d0/libs/faudio",
+      "files": [
+        {
+          "title": "LICENSE",
+          "path": "texts/wine-faudio--LICENSE.txt",
+          "origin": "https://gitlab.winehq.org/wine/wine/-/blob/42c95e676ec8d00245af5839d39ba330dc6576d0/libs/faudio/LICENSE"
+        }
+      ]
+    },
+    {
+      "id": "wine-ffmpeg",
+      "name": "FFmpeg (Wine's copy)",
+      "group": "wine",
+      "license": "LGPL-2.1-or-later",
+      "version": "in Wine 12.0-rc1",
+      "commit": "42c95e676ec8d00245af5839d39ba330dc6576d0",
+      "homepage": "https://gitlab.winehq.org/wine/wine/-/tree/42c95e676ec8d00245af5839d39ba330dc6576d0/libs/ffmpeg",
+      "files": [
+        {
+          "title": "LICENSE.md",
+          "path": "texts/wine-ffmpeg--LICENSE.md.txt",
+          "origin": "https://gitlab.winehq.org/wine/wine/-/blob/42c95e676ec8d00245af5839d39ba330dc6576d0/libs/ffmpeg/LICENSE.md"
+        }
+      ]
+    },
+    {
+      "id": "wine-fluidsynth",
+      "name": "FluidSynth",
+      "group": "wine",
+      "license": "LGPL-2.1-or-later",
+      "version": "in Wine 12.0-rc1",
+      "commit": "42c95e676ec8d00245af5839d39ba330dc6576d0",
+      "homepage": "https://gitlab.winehq.org/wine/wine/-/tree/42c95e676ec8d00245af5839d39ba330dc6576d0/libs/fluidsynth",
+      "files": [
+        {
+          "title": "COPYING.md",
+          "path": "texts/wine-fluidsynth--COPYING.md.txt",
+          "origin": "https://gitlab.winehq.org/wine/wine/-/blob/42c95e676ec8d00245af5839d39ba330dc6576d0/libs/fluidsynth/COPYING.md"
+        }
+      ]
+    },
+    {
+      "id": "wine-gsm",
+      "name": "GSM 06.10",
+      "group": "wine",
+      "license": "TU-Berlin-2.0",
+      "version": "in Wine 12.0-rc1",
+      "commit": "42c95e676ec8d00245af5839d39ba330dc6576d0",
+      "homepage": "https://gitlab.winehq.org/wine/wine/-/tree/42c95e676ec8d00245af5839d39ba330dc6576d0/libs/gsm",
+      "files": [
+        {
+          "title": "COPYRIGHT",
+          "path": "texts/wine-gsm--COPYRIGHT.txt",
+          "origin": "https://gitlab.winehq.org/wine/wine/-/blob/42c95e676ec8d00245af5839d39ba330dc6576d0/libs/gsm/COPYRIGHT"
+        }
+      ]
+    },
+    {
+      "id": "wine-icucommon",
+      "name": "ICU (common)",
+      "group": "wine",
+      "license": "Unicode-3.0",
+      "version": "in Wine 12.0-rc1",
+      "commit": "42c95e676ec8d00245af5839d39ba330dc6576d0",
+      "homepage": "https://gitlab.winehq.org/wine/wine/-/tree/42c95e676ec8d00245af5839d39ba330dc6576d0/libs/icucommon",
+      "files": [
+        {
+          "title": "LICENSE",
+          "path": "texts/wine-icucommon--LICENSE.txt",
+          "origin": "https://gitlab.winehq.org/wine/wine/-/blob/42c95e676ec8d00245af5839d39ba330dc6576d0/libs/icucommon/LICENSE"
+        }
+      ]
+    },
+    {
+      "id": "wine-icui18n",
+      "name": "ICU (i18n)",
+      "group": "wine",
+      "license": "Unicode-3.0",
+      "version": "in Wine 12.0-rc1",
+      "commit": "42c95e676ec8d00245af5839d39ba330dc6576d0",
+      "homepage": "https://gitlab.winehq.org/wine/wine/-/tree/42c95e676ec8d00245af5839d39ba330dc6576d0/libs/icui18n",
+      "files": [
+        {
+          "title": "LICENSE",
+          "path": "texts/wine-icui18n--LICENSE.txt",
+          "origin": "https://gitlab.winehq.org/wine/wine/-/blob/42c95e676ec8d00245af5839d39ba330dc6576d0/libs/icui18n/LICENSE"
+        }
+      ]
+    },
+    {
+      "id": "wine-jpeg",
+      "name": "libjpeg",
+      "group": "wine",
+      "license": "IJG",
+      "version": "in Wine 12.0-rc1",
+      "commit": "42c95e676ec8d00245af5839d39ba330dc6576d0",
+      "homepage": "https://gitlab.winehq.org/wine/wine/-/tree/42c95e676ec8d00245af5839d39ba330dc6576d0/libs/jpeg",
+      "files": [
+        {
+          "title": "LICENSE",
+          "path": "texts/wine-jpeg--LICENSE.txt",
+          "origin": "https://gitlab.winehq.org/wine/wine/-/blob/42c95e676ec8d00245af5839d39ba330dc6576d0/libs/jpeg/LICENSE"
+        }
+      ]
+    },
+    {
+      "id": "wine-jxr",
+      "name": "JPEG XR",
+      "group": "wine",
+      "license": "BSD-2-Clause",
+      "version": "in Wine 12.0-rc1",
+      "commit": "42c95e676ec8d00245af5839d39ba330dc6576d0",
+      "homepage": "https://gitlab.winehq.org/wine/wine/-/tree/42c95e676ec8d00245af5839d39ba330dc6576d0/libs/jxr",
+      "files": [
+        {
+          "title": "LICENSE",
+          "path": "texts/wine-jxr--LICENSE.txt",
+          "origin": "https://gitlab.winehq.org/wine/wine/-/blob/42c95e676ec8d00245af5839d39ba330dc6576d0/libs/jxr/LICENSE"
+        }
+      ]
+    },
+    {
+      "id": "wine-lcms2",
+      "name": "Little CMS",
+      "group": "wine",
+      "license": "MIT",
+      "version": "in Wine 12.0-rc1",
+      "commit": "42c95e676ec8d00245af5839d39ba330dc6576d0",
+      "homepage": "https://gitlab.winehq.org/wine/wine/-/tree/42c95e676ec8d00245af5839d39ba330dc6576d0/libs/lcms2",
+      "files": [
+        {
+          "title": "COPYING",
+          "path": "texts/wine-lcms2--COPYING.txt",
+          "origin": "https://gitlab.winehq.org/wine/wine/-/blob/42c95e676ec8d00245af5839d39ba330dc6576d0/libs/lcms2/COPYING"
+        }
+      ]
+    },
+    {
+      "id": "wine-ldap",
+      "name": "OpenLDAP",
+      "group": "wine",
+      "license": "OLDAP-2.8",
+      "version": "in Wine 12.0-rc1",
+      "commit": "42c95e676ec8d00245af5839d39ba330dc6576d0",
+      "homepage": "https://gitlab.winehq.org/wine/wine/-/tree/42c95e676ec8d00245af5839d39ba330dc6576d0/libs/ldap",
+      "files": [
+        {
+          "title": "COPYRIGHT",
+          "path": "texts/wine-ldap--COPYRIGHT.txt",
+          "origin": "https://gitlab.winehq.org/wine/wine/-/blob/42c95e676ec8d00245af5839d39ba330dc6576d0/libs/ldap/COPYRIGHT"
+        },
+        {
+          "title": "LICENSE",
+          "path": "texts/wine-ldap--LICENSE.txt",
+          "origin": "https://gitlab.winehq.org/wine/wine/-/blob/42c95e676ec8d00245af5839d39ba330dc6576d0/libs/ldap/LICENSE"
+        }
+      ]
+    },
+    {
+      "id": "wine-mpg123",
+      "name": "mpg123",
+      "group": "wine",
+      "license": "LGPL-2.1-only",
+      "version": "in Wine 12.0-rc1",
+      "commit": "42c95e676ec8d00245af5839d39ba330dc6576d0",
+      "homepage": "https://gitlab.winehq.org/wine/wine/-/tree/42c95e676ec8d00245af5839d39ba330dc6576d0/libs/mpg123",
+      "files": [
+        {
+          "title": "LICENSE",
+          "path": "texts/wine-mpg123--LICENSE.txt",
+          "origin": "https://gitlab.winehq.org/wine/wine/-/blob/42c95e676ec8d00245af5839d39ba330dc6576d0/libs/mpg123/LICENSE"
+        }
+      ]
+    },
+    {
+      "id": "wine-musl",
+      "name": "musl (maths)",
+      "group": "wine",
+      "license": "MIT",
+      "version": "in Wine 12.0-rc1",
+      "commit": "42c95e676ec8d00245af5839d39ba330dc6576d0",
+      "homepage": "https://gitlab.winehq.org/wine/wine/-/tree/42c95e676ec8d00245af5839d39ba330dc6576d0/libs/musl",
+      "files": [
+        {
+          "title": "COPYRIGHT",
+          "path": "texts/wine-musl--COPYRIGHT.txt",
+          "origin": "https://gitlab.winehq.org/wine/wine/-/blob/42c95e676ec8d00245af5839d39ba330dc6576d0/libs/musl/COPYRIGHT"
+        }
+      ]
+    },
+    {
+      "id": "wine-png",
+      "name": "libpng",
+      "group": "wine",
+      "license": "libpng-2.0",
+      "version": "in Wine 12.0-rc1",
+      "commit": "42c95e676ec8d00245af5839d39ba330dc6576d0",
+      "homepage": "https://gitlab.winehq.org/wine/wine/-/tree/42c95e676ec8d00245af5839d39ba330dc6576d0/libs/png",
+      "files": [
+        {
+          "title": "LICENSE",
+          "path": "texts/wine-png--LICENSE.txt",
+          "origin": "https://gitlab.winehq.org/wine/wine/-/blob/42c95e676ec8d00245af5839d39ba330dc6576d0/libs/png/LICENSE"
+        }
+      ]
+    },
+    {
+      "id": "wine-sqlite3",
+      "name": "SQLite",
+      "group": "wine",
+      "license": "blessing",
+      "version": "in Wine 12.0-rc1",
+      "commit": "42c95e676ec8d00245af5839d39ba330dc6576d0",
+      "homepage": "https://gitlab.winehq.org/wine/wine/-/tree/42c95e676ec8d00245af5839d39ba330dc6576d0/libs/sqlite3",
+      "note": "No licence file in Wine's copy: SQLite is in the public domain, as the notice at the top of libs/sqlite3/sqlite3.c says.",
+      "files": []
+    },
+    {
+      "id": "wine-symcrypt",
+      "name": "SymCrypt",
+      "group": "wine",
+      "license": "MIT",
+      "version": "in Wine 12.0-rc1",
+      "commit": "42c95e676ec8d00245af5839d39ba330dc6576d0",
+      "homepage": "https://gitlab.winehq.org/wine/wine/-/tree/42c95e676ec8d00245af5839d39ba330dc6576d0/libs/symcrypt",
+      "files": [
+        {
+          "title": "LICENSE.txt",
+          "path": "texts/wine-symcrypt--LICENSE.txt.txt",
+          "origin": "https://gitlab.winehq.org/wine/wine/-/blob/42c95e676ec8d00245af5839d39ba330dc6576d0/libs/symcrypt/LICENSE.txt"
+        }
+      ]
+    },
+    {
+      "id": "wine-tiff",
+      "name": "LibTIFF",
+      "group": "wine",
+      "license": "libtiff",
+      "version": "in Wine 12.0-rc1",
+      "commit": "42c95e676ec8d00245af5839d39ba330dc6576d0",
+      "homepage": "https://gitlab.winehq.org/wine/wine/-/tree/42c95e676ec8d00245af5839d39ba330dc6576d0/libs/tiff",
+      "files": [
+        {
+          "title": "COPYRIGHT",
+          "path": "texts/wine-tiff--COPYRIGHT.txt",
+          "origin": "https://gitlab.winehq.org/wine/wine/-/blob/42c95e676ec8d00245af5839d39ba330dc6576d0/libs/tiff/COPYRIGHT"
+        }
+      ]
+    },
+    {
+      "id": "wine-unwind",
+      "name": "libunwind",
+      "group": "wine",
+      "license": "Apache-2.0 WITH LLVM-exception",
+      "version": "in Wine 12.0-rc1",
+      "commit": "42c95e676ec8d00245af5839d39ba330dc6576d0",
+      "homepage": "https://gitlab.winehq.org/wine/wine/-/tree/42c95e676ec8d00245af5839d39ba330dc6576d0/libs/unwind",
+      "files": [
+        {
+          "title": "LICENSE.TXT",
+          "path": "texts/wine-unwind--LICENSE.TXT.txt",
+          "origin": "https://gitlab.winehq.org/wine/wine/-/blob/42c95e676ec8d00245af5839d39ba330dc6576d0/libs/unwind/LICENSE.TXT"
+        }
+      ]
+    },
+    {
+      "id": "wine-vkd3d",
+      "name": "vkd3d (Wine's Direct3D 12)",
+      "group": "wine",
+      "license": "LGPL-2.1-or-later",
+      "version": "in Wine 12.0-rc1",
+      "commit": "42c95e676ec8d00245af5839d39ba330dc6576d0",
+      "homepage": "https://gitlab.winehq.org/wine/wine/-/tree/42c95e676ec8d00245af5839d39ba330dc6576d0/libs/vkd3d",
+      "files": [
+        {
+          "title": "COPYING",
+          "path": "texts/wine-vkd3d--COPYING.txt",
+          "origin": "https://gitlab.winehq.org/wine/wine/-/blob/42c95e676ec8d00245af5839d39ba330dc6576d0/libs/vkd3d/COPYING"
+        }
+      ]
+    },
+    {
+      "id": "wine-xml2",
+      "name": "libxml2",
+      "group": "wine",
+      "license": "MIT",
+      "version": "in Wine 12.0-rc1",
+      "commit": "42c95e676ec8d00245af5839d39ba330dc6576d0",
+      "homepage": "https://gitlab.winehq.org/wine/wine/-/tree/42c95e676ec8d00245af5839d39ba330dc6576d0/libs/xml2",
+      "files": [
+        {
+          "title": "COPYING",
+          "path": "texts/wine-xml2--COPYING.txt",
+          "origin": "https://gitlab.winehq.org/wine/wine/-/blob/42c95e676ec8d00245af5839d39ba330dc6576d0/libs/xml2/COPYING"
+        }
+      ]
+    },
+    {
+      "id": "wine-xslt",
+      "name": "libxslt",
+      "group": "wine",
+      "license": "MIT",
+      "version": "in Wine 12.0-rc1",
+      "commit": "42c95e676ec8d00245af5839d39ba330dc6576d0",
+      "homepage": "https://gitlab.winehq.org/wine/wine/-/tree/42c95e676ec8d00245af5839d39ba330dc6576d0/libs/xslt",
+      "files": [
+        {
+          "title": "COPYING",
+          "path": "texts/wine-xslt--COPYING.txt",
+          "origin": "https://gitlab.winehq.org/wine/wine/-/blob/42c95e676ec8d00245af5839d39ba330dc6576d0/libs/xslt/COPYING"
+        }
+      ]
+    },
+    {
+      "id": "wine-zlib",
+      "name": "zlib",
+      "group": "wine",
+      "license": "Zlib",
+      "version": "in Wine 12.0-rc1",
+      "commit": "42c95e676ec8d00245af5839d39ba330dc6576d0",
+      "homepage": "https://gitlab.winehq.org/wine/wine/-/tree/42c95e676ec8d00245af5839d39ba330dc6576d0/libs/zlib",
+      "files": [
+        {
+          "title": "LICENSE",
+          "path": "texts/wine-zlib--LICENSE.txt",
+          "origin": "https://gitlab.winehq.org/wine/wine/-/blob/42c95e676ec8d00245af5839d39ba330dc6576d0/libs/zlib/LICENSE"
+        }
+      ]
+    },
+    {
+      "id": "wine-mono",
+      "name": "Wine Mono",
+      "group": "wine",
+      "license": "MIT AND LGPL-2.1 (and others, see text)",
+      "version": "11.3.0",
+      "homepage": "https://gitlab.winehq.org/mono/wine-mono",
+      "note": "From the tag wine-mono-11.3.0, the source of the release archive the runtime unpacks.",
+      "files": [
+        {
+          "title": "COPYING",
+          "path": "texts/wine-mono--COPYING.txt",
+          "origin": "https://gitlab.winehq.org/mono/wine-mono/-/blob/wine-mono-11.3.0/COPYING"
+        }
+      ]
+    },
+    {
+      "id": "fex",
+      "name": "FEX",
+      "group": "emulation",
+      "license": "MIT",
+      "version": "FEX-2612",
+      "commit": "76adaa0f69d5534cd4d6978983d3a165ae39242c",
+      "homepage": "https://github.com/FEX-Emu/FEX",
+      "files": [
+        {
+          "title": "LICENSE",
+          "path": "texts/fex--LICENSE.txt",
+          "origin": "https://github.com/FEX-Emu/FEX/blob/76adaa0f69d5534cd4d6978983d3a165ae39242c/LICENSE"
+        }
+      ]
+    },
+    {
+      "id": "fex-cephes",
+      "name": "Cephes (in FEX)",
+      "group": "emulation",
+      "license": "BSD-3-Clause",
+      "commit": "76adaa0f69d5534cd4d6978983d3a165ae39242c",
+      "homepage": "https://github.com/FEX-Emu/FEX/tree/76adaa0f69d5534cd4d6978983d3a165ae39242c/External/cephes",
+      "files": [
+        {
+          "title": "LICENSE",
+          "path": "texts/fex-cephes--LICENSE.txt",
+          "origin": "https://github.com/FEX-Emu/FEX/blob/76adaa0f69d5534cd4d6978983d3a165ae39242c/External/cephes/LICENSE"
+        }
+      ]
+    },
+    {
+      "id": "fex-fmt",
+      "name": "{fmt} (in FEX)",
+      "group": "emulation",
+      "license": "MIT",
+      "commit": "c07e2aa4b130b4fd359a1c6455a5201b17af01fa",
+      "homepage": "https://github.com/fmtlib/fmt",
+      "files": [
+        {
+          "title": "LICENSE",
+          "path": "texts/fex-fmt--LICENSE.txt",
+          "origin": "https://github.com/fmtlib/fmt/blob/c07e2aa4b130b4fd359a1c6455a5201b17af01fa/LICENSE"
+        }
+      ]
+    },
+    {
+      "id": "fex-range-v3",
+      "name": "range-v3 (in FEX)",
+      "group": "emulation",
+      "license": "BSL-1.0",
+      "commit": "ca1388fb9da8e69314dda222dc7b139ca84e092f",
+      "homepage": "https://github.com/ericniebler/range-v3",
+      "files": [
+        {
+          "title": "LICENSE.txt",
+          "path": "texts/fex-range-v3--LICENSE.txt.txt",
+          "origin": "https://github.com/ericniebler/range-v3/blob/ca1388fb9da8e69314dda222dc7b139ca84e092f/LICENSE.txt"
+        }
+      ]
+    },
+    {
+      "id": "fex-rpmalloc",
+      "name": "rpmalloc (in FEX)",
+      "group": "emulation",
+      "license": "Unlicense OR MIT",
+      "commit": "ed227446afce6ff505b312bae1e10a3daaeeea39",
+      "homepage": "https://github.com/FEX-Emu/rpmalloc",
+      "files": [
+        {
+          "title": "LICENSE",
+          "path": "texts/fex-rpmalloc--LICENSE.txt",
+          "origin": "https://github.com/FEX-Emu/rpmalloc/blob/ed227446afce6ff505b312bae1e10a3daaeeea39/LICENSE"
+        }
+      ]
+    },
+    {
+      "id": "fex-softfloat-3e",
+      "name": "Berkeley SoftFloat 3e (in FEX)",
+      "group": "emulation",
+      "license": "BSD-3-Clause",
+      "commit": "76adaa0f69d5534cd4d6978983d3a165ae39242c",
+      "homepage": "https://github.com/FEX-Emu/FEX/tree/76adaa0f69d5534cd4d6978983d3a165ae39242c/External/SoftFloat-3e",
+      "note": "FEX's copy has no licence file; the BSD-3-Clause notice of The Regents of the University of California is at the top of each source file, shown here from one.",
+      "files": [
+        {
+          "title": "f128_add.c (notice at the top)",
+          "path": "texts/fex-softfloat-3e--f128_add.c-notice-at-the-top.txt",
+          "origin": "https://github.com/FEX-Emu/FEX/blob/76adaa0f69d5534cd4d6978983d3a165ae39242c/External/SoftFloat-3e/src/f128_add.c"
+        }
+      ]
+    },
+    {
+      "id": "fex-tiny-json",
+      "name": "tiny-json (in FEX)",
+      "group": "emulation",
+      "license": "MIT",
+      "commit": "76adaa0f69d5534cd4d6978983d3a165ae39242c",
+      "homepage": "https://github.com/FEX-Emu/FEX/tree/76adaa0f69d5534cd4d6978983d3a165ae39242c/External/tiny-json",
+      "files": [
+        {
+          "title": "LICENSE",
+          "path": "texts/fex-tiny-json--LICENSE.txt",
+          "origin": "https://github.com/FEX-Emu/FEX/blob/76adaa0f69d5534cd4d6978983d3a165ae39242c/External/tiny-json/LICENSE"
+        }
+      ]
+    },
+    {
+      "id": "fex-unordered_dense",
+      "name": "unordered_dense (in FEX)",
+      "group": "emulation",
+      "license": "MIT",
+      "commit": "3234af2c03549bc85656bfd3a86993bf1cd8aef1",
+      "homepage": "https://github.com/martinus/unordered_dense",
+      "files": [
+        {
+          "title": "LICENSE",
+          "path": "texts/fex-unordered_dense--LICENSE.txt",
+          "origin": "https://github.com/martinus/unordered_dense/blob/3234af2c03549bc85656bfd3a86993bf1cd8aef1/LICENSE"
+        }
+      ]
+    },
+    {
+      "id": "fex-vixl",
+      "name": "VIXL (in FEX)",
+      "group": "emulation",
+      "license": "BSD-3-Clause",
+      "commit": "6561d40650885ad24fbd0aa0cdb20ccb4808d444",
+      "homepage": "https://github.com/FEX-Emu/vixl",
+      "files": [
+        {
+          "title": "LICENCE",
+          "path": "texts/fex-vixl--LICENCE.txt",
+          "origin": "https://github.com/FEX-Emu/vixl/blob/6561d40650885ad24fbd0aa0cdb20ccb4808d444/LICENCE"
+        }
+      ]
+    },
+    {
+      "id": "fex-xxhash",
+      "name": "xxHash (in FEX)",
+      "group": "emulation",
+      "license": "BSD-2-Clause",
+      "commit": "e626a72bc2321cd320e953a0ccf1584cad60f363",
+      "homepage": "https://github.com/Cyan4973/xxHash",
+      "files": [
+        {
+          "title": "LICENSE",
+          "path": "texts/fex-xxhash--LICENSE.txt",
+          "origin": "https://github.com/Cyan4973/xxHash/blob/e626a72bc2321cd320e953a0ccf1584cad60f363/LICENSE"
+        }
+      ]
+    },
+    {
+      "id": "fex-zydis",
+      "name": "Zydis (in FEX)",
+      "group": "emulation",
+      "license": "MIT",
+      "commit": "9bfadd6a55fc92dbd37fa3ba089bf8b36622df4f",
+      "homepage": "https://github.com/zyantific/zydis",
+      "files": [
+        {
+          "title": "LICENSE",
+          "path": "texts/fex-zydis--LICENSE.txt",
+          "origin": "https://github.com/zyantific/zydis/blob/9bfadd6a55fc92dbd37fa3ba089bf8b36622df4f/LICENSE"
+        }
+      ]
+    },
+    {
+      "id": "llvm-mingw",
+      "name": "llvm-mingw (mingw-w64, compiler-rt, libc++)",
+      "group": "emulation",
+      "license": "Apache-2.0 WITH LLVM-exception AND ZPL-2.1 AND MIT (see text)",
+      "version": "20261202",
+      "homepage": "https://github.com/mstorsjo/llvm-mingw",
+      "note": "The Windows compiler; its runtime libraries are linked into FEX, DXMT and DXVK.",
+      "files": [
+        {
+          "title": "LICENSE.txt",
+          "path": "texts/llvm-mingw--LICENSE.txt.txt",
+          "origin": "https://github.com/mstorsjo/llvm-mingw/blob/20261202/LICENSE.txt"
+        }
+      ]
+    },
+    {
+      "id": "dxmt",
+      "name": "DXMT",
+      "group": "graphics",
+      "license": "LGPL-2.1-or-later",
+      "commit": "0060b56d03e841f345dd6c261342b43a8cf8ad4a",
+      "homepage": "https://github.com/3Shain/dxmt",
+      "files": [
+        {
+          "title": "LICENSE",
+          "path": "texts/dxmt--LICENSE.txt",
+          "origin": "https://github.com/3Shain/dxmt/blob/0060b56d03e841f345dd6c261342b43a8cf8ad4a/LICENSE"
+        }
+      ]
+    },
+    {
+      "id": "nvapi",
+      "name": "NVIDIA NVAPI headers (in DXMT)",
+      "group": "graphics",
+      "license": "MIT",
+      "commit": "d08488fcc82eef313b0464db37d2955709691e94",
+      "homepage": "https://github.com/NVIDIA/nvapi",
+      "files": [
+        {
+          "title": "License.txt",
+          "path": "texts/nvapi--License.txt.txt",
+          "origin": "https://github.com/NVIDIA/nvapi/blob/d08488fcc82eef313b0464db37d2955709691e94/License.txt"
+        }
+      ]
+    },
+    {
+      "id": "llvm-15",
+      "name": "LLVM 15 (libraries in DXMT)",
+      "group": "graphics",
+      "license": "Apache-2.0 WITH LLVM-exception",
+      "version": "llvmorg-15.0.7",
+      "commit": "8dfdcc7b7bf66834a761bd8de445840ef68e4d1a",
+      "homepage": "https://github.com/llvm/llvm-project",
+      "files": [
+        {
+          "title": "LICENSE.TXT",
+          "path": "texts/llvm-15--LICENSE.TXT.txt",
+          "origin": "https://github.com/llvm/llvm-project/blob/8dfdcc7b7bf66834a761bd8de445840ef68e4d1a/llvm/LICENSE.TXT"
+        }
+      ]
+    },
+    {
+      "id": "moltenvk",
+      "name": "MoltenVK",
+      "group": "graphics",
+      "license": "Apache-2.0",
+      "version": "v1.4.2",
+      "commit": "db66022459ffb663aa2b50f6b018bc2e124f5edf",
+      "homepage": "https://github.com/KhronosGroup/MoltenVK",
+      "files": [
+        {
+          "title": "LICENSE",
+          "path": "texts/moltenvk--LICENSE.txt",
+          "origin": "https://github.com/KhronosGroup/MoltenVK/blob/db66022459ffb663aa2b50f6b018bc2e124f5edf/LICENSE"
+        }
+      ]
+    },
+    {
+      "id": "moltenvk-spirv-cross",
+      "name": "SPIRV-Cross (in MoltenVK)",
+      "group": "graphics",
+      "license": "Apache-2.0",
+      "commit": "6c09849fe88c48eaed08413aa022aaa136a3a057",
+      "homepage": "https://github.com/KhronosGroup/SPIRV-Cross",
+      "files": [
+        {
+          "title": "LICENSE",
+          "path": "texts/moltenvk--LICENSE.txt",
+          "origin": "https://github.com/KhronosGroup/SPIRV-Cross/blob/6c09849fe88c48eaed08413aa022aaa136a3a057/LICENSE"
+        }
+      ]
+    },
+    {
+      "id": "moltenvk-cereal",
+      "name": "cereal (in MoltenVK)",
+      "group": "graphics",
+      "license": "BSD-3-Clause",
+      "commit": "a56bad8bbb770ee266e930c95d37fff2a5be7fea",
+      "homepage": "https://github.com/USCiLab/cereal",
+      "files": [
+        {
+          "title": "LICENSE",
+          "path": "texts/moltenvk-cereal--LICENSE.txt",
+          "origin": "https://github.com/USCiLab/cereal/blob/a56bad8bbb770ee266e930c95d37fff2a5be7fea/LICENSE"
+        }
+      ]
+    },
+    {
+      "id": "moltenvk-vulkan-headers",
+      "name": "Vulkan-Headers (in MoltenVK)",
+      "group": "graphics",
+      "license": "Apache-2.0 OR MIT",
+      "commit": "e3b1eec08173d6b825cd3ac88c885a63b621504a",
+      "homepage": "https://github.com/KhronosGroup/Vulkan-Headers",
+      "files": [
+        {
+          "title": "LICENSE.md",
+          "path": "texts/moltenvk-vulkan-headers--LICENSE.md.txt",
+          "origin": "https://github.com/KhronosGroup/Vulkan-Headers/blob/e3b1eec08173d6b825cd3ac88c885a63b621504a/LICENSE.md"
+        }
+      ]
+    },
+    {
+      "id": "kosmickrisp",
+      "name": "KosmicKrisp (Mesa)",
+      "group": "graphics",
+      "license": "MIT",
+      "version": "27.0.0-devel",
+      "commit": "8212596db45d97ba2c330788d89d606408fe3e96",
+      "homepage": "https://gitlab.freedesktop.org/mesa/mesa",
+      "files": [
+        {
+          "title": "license.rst",
+          "path": "texts/kosmickrisp--license.rst.txt",
+          "origin": "https://gitlab.freedesktop.org/mesa/mesa/-/blob/8212596db45d97ba2c330788d89d606408fe3e96/docs/license.rst"
+        },
+        {
+          "title": "MIT",
+          "path": "texts/kosmickrisp--MIT.txt",
+          "origin": "https://gitlab.freedesktop.org/mesa/mesa/-/blob/8212596db45d97ba2c330788d89d606408fe3e96/licenses/MIT"
+        }
+      ]
+    },
+    {
+      "id": "kosmickrisp-spirv-tools",
+      "name": "SPIRV-Tools (in KosmicKrisp)",
+      "group": "graphics",
+      "license": "Apache-2.0",
+      "version": "vulkan-sdk-1.4.363.0",
+      "commit": "ef96ed763b43b59b33b31b362f09a02b729fa1c9",
+      "homepage": "https://github.com/KhronosGroup/SPIRV-Tools",
+      "files": [
+        {
+          "title": "LICENSE",
+          "path": "texts/moltenvk--LICENSE.txt",
+          "origin": "https://github.com/KhronosGroup/SPIRV-Tools/blob/ef96ed763b43b59b33b31b362f09a02b729fa1c9/LICENSE"
+        }
+      ]
+    },
+    {
+      "id": "kosmickrisp-spirv-headers",
+      "name": "SPIRV-Headers (in KosmicKrisp)",
+      "group": "graphics",
+      "license": "MIT",
+      "commit": "5c6004e758e0c80185ef2cee93ae5c10fa342a5b",
+      "homepage": "https://github.com/KhronosGroup/SPIRV-Headers",
+      "files": [
+        {
+          "title": "LICENSE",
+          "path": "texts/kosmickrisp-spirv-headers--LICENSE.txt",
+          "origin": "https://github.com/KhronosGroup/SPIRV-Headers/blob/5c6004e758e0c80185ef2cee93ae5c10fa342a5b/LICENSE"
+        }
+      ]
+    },
+    {
+      "id": "vkd3d-proton",
+      "name": "vkd3d-proton",
+      "group": "graphics",
+      "license": "LGPL-2.1-or-later",
+      "commit": "91320c71a02fcd8852d427c73c8e7cd2351cdb14",
+      "homepage": "https://github.com/HansKristian-Work/vkd3d-proton",
+      "files": [
+        {
+          "title": "LICENSE",
+          "path": "texts/vkd3d-proton--LICENSE.txt",
+          "origin": "https://github.com/HansKristian-Work/vkd3d-proton/blob/91320c71a02fcd8852d427c73c8e7cd2351cdb14/LICENSE"
+        },
+        {
+          "title": "COPYING",
+          "path": "texts/vkd3d-proton--COPYING.txt",
+          "origin": "https://github.com/HansKristian-Work/vkd3d-proton/blob/91320c71a02fcd8852d427c73c8e7cd2351cdb14/COPYING"
+        },
+        {
+          "title": "AUTHORS",
+          "path": "texts/vkd3d-proton--AUTHORS.txt",
+          "origin": "https://github.com/HansKristian-Work/vkd3d-proton/blob/91320c71a02fcd8852d427c73c8e7cd2351cdb14/AUTHORS"
+        }
+      ]
+    },
+    {
+      "id": "vkd3d-proton-dxil-spirv",
+      "name": "dxil-spirv (in vkd3d-proton)",
+      "group": "graphics",
+      "license": "MIT",
+      "commit": "7ce4a2d2aae92fd4a078c10a59178bafa0668af0",
+      "homepage": "https://github.com/HansKristian-Work/dxil-spirv",
+      "files": [
+        {
+          "title": "LICENSE.MIT",
+          "path": "texts/vkd3d-proton-dxil-spirv--LICENSE.MIT.txt",
+          "origin": "https://github.com/HansKristian-Work/dxil-spirv/blob/7ce4a2d2aae92fd4a078c10a59178bafa0668af0/LICENSE.MIT"
+        }
+      ]
+    },
+    {
+      "id": "vkd3d-proton-dxbc-spirv",
+      "name": "dxbc-spirv (in vkd3d-proton)",
+      "group": "graphics",
+      "license": "Zlib",
+      "commit": "ffb2ce3d07acbeebcc0599a6de97c6972a5cea4e",
+      "homepage": "https://github.com/doitsujin/dxbc-spirv",
+      "files": [
+        {
+          "title": "LICENSE",
+          "path": "texts/vkd3d-proton-dxbc-spirv--LICENSE.txt",
+          "origin": "https://github.com/doitsujin/dxbc-spirv/blob/ffb2ce3d07acbeebcc0599a6de97c6972a5cea4e/LICENSE"
+        }
+      ]
+    },
+    {
+      "id": "vkd3d-proton-spirv-cross",
+      "name": "SPIRV-Cross (in vkd3d-proton)",
+      "group": "graphics",
+      "license": "Apache-2.0",
+      "commit": "c8eacd0f807daa80d7c80762eda6343b03f50c9b",
+      "homepage": "https://github.com/KhronosGroup/SPIRV-Cross",
+      "files": [
+        {
+          "title": "LICENSE",
+          "path": "texts/moltenvk--LICENSE.txt",
+          "origin": "https://github.com/KhronosGroup/SPIRV-Cross/blob/c8eacd0f807daa80d7c80762eda6343b03f50c9b/LICENSE"
+        }
+      ]
+    },
+    {
+      "id": "vkd3d-proton-spirv-tools",
+      "name": "SPIRV-Tools (in vkd3d-proton)",
+      "group": "graphics",
+      "license": "Apache-2.0",
+      "commit": "ce1291d6b94ff29a7421c8bb9a67c3c2bc224f79",
+      "homepage": "https://github.com/KhronosGroup/SPIRV-Tools",
+      "files": [
+        {
+          "title": "LICENSE",
+          "path": "texts/vkd3d-proton-spirv-tools--LICENSE.txt",
+          "origin": "https://github.com/KhronosGroup/SPIRV-Tools/blob/ce1291d6b94ff29a7421c8bb9a67c3c2bc224f79/LICENSE"
+        }
+      ]
+    },
+    {
+      "id": "vkd3d-proton-spirv-headers",
+      "name": "SPIRV-Headers (in vkd3d-proton)",
+      "group": "graphics",
+      "license": "MIT",
+      "commit": "f88a2d766840fc825af1fc065977953ba1fa4a91",
+      "homepage": "https://github.com/KhronosGroup/SPIRV-Headers",
+      "files": [
+        {
+          "title": "LICENSE",
+          "path": "texts/kosmickrisp-spirv-headers--LICENSE.txt",
+          "origin": "https://github.com/KhronosGroup/SPIRV-Headers/blob/f88a2d766840fc825af1fc065977953ba1fa4a91/LICENSE"
+        }
+      ]
+    },
+    {
+      "id": "vkd3d-proton-vulkan-headers",
+      "name": "Vulkan-Headers (in vkd3d-proton)",
+      "group": "graphics",
+      "license": "Apache-2.0 OR MIT",
+      "commit": "ee2ec5fd83dafce291024683b50dc89219333076",
+      "homepage": "https://github.com/KhronosGroup/Vulkan-Headers",
+      "files": [
+        {
+          "title": "LICENSE.md",
+          "path": "texts/moltenvk-vulkan-headers--LICENSE.md.txt",
+          "origin": "https://github.com/KhronosGroup/Vulkan-Headers/blob/ee2ec5fd83dafce291024683b50dc89219333076/LICENSE.md"
+        }
+      ]
+    },
+    {
+      "id": "dxvk",
+      "name": "DXVK (Direct3D 9)",
+      "group": "graphics",
+      "license": "Zlib",
+      "version": "1.10.3 (CrossOver 26.3.0 sources)",
+      "homepage": "https://github.com/doitsujin/dxvk",
+      "note": "Built from DXVK 1.10.3 in CrossOver's source archive; the text is upstream DXVK's at tag v1.10.3 (the archive was not in build/ when this list was made).",
+      "files": [
+        {
+          "title": "LICENSE",
+          "path": "texts/dxvk--LICENSE.txt",
+          "origin": "https://github.com/doitsujin/dxvk/blob/v1.10.3/LICENSE"
+        }
+      ]
+    },
+    {
+      "id": "mtld3d",
+      "name": "mtld3d (Direct3D 9 on Metal)",
+      "group": "graphics",
+      "license": "Zlib",
+      "version": "v0.18.0",
+      "commit": "af2c9fb38c3d3ea43e73680f95e64ccdf95feb7b",
+      "homepage": "https://github.com/athei/mtld3d",
+      "note": "Its Mac side is built with the Rust crates unix/Cargo.lock names, listed under Rust crates.",
+      "files": [
+        {
+          "title": "LICENSE",
+          "path": "texts/mtld3d--LICENSE.txt",
+          "origin": "https://github.com/athei/mtld3d/blob/af2c9fb38c3d3ea43e73680f95e64ccdf95feb7b/LICENSE"
+        }
+      ]
+    },
+    {
+      "id": "gldirect",
+      "name": "GLDirect 5 (with Mesa 6.0)",
+      "group": "graphics",
+      "license": "MIT",
+      "commit": "69ed709afc1d5a839aec76963a398ffc2f60d6f2",
+      "homepage": "https://github.com/MrRendroc/gldirect",
+      "note": "The upstream repository has no licence file; FineWine ships the MIT notices of GLDirect, Mesa 6.0 and Siliconium's patch in runtime-extras/gldirect/LICENSE.txt.",
+      "files": [
+        {
+          "title": "LICENSE.txt",
+          "path": "texts/gldirect--LICENSE.txt.txt",
+          "origin": "FineWine repository: runtime-extras/gldirect/LICENSE.txt"
+        }
+      ]
+    },
+    {
+      "id": "dialog-answerer",
+      "name": "Siliconium (dialog answerer)",
+      "group": "app",
+      "license": "MIT",
+      "homepage": "https://github.com/sirdankdabs/siliconium",
+      "note": "FineWine's dialog answerer is written after Siliconium's tools.",
+      "files": [
+        {
+          "title": "LICENSE.txt",
+          "path": "texts/dialog-answerer--LICENSE.txt.txt",
+          "origin": "FineWine repository: runtime-extras/dialog-answerer/LICENSE.txt"
+        }
+      ]
+    },
+    {
+      "id": "ffmpeg",
+      "name": "FFmpeg (decoders only)",
+      "group": "media",
+      "license": "LGPL-2.1-or-later",
+      "version": "6.1.7",
+      "homepage": "https://ffmpeg.org/",
+      "files": [
+        {
+          "title": "COPYING.LGPLv2.1",
+          "path": "texts/ffmpeg--COPYING.LGPLv2.1.txt",
+          "origin": "scripts/build-finewine-deps.sh: share/licenses/FFmpeg/COPYING.LGPLv2.1"
+        },
+        {
+          "title": "SOURCE.txt",
+          "path": "texts/ffmpeg--SOURCE.txt.txt",
+          "origin": "scripts/build-finewine-deps.sh: share/licenses/FFmpeg/SOURCE.txt"
+        },
+        {
+          "title": "SOURCES.txt",
+          "path": "texts/ffmpeg--SOURCES.txt.txt",
+          "origin": "scripts/build-finewine-deps.sh: share/licenses/SOURCES.txt"
+        }
+      ]
+    },
+    {
+      "id": "freetype",
+      "name": "FreeType",
+      "group": "media",
+      "license": "FTL OR GPL-2.0-or-later",
+      "version": "CrossOver 26.3.0 sources",
+      "homepage": "https://freetype.org/",
+      "files": [
+        {
+          "title": "FTL.TXT",
+          "path": "texts/freetype--FTL.TXT.txt",
+          "origin": "scripts/build-finewine-deps.sh: share/licenses/FreeType/FTL.TXT"
+        },
+        {
+          "title": "GPLv2.TXT",
+          "path": "texts/freetype--GPLv2.TXT.txt",
+          "origin": "scripts/build-finewine-deps.sh: share/licenses/FreeType/GPLv2.TXT"
+        },
+        {
+          "title": "LICENSE.TXT",
+          "path": "texts/freetype--LICENSE.TXT.txt",
+          "origin": "scripts/build-finewine-deps.sh: share/licenses/FreeType/LICENSE.TXT"
+        },
+        {
+          "title": "SOURCES.txt",
+          "path": "texts/ffmpeg--SOURCES.txt.txt",
+          "origin": "scripts/build-finewine-deps.sh: share/licenses/SOURCES.txt"
+        }
+      ]
+    },
+    {
+      "id": "glib",
+      "name": "GLib",
+      "group": "media",
+      "license": "LGPL-2.1-or-later",
+      "version": "CrossOver 26.3.0 sources",
+      "homepage": "https://gitlab.gnome.org/GNOME/glib",
+      "files": [
+        {
+          "title": "COPYING",
+          "path": "texts/glib--COPYING.txt",
+          "origin": "scripts/build-finewine-deps.sh: share/licenses/GLib/COPYING"
+        },
+        {
+          "title": "LGPL-2.1-or-later.txt",
+          "path": "texts/glib--COPYING.txt",
+          "origin": "scripts/build-finewine-deps.sh: share/licenses/GLib/LGPL-2.1-or-later.txt"
+        },
+        {
+          "title": "SOURCES.txt",
+          "path": "texts/ffmpeg--SOURCES.txt.txt",
+          "origin": "scripts/build-finewine-deps.sh: share/licenses/SOURCES.txt"
+        }
+      ]
+    },
+    {
+      "id": "gmp",
+      "name": "GMP",
+      "group": "media",
+      "license": "LGPL-3.0-or-later OR GPL-2.0-or-later",
+      "version": "CrossOver 26.3.0 sources",
+      "homepage": "https://gmplib.org/",
+      "files": [
+        {
+          "title": "COPYING.LESSERv3",
+          "path": "texts/gmp--COPYING.LESSERv3.txt",
+          "origin": "scripts/build-finewine-deps.sh: share/licenses/GMP/COPYING.LESSERv3"
+        },
+        {
+          "title": "COPYINGv2",
+          "path": "texts/gmp--COPYINGv2.txt",
+          "origin": "scripts/build-finewine-deps.sh: share/licenses/GMP/COPYINGv2"
+        },
+        {
+          "title": "COPYINGv3",
+          "path": "texts/gmp--COPYINGv3.txt",
+          "origin": "scripts/build-finewine-deps.sh: share/licenses/GMP/COPYINGv3"
+        },
+        {
+          "title": "SOURCES.txt",
+          "path": "texts/ffmpeg--SOURCES.txt.txt",
+          "origin": "scripts/build-finewine-deps.sh: share/licenses/SOURCES.txt"
+        }
+      ]
+    },
+    {
+      "id": "gnutls",
+      "name": "GnuTLS (with libtasn1 and libunistring)",
+      "group": "media",
+      "license": "LGPL-2.1-or-later",
+      "version": "CrossOver 26.3.0 sources",
+      "homepage": "https://www.gnutls.org/",
+      "files": [
+        {
+          "title": "COPYING.LESSER",
+          "path": "texts/vkd3d-proton--LICENSE.txt",
+          "origin": "scripts/build-finewine-deps.sh: share/licenses/GnuTLS/COPYING.LESSER"
+        },
+        {
+          "title": "LICENSE",
+          "path": "texts/gnutls--LICENSE.txt",
+          "origin": "scripts/build-finewine-deps.sh: share/licenses/GnuTLS/LICENSE"
+        },
+        {
+          "title": "SOURCES.txt",
+          "path": "texts/ffmpeg--SOURCES.txt.txt",
+          "origin": "scripts/build-finewine-deps.sh: share/licenses/SOURCES.txt"
+        }
+      ]
+    },
+    {
+      "id": "nettle",
+      "name": "Nettle",
+      "group": "media",
+      "license": "LGPL-3.0-or-later OR GPL-2.0-or-later",
+      "version": "3.10",
+      "homepage": "https://www.lysator.liu.se/~nisse/nettle/",
+      "files": [
+        {
+          "title": "COPYING.LESSERv3",
+          "path": "texts/gmp--COPYING.LESSERv3.txt",
+          "origin": "scripts/build-finewine-deps.sh: share/licenses/Nettle/COPYING.LESSERv3"
+        },
+        {
+          "title": "COPYINGv2",
+          "path": "texts/gmp--COPYINGv2.txt",
+          "origin": "scripts/build-finewine-deps.sh: share/licenses/Nettle/COPYINGv2"
+        },
+        {
+          "title": "COPYINGv3",
+          "path": "texts/gmp--COPYINGv3.txt",
+          "origin": "scripts/build-finewine-deps.sh: share/licenses/Nettle/COPYINGv3"
+        },
+        {
+          "title": "SOURCES.txt",
+          "path": "texts/ffmpeg--SOURCES.txt.txt",
+          "origin": "scripts/build-finewine-deps.sh: share/licenses/SOURCES.txt"
+        }
+      ]
+    },
+    {
+      "id": "pcre2",
+      "name": "PCRE2 (in GLib)",
+      "group": "media",
+      "license": "BSD-3-Clause WITH PCRE2-exception",
+      "version": "10.42",
+      "homepage": "https://github.com/PCRE2Project/pcre2",
+      "files": [
+        {
+          "title": "LICENCE",
+          "path": "texts/pcre2--LICENCE.txt",
+          "origin": "scripts/build-finewine-deps.sh: share/licenses/PCRE2/LICENCE"
+        },
+        {
+          "title": "SOURCES.txt",
+          "path": "texts/ffmpeg--SOURCES.txt.txt",
+          "origin": "scripts/build-finewine-deps.sh: share/licenses/SOURCES.txt"
+        }
+      ]
+    },
+    {
+      "id": "sdl2",
+      "name": "SDL2 (game controllers)",
+      "group": "media",
+      "license": "Zlib",
+      "version": "2.32.10",
+      "homepage": "https://www.libsdl.org/",
+      "files": [
+        {
+          "title": "LICENSE.txt",
+          "path": "texts/sdl2--LICENSE.txt.txt",
+          "origin": "scripts/build-finewine-deps.sh: share/licenses/SDL2/LICENSE.txt"
+        },
+        {
+          "title": "SOURCES.txt",
+          "path": "texts/ffmpeg--SOURCES.txt.txt",
+          "origin": "scripts/build-finewine-deps.sh: share/licenses/SOURCES.txt"
+        }
+      ]
+    },
+    {
+      "id": "gstreamer",
+      "name": "GStreamer",
+      "group": "media",
+      "license": "LGPL-2.1-or-later",
+      "version": "CrossOver 26.3.0 sources",
+      "homepage": "https://gstreamer.freedesktop.org/",
+      "files": [
+        {
+          "title": "COPYING",
+          "path": "texts/gstreamer--COPYING.txt",
+          "origin": "scripts/build-finewine-deps.sh: share/licenses/gstreamer/COPYING"
+        },
+        {
+          "title": "SOURCES.txt",
+          "path": "texts/ffmpeg--SOURCES.txt.txt",
+          "origin": "scripts/build-finewine-deps.sh: share/licenses/SOURCES.txt"
+        }
+      ]
+    },
+    {
+      "id": "gst-plugins-base",
+      "name": "GStreamer Base Plugins",
+      "group": "media",
+      "license": "LGPL-2.1-or-later",
+      "version": "CrossOver 26.3.0 sources",
+      "homepage": "https://gstreamer.freedesktop.org/",
+      "files": [
+        {
+          "title": "COPYING",
+          "path": "texts/gstreamer--COPYING.txt",
+          "origin": "scripts/build-finewine-deps.sh: share/licenses/gst-plugins-base/COPYING"
+        },
+        {
+          "title": "SOURCES.txt",
+          "path": "texts/ffmpeg--SOURCES.txt.txt",
+          "origin": "scripts/build-finewine-deps.sh: share/licenses/SOURCES.txt"
+        }
+      ]
+    },
+    {
+      "id": "gst-plugins-good",
+      "name": "GStreamer Good Plugins",
+      "group": "media",
+      "license": "LGPL-2.1-or-later",
+      "version": "CrossOver 26.3.0 sources",
+      "homepage": "https://gstreamer.freedesktop.org/",
+      "files": [
+        {
+          "title": "COPYING",
+          "path": "texts/gst-plugins-good--COPYING.txt",
+          "origin": "scripts/build-finewine-deps.sh: share/licenses/gst-plugins-good/COPYING"
+        },
+        {
+          "title": "SOURCES.txt",
+          "path": "texts/ffmpeg--SOURCES.txt.txt",
+          "origin": "scripts/build-finewine-deps.sh: share/licenses/SOURCES.txt"
+        }
+      ]
+    },
+    {
+      "id": "gst-plugins-bad",
+      "name": "GStreamer Bad Plugins",
+      "group": "media",
+      "license": "LGPL-2.1-or-later",
+      "version": "CrossOver 26.3.0 sources",
+      "homepage": "https://gstreamer.freedesktop.org/",
+      "files": [
+        {
+          "title": "COPYING",
+          "path": "texts/vkd3d-proton--LICENSE.txt",
+          "origin": "scripts/build-finewine-deps.sh: share/licenses/gst-plugins-bad/COPYING"
+        },
+        {
+          "title": "SOURCES.txt",
+          "path": "texts/ffmpeg--SOURCES.txt.txt",
+          "origin": "scripts/build-finewine-deps.sh: share/licenses/SOURCES.txt"
+        }
+      ]
+    },
+    {
+      "id": "gst-plugins-ugly",
+      "name": "GStreamer Ugly Plugins (asfdemux)",
+      "group": "media",
+      "license": "LGPL-2.1-or-later",
+      "version": "CrossOver 26.3.0 sources",
+      "homepage": "https://gstreamer.freedesktop.org/",
+      "files": [
+        {
+          "title": "COPYING",
+          "path": "texts/gst-plugins-good--COPYING.txt",
+          "origin": "scripts/build-finewine-deps.sh: share/licenses/gst-plugins-ugly/COPYING"
+        },
+        {
+          "title": "SOURCES.txt",
+          "path": "texts/ffmpeg--SOURCES.txt.txt",
+          "origin": "scripts/build-finewine-deps.sh: share/licenses/SOURCES.txt"
+        }
+      ]
+    },
+    {
+      "id": "gst-libav",
+      "name": "GStreamer libav plugin",
+      "group": "media",
+      "license": "LGPL-2.1-or-later",
+      "version": "CrossOver 26.3.0 sources",
+      "homepage": "https://gstreamer.freedesktop.org/",
+      "files": [
+        {
+          "title": "COPYING",
+          "path": "texts/gstreamer--COPYING.txt",
+          "origin": "scripts/build-finewine-deps.sh: share/licenses/gst-libav/COPYING"
+        },
+        {
+          "title": "SOURCES.txt",
+          "path": "texts/ffmpeg--SOURCES.txt.txt",
+          "origin": "scripts/build-finewine-deps.sh: share/licenses/SOURCES.txt"
+        }
+      ]
+    },
+    {
+      "id": "gvdb",
+      "name": "gvdb (in GLib)",
+      "group": "media",
+      "license": "LGPL-2.1-or-later",
+      "version": "commit 0854af0",
+      "homepage": "https://gitlab.gnome.org/GNOME/gvdb",
+      "files": [
+        {
+          "title": "COPYING",
+          "path": "texts/gvdb--COPYING.txt",
+          "origin": "scripts/build-finewine-deps.sh: share/licenses/gvdb/COPYING"
+        },
+        {
+          "title": "SOURCES.txt",
+          "path": "texts/ffmpeg--SOURCES.txt.txt",
+          "origin": "scripts/build-finewine-deps.sh: share/licenses/SOURCES.txt"
+        }
+      ]
+    },
+    {
+      "id": "libffi",
+      "name": "libffi (in GLib)",
+      "group": "media",
+      "license": "MIT",
+      "version": "meson port",
+      "homepage": "https://sourceware.org/libffi/",
+      "files": [
+        {
+          "title": "LICENSE",
+          "path": "texts/libffi--LICENSE.txt",
+          "origin": "scripts/build-finewine-deps.sh: share/licenses/libffi/LICENSE"
+        },
+        {
+          "title": "SOURCES.txt",
+          "path": "texts/ffmpeg--SOURCES.txt.txt",
+          "origin": "scripts/build-finewine-deps.sh: share/licenses/SOURCES.txt"
+        }
+      ]
+    },
+    {
+      "id": "libogg",
+      "name": "libogg",
+      "group": "media",
+      "license": "BSD-3-Clause",
+      "version": "1.3.6",
+      "homepage": "https://xiph.org/ogg/",
+      "files": [
+        {
+          "title": "COPYING",
+          "path": "texts/libogg--COPYING.txt",
+          "origin": "scripts/build-finewine-deps.sh: share/licenses/libogg/COPYING"
+        },
+        {
+          "title": "SOURCES.txt",
+          "path": "texts/ffmpeg--SOURCES.txt.txt",
+          "origin": "scripts/build-finewine-deps.sh: share/licenses/SOURCES.txt"
+        }
+      ]
+    },
+    {
+      "id": "libvorbis",
+      "name": "libvorbis",
+      "group": "media",
+      "license": "BSD-3-Clause",
+      "version": "1.3.7",
+      "homepage": "https://xiph.org/vorbis/",
+      "files": [
+        {
+          "title": "COPYING",
+          "path": "texts/libvorbis--COPYING.txt",
+          "origin": "scripts/build-finewine-deps.sh: share/licenses/libvorbis/COPYING"
+        },
+        {
+          "title": "SOURCES.txt",
+          "path": "texts/ffmpeg--SOURCES.txt.txt",
+          "origin": "scripts/build-finewine-deps.sh: share/licenses/SOURCES.txt"
+        }
+      ]
+    },
+    {
+      "id": "libtheora",
+      "name": "libtheora",
+      "group": "media",
+      "license": "BSD-3-Clause",
+      "version": "1.2.0",
+      "homepage": "https://www.theora.org/",
+      "files": [
+        {
+          "title": "COPYING",
+          "path": "texts/libtheora--COPYING.txt",
+          "origin": "scripts/build-finewine-deps.sh: share/licenses/libtheora/COPYING"
+        },
+        {
+          "title": "LICENSE",
+          "path": "texts/libtheora--LICENSE.txt",
+          "origin": "scripts/build-finewine-deps.sh: share/licenses/libtheora/LICENSE"
+        },
+        {
+          "title": "SOURCES.txt",
+          "path": "texts/ffmpeg--SOURCES.txt.txt",
+          "origin": "scripts/build-finewine-deps.sh: share/licenses/SOURCES.txt"
+        }
+      ]
+    },
+    {
+      "id": "proxy-libintl",
+      "name": "proxy-libintl (in GLib)",
+      "group": "media",
+      "license": "LGPL-2.1-or-later",
+      "version": "0.4",
+      "homepage": "https://github.com/frida/proxy-libintl",
+      "files": [
+        {
+          "title": "COPYING",
+          "path": "texts/proxy-libintl--COPYING.txt",
+          "origin": "scripts/build-finewine-deps.sh: share/licenses/proxy-libintl/COPYING"
+        },
+        {
+          "title": "SOURCES.txt",
+          "path": "texts/ffmpeg--SOURCES.txt.txt",
+          "origin": "scripts/build-finewine-deps.sh: share/licenses/SOURCES.txt"
+        }
+      ]
+    },
+    {
+      "id": "lsteamclient",
+      "name": "lsteamclient (Steam bridge)",
+      "group": "steam",
+      "license": "Steamworks SDK licence",
+      "commit": "9b2d233cff80aa4070bcd0b75eb784bee7d691e4",
+      "homepage": "https://github.com/ValveSoftware/Proton/tree/9b2d233cff80aa4070bcd0b75eb784bee7d691e4/lsteamclient",
+      "note": "Valve's lsteamclient from Proton at this commit, with FineWine's changes.",
+      "files": [
+        {
+          "title": "LICENSE",
+          "path": "texts/lsteamclient--LICENSE.txt",
+          "origin": "FineWine repository: runtime-extras/steam-bridge/lsteamclient/LICENSE"
+        }
+      ]
+    },
+    {
+      "id": "proton",
+      "name": "Proton",
+      "group": "steam",
+      "license": "BSD-3-Clause",
+      "commit": "9b2d233cff80aa4070bcd0b75eb784bee7d691e4",
+      "homepage": "https://github.com/ValveSoftware/Proton",
+      "files": [
+        {
+          "title": "LICENSE",
+          "path": "texts/proton--LICENSE.txt",
+          "origin": "https://github.com/ValveSoftware/Proton/blob/9b2d233cff80aa4070bcd0b75eb784bee7d691e4/LICENSE"
+        }
+      ]
+    },
+    {
+      "id": "steam-helper",
+      "name": "steam.exe helper (Steam bridge)",
+      "group": "steam",
+      "license": "BSD-3-Clause",
+      "homepage": "https://github.com/ValveSoftware/Proton",
+      "note": "From Proton's steam_helper, with the macOS port from NotProton.",
+      "files": [
+        {
+          "title": "LICENSE",
+          "path": "texts/steam-helper--LICENSE.txt",
+          "origin": "FineWine repository: runtime-extras/steam-bridge/steam-helper/LICENSE"
+        }
+      ]
+    },
+    {
+      "id": "openvr",
+      "name": "OpenVR headers (Steam bridge)",
+      "group": "steam",
+      "license": "BSD-3-Clause",
+      "commit": "f51d87ecf8f7903e859b0aa4d617ff1e5f33db5a",
+      "homepage": "https://github.com/ValveSoftware/openvr",
+      "files": [
+        {
+          "title": "LICENSE",
+          "path": "texts/openvr--LICENSE.txt",
+          "origin": "https://github.com/ValveSoftware/openvr/blob/f51d87ecf8f7903e859b0aa4d617ff1e5f33db5a/LICENSE"
+        }
+      ]
+    },
+    {
+      "id": "valve-wine",
+      "name": "Valve's Wine (heap.h)",
+      "group": "steam",
+      "license": "LGPL-2.1-or-later",
+      "commit": "015230dc0f78a543032dea0907f6c97304b25ca3",
+      "homepage": "https://github.com/ValveSoftware/wine",
+      "files": [
+        {
+          "title": "COPYING.LIB",
+          "path": "texts/wine--COPYING.LIB.txt",
+          "origin": "https://github.com/ValveSoftware/wine/blob/015230dc0f78a543032dea0907f6c97304b25ca3/COPYING.LIB"
+        },
+        {
+          "title": "LICENSE",
+          "path": "texts/valve-wine--LICENSE.txt",
+          "origin": "https://github.com/ValveSoftware/wine/blob/015230dc0f78a543032dea0907f6c97304b25ca3/LICENSE"
+        }
+      ]
+    },
+    {
+      "id": "crate-aho-corasick-1.1.5",
+      "name": "aho-corasick 1.1.5",
+      "group": "crates",
+      "license": "Unlicense OR MIT",
+      "version": "1.1.5",
+      "homepage": "https://crates.io/crates/aho-corasick/1.1.5",
+      "files": [
+        {
+          "title": "COPYING",
+          "path": "texts/crate-aho-corasick-1.1.5--COPYING.txt",
+          "origin": "https://static.crates.io/crates/aho-corasick/aho-corasick-1.1.5.crate (sha256 c982642fa9e86060…): COPYING"
+        },
+        {
+          "title": "LICENSE-MIT",
+          "path": "texts/crate-aho-corasick-1.1.5--LICENSE-MIT.txt",
+          "origin": "https://static.crates.io/crates/aho-corasick/aho-corasick-1.1.5.crate (sha256 c982642fa9e86060…): LICENSE-MIT"
+        },
+        {
+          "title": "UNLICENSE",
+          "path": "texts/crate-aho-corasick-1.1.5--UNLICENSE.txt",
+          "origin": "https://static.crates.io/crates/aho-corasick/aho-corasick-1.1.5.crate (sha256 c982642fa9e86060…): UNLICENSE"
+        }
+      ]
+    },
+    {
+      "id": "crate-bitflags-1.3.2",
+      "name": "bitflags 1.3.2",
+      "group": "crates",
+      "license": "MIT/Apache-2.0",
+      "version": "1.3.2",
+      "homepage": "https://crates.io/crates/bitflags/1.3.2",
+      "files": [
+        {
+          "title": "LICENSE-APACHE",
+          "path": "texts/crate-bitflags-1.3.2--LICENSE-APACHE.txt",
+          "origin": "https://static.crates.io/crates/bitflags/bitflags-1.3.2.crate (sha256 bef38d45163c2f1d…): LICENSE-APACHE"
+        },
+        {
+          "title": "LICENSE-MIT",
+          "path": "texts/crate-bitflags-1.3.2--LICENSE-MIT.txt",
+          "origin": "https://static.crates.io/crates/bitflags/bitflags-1.3.2.crate (sha256 bef38d45163c2f1d…): LICENSE-MIT"
+        }
+      ]
+    },
+    {
+      "id": "crate-bitflags-2.13.2",
+      "name": "bitflags 2.13.2",
+      "group": "crates",
+      "license": "MIT OR Apache-2.0",
+      "version": "2.13.2",
+      "homepage": "https://crates.io/crates/bitflags/2.13.2",
+      "files": [
+        {
+          "title": "LICENSE-APACHE",
+          "path": "texts/crate-bitflags-1.3.2--LICENSE-APACHE.txt",
+          "origin": "https://static.crates.io/crates/bitflags/bitflags-2.13.2.crate (sha256 3ded4057c258ba19…): LICENSE-APACHE"
+        },
+        {
+          "title": "LICENSE-MIT",
+          "path": "texts/crate-bitflags-1.3.2--LICENSE-MIT.txt",
+          "origin": "https://static.crates.io/crates/bitflags/bitflags-2.13.2.crate (sha256 3ded4057c258ba19…): LICENSE-MIT"
+        }
+      ]
+    },
+    {
+      "id": "crate-block2-0.6.2",
+      "name": "block2 0.6.2",
+      "group": "crates",
+      "license": "MIT",
+      "version": "0.6.2",
+      "homepage": "https://crates.io/crates/block2/0.6.2",
+      "note": "The crate has no licence file; its Cargo.toml says MIT.",
+      "files": []
+    },
+    {
+      "id": "crate-cc-1.8.0",
+      "name": "cc 1.8.0",
+      "group": "crates",
+      "license": "MIT OR Apache-2.0",
+      "version": "1.8.0",
+      "homepage": "https://crates.io/crates/cc/1.8.0",
+      "files": [
+        {
+          "title": "LICENSE-APACHE",
+          "path": "texts/crate-bitflags-1.3.2--LICENSE-APACHE.txt",
+          "origin": "https://static.crates.io/crates/cc/cc-1.8.0.crate (sha256 6651c9ed80effdc7…): LICENSE-APACHE"
+        },
+        {
+          "title": "LICENSE-MIT",
+          "path": "texts/crate-cc-1.8.0--LICENSE-MIT.txt",
+          "origin": "https://static.crates.io/crates/cc/cc-1.8.0.crate (sha256 6651c9ed80effdc7…): LICENSE-MIT"
+        }
+      ]
+    },
+    {
+      "id": "crate-cfg-if-1.0.5",
+      "name": "cfg-if 1.0.5",
+      "group": "crates",
+      "license": "MIT OR Apache-2.0",
+      "version": "1.0.5",
+      "homepage": "https://crates.io/crates/cfg-if/1.0.5",
+      "files": [
+        {
+          "title": "LICENSE-APACHE",
+          "path": "texts/crate-bitflags-1.3.2--LICENSE-APACHE.txt",
+          "origin": "https://static.crates.io/crates/cfg-if/cfg-if-1.0.5.crate (sha256 4e7648175b45a9a4…): LICENSE-APACHE"
+        },
+        {
+          "title": "LICENSE-MIT",
+          "path": "texts/crate-cc-1.8.0--LICENSE-MIT.txt",
+          "origin": "https://static.crates.io/crates/cfg-if/cfg-if-1.0.5.crate (sha256 4e7648175b45a9a4…): LICENSE-MIT"
+        }
+      ]
+    },
+    {
+      "id": "crate-cmake-0.1.58",
+      "name": "cmake 0.1.58",
+      "group": "crates",
+      "license": "MIT OR Apache-2.0",
+      "version": "0.1.58",
+      "homepage": "https://crates.io/crates/cmake/0.1.58",
+      "files": [
+        {
+          "title": "LICENSE-APACHE",
+          "path": "texts/crate-bitflags-1.3.2--LICENSE-APACHE.txt",
+          "origin": "https://static.crates.io/crates/cmake/cmake-0.1.58.crate (sha256 c0f78a02292a74a8…): LICENSE-APACHE"
+        },
+        {
+          "title": "LICENSE-MIT",
+          "path": "texts/crate-cc-1.8.0--LICENSE-MIT.txt",
+          "origin": "https://static.crates.io/crates/cmake/cmake-0.1.58.crate (sha256 c0f78a02292a74a8…): LICENSE-MIT"
+        }
+      ]
+    },
+    {
+      "id": "crate-defmt-1.1.1",
+      "name": "defmt 1.1.1",
+      "group": "crates",
+      "license": "MIT OR Apache-2.0",
+      "version": "1.1.1",
+      "homepage": "https://crates.io/crates/defmt/1.1.1",
+      "files": [
+        {
+          "title": "LICENSE-APACHE",
+          "path": "texts/crate-defmt-1.1.1--LICENSE-APACHE.txt",
+          "origin": "https://static.crates.io/crates/defmt/defmt-1.1.1.crate (sha256 e2953bfe4f93bbd2…): LICENSE-APACHE"
+        },
+        {
+          "title": "LICENSE-MIT",
+          "path": "texts/crate-defmt-1.1.1--LICENSE-MIT.txt",
+          "origin": "https://static.crates.io/crates/defmt/defmt-1.1.1.crate (sha256 e2953bfe4f93bbd2…): LICENSE-MIT"
+        }
+      ]
+    },
+    {
+      "id": "crate-defmt-macros-1.1.1",
+      "name": "defmt-macros 1.1.1",
+      "group": "crates",
+      "license": "MIT OR Apache-2.0",
+      "version": "1.1.1",
+      "homepage": "https://crates.io/crates/defmt-macros/1.1.1",
+      "files": [
+        {
+          "title": "LICENSE-APACHE",
+          "path": "texts/crate-defmt-1.1.1--LICENSE-APACHE.txt",
+          "origin": "https://static.crates.io/crates/defmt-macros/defmt-macros-1.1.1.crate (sha256 bad9c72e7ca2137e…): LICENSE-APACHE"
+        },
+        {
+          "title": "LICENSE-MIT",
+          "path": "texts/crate-defmt-1.1.1--LICENSE-MIT.txt",
+          "origin": "https://static.crates.io/crates/defmt-macros/defmt-macros-1.1.1.crate (sha256 bad9c72e7ca2137e…): LICENSE-MIT"
+        }
+      ]
+    },
+    {
+      "id": "crate-defmt-parser-1.0.0",
+      "name": "defmt-parser 1.0.0",
+      "group": "crates",
+      "license": "MIT OR Apache-2.0",
+      "version": "1.0.0",
+      "homepage": "https://crates.io/crates/defmt-parser/1.0.0",
+      "note": "The crate has no licence file; its Cargo.toml says MIT OR Apache-2.0.",
+      "files": []
+    },
+    {
+      "id": "crate-dispatch2-0.3.1",
+      "name": "dispatch2 0.3.1",
+      "group": "crates",
+      "license": "Zlib OR Apache-2.0 OR MIT",
+      "version": "0.3.1",
+      "homepage": "https://crates.io/crates/dispatch2/0.3.1",
+      "note": "The crate has no licence file; its Cargo.toml says Zlib OR Apache-2.0 OR MIT.",
+      "files": []
+    },
+    {
+      "id": "crate-env_filter-2.0.0",
+      "name": "env_filter 2.0.0",
+      "group": "crates",
+      "license": "MIT OR Apache-2.0",
+      "version": "2.0.0",
+      "homepage": "https://crates.io/crates/env_filter/2.0.0",
+      "files": [
+        {
+          "title": "LICENSE-APACHE",
+          "path": "texts/crate-env_filter-2.0.0--LICENSE-APACHE.txt",
+          "origin": "https://static.crates.io/crates/env_filter/env_filter-2.0.0.crate (sha256 900d271a03799a1e…): LICENSE-APACHE"
+        },
+        {
+          "title": "LICENSE-MIT",
+          "path": "texts/crate-env_filter-2.0.0--LICENSE-MIT.txt",
+          "origin": "https://static.crates.io/crates/env_filter/env_filter-2.0.0.crate (sha256 900d271a03799a1e…): LICENSE-MIT"
+        }
+      ]
+    },
+    {
+      "id": "crate-env_logger-0.11.11",
+      "name": "env_logger 0.11.11",
+      "group": "crates",
+      "license": "MIT OR Apache-2.0",
+      "version": "0.11.11",
+      "homepage": "https://crates.io/crates/env_logger/0.11.11",
+      "files": [
+        {
+          "title": "LICENSE-APACHE",
+          "path": "texts/crate-env_filter-2.0.0--LICENSE-APACHE.txt",
+          "origin": "https://static.crates.io/crates/env_logger/env_logger-0.11.11.crate (sha256 de671bd27a75a797…): LICENSE-APACHE"
+        },
+        {
+          "title": "LICENSE-MIT",
+          "path": "texts/crate-env_filter-2.0.0--LICENSE-MIT.txt",
+          "origin": "https://static.crates.io/crates/env_logger/env_logger-0.11.11.crate (sha256 de671bd27a75a797…): LICENSE-MIT"
+        }
+      ]
+    },
+    {
+      "id": "crate-find-msvc-tools-0.1.14",
+      "name": "find-msvc-tools 0.1.14",
+      "group": "crates",
+      "license": "MIT OR Apache-2.0",
+      "version": "0.1.14",
+      "homepage": "https://crates.io/crates/find-msvc-tools/0.1.14",
+      "files": [
+        {
+          "title": "LICENSE-APACHE",
+          "path": "texts/crate-bitflags-1.3.2--LICENSE-APACHE.txt",
+          "origin": "https://static.crates.io/crates/find-msvc-tools/find-msvc-tools-0.1.14.crate (sha256 aedcfb3409746edd…): LICENSE-APACHE"
+        },
+        {
+          "title": "LICENSE-MIT",
+          "path": "texts/crate-cc-1.8.0--LICENSE-MIT.txt",
+          "origin": "https://static.crates.io/crates/find-msvc-tools/find-msvc-tools-0.1.14.crate (sha256 aedcfb3409746edd…): LICENSE-MIT"
+        }
+      ]
+    },
+    {
+      "id": "crate-getrandom-0.4.3",
+      "name": "getrandom 0.4.3",
+      "group": "crates",
+      "license": "MIT OR Apache-2.0",
+      "version": "0.4.3",
+      "homepage": "https://crates.io/crates/getrandom/0.4.3",
+      "files": [
+        {
+          "title": "LICENSE-APACHE",
+          "path": "texts/crate-getrandom-0.4.3--LICENSE-APACHE.txt",
+          "origin": "https://static.crates.io/crates/getrandom/getrandom-0.4.3.crate (sha256 300e883d756b2e4e…): LICENSE-APACHE"
+        },
+        {
+          "title": "LICENSE-MIT",
+          "path": "texts/crate-getrandom-0.4.3--LICENSE-MIT.txt",
+          "origin": "https://static.crates.io/crates/getrandom/getrandom-0.4.3.crate (sha256 300e883d756b2e4e…): LICENSE-MIT"
+        }
+      ]
+    },
+    {
+      "id": "crate-heck-0.5.0",
+      "name": "heck 0.5.0",
+      "group": "crates",
+      "license": "MIT OR Apache-2.0",
+      "version": "0.5.0",
+      "homepage": "https://crates.io/crates/heck/0.5.0",
+      "files": [
+        {
+          "title": "LICENSE-APACHE",
+          "path": "texts/crate-bitflags-1.3.2--LICENSE-APACHE.txt",
+          "origin": "https://static.crates.io/crates/heck/heck-0.5.0.crate (sha256 2304e00983f87ffb…): LICENSE-APACHE"
+        },
+        {
+          "title": "LICENSE-MIT",
+          "path": "texts/crate-heck-0.5.0--LICENSE-MIT.txt",
+          "origin": "https://static.crates.io/crates/heck/heck-0.5.0.crate (sha256 2304e00983f87ffb…): LICENSE-MIT"
+        }
+      ]
+    },
+    {
+      "id": "crate-jiff-0.2.38",
+      "name": "jiff 0.2.38",
+      "group": "crates",
+      "license": "Unlicense OR MIT",
+      "version": "0.2.38",
+      "homepage": "https://crates.io/crates/jiff/0.2.38",
+      "files": [
+        {
+          "title": "COPYING",
+          "path": "texts/crate-aho-corasick-1.1.5--COPYING.txt",
+          "origin": "https://static.crates.io/crates/jiff/jiff-0.2.38.crate (sha256 b2b005715dcbeb00…): COPYING"
+        },
+        {
+          "title": "LICENSE-MIT",
+          "path": "texts/crate-aho-corasick-1.1.5--LICENSE-MIT.txt",
+          "origin": "https://static.crates.io/crates/jiff/jiff-0.2.38.crate (sha256 b2b005715dcbeb00…): LICENSE-MIT"
+        },
+        {
+          "title": "UNLICENSE",
+          "path": "texts/crate-aho-corasick-1.1.5--UNLICENSE.txt",
+          "origin": "https://static.crates.io/crates/jiff/jiff-0.2.38.crate (sha256 b2b005715dcbeb00…): UNLICENSE"
+        }
+      ]
+    },
+    {
+      "id": "crate-jiff-core-0.1.1",
+      "name": "jiff-core 0.1.1",
+      "group": "crates",
+      "license": "Unlicense OR MIT",
+      "version": "0.1.1",
+      "homepage": "https://crates.io/crates/jiff-core/0.1.1",
+      "files": [
+        {
+          "title": "COPYING",
+          "path": "texts/crate-aho-corasick-1.1.5--COPYING.txt",
+          "origin": "https://static.crates.io/crates/jiff-core/jiff-core-0.1.1.crate (sha256 5e52fe76043ccecc…): COPYING"
+        },
+        {
+          "title": "LICENSE-MIT",
+          "path": "texts/crate-aho-corasick-1.1.5--LICENSE-MIT.txt",
+          "origin": "https://static.crates.io/crates/jiff-core/jiff-core-0.1.1.crate (sha256 5e52fe76043ccecc…): LICENSE-MIT"
+        },
+        {
+          "title": "UNLICENSE",
+          "path": "texts/crate-aho-corasick-1.1.5--UNLICENSE.txt",
+          "origin": "https://static.crates.io/crates/jiff-core/jiff-core-0.1.1.crate (sha256 5e52fe76043ccecc…): UNLICENSE"
+        }
+      ]
+    },
+    {
+      "id": "crate-jiff-static-0.2.38",
+      "name": "jiff-static 0.2.38",
+      "group": "crates",
+      "license": "Unlicense OR MIT",
+      "version": "0.2.38",
+      "homepage": "https://crates.io/crates/jiff-static/0.2.38",
+      "files": [
+        {
+          "title": "COPYING",
+          "path": "texts/crate-aho-corasick-1.1.5--COPYING.txt",
+          "origin": "https://static.crates.io/crates/jiff-static/jiff-static-0.2.38.crate (sha256 2cc9817253cf7c7e…): COPYING"
+        },
+        {
+          "title": "LICENSE-MIT",
+          "path": "texts/crate-aho-corasick-1.1.5--LICENSE-MIT.txt",
+          "origin": "https://static.crates.io/crates/jiff-static/jiff-static-0.2.38.crate (sha256 2cc9817253cf7c7e…): LICENSE-MIT"
+        },
+        {
+          "title": "UNLICENSE",
+          "path": "texts/crate-aho-corasick-1.1.5--UNLICENSE.txt",
+          "origin": "https://static.crates.io/crates/jiff-static/jiff-static-0.2.38.crate (sha256 2cc9817253cf7c7e…): UNLICENSE"
+        }
+      ]
+    },
+    {
+      "id": "crate-jobserver-0.1.35",
+      "name": "jobserver 0.1.35",
+      "group": "crates",
+      "license": "MIT OR Apache-2.0",
+      "version": "0.1.35",
+      "homepage": "https://crates.io/crates/jobserver/0.1.35",
+      "files": [
+        {
+          "title": "LICENSE-APACHE",
+          "path": "texts/crate-bitflags-1.3.2--LICENSE-APACHE.txt",
+          "origin": "https://static.crates.io/crates/jobserver/jobserver-0.1.35.crate (sha256 1c00acbd29eabad4…): LICENSE-APACHE"
+        },
+        {
+          "title": "LICENSE-MIT",
+          "path": "texts/crate-cc-1.8.0--LICENSE-MIT.txt",
+          "origin": "https://static.crates.io/crates/jobserver/jobserver-0.1.35.crate (sha256 1c00acbd29eabad4…): LICENSE-MIT"
+        }
+      ]
+    },
+    {
+      "id": "crate-libc-0.2.190",
+      "name": "libc 0.2.190",
+      "group": "crates",
+      "license": "MIT OR Apache-2.0",
+      "version": "0.2.190",
+      "homepage": "https://crates.io/crates/libc/0.2.190",
+      "files": [
+        {
+          "title": "LICENSE-APACHE",
+          "path": "texts/crate-libc-0.2.190--LICENSE-APACHE.txt",
+          "origin": "https://static.crates.io/crates/libc/libc-0.2.190.crate (sha256 ce5d3ddc6d3fa000…): LICENSE-APACHE"
+        },
+        {
+          "title": "LICENSE-MIT",
+          "path": "texts/crate-libc-0.2.190--LICENSE-MIT.txt",
+          "origin": "https://static.crates.io/crates/libc/libc-0.2.190.crate (sha256 ce5d3ddc6d3fa000…): LICENSE-MIT"
+        }
+      ]
+    },
+    {
+      "id": "crate-libloading-0.9.0",
+      "name": "libloading 0.9.0",
+      "group": "crates",
+      "license": "ISC",
+      "version": "0.9.0",
+      "homepage": "https://crates.io/crates/libloading/0.9.0",
+      "files": [
+        {
+          "title": "LICENSE",
+          "path": "texts/crate-libloading-0.9.0--LICENSE.txt",
+          "origin": "https://static.crates.io/crates/libloading/libloading-0.9.0.crate (sha256 754ca22de805bb57…): LICENSE"
+        }
+      ]
+    },
+    {
+      "id": "crate-log-0.4.34",
+      "name": "log 0.4.34",
+      "group": "crates",
+      "license": "MIT OR Apache-2.0",
+      "version": "0.4.34",
+      "homepage": "https://crates.io/crates/log/0.4.34",
+      "files": [
+        {
+          "title": "LICENSE-APACHE",
+          "path": "texts/crate-bitflags-1.3.2--LICENSE-APACHE.txt",
+          "origin": "https://static.crates.io/crates/log/log-0.4.34.crate (sha256 f9f8bd3e56ce4dfc…): LICENSE-APACHE"
+        },
+        {
+          "title": "LICENSE-MIT",
+          "path": "texts/crate-bitflags-1.3.2--LICENSE-MIT.txt",
+          "origin": "https://static.crates.io/crates/log/log-0.4.34.crate (sha256 f9f8bd3e56ce4dfc…): LICENSE-MIT"
+        }
+      ]
+    },
+    {
+      "id": "crate-memchr-2.8.3",
+      "name": "memchr 2.8.3",
+      "group": "crates",
+      "license": "Unlicense OR MIT",
+      "version": "2.8.3",
+      "homepage": "https://crates.io/crates/memchr/2.8.3",
+      "files": [
+        {
+          "title": "COPYING",
+          "path": "texts/crate-aho-corasick-1.1.5--COPYING.txt",
+          "origin": "https://static.crates.io/crates/memchr/memchr-2.8.3.crate (sha256 cf8baf1c55e62ffc…): COPYING"
+        },
+        {
+          "title": "LICENSE-MIT",
+          "path": "texts/crate-aho-corasick-1.1.5--LICENSE-MIT.txt",
+          "origin": "https://static.crates.io/crates/memchr/memchr-2.8.3.crate (sha256 cf8baf1c55e62ffc…): LICENSE-MIT"
+        },
+        {
+          "title": "UNLICENSE",
+          "path": "texts/crate-aho-corasick-1.1.5--UNLICENSE.txt",
+          "origin": "https://static.crates.io/crates/memchr/memchr-2.8.3.crate (sha256 cf8baf1c55e62ffc…): UNLICENSE"
+        }
+      ]
+    },
+    {
+      "id": "crate-objc2-0.6.5",
+      "name": "objc2 0.6.5",
+      "group": "crates",
+      "license": "MIT",
+      "version": "0.6.5",
+      "homepage": "https://crates.io/crates/objc2/0.6.5",
+      "note": "The crate has no licence file; its Cargo.toml says MIT.",
+      "files": []
+    },
+    {
+      "id": "crate-objc2-app-kit-0.3.2",
+      "name": "objc2-app-kit 0.3.2",
+      "group": "crates",
+      "license": "Zlib OR Apache-2.0 OR MIT",
+      "version": "0.3.2",
+      "homepage": "https://crates.io/crates/objc2-app-kit/0.3.2",
+      "note": "The crate has no licence file; its Cargo.toml says Zlib OR Apache-2.0 OR MIT.",
+      "files": []
+    },
+    {
+      "id": "crate-objc2-core-foundation-0.3.2",
+      "name": "objc2-core-foundation 0.3.2",
+      "group": "crates",
+      "license": "Zlib OR Apache-2.0 OR MIT",
+      "version": "0.3.2",
+      "homepage": "https://crates.io/crates/objc2-core-foundation/0.3.2",
+      "note": "The crate has no licence file; its Cargo.toml says Zlib OR Apache-2.0 OR MIT.",
+      "files": []
+    },
+    {
+      "id": "crate-objc2-core-graphics-0.3.2",
+      "name": "objc2-core-graphics 0.3.2",
+      "group": "crates",
+      "license": "Zlib OR Apache-2.0 OR MIT",
+      "version": "0.3.2",
+      "homepage": "https://crates.io/crates/objc2-core-graphics/0.3.2",
+      "note": "The crate has no licence file; its Cargo.toml says Zlib OR Apache-2.0 OR MIT.",
+      "files": []
+    },
+    {
+      "id": "crate-objc2-core-video-0.3.2",
+      "name": "objc2-core-video 0.3.2",
+      "group": "crates",
+      "license": "Zlib OR Apache-2.0 OR MIT",
+      "version": "0.3.2",
+      "homepage": "https://crates.io/crates/objc2-core-video/0.3.2",
+      "note": "The crate has no licence file; its Cargo.toml says Zlib OR Apache-2.0 OR MIT.",
+      "files": []
+    },
+    {
+      "id": "crate-objc2-encode-4.1.0",
+      "name": "objc2-encode 4.1.0",
+      "group": "crates",
+      "license": "MIT",
+      "version": "4.1.0",
+      "homepage": "https://crates.io/crates/objc2-encode/4.1.0",
+      "note": "The crate has no licence file; its Cargo.toml says MIT.",
+      "files": []
+    },
+    {
+      "id": "crate-objc2-foundation-0.3.2",
+      "name": "objc2-foundation 0.3.2",
+      "group": "crates",
+      "license": "MIT",
+      "version": "0.3.2",
+      "homepage": "https://crates.io/crates/objc2-foundation/0.3.2",
+      "note": "The crate has no licence file; its Cargo.toml says MIT.",
+      "files": []
+    },
+    {
+      "id": "crate-objc2-io-surface-0.3.2",
+      "name": "objc2-io-surface 0.3.2",
+      "group": "crates",
+      "license": "Zlib OR Apache-2.0 OR MIT",
+      "version": "0.3.2",
+      "homepage": "https://crates.io/crates/objc2-io-surface/0.3.2",
+      "note": "The crate has no licence file; its Cargo.toml says Zlib OR Apache-2.0 OR MIT.",
+      "files": []
+    },
+    {
+      "id": "crate-objc2-metal-0.3.2",
+      "name": "objc2-metal 0.3.2",
+      "group": "crates",
+      "license": "Zlib OR Apache-2.0 OR MIT",
+      "version": "0.3.2",
+      "homepage": "https://crates.io/crates/objc2-metal/0.3.2",
+      "note": "The crate has no licence file; its Cargo.toml says Zlib OR Apache-2.0 OR MIT.",
+      "files": []
+    },
+    {
+      "id": "crate-objc2-metal-fx-0.3.2",
+      "name": "objc2-metal-fx 0.3.2",
+      "group": "crates",
+      "license": "Zlib OR Apache-2.0 OR MIT",
+      "version": "0.3.2",
+      "homepage": "https://crates.io/crates/objc2-metal-fx/0.3.2",
+      "note": "The crate has no licence file; its Cargo.toml says Zlib OR Apache-2.0 OR MIT.",
+      "files": []
+    },
+    {
+      "id": "crate-objc2-quartz-core-0.3.2",
+      "name": "objc2-quartz-core 0.3.2",
+      "group": "crates",
+      "license": "Zlib OR Apache-2.0 OR MIT",
+      "version": "0.3.2",
+      "homepage": "https://crates.io/crates/objc2-quartz-core/0.3.2",
+      "note": "The crate has no licence file; its Cargo.toml says Zlib OR Apache-2.0 OR MIT.",
+      "files": []
+    },
+    {
+      "id": "crate-pkg-config-0.3.34",
+      "name": "pkg-config 0.3.34",
+      "group": "crates",
+      "license": "MIT OR Apache-2.0",
+      "version": "0.3.34",
+      "homepage": "https://crates.io/crates/pkg-config/0.3.34",
+      "files": [
+        {
+          "title": "LICENSE-APACHE",
+          "path": "texts/crate-bitflags-1.3.2--LICENSE-APACHE.txt",
+          "origin": "https://static.crates.io/crates/pkg-config/pkg-config-0.3.34.crate (sha256 f6b464fbc74e149a…): LICENSE-APACHE"
+        },
+        {
+          "title": "LICENSE-MIT",
+          "path": "texts/crate-cc-1.8.0--LICENSE-MIT.txt",
+          "origin": "https://static.crates.io/crates/pkg-config/pkg-config-0.3.34.crate (sha256 f6b464fbc74e149a…): LICENSE-MIT"
+        }
+      ]
+    },
+    {
+      "id": "crate-portable-atomic-1.15.0",
+      "name": "portable-atomic 1.15.0",
+      "group": "crates",
+      "license": "Apache-2.0 OR MIT",
+      "version": "1.15.0",
+      "homepage": "https://crates.io/crates/portable-atomic/1.15.0",
+      "files": [
+        {
+          "title": "LICENSE-APACHE",
+          "path": "texts/crate-portable-atomic-1.15.0--LICENSE-APACHE.txt",
+          "origin": "https://static.crates.io/crates/portable-atomic/portable-atomic-1.15.0.crate (sha256 05c8b63e8d9609db…): LICENSE-APACHE"
+        },
+        {
+          "title": "LICENSE-MIT",
+          "path": "texts/crate-portable-atomic-1.15.0--LICENSE-MIT.txt",
+          "origin": "https://static.crates.io/crates/portable-atomic/portable-atomic-1.15.0.crate (sha256 05c8b63e8d9609db…): LICENSE-MIT"
+        }
+      ]
+    },
+    {
+      "id": "crate-portable-atomic-util-0.2.8",
+      "name": "portable-atomic-util 0.2.8",
+      "group": "crates",
+      "license": "Apache-2.0 OR MIT",
+      "version": "0.2.8",
+      "homepage": "https://crates.io/crates/portable-atomic-util/0.2.8",
+      "files": [
+        {
+          "title": "LICENSE-APACHE",
+          "path": "texts/crate-portable-atomic-1.15.0--LICENSE-APACHE.txt",
+          "origin": "https://static.crates.io/crates/portable-atomic-util/portable-atomic-util-0.2.8.crate (sha256 10ab3eb7f3becc3a…): LICENSE-APACHE"
+        },
+        {
+          "title": "LICENSE-MIT",
+          "path": "texts/crate-portable-atomic-1.15.0--LICENSE-MIT.txt",
+          "origin": "https://static.crates.io/crates/portable-atomic-util/portable-atomic-util-0.2.8.crate (sha256 10ab3eb7f3becc3a…): LICENSE-MIT"
+        }
+      ]
+    },
+    {
+      "id": "crate-proc-macro2-1.0.107",
+      "name": "proc-macro2 1.0.107",
+      "group": "crates",
+      "license": "MIT OR Apache-2.0",
+      "version": "1.0.107",
+      "homepage": "https://crates.io/crates/proc-macro2/1.0.107",
+      "files": [
+        {
+          "title": "LICENSE-APACHE",
+          "path": "texts/crate-libc-0.2.190--LICENSE-APACHE.txt",
+          "origin": "https://static.crates.io/crates/proc-macro2/proc-macro2-1.0.107.crate (sha256 985e7ec9bb745e6c…): LICENSE-APACHE"
+        },
+        {
+          "title": "LICENSE-MIT",
+          "path": "texts/crate-portable-atomic-1.15.0--LICENSE-MIT.txt",
+          "origin": "https://static.crates.io/crates/proc-macro2/proc-macro2-1.0.107.crate (sha256 985e7ec9bb745e6c…): LICENSE-MIT"
+        }
+      ]
+    },
+    {
+      "id": "crate-quote-1.0.47",
+      "name": "quote 1.0.47",
+      "group": "crates",
+      "license": "MIT OR Apache-2.0",
+      "version": "1.0.47",
+      "homepage": "https://crates.io/crates/quote/1.0.47",
+      "files": [
+        {
+          "title": "LICENSE-APACHE",
+          "path": "texts/crate-libc-0.2.190--LICENSE-APACHE.txt",
+          "origin": "https://static.crates.io/crates/quote/quote-1.0.47.crate (sha256 1fbf4db142a473a8…): LICENSE-APACHE"
+        },
+        {
+          "title": "LICENSE-MIT",
+          "path": "texts/crate-portable-atomic-1.15.0--LICENSE-MIT.txt",
+          "origin": "https://static.crates.io/crates/quote/quote-1.0.47.crate (sha256 1fbf4db142a473a8…): LICENSE-MIT"
+        }
+      ]
+    },
+    {
+      "id": "crate-r-efi-6.0.0",
+      "name": "r-efi 6.0.0",
+      "group": "crates",
+      "license": "MIT OR Apache-2.0 OR LGPL-2.1-or-later",
+      "version": "6.0.0",
+      "homepage": "https://crates.io/crates/r-efi/6.0.0",
+      "note": "The crate has no licence file; its Cargo.toml says MIT OR Apache-2.0 OR LGPL-2.1-or-later.",
+      "files": []
+    },
+    {
+      "id": "crate-regex-1.13.1",
+      "name": "regex 1.13.1",
+      "group": "crates",
+      "license": "MIT OR Apache-2.0",
+      "version": "1.13.1",
+      "homepage": "https://crates.io/crates/regex/1.13.1",
+      "files": [
+        {
+          "title": "LICENSE-APACHE",
+          "path": "texts/crate-bitflags-1.3.2--LICENSE-APACHE.txt",
+          "origin": "https://static.crates.io/crates/regex/regex-1.13.1.crate (sha256 f020237b6c8eed93…): LICENSE-APACHE"
+        },
+        {
+          "title": "LICENSE-MIT",
+          "path": "texts/crate-bitflags-1.3.2--LICENSE-MIT.txt",
+          "origin": "https://static.crates.io/crates/regex/regex-1.13.1.crate (sha256 f020237b6c8eed93…): LICENSE-MIT"
+        }
+      ]
+    },
+    {
+      "id": "crate-regex-automata-0.4.18",
+      "name": "regex-automata 0.4.18",
+      "group": "crates",
+      "license": "MIT OR Apache-2.0",
+      "version": "0.4.18",
+      "homepage": "https://crates.io/crates/regex-automata/0.4.18",
+      "files": [
+        {
+          "title": "LICENSE-APACHE",
+          "path": "texts/crate-bitflags-1.3.2--LICENSE-APACHE.txt",
+          "origin": "https://static.crates.io/crates/regex-automata/regex-automata-0.4.18.crate (sha256 ad8553b9b2641325…): LICENSE-APACHE"
+        },
+        {
+          "title": "LICENSE-MIT",
+          "path": "texts/crate-bitflags-1.3.2--LICENSE-MIT.txt",
+          "origin": "https://static.crates.io/crates/regex-automata/regex-automata-0.4.18.crate (sha256 ad8553b9b2641325…): LICENSE-MIT"
+        }
+      ]
+    },
+    {
+      "id": "crate-regex-syntax-0.8.11",
+      "name": "regex-syntax 0.8.11",
+      "group": "crates",
+      "license": "MIT OR Apache-2.0",
+      "version": "0.8.11",
+      "homepage": "https://crates.io/crates/regex-syntax/0.8.11",
+      "files": [
+        {
+          "title": "LICENSE-APACHE",
+          "path": "texts/crate-bitflags-1.3.2--LICENSE-APACHE.txt",
+          "origin": "https://static.crates.io/crates/regex-syntax/regex-syntax-0.8.11.crate (sha256 d6f6ff9a378485b2…): LICENSE-APACHE"
+        },
+        {
+          "title": "LICENSE-MIT",
+          "path": "texts/crate-bitflags-1.3.2--LICENSE-MIT.txt",
+          "origin": "https://static.crates.io/crates/regex-syntax/regex-syntax-0.8.11.crate (sha256 d6f6ff9a378485b2…): LICENSE-MIT"
+        }
+      ]
+    },
+    {
+      "id": "crate-rustc-hash-2.1.3",
+      "name": "rustc-hash 2.1.3",
+      "group": "crates",
+      "license": "Apache-2.0 OR MIT",
+      "version": "2.1.3",
+      "homepage": "https://crates.io/crates/rustc-hash/2.1.3",
+      "files": [
+        {
+          "title": "LICENSE-APACHE",
+          "path": "texts/crate-rustc-hash-2.1.3--LICENSE-APACHE.txt",
+          "origin": "https://static.crates.io/crates/rustc-hash/rustc-hash-2.1.3.crate (sha256 6b1e7f9a428571be…): LICENSE-APACHE"
+        },
+        {
+          "title": "LICENSE-MIT",
+          "path": "texts/crate-rustc-hash-2.1.3--LICENSE-MIT.txt",
+          "origin": "https://static.crates.io/crates/rustc-hash/rustc-hash-2.1.3.crate (sha256 6b1e7f9a428571be…): LICENSE-MIT"
+        }
+      ]
+    },
+    {
+      "id": "crate-serde_core-1.0.229",
+      "name": "serde_core 1.0.229",
+      "group": "crates",
+      "license": "MIT OR Apache-2.0",
+      "version": "1.0.229",
+      "homepage": "https://crates.io/crates/serde_core/1.0.229",
+      "files": [
+        {
+          "title": "LICENSE-APACHE",
+          "path": "texts/crate-libc-0.2.190--LICENSE-APACHE.txt",
+          "origin": "https://static.crates.io/crates/serde_core/serde_core-1.0.229.crate (sha256 67dca2c9c51e58a4…): LICENSE-APACHE"
+        },
+        {
+          "title": "LICENSE-MIT",
+          "path": "texts/crate-portable-atomic-1.15.0--LICENSE-MIT.txt",
+          "origin": "https://static.crates.io/crates/serde_core/serde_core-1.0.229.crate (sha256 67dca2c9c51e58a4…): LICENSE-MIT"
+        }
+      ]
+    },
+    {
+      "id": "crate-serde_derive-1.0.229",
+      "name": "serde_derive 1.0.229",
+      "group": "crates",
+      "license": "MIT OR Apache-2.0",
+      "version": "1.0.229",
+      "homepage": "https://crates.io/crates/serde_derive/1.0.229",
+      "files": [
+        {
+          "title": "LICENSE-APACHE",
+          "path": "texts/crate-libc-0.2.190--LICENSE-APACHE.txt",
+          "origin": "https://static.crates.io/crates/serde_derive/serde_derive-1.0.229.crate (sha256 e7a5d71263a5a7d4…): LICENSE-APACHE"
+        },
+        {
+          "title": "LICENSE-MIT",
+          "path": "texts/crate-portable-atomic-1.15.0--LICENSE-MIT.txt",
+          "origin": "https://static.crates.io/crates/serde_derive/serde_derive-1.0.229.crate (sha256 e7a5d71263a5a7d4…): LICENSE-MIT"
+        }
+      ]
+    },
+    {
+      "id": "crate-shlex-2.0.1",
+      "name": "shlex 2.0.1",
+      "group": "crates",
+      "license": "MIT OR Apache-2.0",
+      "version": "2.0.1",
+      "homepage": "https://crates.io/crates/shlex/2.0.1",
+      "files": [
+        {
+          "title": "LICENSE-APACHE",
+          "path": "texts/crate-shlex-2.0.1--LICENSE-APACHE.txt",
+          "origin": "https://static.crates.io/crates/shlex/shlex-2.0.1.crate (sha256 f8fadd59c855ef20…): LICENSE-APACHE"
+        },
+        {
+          "title": "LICENSE-MIT",
+          "path": "texts/crate-shlex-2.0.1--LICENSE-MIT.txt",
+          "origin": "https://static.crates.io/crates/shlex/shlex-2.0.1.crate (sha256 f8fadd59c855ef20…): LICENSE-MIT"
+        }
+      ]
+    },
+    {
+      "id": "crate-snmalloc-rs-0.7.6",
+      "name": "snmalloc-rs 0.7.6",
+      "group": "crates",
+      "license": "MIT",
+      "version": "0.7.6",
+      "homepage": "https://crates.io/crates/snmalloc-rs/0.7.6",
+      "files": [
+        {
+          "title": "LICENSE",
+          "path": "texts/crate-snmalloc-rs-0.7.6--LICENSE.txt",
+          "origin": "https://static.crates.io/crates/snmalloc-rs/snmalloc-rs-0.7.6.crate (sha256 6eb149316ee1778b…): LICENSE"
+        }
+      ]
+    },
+    {
+      "id": "crate-snmalloc-sys-0.7.6",
+      "name": "snmalloc-sys 0.7.6",
+      "group": "crates",
+      "license": "MIT",
+      "version": "0.7.6",
+      "homepage": "https://crates.io/crates/snmalloc-sys/0.7.6",
+      "note": "The crate has no licence file; its Cargo.toml says MIT.",
+      "files": []
+    },
+    {
+      "id": "crate-strum-0.28.0",
+      "name": "strum 0.28.0",
+      "group": "crates",
+      "license": "MIT",
+      "version": "0.28.0",
+      "homepage": "https://crates.io/crates/strum/0.28.0",
+      "files": [
+        {
+          "title": "LICENSE",
+          "path": "texts/crate-strum-0.28.0--LICENSE.txt",
+          "origin": "https://static.crates.io/crates/strum/strum-0.28.0.crate (sha256 9628de9b8791db39…): LICENSE"
+        }
+      ]
+    },
+    {
+      "id": "crate-strum_macros-0.28.0",
+      "name": "strum_macros 0.28.0",
+      "group": "crates",
+      "license": "MIT",
+      "version": "0.28.0",
+      "homepage": "https://crates.io/crates/strum_macros/0.28.0",
+      "files": [
+        {
+          "title": "LICENSE",
+          "path": "texts/crate-strum-0.28.0--LICENSE.txt",
+          "origin": "https://static.crates.io/crates/strum_macros/strum_macros-0.28.0.crate (sha256 ab85eea0270ee175…): LICENSE"
+        }
+      ]
+    },
+    {
+      "id": "crate-syn-2.0.119",
+      "name": "syn 2.0.119",
+      "group": "crates",
+      "license": "MIT OR Apache-2.0",
+      "version": "2.0.119",
+      "homepage": "https://crates.io/crates/syn/2.0.119",
+      "files": [
+        {
+          "title": "LICENSE-APACHE",
+          "path": "texts/crate-libc-0.2.190--LICENSE-APACHE.txt",
+          "origin": "https://static.crates.io/crates/syn/syn-2.0.119.crate (sha256 872831b642d1a079…): LICENSE-APACHE"
+        },
+        {
+          "title": "LICENSE-MIT",
+          "path": "texts/crate-portable-atomic-1.15.0--LICENSE-MIT.txt",
+          "origin": "https://static.crates.io/crates/syn/syn-2.0.119.crate (sha256 872831b642d1a079…): LICENSE-MIT"
+        }
+      ]
+    },
+    {
+      "id": "crate-syn-3.0.8",
+      "name": "syn 3.0.8",
+      "group": "crates",
+      "license": "MIT OR Apache-2.0",
+      "version": "3.0.8",
+      "homepage": "https://crates.io/crates/syn/3.0.8",
+      "files": [
+        {
+          "title": "LICENSE-APACHE",
+          "path": "texts/crate-libc-0.2.190--LICENSE-APACHE.txt",
+          "origin": "https://static.crates.io/crates/syn/syn-3.0.8.crate (sha256 01016da373cd8f7e…): LICENSE-APACHE"
+        },
+        {
+          "title": "LICENSE-MIT",
+          "path": "texts/crate-portable-atomic-1.15.0--LICENSE-MIT.txt",
+          "origin": "https://static.crates.io/crates/syn/syn-3.0.8.crate (sha256 01016da373cd8f7e…): LICENSE-MIT"
+        }
+      ]
+    },
+    {
+      "id": "crate-thiserror-2.0.21",
+      "name": "thiserror 2.0.21",
+      "group": "crates",
+      "license": "MIT OR Apache-2.0",
+      "version": "2.0.21",
+      "homepage": "https://crates.io/crates/thiserror/2.0.21",
+      "files": [
+        {
+          "title": "LICENSE-APACHE",
+          "path": "texts/crate-libc-0.2.190--LICENSE-APACHE.txt",
+          "origin": "https://static.crates.io/crates/thiserror/thiserror-2.0.21.crate (sha256 09e52cb86a36cede…): LICENSE-APACHE"
+        },
+        {
+          "title": "LICENSE-MIT",
+          "path": "texts/crate-portable-atomic-1.15.0--LICENSE-MIT.txt",
+          "origin": "https://static.crates.io/crates/thiserror/thiserror-2.0.21.crate (sha256 09e52cb86a36cede…): LICENSE-MIT"
+        }
+      ]
+    },
+    {
+      "id": "crate-thiserror-impl-2.0.21",
+      "name": "thiserror-impl 2.0.21",
+      "group": "crates",
+      "license": "MIT OR Apache-2.0",
+      "version": "2.0.21",
+      "homepage": "https://crates.io/crates/thiserror-impl/2.0.21",
+      "files": [
+        {
+          "title": "LICENSE-APACHE",
+          "path": "texts/crate-libc-0.2.190--LICENSE-APACHE.txt",
+          "origin": "https://static.crates.io/crates/thiserror-impl/thiserror-impl-2.0.21.crate (sha256 fe5197923287db20…): LICENSE-APACHE"
+        },
+        {
+          "title": "LICENSE-MIT",
+          "path": "texts/crate-portable-atomic-1.15.0--LICENSE-MIT.txt",
+          "origin": "https://static.crates.io/crates/thiserror-impl/thiserror-impl-2.0.21.crate (sha256 fe5197923287db20…): LICENSE-MIT"
+        }
+      ]
+    },
+    {
+      "id": "crate-unicode-ident-1.0.27",
+      "name": "unicode-ident 1.0.27",
+      "group": "crates",
+      "license": "(MIT OR Apache-2.0) AND Unicode-3.0",
+      "version": "1.0.27",
+      "homepage": "https://crates.io/crates/unicode-ident/1.0.27",
+      "files": [
+        {
+          "title": "LICENSE-APACHE",
+          "path": "texts/crate-libc-0.2.190--LICENSE-APACHE.txt",
+          "origin": "https://static.crates.io/crates/unicode-ident/unicode-ident-1.0.27.crate (sha256 a2c754d6c33795a1…): LICENSE-APACHE"
+        },
+        {
+          "title": "LICENSE-MIT",
+          "path": "texts/crate-portable-atomic-1.15.0--LICENSE-MIT.txt",
+          "origin": "https://static.crates.io/crates/unicode-ident/unicode-ident-1.0.27.crate (sha256 a2c754d6c33795a1…): LICENSE-MIT"
+        },
+        {
+          "title": "LICENSE-UNICODE",
+          "path": "texts/crate-unicode-ident-1.0.27--LICENSE-UNICODE.txt",
+          "origin": "https://static.crates.io/crates/unicode-ident/unicode-ident-1.0.27.crate (sha256 a2c754d6c33795a1…): LICENSE-UNICODE"
+        }
+      ]
+    },
+    {
+      "id": "crate-windows-link-0.2.1",
+      "name": "windows-link 0.2.1",
+      "group": "crates",
+      "license": "MIT OR Apache-2.0",
+      "version": "0.2.1",
+      "homepage": "https://crates.io/crates/windows-link/0.2.1",
+      "files": [
+        {
+          "title": "license-apache-2.0",
+          "path": "texts/crate-windows-link-0.2.1--license-apache-2.0.txt",
+          "origin": "https://static.crates.io/crates/windows-link/windows-link-0.2.1.crate (sha256 f0805222e57f7521…): license-apache-2.0"
+        },
+        {
+          "title": "license-mit",
+          "path": "texts/crate-windows-link-0.2.1--license-mit.txt",
+          "origin": "https://static.crates.io/crates/windows-link/windows-link-0.2.1.crate (sha256 f0805222e57f7521…): license-mit"
+        }
+      ]
+    },
+    {
+      "id": "crate-xxhash-rust-0.8.19",
+      "name": "xxhash-rust 0.8.19",
+      "group": "crates",
+      "license": "BSL-1.0",
+      "version": "0.8.19",
+      "homepage": "https://crates.io/crates/xxhash-rust/0.8.19",
+      "files": [
+        {
+          "title": "LICENSE",
+          "path": "texts/crate-xxhash-rust-0.8.19--LICENSE.txt",
+          "origin": "https://static.crates.io/crates/xxhash-rust/xxhash-rust-0.8.19.crate (sha256 550a2b930b62486a…): LICENSE"
+        }
+      ]
+    },
+    {
+      "id": "crate-zstd-0.14.2",
+      "name": "zstd 0.14.2",
+      "group": "crates",
+      "license": "BSD-3-Clause",
+      "version": "0.14.2",
+      "homepage": "https://crates.io/crates/zstd/0.14.2",
+      "files": [
+        {
+          "title": "LICENSE",
+          "path": "texts/crate-zstd-0.14.2--LICENSE.txt",
+          "origin": "https://static.crates.io/crates/zstd/zstd-0.14.2.crate (sha256 057cfd910cfac363…): LICENSE"
+        }
+      ]
+    },
+    {
+      "id": "crate-zstd-safe-8.1.0",
+      "name": "zstd-safe 8.1.0",
+      "group": "crates",
+      "license": "BSD-3-Clause",
+      "version": "8.1.0",
+      "homepage": "https://crates.io/crates/zstd-safe/8.1.0",
+      "files": [
+        {
+          "title": "LICENSE",
+          "path": "texts/crate-zstd-0.14.2--LICENSE.txt",
+          "origin": "https://static.crates.io/crates/zstd-safe/zstd-safe-8.1.0.crate (sha256 bdd44c6a7284e91f…): LICENSE"
+        }
+      ]
+    },
+    {
+      "id": "crate-zstd-sys-2.1.1+zstd.1.5.7",
+      "name": "zstd-sys 2.1.1+zstd.1.5.7",
+      "group": "crates",
+      "license": "BSD-3-Clause",
+      "version": "2.1.1+zstd.1.5.7",
+      "homepage": "https://crates.io/crates/zstd-sys/2.1.1+zstd.1.5.7",
+      "files": [
+        {
+          "title": "LICENSE",
+          "path": "texts/crate-zstd-0.14.2--LICENSE.txt",
+          "origin": "https://static.crates.io/crates/zstd-sys/zstd-sys-2.1.1+zstd.1.5.7.crate (sha256 aeec9eaf2dffbbd0…): LICENSE"
+        },
+        {
+          "title": "LICENSE.BSD-3-Clause",
+          "path": "texts/crate-zstd-sys-2.1.1+zstd.1.5.7--LICENSE.BSD-3-Clause.txt",
+          "origin": "https://static.crates.io/crates/zstd-sys/zstd-sys-2.1.1+zstd.1.5.7.crate (sha256 aeec9eaf2dffbbd0…): LICENSE.BSD-3-Clause"
+        }
+      ]
+    }
+  ]
+}

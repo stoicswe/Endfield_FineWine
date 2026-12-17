@@ -645,7 +645,7 @@ struct NewPrefixSheet: View {
 
 /// The categories of FineWine's settings, listed beside them as in the Mac's System Settings.
 enum SettingsCategory: String, CaseIterable, Identifiable {
-    case general, appearance, runtimes, updates, shaders, storage, steam, discord, support
+    case general, appearance, runtimes, updates, shaders, storage, steam, discord, support, about
     var id: String { rawValue }
 
     var title: String {
@@ -659,6 +659,7 @@ enum SettingsCategory: String, CaseIterable, Identifiable {
         case .steam: return tr("steam.card")
         case .discord: return tr("settings.discord_card")
         case .support: return tr("settings.support_card")
+        case .about: return tr("about.category")
         }
     }
 
@@ -673,6 +674,7 @@ enum SettingsCategory: String, CaseIterable, Identifiable {
         case .steam: return "gamecontroller.fill"
         case .discord: return "bubble.left.and.bubble.right.fill"
         case .support: return "heart.fill"
+        case .about: return "info.circle.fill"
         }
     }
 
@@ -687,6 +689,7 @@ enum SettingsCategory: String, CaseIterable, Identifiable {
         case .steam: return .indigo
         case .discord: return .cyan
         case .support: return .pink
+        case .about: return .gray
         }
     }
 
@@ -702,6 +705,7 @@ enum SettingsCategory: String, CaseIterable, Identifiable {
         case .steam: return ["app.remove", "shell.search", "shell.search_clear", "steam.card", "steam.footnote", "steam.hide_prefixes_desc", "steam.hide_prefixes_title", "steam.install", "steam.install_again", "steam.launch_options_problem", "steam.status_installed", "steam.status_no_bridge", "steam.status_no_enabler", "steam.status_no_steam", "steam.status_ready", "steam.tool_label", "steamsettings.launch_options_hint", "steamsettings.status_no_notproton", "steamsettings.status_off", "steamsettings.status_on", "steamsettings.status_too_old"]
         case .discord: return ["settings.discord_app_id", "settings.discord_app_id_placeholder", "settings.discord_auto_desc", "settings.discord_auto_title", "settings.discord_card", "settings.discord_choose_btn", "settings.discord_footnote", "settings.discord_toggle_desc", "settings.discord_toggle_title"]
         case .support: return ["menu.donate", "settings.donate_row_desc", "settings.donate_row_label", "settings.donate_tooltip", "settings.support_card", "settings.support_footnote"]
+        case .about: return ["about.architecture", "about.built", "about.card_app", "about.card_licenses", "about.card_runtimes", "about.channel", "about.commit", "about.components", "about.copy_details", "about.graphics", "about.macos_minimum", "about.sdk", "about.version", "about.wine_version"]
         }
     }
 
@@ -954,6 +958,8 @@ struct SettingsView: View {
                                     .help(l10n.tr("settings.donate_tooltip"))
                             }
                         }
+                    case .about:
+                        AboutSettings()
                     }
                 }
                 .padding(20)
@@ -1053,7 +1059,7 @@ private struct RuntimeRow: View {
 
 enum Links {
     /// Where the Wine project takes donations.
-    static let wineDonate = URL(string: "https://www.winehq.org/donate")!
+    static let wineDonate = WineProject.donationURL
 }
 
 /// What a right-click on a prefix in the sidebar offers: the things done to a prefix as a

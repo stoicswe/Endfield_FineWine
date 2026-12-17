@@ -161,9 +161,18 @@ loop never takes. The check also wants an `mxcsr` line, an xmm line with `floats
 `hang_report` written out as "called by … (hang_spin+0x0)", and `--mem
 'hang-target.exe!hang_state_ptr,0:32'` showing the structure (`0.5 0 1234.5` as floats). Passed
 three times against the installed 3.5.0 runtime with the new tool in a scratch prefix;
-`capture-hang.sh --mem` passes the option on. Not yet built into a runtime (the next runtime build
-picks it up through `scripts/build-hang-snapshot.sh`); testers get it from
-`build/hang-snapshot-tester/FineWine-hang-snapshot.zip` (tool, script, README with the command).
+`capture-hang.sh --mem` passes the option on.
+
+How version 3 reaches users: `build-finewine-runtime.sh package` builds the tool into every
+runtime (`scripts/build-hang-snapshot.sh`), the app bundles that runtime, and the release workflow
+builds the runtime fresh each run (no cached runtime), so the next release's runtime and app's
+**Take Hang Snapshot** button produce version 3 reports with no options (callees and data are
+automatic); Collect Logs picks them up as before. The runtime's `source` stamp now says
+`+changes` for uncommitted edits under `runtime-extras/` too. Checked 2026-12-17: built into
+`build/finewine-runtime-local`, `capture-hang.sh` used that runtime's own copy on the spinning
+target (report "FineWine hang snapshot 3", xmm lines, `hang_report` as a callee). Until a release
+has it, testers can use `build/hang-snapshot-tester/FineWine-hang-snapshot.zip` (tool, script,
+README with the command).
 
 ## What the Genshin snapshot should answer
 

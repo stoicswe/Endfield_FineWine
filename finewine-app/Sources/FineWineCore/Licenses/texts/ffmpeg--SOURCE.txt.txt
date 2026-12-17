@@ -1,0 +1,10 @@
+FineWine's runtime carries FFmpeg 6.1.7: libavcodec, libavformat, libavfilter,
+libavutil and libswresample, under the GNU Lesser General Public License 2.1 or later
+(COPYING.LGPLv2.1). It is not modified. Its source is the release archive
+  ffmpeg-6.1.7.tar.xz
+  https://ffmpeg.org/releases/ffmpeg-6.1.7.tar.xz
+  sha256 bda602e66efa78163a8c6d3280b984f75e680d6fe4d521761fa8d72c816e2e08
+configured with
+  ./configure --prefix=<prefix> --enable-shared --disable-static --arch=aarch64 --target-os=darwin --cc=/usr/bin/clang '--extra-cflags=-arch arm64 -mmacosx-version-min=15.0' '--extra-ldflags=-arch arm64 -mmacosx-version-min=15.0 -Wl,-headerpad_max_install_names' --disable-everything --disable-programs --disable-doc --disable-network --disable-autodetect --disable-debug --disable-avdevice --disable-swscale --enable-decoder=wmv1,wmv2,wmv3,vc1,wmav1,wmav2,wmapro,wmalossless,wmavoice,vp8,vp9,opus,mpeg4,msmpeg4v1,msmpeg4v2,msmpeg4v3,h263,mpeg2video,indeo2,indeo3,indeo4,indeo5,cinepak,msvideo1,msrle,adpcm_ms,adpcm_ima_wav,adpcm_ima_qt,gsm_ms,pcm_alaw,pcm_mulaw,pcm_u8,pcm_s16le,pcm_s16be,pcm_s24le,pcm_s32le,pcm_f32le --enable-parser=vc1,vp8,vp9,mpeg4video,mpegvideo,h263,opus --enable-demuxer=asf,matroska,avi,mov,wav,mpegps,mp3 --enable-bsf=vp9_superframe_split,h264_mp4toannexb
+and built with make. The libraries are separate files in the runtime's lib folder, and a
+build of the same FFmpeg version can be put in their place.

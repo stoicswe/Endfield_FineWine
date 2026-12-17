@@ -14,6 +14,9 @@ let package = Package(
         .target(
             name: "FineWineCore",
             path: "Sources/FineWineCore",
+            // Licenses (scripts/collect-licenses.py) is copied into the app by build-app.sh and
+            // read from the source tree in tests, so SwiftPM leaves it alone.
+            exclude: ["Licenses"],
             resources: [.process("Resources")],
             swiftSettings: [.swiftLanguageMode(.v5)]
         ),

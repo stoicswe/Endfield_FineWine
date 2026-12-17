@@ -1,0 +1,43 @@
+Where the sources of the libraries in FineWine's runtime come from. None of them is
+modified. Each folder beside this file holds that library's licence. FFmpeg has its own
+SOURCE.txt, with the way it was configured.
+
+CodeWeavers' CrossOver 26.3.0 source archive:
+  crossover-sources-26.3.0.tar.gz
+  https://media.codeweavers.com/pub/crossover/source/crossover-sources-26.3.0.tar.gz
+  sha256 ac99c8ca4b3848f3e81784135f023df266b61c2345726ea55a50b3e030dd6872
+  GLib            sources/glib
+  GStreamer       sources/gstreamer/subprojects/gstreamer, gst-plugins-base, gst-plugins-good,
+                  gst-plugins-bad, gst-plugins-ugly (asfdemux only) and gst-libav
+  GnuTLS          sources/gnutls/gnutls (with its own copies of libtasn1 and libunistring)
+  GMP             sources/gnutls/gmp
+  FreeType        sources/freetype
+
+Nettle 3.10, GNU's release archive:
+  https://ftp.gnu.org/gnu/nettle/nettle-3.10.tar.gz
+  sha256 b4c518adb174e484cb4acea54118f02380c7133771e7e9beb98a0787194ee47c
+
+SDL2 2.32.10, libsdl.org's release archive:
+  https://www.libsdl.org/release/SDL2-2.32.10.tar.gz
+  sha256 5f5993c530f084535c65a6879e9b26ad441169b3e25d789d83287040a9ca5165
+
+FFmpeg 6.1.7, ffmpeg.org's release archive:
+  https://ffmpeg.org/releases/ffmpeg-6.1.7.tar.xz
+  sha256 bda602e66efa78163a8c6d3280b984f75e680d6fe4d521761fa8d72c816e2e08
+
+libogg 1.3.6, libvorbis 1.3.7 and libtheora 1.2.0, Xiph.org's release archives:
+  https://downloads.xiph.org/releases/ogg/libogg-1.3.6.tar.xz
+                  sha256 5c8253428e181840cd20d41f3ca16557a9cc04bad4a3d04cce84808677fa1061
+  https://downloads.xiph.org/releases/vorbis/libvorbis-1.3.7.tar.xz
+                  sha256 b33cc4934322bcbf6efcbacf49e3ca01aadbea4114ec9589d1b1e9d20f72954b
+  https://downloads.xiph.org/releases/theora/libtheora-1.2.0.tar.xz
+                  sha256 ebdf77a8f5c0a8f7a9e42323844fa09502b34eb1d1fece7b5f54da41fe2122ec
+  libvorbis's configure is run with -force_cpusubtype_ALL taken out (an option for old
+  linkers that today's refuses); no source file is changed.
+
+Built into GLib, as GLib's own build files pin them:
+  PCRE2 10.42     https://github.com/PhilipHazel/pcre2/releases/download/pcre2-10.42/pcre2-10.42.tar.bz2
+                  sha256 8d36cd8cb6ea2a4c2bb358ff6411b0c788633a2a45dabbf1aeb4b701d1b5e840
+  proxy-libintl   https://github.com/frida/proxy-libintl.git, tag 0.4
+  gvdb            https://gitlab.gnome.org/GNOME/gvdb.git, commit 0854af0fdb6d527a8d1999835ac2c5059976c210
+  libffi          https://gitlab.freedesktop.org/gstreamer/meson-ports/libffi.git, branch meson

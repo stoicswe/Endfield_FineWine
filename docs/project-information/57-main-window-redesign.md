@@ -15,7 +15,7 @@ duplicating prefixes easy to reach.
 > under "Not verified" are still open as far as the repo shows.
 
 Contents: [Layout](#layout) · [Strings](#strings) · [Not verified](#not-verified) ·
-[The Mac menu bar](#the-mac-menu-bar)
+[The Mac menu bar](#the-mac-menu-bar) · [The menu bar panel](#the-menu-bar-panel)
 
 ## Layout
 
@@ -148,3 +148,21 @@ need it are greyed out when the manager is not the focused window.
 - Delete has no shortcut on purpose: ⌘⌫ would fire while typing in a text field.
 - Every Window scene has `.commandsRemoved()`, so SwiftUI does not list them a second time in the Window menu.
 - Not checked by eye.
+
+## The menu bar panel
+
+The panel under the menu bar icon (`MenuBarView.swift`) ends in a bar with the prominent grid
+button (opens the prefix manager) on the left and, on the right, a heart button beside the gear
+(Settings). Both right-hand buttons are glass buttons (`fwButton()`).
+
+- **Heart — Support Wine** (2026-12-17): asks first in an `NSAlert`. It says FineWine is built on
+  Wine, made by volunteers and contributors and helped by donations, that a donation goes to
+  Wine and not to FineWine, and shows the full address that will open in the default browser.
+  **Open Donation Page** opens it with `NSWorkspace.shared.open`; **Cancel** does nothing.
+- The address is one constant, `WineProject.donationURL` in FineWineCore
+  (`https://www.winehq.org/donate`, WineHQ's Wine Development Fund page); `Links.wineDonate`
+  (Help ▸ Donate, Settings' Support row) points at it. `WineProjectTests` checks it is https on
+  www.winehq.org and that the alert's strings exist in all six languages.
+- Strings: `menu.support_wine`, `menu.support_wine_help`, `donate.title`, `donate.msg` (takes the
+  address, wrapped in bidi isolates for Arabic), `donate.open_btn`.
+- Not checked by eye; the alert has not been clicked through by hand.

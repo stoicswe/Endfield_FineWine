@@ -109,6 +109,7 @@ Written before the fix existed. Several claims were later corrected; [13](13-wor
 | [57](57-main-window-redesign.md) | The main window redesign: Home, plain sidebar, floating toolbar, Spotlight-style panels. | 🔄 Committed; hand checks open. |
 | [58](58-hang-snapshot.md) | Hang snapshot: names the x64 code a frozen program's threads are in (Genshin world-entry freeze). | 🔄 Uncommitted; not yet run on the game. |
 | [59](59-signing-and-notarization.md) | Developer ID signing of the whole bundle with the hardened runtime, notarization, CI secrets. | 🔄 Uncommitted; signing checked with an Apple Development certificate, notarization untested. |
+| [60](60-about-and-licences.md) | Settings › About: build details, runtime components, and the licences of FineWine and every upstream, bundled offline. | 🔄 Uncommitted; unit-tested, not yet looked at on screen. |
 
 ## Reference
 

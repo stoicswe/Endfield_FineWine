@@ -80,6 +80,22 @@ if [ -f "$HERE/Resources/MenuBarIcon.svg" ]; then
   ok "menu bar icon"
 fi
 
+# The artwork at the top of Settings > About (AboutHeaderArtwork in AboutSettings.swift). Until
+# there is a Resources/AboutArtwork.png (or .heic/.jpg), the page shows the app icon instead.
+for art in "$HERE"/Resources/AboutArtwork.*; do
+  [ -f "$art" ] || continue
+  cp "$art" "$APP/Contents/Resources/"
+  ok "About artwork ($(basename "$art"))"
+done
+
+# The licences Settings > About shows (scripts/collect-licenses.py writes them).
+if [ -f "$HERE/Sources/FineWineCore/Licenses/licenses.json" ]; then
+  cp -R "$HERE/Sources/FineWineCore/Licenses" "$APP/Contents/Resources/Licenses"
+  ok "licences ($(ls "$HERE/Sources/FineWineCore/Licenses/texts" | wc -l | tr -d ' ') texts)"
+else
+  echo "  ! no Sources/FineWineCore/Licenses/licenses.json: run scripts/collect-licenses.py"
+fi
+
 # Copy localization bundles
 for lproj in "$HERE/Sources/FineWineCore/Resources/"*.lproj; do
   if [ -d "$lproj" ]; then
