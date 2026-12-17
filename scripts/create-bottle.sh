@@ -109,7 +109,7 @@ else
     params+=(--param "EnvironmentVariables:${SETTINGS[$i]}=${SETTINGS[$((i + 1))]}")
     i=$((i + 2))
   done
-  echo "Creating bottle '$BOTTLE' (Windows 11 64-bit) with $APP…"
+  echo "Creating bottle '$BOTTLE' (Windows 11 64-bit) with ${APP}…"
   "$CXR/bin/cxbottle" --bottle "$BOTTLE" --create --template win11_64 \
     --description "Arknights: Endfield (Endfield_FineWine)" "${params[@]}" \
     || { echo "ERROR: cxbottle failed to create '$BOTTLE'" >&2; exit 1; }
