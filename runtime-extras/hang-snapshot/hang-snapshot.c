@@ -23,10 +23,25 @@
  * unwind table (.pdata), so a loop and its exit can be disassembled afterwards (llvm-objdump
  * --triple=x86_64 on the hex). Without an unwind entry it writes 4 KB around the address.
  *
+ * Version 3 adds what a loop over floating-point values needs: the SSE registers (xmm0-15) and
+ * MXCSR of each sample (rounding, flush-to-zero, denormals-are-zero), the functions those
+ * functions call directly (call rel32; one more level for small ones, such as getters), and for
+ * every function written out the data its code refers to by address (rip-relative loads:
+ * pointers, float constants, flags), read after sampling. It also takes requests:
+ *
+ *   --code SPEC        write out the function at SPEC too (and what it calls)
+ *   --mem SPEC[:LEN]   read LEN bytes (default 64, at most 4096) at SPEC right after each sample
+ *
+ * SPEC is module+0xOFFSET, module!export, or 0xADDRESS, followed by any number of ",OFF": each
+ * one reads the pointer at the address so far and adds OFF to it (OFF may be negative). So
+ * "Game.exe+0x5410850,0xb8,0x10:32" reads the pointer at Game.exe+0x5410850, then the pointer
+ * at that+0xb8, and shows 32 bytes at that+0x10. Both options can be given several times.
+ *
  * Run it in the same prefix, with the same runtime and sync mode as the frozen program
  * (scripts/capture-hang.sh does that):
  *
- *   finewine-hang-snapshot.exe [--samples N] [--interval MS] [--stack BYTES] [--out FILE] <pid | name.exe | --busiest>
+ *   finewine-hang-snapshot.exe [--samples N] [--interval MS] [--stack BYTES] [--out FILE]
+ *                              [--code SPEC]... [--mem SPEC[:LEN]]... <pid | name.exe | --busiest>
  *
  * A name picks the running process with that file name and the most threads; --busiest picks
  * the process with the most threads that is not one of Wine's own.
@@ -38,16 +53,24 @@
 #include <string.h>
 #include <wchar.h>
 
-#define VERSION "2"
+#define VERSION "3"
 #define MAX_SAMPLES 200
 #define MAX_FRAMES 48
 #define CODE_BEFORE 96
 #define CODE_AFTER 160
-#define LOCALS_BYTES 512     /* stack from rsp kept per sample */
-#define POINTED_BYTES 64     /* memory kept per register that points somewhere */
+#define LOCALS_BYTES 1024    /* stack from rsp kept per sample */
+#define POINTED_BYTES 256    /* memory kept per register that points somewhere */
 #define REGISTER_COUNT 15    /* the general registers other than rsp */
 #define FUNCTION_LIMIT 0x8000 /* most code written out for one function */
-#define MAX_FUNCTIONS 24
+#define CALLEE_LIMIT 0x1000  /* most code written out for a function found as a callee */
+#define LEAF_LIMIT 0x400     /* a callee without unwind entry: at most this much from its start */
+#define SMALL_FUNCTION 0x300 /* callees this small have their own callees written out too */
+#define MAX_FUNCTIONS 256    /* worst case about 2.5 MB of report; Collect Logs keeps 32 MB per file */
+#define MAX_DATA_REFS 48     /* data references listed per function */
+#define DATA_POINTED 128     /* bytes shown where a pointer loaded by the code points */
+#define MAX_REQUESTS 16
+#define MEM_DEFAULT 64
+#define MEM_LIMIT 4096
 
 struct module
 {
@@ -714,12 +737,60 @@ static void print_hex_lines( const BYTE *data, SIZE_T len, ULONG_PTR label_base,
     }
 }
 
+static float lane_float( const M128A *v, int lane )
+{
+    DWORD bits = (DWORD)((lane < 2 ? v->Low : (ULONGLONG)v->High) >> ((lane & 1) * 32));
+    float f;
+    memcpy( &f, &bits, 4 );
+    return f;
+}
+
+/* MXCSR in words: a translator that gets these wrong changes float results */
+static void print_mxcsr( const CONTEXT *c )
+{
+    static const char *rounding[4] = { "to nearest", "down", "up", "toward zero" };
+    DWORD m = c->MxCsr;
+    printf( "     mxcsr %08lx (round %s, flush-to-zero %s, denormals-are-zero %s, exceptions masked %02lx of 3f, flags %02lx)",
+            m, rounding[(m >> 13) & 3], (m & 0x8000) ? "ON" : "off", (m & 0x40) ? "ON" : "off",
+            (m >> 7) & 0x3f, m & 0x3f );
+    if (c->FltSave.MxCsr != m) printf( "  [save area says %08lx]", c->FltSave.MxCsr );
+    printf( "\n" );
+}
+
+/* xmm0-15: as hex (lowest lane first) and as four floats; all-zero registers on one line */
+static void print_xmm( const CONTEXT *c )
+{
+    char zero[128] = "";
+    for (int r = 0; r < 16; r++)
+    {
+        const M128A *v = &c->FltSave.XmmRegisters[r];
+        if (!v->Low && !v->High)
+        {
+            size_t n = strlen( zero );
+            snprintf( zero + n, sizeof(zero) - n, " xmm%d", r );
+            continue;
+        }
+        printf( "     xmm%-2d %08lx %08lx %08lx %08lx  floats %.9g %.9g %.9g %.9g  double %.17g\n", r,
+                (unsigned long)(DWORD)v->Low, (unsigned long)(DWORD)(v->Low >> 32),
+                (unsigned long)(DWORD)v->High, (unsigned long)(DWORD)((ULONGLONG)v->High >> 32),
+                lane_float( v, 0 ), lane_float( v, 1 ), lane_float( v, 2 ), lane_float( v, 3 ),
+                *(const double *)&v->Low );
+    }
+    if (zero[0]) printf( "     zero:%s\n", zero );
+}
+
+static BOOL same_float_state( const CONTEXT *a, const CONTEXT *b )
+{
+    return a->MxCsr == b->MxCsr && !memcmp( a->FltSave.XmmRegisters, b->FltSave.XmmRegisters, sizeof(a->FltSave.XmmRegisters) );
+}
+
 /* Every sample of a busy thread: registers, the top of the stack and the memory the registers
- * point to, so what a loop changes can be told from what it leaves alone. */
+ * point to, so what a loop changes can be told from what it leaves alone. Memory that is the
+ * same as in an earlier sample (same address, same bytes) is not repeated. */
 static void print_samples( struct thread *t, int samples )
 {
     char buf[512];
-    printf( "  each sample (registers, %d bytes of stack from rsp, %d bytes at each register that points to memory):\n",
+    printf( "  each sample (registers, SSE registers, %d bytes of stack from rsp, %d bytes at each register that points to memory):\n",
             LOCALS_BYTES, POINTED_BYTES );
     for (int i = 0; i < samples; i++)
     {
@@ -727,6 +798,7 @@ static void print_samples( struct thread *t, int samples )
         const CONTEXT *c = &s->ctx;
         if (!s->ok) { printf( "   sample %d: not read\n", i + 1 ); continue; }
         if (i && t->samples[i - 1].ok && same_registers( &t->samples[i - 1].ctx, c ) &&
+            same_float_state( &t->samples[i - 1].ctx, c ) &&
             s->locals_len == t->samples[i - 1].locals_len && !memcmp( s->locals, t->samples[i - 1].locals, s->locals_len ) &&
             !memcmp( s->pointed_len, t->samples[i - 1].pointed_len, sizeof(s->pointed_len) ) &&
             !memcmp( s->pointed, t->samples[i - 1].pointed, sizeof(s->pointed) ))
@@ -740,15 +812,44 @@ static void print_samples( struct thread *t, int samples )
         printf( "     r8  %016llx r9  %016llx r10 %016llx r11 %016llx\n", c->R8, c->R9, c->R10, c->R11 );
         printf( "     r12 %016llx r13 %016llx r14 %016llx r15 %016llx\n", c->R12, c->R13, c->R14, c->R15 );
         printf( "     rip %016llx eflags %08lx\n", c->Rip, c->EFlags );
-        printf( "     stack from rsp:\n" );
-        print_hex_lines( s->locals, s->locals_len, 0, "       rsp" );
+        print_mxcsr( c );
+        print_xmm( c );
+        {
+            int same = -1;
+            for (int j = 0; j < i && same < 0; j++)
+                if (t->samples[j].ok && t->samples[j].ctx.Rsp == c->Rsp && t->samples[j].locals_len == s->locals_len &&
+                    !memcmp( t->samples[j].locals, s->locals, s->locals_len )) same = j;
+            if (same >= 0) printf( "     stack from rsp: the same %d bytes as in sample %d\n", (int)s->locals_len, same + 1 );
+            else
+            {
+                printf( "     stack from rsp:\n" );
+                print_hex_lines( s->locals, s->locals_len, 0, "       rsp" );
+            }
+        }
         for (int r = 0; r < REGISTER_COUNT; r++)
         {
             ULONG_PTR v = register_value( c, r );
+            int same = -1;
             if (!s->pointed_len[r]) continue;
             if (v >= c->Rsp && v < c->Rsp + s->locals_len)
             {
                 printf( "     %s -> rsp+0x%llx (in the stack above)\n", register_names[r], (unsigned long long)(v - c->Rsp) );
+                continue;
+            }
+            /* the earliest sample with the same memory at the same address was printed in full */
+            for (int j = 0; j < i && same < 0; j++)
+            {
+                const struct sample *p = &t->samples[j];
+                if (!p->ok) continue;
+                for (int q = 0; q < REGISTER_COUNT; q++)
+                    if (register_value( &p->ctx, q ) == v && p->pointed_len[q] == s->pointed_len[r] &&
+                        !memcmp( p->pointed[q], s->pointed[r], s->pointed_len[r] ) &&
+                        !(v >= p->ctx.Rsp && v < p->ctx.Rsp + p->locals_len)) { same = j; break; }
+            }
+            if (same >= 0 && same != i)
+            {
+                printf( "     %s -> %s: the same %d bytes as in sample %d\n", register_names[r], describe( v, buf, sizeof(buf) ),
+                        (int)s->pointed_len[r], same + 1 );
                 continue;
             }
             printf( "     %s -> %s\n", register_names[r], describe( v, buf, sizeof(buf) ) );
@@ -765,19 +866,25 @@ struct function_ref
     DWORD begin, end;          /* the function (its first piece's start to the end of the piece seen) */
     const char *how;           /* how its bounds were found */
     int rip_hits, ret_hits;
+    int calls_seen;            /* found as a callee: how many call instructions reach it */
+    int called_from;           /* found as a callee: the function whose call found it, else -1 */
+    int depth;                 /* 0 seen in a sample or asked for, 1 a callee, 2 a callee's callee */
+    BOOL asked;                /* --code */
 };
 
 static struct function_ref functions_seen[MAX_FUNCTIONS];
 static int functions_seen_count;
 
-static void note_function( ULONG_PTR addr, BOOL is_rip )
+enum seen_as { SEEN_RIP, SEEN_RET, SEEN_ASKED };
+
+static void note_function( ULONG_PTR addr, enum seen_as as )
 {
     struct module *mod = find_module( addr );
     const RUNTIME_FUNCTION *f;
     DWORD begin, end, piece_end = 0, off;
     const char *how;
 
-    if (!mod || in_system_call_code( addr )) return;
+    if (!mod || (as != SEEN_ASKED && in_system_call_code( addr ))) return;
     off = (DWORD)(addr - mod->base);
     if ((f = find_function( mod, addr, &piece_end )))
     {
@@ -816,12 +923,15 @@ static void note_function( ULONG_PTR addr, BOOL is_rip )
         struct function_ref *r = &functions_seen[i];
         if (r->mod == mod && addr - mod->base >= r->begin && addr - mod->base < r->end)
         {
-            if (is_rip) r->rip_hits++; else r->ret_hits++;
+            if (as == SEEN_RIP) r->rip_hits++;
+            else if (as == SEEN_RET) r->ret_hits++;
+            else r->asked = TRUE;
             return;
         }
     }
     if (functions_seen_count == MAX_FUNCTIONS) return;
-    functions_seen[functions_seen_count++] = (struct function_ref){ mod, begin, end, how, is_rip, !is_rip };
+    functions_seen[functions_seen_count++] = (struct function_ref){ mod, begin, end, how, as == SEEN_RIP, as == SEEN_RET,
+                                                                    0, -1, 0, as == SEEN_ASKED };
 }
 
 /* The functions a busy thread ran in, and the two closest callers of each stack. */
@@ -831,29 +941,292 @@ static void collect_functions( struct thread *t, int samples )
     {
         const struct sample *s = &t->samples[i];
         if (!s->ok) continue;
-        note_function( s->ctx.Rip, TRUE );
-        for (int f = 0; f < s->frame_count && f < 2; f++) note_function( s->frames[f], FALSE );
+        note_function( s->ctx.Rip, SEEN_RIP );
+        for (int f = 0; f < s->frame_count && f < 2; f++) note_function( s->frames[f], SEEN_RET );
     }
+}
+
+/* Could a function start at off? Either an unwind entry starts there (and is not a piece of
+ * another function), or no entry covers it and it follows padding or a ret, as a leaf would.
+ * A byte scan for E8 also finds E8 bytes inside other instructions: this keeps those out. */
+static BOOL plausible_start( struct module *mod, DWORD off, const RUNTIME_FUNCTION **entry, DWORD *leaf_end )
+{
+    DWORD lo = 0, hi;
+    BYTE before;
+    *entry = NULL;
+    if (!mod->pdata_read) read_pdata( mod );
+    hi = mod->function_count;
+    while (lo < hi)
+    {
+        DWORD mid = (lo + hi) / 2;
+        const RUNTIME_FUNCTION *f = &mod->functions[mid];
+        if (off < f->BeginAddress) hi = mid;
+        else if (off >= f->EndAddress) lo = mid + 1;
+        else
+        {
+            BYTE head[4];
+            if (f->BeginAddress != off) return FALSE;
+            if (read_memory( mod->base + (f->UnwindData & ~1u), head, 4 ) == 4 && ((head[0] >> 3) & UNW_FLAG_CHAININFO))
+                return FALSE;
+            *entry = f;
+            return TRUE;
+        }
+    }
+    if (!mod->function_count) return FALSE;
+    /* in a gap between entries: lo is the first entry after off */
+    if (read_memory( mod->base + off - 1, &before, 1 ) != 1) return FALSE;
+    if (before != 0xcc && before != 0xc3 && before != 0x90 && (off & 15)) return FALSE;
+    *leaf_end = lo < mod->function_count ? mod->functions[lo].BeginAddress : off + LEAF_LIMIT;
+    if (*leaf_end - off > LEAF_LIMIT) *leaf_end = off + LEAF_LIMIT;
+    return TRUE;
+}
+
+/* The functions the code of functions_seen[index] calls with call rel32, in the same module. */
+static void add_callees( int index, int depth )
+{
+    struct function_ref *caller = &functions_seen[index];
+    struct module *mod = caller->mod;
+    DWORD len = caller->end - caller->begin;
+    BYTE *code;
+    SIZE_T got;
+
+    if (len > FUNCTION_LIMIT) len = FUNCTION_LIMIT;
+    code = malloc( len );
+    got = read_memory( mod->base + caller->begin, code, len );
+    for (SIZE_T i = 0; i + 5 <= got; i++)
+    {
+        const RUNTIME_FUNCTION *entry;
+        DWORD off, leaf_end = 0;
+        LONG rel;
+        LONGLONG target;
+        int known = -1;
+
+        if (code[i] != 0xe8) continue;
+        memcpy( &rel, code + i + 1, 4 );
+        target = (LONGLONG)caller->begin + (LONGLONG)i + 5 + rel;
+        if (target <= 0 || (ULONGLONG)target >= mod->size) continue;
+        off = (DWORD)target;
+        if (off >= caller->begin && off < caller->end) continue;
+        for (int k = 0; k < functions_seen_count && known < 0; k++)
+            if (functions_seen[k].mod == mod && off >= functions_seen[k].begin && off < functions_seen[k].end) known = k;
+        if (known >= 0)
+        {
+            if (functions_seen[known].begin == off) functions_seen[known].calls_seen++;
+            continue;
+        }
+        if (!is_code_address( mod->base + off ) || !plausible_start( mod, off, &entry, &leaf_end )) continue;
+        if (functions_seen_count == MAX_FUNCTIONS) break;
+        functions_seen[functions_seen_count++] = (struct function_ref){ mod, off, entry ? entry->EndAddress : leaf_end,
+            entry ? "from the unwind table" : "no unwind entry (a leaf function): up to the next entry",
+            0, 0, 1, index, depth, FALSE };
+    }
+    free( code );
+}
+
+/* rip-relative operands found by a byte scan of the code (so a line can come from the middle of
+ * another instruction; the target has to be inside a loaded module, which keeps most of those
+ * out). Values are read when the report is written, after sampling. */
+enum data_kind { DATA_QWORD, DATA_ADDRESS, DATA_FLOAT, DATA_VECTOR, DATA_BYTE, DATA_DWORD, DATA_DOUBLE };
+
+struct data_ref
+{
+    DWORD at;                  /* offset of the instruction in the function */
+    enum data_kind kind;
+    ULONG_PTR target;
+};
+
+static int match_data_ref( const BYTE *p, SIZE_T avail, ULONG_PTR ip, BYTE prev, struct data_ref *ref )
+{
+    SIZE_T n = 0, modrm_at;
+    LONG disp;
+    BYTE rex = 0;
+
+    if (avail < 7) return 0;
+    if (p[0] == 0xff && (p[1] == 0x15 || p[1] == 0x25))            /* call/jmp [rip+disp] */
+    {
+        memcpy( &disp, p + 2, 4 );
+        ref->kind = DATA_QWORD;
+        ref->target = ip + 6 + disp;
+        return 1;
+    }
+    if ((p[0] == 0x80 && p[1] == 0x3d) || (p[0] == 0xc6 && p[1] == 0x05))  /* cmp/mov byte [rip+disp], imm8 */
+    {
+        memcpy( &disp, p + 2, 4 );
+        ref->kind = DATA_BYTE;
+        ref->target = ip + 7 + disp;
+        return 1;
+    }
+    if (p[0] == 0x83 && p[1] == 0x3d)                               /* cmp dword [rip+disp], imm8 */
+    {
+        memcpy( &disp, p + 2, 4 );
+        ref->kind = DATA_DWORD;
+        ref->target = ip + 7 + disp;
+        return 1;
+    }
+    if (p[0] == 0xf3 || p[0] == 0xf2)                               /* movss/addss/... (f2: the double forms) */
+    {
+        BYTE prefix = p[0];
+        n = 1;
+        if ((p[n] & 0xf0) == 0x40) n++;
+        if (avail < n + 7 || p[n] != 0x0f) return 0;
+        switch (p[n + 1])
+        {
+        case 0x10: case 0x51: case 0x58: case 0x59: case 0x5c: case 0x5d: case 0x5e: case 0x5f: break;
+        default: return 0;
+        }
+        modrm_at = n + 2;
+        if ((p[modrm_at] & 0xc7) != 0x05) return 0;
+        memcpy( &disp, p + modrm_at + 1, 4 );
+        ref->kind = prefix == 0xf2 ? DATA_DOUBLE : DATA_FLOAT;
+        ref->target = ip + modrm_at + 5 + disp;
+        return 1;
+    }
+    if ((p[0] & 0xf0) == 0x40) { rex = p[0]; n = 1; }
+    if (avail < n + 6) return 0;
+    /* after f3/f2/66 the same bytes are another instruction (movss is f3 0f 10) */
+    if (prev != 0xf3 && prev != 0xf2 && prev != 0x66 && !(n == 0 && (prev & 0xf0) == 0x40) && p[n] == 0x0f && (p[n + 1] == 0x2e || p[n + 1] == 0x2f || p[n + 1] == 0x28 || p[n + 1] == 0x10 ||
+                         p[n + 1] == 0x54 || p[n + 1] == 0x57 || p[n + 1] == 0x59 || p[n + 1] == 0x58))
+    {
+        /* ucomiss/comiss (one float), movaps/movups/andps/xorps/mulps/addps (four) */
+        if (avail < n + 7 || (p[n + 2] & 0xc7) != 0x05) return 0;
+        memcpy( &disp, p + n + 3, 4 );
+        ref->kind = (p[n + 1] == 0x2e || p[n + 1] == 0x2f) ? DATA_FLOAT : DATA_VECTOR;
+        ref->target = ip + n + 7 + disp;
+        return 1;
+    }
+    if (rex & 0x08 && (p[n] == 0x8b || p[n] == 0x8d) && (p[n + 1] & 0xc7) == 0x05)  /* mov/lea r64, [rip+disp] */
+    {
+        memcpy( &disp, p + n + 2, 4 );
+        ref->kind = p[n] == 0x8b ? DATA_QWORD : DATA_ADDRESS;
+        ref->target = ip + n + 6 + disp;
+        return 1;
+    }
+    if (!(rex & 0x08) && !(n == 0 && (prev & 0xf0) == 0x40) && prev != 0x66 && p[n] == 0x8b &&
+        (p[n + 1] & 0xc7) == 0x05)                                  /* mov r32, [rip+disp] */
+    {
+        memcpy( &disp, p + n + 2, 4 );
+        ref->kind = DATA_DWORD;
+        ref->target = ip + n + 6 + disp;
+        return 1;
+    }
+    return 0;
+}
+
+static void print_data_refs( struct function_ref *r, const BYTE *code, SIZE_T got )
+{
+    struct data_ref refs[MAX_DATA_REFS];
+    int count = 0, more = 0, pointed_shown = 0;
+    char buf[512], buf2[512];
+
+    for (SIZE_T i = 0; i < got; i++)
+    {
+        struct data_ref ref;
+        int k;
+        ref.at = (DWORD)i;
+        if (!match_data_ref( code + i, got - i, r->mod->base + r->begin + i, i ? code[i - 1] : 0, &ref ) || !find_module( ref.target )) continue;
+        for (k = 0; k < count; k++) if (refs[k].target == ref.target && refs[k].kind == ref.kind) break;
+        if (k < count) continue;
+        if (count == MAX_DATA_REFS) { more++; continue; }
+        refs[count++] = ref;
+    }
+    if (!count) return;
+    printf( "   data the code refers to (value read after sampling; %s+0xOFF is the instruction):\n", r->mod->name );
+    for (int k = 0; k < count; k++)
+    {
+        const struct data_ref *ref = &refs[k];
+        printf( "     +0x%lx %-7s %s", (unsigned long)(r->begin + ref->at),
+                ref->kind == DATA_QWORD ? "qword" : ref->kind == DATA_ADDRESS ? "address" : ref->kind == DATA_FLOAT ? "float" :
+                ref->kind == DATA_VECTOR ? "4 float" : ref->kind == DATA_DWORD ? "dword" : ref->kind == DATA_DOUBLE ? "double" : "byte",
+                describe( ref->target, buf, sizeof(buf) ) );
+        switch (ref->kind)
+        {
+        case DATA_QWORD:
+        {
+            ULONG_PTR value = 0;
+            if (read_memory( ref->target, &value, 8 ) != 8) { printf( " = (unreadable)\n" ); break; }
+            printf( " = %016llx", (unsigned long long)value );
+            if (value >= 0x10000 && value < 0x800000000000ull)
+            {
+                BYTE data[DATA_POINTED];
+                SIZE_T n;
+                printf( " -> %s\n", describe( value, buf2, sizeof(buf2) ) );
+                /* what a loaded pointer leads to (a class, a static block, an object) */
+                if (!find_module( value ) && pointed_shown < 16 && (n = read_memory( value, data, sizeof(data) )))
+                {
+                    pointed_shown++;
+                    print_hex_lines( data, n, 0, "          " );
+                }
+            }
+            else printf( "\n" );
+            break;
+        }
+        case DATA_FLOAT:
+        {
+            float f;
+            DWORD bits;
+            if (read_memory( ref->target, &bits, 4 ) != 4) { printf( " = (unreadable)\n" ); break; }
+            memcpy( &f, &bits, 4 );
+            printf( " = %08lx (%.9g)\n", (unsigned long)bits, f );
+            break;
+        }
+        case DATA_VECTOR:
+        {
+            float f[4];
+            if (read_memory( ref->target, f, 16 ) != 16) { printf( " = (unreadable)\n" ); break; }
+            printf( " = %.9g %.9g %.9g %.9g\n", f[0], f[1], f[2], f[3] );
+            break;
+        }
+        case DATA_DWORD:
+        {
+            DWORD v;
+            if (read_memory( ref->target, &v, 4 ) != 4) { printf( " = (unreadable)\n" ); break; }
+            printf( " = %08lx (%ld)\n", (unsigned long)v, (long)v );
+            break;
+        }
+        case DATA_DOUBLE:
+        {
+            double d;
+            if (read_memory( ref->target, &d, 8 ) != 8) { printf( " = (unreadable)\n" ); break; }
+            printf( " = %.17g\n", d );
+            break;
+        }
+        case DATA_BYTE:
+        {
+            BYTE b;
+            if (read_memory( ref->target, &b, 1 ) != 1) { printf( " = (unreadable)\n" ); break; }
+            printf( " = %02x\n", b );
+            break;
+        }
+        default:
+            printf( "\n" );
+        }
+    }
+    if (more) printf( "     (%d more not listed)\n", more );
 }
 
 static void print_functions( void )
 {
-    char buf[512];
-    printf( "==== code of the functions the busy threads were in (and their callers)\n\n" );
+    char buf[512], buf2[512];
+    printf( "==== code of the functions the busy threads were in, their callers, and what they call\n\n" );
     if (!functions_seen_count) { printf( "(none)\n\n" ); return; }
     for (int i = 0; i < functions_seen_count; i++)
     {
         struct function_ref *r = &functions_seen[i];
-        DWORD len = r->end - r->begin;
+        DWORD len = r->end - r->begin, limit = r->depth ? CALLEE_LIMIT : FUNCTION_LIMIT;
         BYTE *code;
         SIZE_T got;
-        if (len > FUNCTION_LIMIT) len = FUNCTION_LIMIT;
+        if (len > limit) len = limit;
         code = malloc( len );
         got = read_memory( r->mod->base + r->begin, code, len );
-        printf( "-- %s, 0x%lx bytes%s (%s), %d samples in it, %d times a caller\n", describe( r->mod->base + r->begin, buf, sizeof(buf) ),
-                (unsigned long)(r->end - r->begin), r->end - r->begin > FUNCTION_LIMIT ? ", start shown" : "",
-                r->how,
-                r->rip_hits, r->ret_hits );
+        printf( "-- %s, 0x%lx bytes%s (%s), ", describe( r->mod->base + r->begin, buf, sizeof(buf) ),
+                (unsigned long)(r->end - r->begin), r->end - r->begin > limit ? ", start shown" : "", r->how );
+        if (r->depth)
+        {
+            const struct function_ref *c = &functions_seen[r->called_from];
+            printf( "called by %s (%d call%s seen)%s\n", describe( c->mod->base + c->begin, buf2, sizeof(buf2) ),
+                    r->calls_seen, r->calls_seen == 1 ? "" : "s", r->depth > 1 ? ", two calls down" : "" );
+        }
+        else printf( "%d samples in it, %d times a caller%s\n", r->rip_hits, r->ret_hits, r->asked ? ", asked for with --code" : "" );
         printf( "   code at 0x%llx (%s+0x%lx):\n", (unsigned long long)(r->mod->base + r->begin), r->mod->name, (unsigned long)r->begin );
         for (SIZE_T off = 0; off < got; off += 32)
         {
@@ -862,14 +1235,130 @@ static void print_functions( void )
             printf( "\n" );
         }
         if (got < len) printf( "   (the rest could not be read)\n" );
+        print_data_refs( r, code, got );
         printf( "\n" );
         free( code );
     }
 }
 
+/* ------------------------------------------------------------------ --code and --mem */
+
+/* module+0xOFF, module!export, module, or 0xADDRESS; then ",OFF" steps that each read the
+ * pointer at the address so far and add OFF. Returns FALSE with a reason. */
+static BOOL resolve_spec( const char *spec, ULONG_PTR *out, char *why, size_t why_size )
+{
+    char base[512], *p, *step;
+    ULONG_PTR addr = 0;
+    size_t n = strcspn( spec, "," );
+
+    if (n >= sizeof(base)) { snprintf( why, why_size, "too long" ); return FALSE; }
+    memcpy( base, spec, n );
+    base[n] = 0;
+    if (!_strnicmp( base, "0x", 2 )) addr = strtoull( base, NULL, 16 );
+    else
+    {
+        char *bang = strchr( base, '!' ), *plus = strrchr( base, '+' );
+        struct module *mod = NULL;
+        ULONG_PTR off = 0;
+        if (bang) *bang = 0;
+        else if (plus) { *plus = 0; off = strtoull( plus + 1, NULL, 0 ); }
+        for (int i = 0; i < module_count && !mod; i++) if (!_stricmp( modules[i].name, base )) mod = &modules[i];
+        if (!mod) { snprintf( why, why_size, "no module called %s", base ); return FALSE; }
+        if (bang)
+        {
+            DWORD k;
+            if (!mod->exports_read) read_exports( mod );
+            for (k = 0; k < mod->export_count; k++) if (!strcmp( mod->export_names[k], bang + 1 )) break;
+            if (k == mod->export_count) { snprintf( why, why_size, "%s exports no %s", mod->name, bang + 1 ); return FALSE; }
+            off = mod->export_rvas[k];
+        }
+        addr = mod->base + off;
+    }
+    for (p = (char *)spec + n; *p == ','; p = step)
+    {
+        ULONG_PTR value;
+        LONGLONG add = strtoll( p + 1, &step, 0 );
+        if (read_memory( addr, &value, 8 ) != 8)
+        {
+            snprintf( why, why_size, "cannot read the pointer at 0x%llx", (unsigned long long)addr );
+            return FALSE;
+        }
+        addr = value + add;
+    }
+    *out = addr;
+    return TRUE;
+}
+
+struct mem_request
+{
+    char spec[512];
+    SIZE_T len;
+    ULONG_PTR addr[MAX_SAMPLES];
+    SIZE_T got[MAX_SAMPLES];
+    BYTE *data[MAX_SAMPLES];
+    char why[MAX_SAMPLES][96];
+};
+
+static struct mem_request *mem_requests[MAX_REQUESTS];
+static int mem_request_count;
+static char code_requests[MAX_REQUESTS][512];
+static int code_request_count;
+
+static void read_mem_requests( int index )
+{
+    for (int i = 0; i < mem_request_count; i++)
+    {
+        struct mem_request *m = mem_requests[i];
+        m->got[index] = 0;
+        if (!resolve_spec( m->spec, &m->addr[index], m->why[index], sizeof(m->why[index]) )) continue;
+        m->data[index] = malloc( m->len );
+        m->got[index] = read_memory( m->addr[index], m->data[index], m->len );
+        if (!m->got[index]) snprintf( m->why[index], sizeof(m->why[index]), "cannot read 0x%llx", (unsigned long long)m->addr[index] );
+    }
+}
+
+static void print_mem_requests( int samples )
+{
+    char buf[512];
+    if (!mem_request_count) return;
+    printf( "==== memory asked for with --mem (read right after each sample)\n\n" );
+    for (int i = 0; i < mem_request_count; i++)
+    {
+        struct mem_request *m = mem_requests[i];
+        printf( "-- %s, %d bytes\n", m->spec, (int)m->len );
+        for (int s = 0; s < samples; s++)
+        {
+            if (s && m->addr[s] == m->addr[s - 1] && m->got[s] == m->got[s - 1] &&
+                (!m->got[s] || !memcmp( m->data[s], m->data[s - 1], m->got[s] )) && !strcmp( m->why[s], m->why[s - 1] ))
+            {
+                printf( "   sample %d  the same as sample %d\n", s + 1, s );
+                continue;
+            }
+            if (!m->got[s]) { printf( "   sample %d  %s\n", s + 1, m->why[s] ); continue; }
+            printf( "   sample %d  at %s\n", s + 1, describe( m->addr[s], buf, sizeof(buf) ) );
+            print_hex_lines( m->data[s], m->got[s], 0, "      " );
+            /* floats too: loops of this kind keep their state in float fields */
+            for (SIZE_T o = 0; o + 4 <= m->got[s]; o += 16)
+            {
+                printf( "      +%03llx as floats:", (unsigned long long)o );
+                for (SIZE_T q = o; q < o + 16 && q + 4 <= m->got[s]; q += 4)
+                {
+                    float f;
+                    memcpy( &f, m->data[s] + q, 4 );
+                    printf( " %.9g", f );
+                }
+                printf( "\n" );
+            }
+        }
+        printf( "\n" );
+    }
+}
+
 static void usage( void )
 {
-    printf( "usage: finewine-hang-snapshot.exe [--samples N] [--interval MS] [--stack BYTES] [--out FILE] <pid | name.exe | --busiest>\n" );
+    printf( "usage: finewine-hang-snapshot.exe [--samples N] [--interval MS] [--stack BYTES] [--out FILE]\n"
+            "                                  [--code SPEC]... [--mem SPEC[:LEN]]... <pid | name.exe | --busiest>\n"
+            "SPEC: module+0xOFF, module!export or 0xADDRESS, then any number of ,OFF (read the pointer there, add OFF)\n" );
 }
 
 int wmain( int argc, WCHAR **argv )
@@ -895,6 +1384,28 @@ int wmain( int argc, WCHAR **argv )
                 return 1;
             }
             setvbuf( stdout, NULL, _IOFBF, 1 << 16 );
+        }
+        else if (!wcscmp( argv[i], L"--code" ) && i + 1 < argc)
+        {
+            if (code_request_count == MAX_REQUESTS) { fprintf( stderr, "hang-snapshot: at most %d --code\n", MAX_REQUESTS ); return 2; }
+            to_utf8( argv[++i], code_requests[code_request_count++], sizeof(code_requests[0]) );
+        }
+        else if (!wcscmp( argv[i], L"--mem" ) && i + 1 < argc)
+        {
+            struct mem_request *m;
+            char *colon;
+            if (mem_request_count == MAX_REQUESTS) { fprintf( stderr, "hang-snapshot: at most %d --mem\n", MAX_REQUESTS ); return 2; }
+            m = calloc( 1, sizeof(*m) );
+            to_utf8( argv[++i], m->spec, sizeof(m->spec) );
+            m->len = MEM_DEFAULT;
+            if ((colon = strrchr( m->spec, ':' )))
+            {
+                *colon = 0;
+                m->len = strtoul( colon + 1, NULL, 0 );
+                if (m->len < 1) m->len = MEM_DEFAULT;
+                if (m->len > MEM_LIMIT) m->len = MEM_LIMIT;
+            }
+            mem_requests[mem_request_count++] = m;
         }
         else if (!wcscmp( argv[i], L"--busiest" )) target = argv[i];
         else if (argv[i][0] == '-') { usage(); return 2; }
@@ -934,6 +1445,7 @@ int wmain( int argc, WCHAR **argv )
     for (int i = 0; i < samples; i++)
     {
         take_sample( i );
+        read_mem_requests( i );
         if (i + 1 < samples) Sleep( interval );
     }
 
@@ -954,7 +1466,23 @@ int wmain( int argc, WCHAR **argv )
     }
     if (!busy) printf( "(none)\n\n" );
 
+    /* functions asked for, then what the functions found so far call (one more level for small
+     * callees: a getter's own call is often where its value comes from) */
+    for (int i = 0; i < code_request_count; i++)
+    {
+        ULONG_PTR addr;
+        char why[128];
+        if (resolve_spec( code_requests[i], &addr, why, sizeof(why) )) note_function( addr, SEEN_ASKED );
+        else printf( "--code %s: %s\n\n", code_requests[i], why );
+    }
+    {
+        int first = functions_seen_count;
+        for (int i = 0; i < first; i++) add_callees( i, 1 );
+        for (int i = first, end = functions_seen_count; i < end; i++)
+            if (functions_seen[i].end - functions_seen[i].begin <= SMALL_FUNCTION) add_callees( i, 2 );
+    }
     print_functions();
+    print_mem_requests( samples );
 
     printf( "==== threads waiting with a timeout (always in system call code, registers changed)\n\n" );
     {

@@ -11,6 +11,11 @@
 #
 #   scripts/capture-hang.sh [--prefix <folder or name>] [--process <name.exe or Windows pid>]
 #                           [--samples N] [--interval MS] [--out <file>]
+#                           [--code SPEC]... [--mem SPEC[:LEN]]...
+#
+# --code and --mem go to the tool as they are (version 3): --code writes out the function at
+# SPEC and what it calls, --mem reads memory at SPEC after each sample. SPEC is module+0xOFF,
+# module!export or 0xADDRESS, then ",OFF" steps that follow pointers (see hang-snapshot.c).
 #
 # Without --prefix it uses the FineWine prefix whose Wine server is running (it asks if there
 # are several). Without --process it picks the program with the most threads that is not one of
@@ -22,6 +27,7 @@
 set -uo pipefail
 
 PREFIX_ARG="" PROCESS="--busiest" SAMPLES=20 INTERVAL=100 OUT=""
+EXTRA=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --prefix) PREFIX_ARG="${2:?}"; shift 2 ;;
@@ -29,7 +35,8 @@ while [ $# -gt 0 ]; do
     --samples) SAMPLES="${2:?}"; shift 2 ;;
     --interval) INTERVAL="${2:?}"; shift 2 ;;
     --out) OUT="${2:?}"; shift 2 ;;
-    -h|--help) sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --code|--mem) EXTRA+=("$1" "${2:?}"); shift 2 ;;
+    -h|--help) sed -n '2,26p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "capture-hang: unknown argument $1 (see --help)" >&2; exit 2 ;;
   esac
 done
@@ -117,7 +124,8 @@ echo "Taking $SAMPLES samples of ${PROCESS#--} ..."
   [ -f "$RT/runtime.json" ] && echo "runtime.json: $(tr -d '\n' < "$RT/runtime.json" | cut -c1-400)"
   echo
 } > "$OUT"
-"$RT/bin/wine" "$TOOL" --samples "$SAMPLES" --interval "$INTERVAL" "$PROCESS" </dev/null 2>/dev/null \
+# ${EXTRA[@]+...}: bash 3.2 calls an empty array unbound under set -u
+"$RT/bin/wine" "$TOOL" --samples "$SAMPLES" --interval "$INTERVAL" ${EXTRA[@]+"${EXTRA[@]}"} "$PROCESS" </dev/null 2>/dev/null \
   | tr -d '\r' >> "$OUT"
 status=${PIPESTATUS[0]}
 if [ "$status" -ne 0 ]; then

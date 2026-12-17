@@ -60,7 +60,7 @@ public struct LogCollector {
     /// Files changed longer ago than this are left out (launch logs excepted).
     public var maximumAge: TimeInterval = 14 * 24 * 3600
     /// The most that is kept of one file: its end, and for a launch log also its start.
-    public var maximumFileSize = 2 * 1024 * 1024
+    public var maximumFileSize = 32 * 1024 * 1024
 
     public init(paths: FineWinePaths, userName: String = NSUserName(),
                 diagnosticReports: URL? = FileManager.default.homeDirectoryForCurrentUser

@@ -72,6 +72,33 @@ no stack of its own) has no unwind entry, so it is taken as the gap between the 
 and after it (at most 4 KB, which can include padding or another leaf); without an unwind table,
 2 KB either side. The hex is in rows of 32 bytes labelled `module+offset`.
 
+**Version 3** (2026-12-17), after the version 2 Genshin snapshot showed a fixed-timestep loop
+(`while (acc >= GetStep()) { acc -= GetStep(); Simulate(GetStep()); }`) whose accumulator never
+shrinks, i.e. a step of 0, without showing why:
+
+- Each sample also has **MXCSR** in words (rounding, flush-to-zero, denormals-are-zero, masks,
+  flags) and **xmm0-15** as hex and as four floats (all-zero registers on one line). They come
+  from the same `GetThreadContext` (`CONTEXT_FULL` includes the float state).
+- 1024 bytes of stack and 256 bytes at each pointing register (an object's fields past 0x40);
+  stack and memory that are the same as in an earlier sample say "the same … as in sample N".
+- **What the functions call**: the `call rel32` targets of every function written out, in the same
+  module, when an unwind entry starts exactly there (not a chained piece) or, with no entry, the
+  target follows padding/`ret` or is 16-byte aligned (a byte scan also finds E8 inside other
+  instructions; this keeps those out). Callees of at most 0x300 bytes get their own callees too
+  (a getter's value often comes from its call). Up to 4 KB each, 256 functions in all; the header
+  says "called by …".
+- **Data the code refers to**, under each function: rip-relative operands found by a byte scan —
+  qword loads and `call/jmp [rip]` (value, and 128 bytes where a data pointer leads), `lea`
+  addresses, float/double constants (`movss`/`addss`/…/`ucomiss`, f2 forms), 16-byte vectors,
+  dword loads and `cmp dword/byte [rip]` flags. The target must be inside a module. Values are
+  read when the report is written.
+- Requests: `--code SPEC` writes out the function at SPEC (and its callees); `--mem SPEC[:LEN]`
+  reads LEN bytes (default 64, max 4096) at SPEC right after each sample, shown as hex and floats.
+  SPEC is `module+0xOFF`, `module!export` or `0xADDRESS`, then `,OFF` steps that each read the
+  pointer so far and add OFF (`Game.exe+0x5410850,0xb8,0x10:32`). `capture-hang.sh` passes both on.
+- Collect Logs now keeps up to 32 MB per file (`LogCollector.maximumFileSize`, was 2 MB), so a
+  large report is not cut.
+
 To disassemble a function: put its hex into `.byte` lines of an assembler file, assemble it with
 `x86_64-w64-mingw32-clang -c`, and run `llvm-objdump -d --adjust-vma=<offset>` on the object
 (`build/llvm-mingw/bin`).
@@ -127,6 +154,16 @@ three names, ten samples, the marker in a register's memory, `hang_spin` written
 and `hang_middle` from the unwind table. Version 2 passed on the build runtime; the counter could
 be seen going up from sample to sample. A snapshot of `explorer.exe` (native ARM64, all threads
 waiting) listed no busy threads.
+
+Version 3: the target's loop also takes a float step from the leaf `hang_step` (returns 0) and
+keeps 1234.5 in a callee-saved SSE register across that call; `hang_report` sits on a branch the
+loop never takes. The check also wants an `mxcsr` line, an xmm line with `floats 1234.5`,
+`hang_report` written out as "called by … (hang_spin+0x0)", and `--mem
+'hang-target.exe!hang_state_ptr,0:32'` showing the structure (`0.5 0 1234.5` as floats). Passed
+three times against the installed 3.5.0 runtime with the new tool in a scratch prefix;
+`capture-hang.sh --mem` passes the option on. Not yet built into a runtime (the next runtime build
+picks it up through `scripts/build-hang-snapshot.sh`); testers get it from
+`build/hang-snapshot-tester/FineWine-hang-snapshot.zip` (tool, script, README with the command).
 
 ## What the Genshin snapshot should answer
 
