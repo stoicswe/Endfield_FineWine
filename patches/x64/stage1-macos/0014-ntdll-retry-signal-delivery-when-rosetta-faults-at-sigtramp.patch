@@ -61,7 +61,7 @@ diff --git a/dlls/ntdll/unix/signal_x86_64.c b/dlls/ntdll/unix/signal_x86_64.c
 + * ucontext), so returning from this handler resumes _sigtramp and delivers the signal again.
 + * Without this, Wine turns the fault into EXCEPTION_ILLEGAL_INSTRUCTION, finds it is already on
 + * the signal stack and kills the thread ("nested exception on signal stack"). Retries of one
-+ * signal frame are capped; WINE_SIGTRAMP_RETRY sets the cap and 0 turns the retry off. */
++ * signal are capped; WINE_SIGTRAMP_RETRY sets the cap and 0 turns the retry off. */
 +static void *sigtramp_addr;
 +static unsigned int sigtramp_retry_max = 8;
 +#define SIGTRAMP_RETRY_WINDOW_NS 100000000ull  /* 100 ms */
