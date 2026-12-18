@@ -45,6 +45,10 @@
 "menu.upscaling_off_help" = "MetalFX 업스케일이 꺼져 있습니다. 클릭하면 실행 중인 프로그램에서 켭니다.";
 "menu.force_shut_down" = "강제 종료";
 "menu.shut_down_help" = "시스템 종료는 모든 프로그램에 정상 종료를 요청합니다. 강제 종료는 응답 없는 프로그램도 즉시 중단합니다.";
+"menu.power" = "시스템 종료 또는 다시 시작";
+"menu.power_help" = "실행 중인 모든 프리픽스를 시스템 종료, 강제 종료 또는 다시 시작합니다.";
+"menu.force_all_title" = "실행 중인 모든 항목을 강제 종료하시겠습니까?";
+"menu.force_all_msg" = "아래 프리픽스의 모든 프로세스를 멈춘 프로그램을 포함하여 묻지 않고 즉시 종료합니다. 저장하지 않은 작업은 손실됩니다.\n\n%@";
 "menu.configure_prefix" = "이 프리픽스 설정";
 "menu.no_programs" = "등록된 프로그램 없음";
 "menu.language" = "언어 (Language)";

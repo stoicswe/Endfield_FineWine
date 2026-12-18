@@ -45,6 +45,10 @@
 "menu.upscaling_off_help" = "MetalFX アップスケールはオフです。クリックすると実行中のプログラムでオンにします。";
 "menu.force_shut_down" = "強制シャットダウン";
 "menu.shut_down_help" = "シャットダウンは全アプリに正常終了を求めます。強制シャットダウンは応答しないアプリも終了させます。";
+"menu.power" = "シャットダウン／再起動";
+"menu.power_help" = "実行中のプレフィックスをすべてシャットダウン、強制シャットダウン、または再起動します。";
+"menu.force_all_title" = "実行中のものをすべて強制シャットダウンしますか？";
+"menu.force_all_msg" = "以下のプレフィックス内の全プロセスを、フリーズしたアプリを含めて確認なしで即座に終了します。未保存の変更は失われます。\n\n%@";
 "menu.configure_prefix" = "このプレフィックスを設定";
 "menu.no_programs" = "アプリはまだありません";
 "menu.language" = "言語 (Language)";

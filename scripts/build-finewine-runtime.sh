@@ -498,6 +498,15 @@ JSON
           "$OUT/lib/wine/i386-windows/steam.exe" "$OUT/lib/wine/i386-windows/lsteamclient.dll"
     echo "note: no Steam bridge; games started from Steam will not reach it (scripts/build-steam-bridge.sh all)"
   fi
+  # No ARM64EC call into a Visual C++ runtime may go through an empty exit thunk: FineWine loads
+  # Microsoft's copies first, which are x64 code, and the call would jump into the caller's own
+  # header (issue 167, runtime patch 0155).
+  local thunks
+  thunks="$(python3 "$REPO/scripts/lib/check-exit-thunks.py" --llvm "$("$BREW" --prefix llvm)/bin" \
+      --only '(vcruntime140(_1)?|msvcp140(_[a-z0-9_]+)?|concrt140|vccorlib140|vcomp140|msvc[pr](80|90|100|110|120))\.dll' \
+      "$OUT"/lib/wine/aarch64-windows/* | sed "s|$OUT/lib/wine/aarch64-windows/||")"
+  [ -z "$thunks" ] || die "calls into a Visual C++ runtime without an exit thunk (runtime patch 0155):
+$thunks"
   # Which upstream versions it holds, from finewine-sources.lock, for Settings > About
   # (runtime.json "components"; 'archive' records them again once every add-on is in).
   BUILD_DIR="$BUILD_DIR" "$REPO/scripts/lib/runtime-components.sh" "$OUT" || die "could not record the runtime's components"

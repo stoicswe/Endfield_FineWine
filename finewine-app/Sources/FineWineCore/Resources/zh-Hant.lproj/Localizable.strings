@@ -45,6 +45,10 @@
 "menu.upscaling_off_help" = "MetalFX 放大已關閉。按一下可在執行中的程式裡開啟。";
 "menu.force_shut_down" = "強制關閉";
 "menu.shut_down_help" = "「關閉」會請求所有程式退出。「強制關閉」會直接結束無回應的程式。";
+"menu.power" = "關閉或重新開機";
+"menu.power_help" = "關閉、強制關閉或重新開機所有執行中的容器。";
+"menu.force_all_title" = "要強制關閉所有執行中的內容嗎？";
+"menu.force_all_msg" = "以下容器內的所有程序（包括無回應的程式）將立即結束，不再詢問。未儲存的內容將會遺失。\n\n%@";
 "menu.configure_prefix" = "設定此容器";
 "menu.no_programs" = "尚無程式";
 "menu.language" = "語言";

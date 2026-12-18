@@ -86,35 +86,22 @@ struct PrefixTagLine: View {
     var body: some View {
         let busy = model.busy[prefix.id] != nil
         FlowLayout(spacing: 6) {
-            Menu {
+            PillMenu(text: model.placeName(prefix.place), symbol: model.placeSymbol(prefix.place)) {
                 Button(l10n.tr("app.show_in_finder")) { NSWorkspace.shared.activateFileViewerSelecting([prefix.directory]) }
                 Menu(l10n.tr("move.menu")) { MoveDestinations(prefix: prefix) }
                     .disabled(busy || model.isRunning(prefix))
                 Button(l10n.tr("context.duplicate")) { Task { await model.duplicate(prefix) } }
                     .disabled(busy)
-            } label: {
-                Pill(text: model.placeName(prefix.place), symbol: model.placeSymbol(prefix.place))
             }
-            .menuStyle(.button).buttonStyle(.glass)
-            .buttonStyle(.plain)
-            .menuIndicator(.hidden)
-            .fixedSize()
             .help(l10n.tr("shell.location_help", prefix.directory.path))
 
-            Menu {
+            let runtime = model.runtime(for: prefix)
+            PillMenu(text: runtime?.name ?? l10n.tr("detail.no_runtime"),
+                     symbol: runtime == nil ? "exclamationmark.triangle" : "cpu",
+                     tint: runtime == nil ? .orange : .secondary) {
                 Button(l10n.tr("shell.change_runtime")) { section = .configuration }
                 Button(l10n.tr("shell.manage_runtimes")) { openSettings() }
-            } label: {
-                if let runtime = model.runtime(for: prefix) {
-                    Pill(text: runtime.name, symbol: "cpu")
-                } else {
-                    Pill(text: l10n.tr("detail.no_runtime"), symbol: "exclamationmark.triangle", tint: .orange)
-                }
             }
-            .menuStyle(.button).buttonStyle(.glass)
-            .buttonStyle(.plain)
-            .menuIndicator(.hidden)
-            .fixedSize()
 
             if prefix.isSteamPrefix, let appID = prefix.metadata.steamAppID {
                 // made by the Steam tool for a game in the Steam library
