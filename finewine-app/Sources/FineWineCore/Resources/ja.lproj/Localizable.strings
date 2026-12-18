@@ -1279,6 +1279,10 @@
 "settings.appearance_footnote" = "FineWine のガラスの色合いと強調ボタンを変更します。macOS のアクセントカラーは変更されません。";
 "settings.accent_color" = "アクセントカラー";
 "settings.appearance_preview" = "プレビュー";
+"settings.icon_style" = "設定のアイコン";
+"settings.icon_style_desc" = "各設定リストの横のアイコン。「モノクロ」ではアクセントカラーで色付けした Liquid Glass で表示します。";
+"settings.icon_style_color" = "カラー";
+"settings.icon_style_monochrome" = "モノクロ";
 "settings.appearance_prominent_button" = "強調ボタン";
 "runtime.wine_version" = "Wine %@";
 "config.env_name_placeholder" = "名前";

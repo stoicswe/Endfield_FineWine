@@ -697,7 +697,7 @@ enum SettingsCategory: String, CaseIterable, Identifiable {
     private var keys: [String] {
         switch self {
         case .general: return ["app.show_in_finder", "settings.currently_opens_with", "settings.general_card", "settings.language_card", "settings.language_label", "settings.login_item", "settings.open_with_finewine_desc", "settings.open_with_finewine_title", "settings.prefixes_logs_row", "settings.shortcuts_row", "settings.status_card", "settings.status_toggle_desc", "settings.status_toggle_title", "settings.when_opened_desc", "settings.when_opened_label", "settings.win_files_card", "settings.win_files_footnote"]
-        case .appearance: return ["config.appearance_card", "settings.accent_color", "settings.appearance_footnote", "settings.appearance_preview"]
+        case .appearance: return ["config.appearance_card", "settings.accent_color", "settings.appearance_footnote", "settings.icon_style", "settings.icon_style_color", "settings.icon_style_desc", "settings.icon_style_monochrome", "settings.appearance_preview"]
         case .runtimes: return ["dialog.choose_runtime_folder", "main.add_runtime_btn", "runtime_regen.action_btn", "settings.no_runtimes", "settings.runtimes_card", "settings.runtimes_footnote"]
         case .updates: return ["update.automatic_desc", "update.automatic_title", "update.card", "update.card_footnote", "update.channel_beta", "update.channel_detail", "update.channel_label", "update.channel_nightly", "update.channel_release", "update.check_now", "update.checking", "update.current_build", "update.downloading_title", "update.installing_title", "update.last_checked", "update.never_checked", "update.status_available", "update.view"]
         case .shaders: return ["shaderprep.card", "shaderprep.footnote", "shaderprep.icloud_desc", "shaderprep.icloud_title", "shaderprep.icloud_unavailable", "shaderprep.notify_import", "shaderprep.offer", "shaderprep.prepare_desc", "shaderprep.prepare_title"]
@@ -716,17 +716,56 @@ enum SettingsCategory: String, CaseIterable, Identifiable {
     }
 }
 
-/// A category's icon in a coloured rounded tile, as System Settings draws them.
+/// How the settings sidebars draw their category icons.
+enum SettingsIconStyle: String, CaseIterable, Identifiable {
+    /// A coloured tile per category, as System Settings draws them.
+    case color
+    /// Every tile Liquid Glass tinted with the accent colour.
+    case monochrome
+
+    static let defaultsKey = "FineWineSettingsIconStyle"
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .color: return tr("settings.icon_style_color")
+        case .monochrome: return tr("settings.icon_style_monochrome")
+        }
+    }
+}
+
+/// A category's icon in a rounded tile: a coloured one, or accent-tinted glass when icons are
+/// set to Monochrome. Every glyph is fitted into the same box so the tiles read as one set,
+/// whatever the symbol's own proportions.
 struct SettingsIconTile: View {
     let symbol: String
     let color: Color
+    @AppStorage(SettingsIconStyle.defaultsKey) private var style = SettingsIconStyle.color.rawValue
+    @AppStorage(AccentPalette.defaultsKey) private var accentPalette = AccentPalette.wine.rawValue
+
+    static let size: CGFloat = 22
+    private static let glyph: CGFloat = 13
+    private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: 6, style: .continuous) }
 
     var body: some View {
-        Image(systemName: symbol)
-            .font(.system(size: 11, weight: .semibold))
-            .foregroundStyle(.white)
-            .frame(width: 22, height: 22)
-            .background(color.gradient, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+        let glyph = Image(systemName: symbol)
+            .resizable()
+            .symbolRenderingMode(.monochrome)
+            .fontWeight(.semibold)
+            .scaledToFit()
+            .frame(width: Self.glyph, height: Self.glyph)
+            .frame(width: Self.size, height: Self.size)
+        if SettingsIconStyle(rawValue: style) == .monochrome {
+            let tint = AccentPalette(rawValue: accentPalette)?.primary ?? Look.wine
+            glyph
+                .foregroundStyle(.white)
+                .shadow(color: .black.opacity(0.25), radius: 0.5, y: 0.5)
+                .glassEffect(.regular.tint(tint.opacity(0.75)), in: shape)
+        } else {
+            glyph
+                .foregroundStyle(.white)
+                .background(color.gradient, in: shape)
+                .overlay(shape.strokeBorder(.white.opacity(0.18), lineWidth: 0.5))
+        }
     }
 }
 
@@ -736,6 +775,7 @@ struct SettingsView: View {
     @EnvironmentObject private var model: AppModel
     @ObservedObject private var l10n = LanguageManager.shared
     @AppStorage(AccentPalette.defaultsKey) private var accentPalette = AccentPalette.wine.rawValue
+    @AppStorage(SettingsIconStyle.defaultsKey) private var iconStyle = SettingsIconStyle.color.rawValue
     @State private var showingRegenerateRuntime = false
     @State private var showingDiscordAppPicker = false
     @State private var category: SettingsCategory = .general
@@ -864,6 +904,15 @@ struct SettingsView: View {
                                         }
                                         .tag(palette.rawValue)
                                     }
+                                }
+                                .labelsHidden()
+                                .pickerStyle(.menu)
+                                .fixedSize()
+                            }
+                            Row(label: l10n.tr("settings.icon_style"),
+                                detail: l10n.tr("settings.icon_style_desc")) {
+                                Picker(l10n.tr("settings.icon_style"), selection: $iconStyle) {
+                                    ForEach(SettingsIconStyle.allCases) { Text($0.title).tag($0.rawValue) }
                                 }
                                 .labelsHidden()
                                 .pickerStyle(.menu)

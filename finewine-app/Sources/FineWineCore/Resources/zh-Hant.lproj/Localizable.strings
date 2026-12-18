@@ -1295,6 +1295,10 @@
 "settings.appearance_footnote" = "變更 FineWine 的玻璃色調與醒目按鈕，不會變更 macOS 的強調色。";
 "settings.accent_color" = "強調色";
 "settings.appearance_preview" = "預覽";
+"settings.icon_style" = "設定圖示";
+"settings.icon_style_desc" = "每個設定列表旁的圖示。「單色」會以強調色著色的 Liquid Glass 顯示。";
+"settings.icon_style_color" = "彩色";
+"settings.icon_style_monochrome" = "單色";
 "settings.appearance_prominent_button" = "醒目按鈕";
 "runtime.wine_version" = "Wine %@";
 "config.env_name_placeholder" = "名稱";

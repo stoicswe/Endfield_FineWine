@@ -24,7 +24,7 @@ enum ConfigCategory: String, CaseIterable, Identifiable {
         switch self {
         case .general: return "gearshape.fill"
         case .graphics: return "display"
-        case .performance: return "speedometer"
+        case .performance: return "gauge.with.dots.needle.67percent"
         case .appearance: return "paintbrush.fill"
         case .folders: return "folder.fill"
         case .input: return "keyboard.fill"
@@ -138,11 +138,7 @@ struct ConfigurationTab: View {
                     Label {
                         Text(item.title)
                     } icon: {
-                        Image(systemName: item.symbol)
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(.white)
-                            .frame(width: 22, height: 22)
-                            .background(item.color.gradient, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        SettingsIconTile(symbol: item.symbol, color: item.color)
                     }
                     .tag(item)
                 }

@@ -1279,6 +1279,10 @@
 "settings.appearance_footnote" = "FineWine의 유리 색조와 강조 버튼을 변경합니다. macOS의 강조 색상은 변경하지 않습니다.";
 "settings.accent_color" = "강조 색상";
 "settings.appearance_preview" = "미리보기";
+"settings.icon_style" = "설정 아이콘";
+"settings.icon_style_desc" = "각 설정 목록 옆의 아이콘입니다. 단색은 강조 색상으로 물들인 Liquid Glass로 그립니다.";
+"settings.icon_style_color" = "컬러";
+"settings.icon_style_monochrome" = "단색";
 "settings.appearance_prominent_button" = "강조 버튼";
 "runtime.wine_version" = "Wine %@";
 "config.env_name_placeholder" = "이름";

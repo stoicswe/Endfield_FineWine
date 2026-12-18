@@ -1280,6 +1280,10 @@
 "settings.appearance_footnote" = "يغيّر صبغة الزجاج والأزرار البارزة في FineWine. لا يغيّر لون التمييز في macOS.";
 "settings.accent_color" = "لون التمييز";
 "settings.appearance_preview" = "معاينة";
+"settings.icon_style" = "أيقونات الإعدادات";
+"settings.icon_style_desc" = "الأيقونات بجانب كل قائمة إعدادات. «أحادي اللون» يرسمها زجاجًا سائلًا بصبغة لون التمييز.";
+"settings.icon_style_color" = "ملوّنة";
+"settings.icon_style_monochrome" = "أحادي اللون";
 "settings.appearance_prominent_button" = "زر بارز";
 "runtime.wine_version" = "Wine %@";
 "config.env_name_placeholder" = "الاسم";

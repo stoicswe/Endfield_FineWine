@@ -1300,6 +1300,10 @@
 "settings.appearance_footnote" = "Changes FineWine's glass tint and prominent buttons. It does not change your macOS accent colour.";
 "settings.accent_color" = "Accent color";
 "settings.appearance_preview" = "Preview";
+"settings.icon_style" = "Settings icons";
+"settings.icon_style_desc" = "The icons beside each settings list. Monochrome draws them as Liquid Glass tinted with the accent color.";
+"settings.icon_style_color" = "Color";
+"settings.icon_style_monochrome" = "Monochrome";
 "settings.appearance_prominent_button" = "Prominent button";
 "runtime.wine_version" = "Wine %@";
 "config.env_name_placeholder" = "NAME";
