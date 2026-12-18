@@ -280,7 +280,9 @@ struct LabelControlLayout: Layout {
     }
 }
 
-/// A small capsule for a state such as "Running".
+/// A small capsule for a state such as "Running", and every chip in a prefix's header.
+/// One shape for all of them: the same font, icon size, padding and height, so a row of
+/// pills lines up whatever the symbol. Colour only tints the capsule and its text.
 struct Pill: View {
     let text: String
     var symbol: String?
@@ -288,14 +290,75 @@ struct Pill: View {
 
     var body: some View {
         HStack(spacing: 4) {
-            if let symbol { Image(systemName: symbol) }
-            Text(text)
+            if let symbol { Image(systemName: symbol).imageScale(.small) }
+            Text(text).lineLimit(1)
         }
-        .font(.caption.weight(.medium))
         .foregroundStyle(tint)
-        .padding(.horizontal, 8)
-        .padding(.vertical, 3)
-        .fwGlass(tint: tint.opacity(0.18), in: Capsule())
+        .pillChrome(tint: tint)
+    }
+}
+
+extension View {
+    /// The capsule every pill is drawn in. Shared so pills with a symbol, a tag's colour dot
+    /// or a menu behind them stay the same height and shape.
+    func pillChrome(tint: Color) -> some View {
+        modifier(PillChrome(tint: tint))
+    }
+}
+
+private struct PillChrome: ViewModifier {
+    let tint: Color
+    @ScaledMetric(relativeTo: .caption) private var height: CGFloat = 20
+
+    func body(content: Content) -> some View {
+        content
+            .font(.caption.weight(.medium))
+            .padding(.horizontal, 8)
+            .frame(minHeight: height)
+            .fwGlass(tint: tint.opacity(0.18), in: Capsule())
+    }
+}
+
+/// A pill that opens a menu, such as where a prefix is kept or its runtime. It looks like
+/// the pills beside it; only the pointer shows it can be clicked: a light wash on hover and
+/// a darker one while pressed.
+struct PillMenu<Items: View>: View {
+    let text: String
+    var symbol: String?
+    var tint: Color = .secondary
+    @ViewBuilder var items: () -> Items
+
+    var body: some View {
+        Menu(content: items) {
+            Pill(text: text, symbol: symbol, tint: tint)
+        }
+        .menuStyle(.button)
+        .buttonStyle(PillButtonStyle())
+        .menuIndicator(.hidden)
+        .fixedSize()
+    }
+}
+
+/// The hover and pressed states of a clickable pill, drawn inside the pill's own capsule.
+struct PillButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        PillButtonBody(configuration: configuration)
+    }
+
+    private struct PillButtonBody: View {
+        let configuration: ButtonStyleConfiguration
+        @State private var hovering = false
+
+        var body: some View {
+            configuration.label
+                .overlay {
+                    Capsule().fill(.primary.opacity(configuration.isPressed ? 0.16 : hovering ? 0.08 : 0))
+                        .allowsHitTesting(false)
+                }
+                .contentShape(Capsule())
+                .onHover { hovering = $0 }
+                .animation(.easeOut(duration: 0.12), value: hovering)
+        }
     }
 }
 
@@ -418,15 +481,12 @@ struct TagPill: View {
     let tag: PrefixTag
 
     var body: some View {
-        HStack(spacing: 5) {
+        HStack(spacing: 4) {
             TagDot(color: tag.color)
             Text(tag.name).lineLimit(1)
         }
-        .font(.caption.weight(.medium))
         .foregroundStyle(.primary)
-        .padding(.horizontal, 8)
-        .padding(.vertical, 3)
-        .fwGlass(tint: tag.color.color.opacity(0.18), in: Capsule())
+        .pillChrome(tint: tag.color.color)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(tr("tags.a11y_tag", tag.name))
     }
