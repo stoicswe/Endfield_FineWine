@@ -1298,13 +1298,15 @@ struct SteamCard: View {
         let installed = model.steamTool.isInstalled
         Card(title: l10n.tr("steam.card"), symbol: "gamecontroller", footnote: l10n.tr("steam.footnote")) {
             Row(label: l10n.tr("steam.tool_label"), detail: status) {
-                if model.steamBusy { ProgressView().controlSize(.small) }
-                if installed {
-                    Button(l10n.tr("steam.install_again")) { model.installSteamTool() }.fwButton().disabled(model.steamBusy)
-                    Button(l10n.tr("app.remove"), role: .destructive) { model.removeSteamTool() }.fwButton().disabled(model.steamBusy)
-                } else {
-                    Button(l10n.tr("steam.install")) { model.installSteamTool() }.fwButton()
-                        .disabled(model.steamBusy || !model.steamClient.isInstalled || model.steamRuntime == nil)
+                HStack(spacing: 6) {
+                    if model.steamBusy { ProgressView().controlSize(.small) }
+                    if installed {
+                        Button(l10n.tr("steam.install_again")) { model.installSteamTool() }.fwButton().disabled(model.steamBusy)
+                        Button(l10n.tr("app.remove"), role: .destructive) { model.removeSteamTool() }.fwButton().disabled(model.steamBusy)
+                    } else {
+                        Button(l10n.tr("steam.install")) { model.installSteamTool() }.fwButton()
+                            .disabled(model.steamBusy || !model.steamClient.isInstalled || model.steamRuntime == nil)
+                    }
                 }
             }
             Divider()

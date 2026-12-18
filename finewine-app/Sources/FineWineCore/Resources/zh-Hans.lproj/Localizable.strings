@@ -717,7 +717,8 @@
 "steam.status_installed" = "已作为“FineWine”安装到 Steam 的兼容性列表（Steam Play 由 %@ 开启）。";
 "steam.err_install_title" = "无法安装 Steam 工具";
 "steam.err_remove_title" = "无法移除 Steam 工具";
-"steam.alert_title" = "FineWine 无法启动此游戏";
+"steam.alert_title" = "FineWine 运行此 Steam 游戏时遇到问题";
+"steam.err_cloud_conflict" = "以下路径存在冲突，FineWine 已停止启动游戏：\n%@\n%@\n请退出 Steam 并备份两处数据。如果是不同的存档，请把不打算使用的那份移到这两个目录之外，然后重试。";
 "steam.err_no_program" = "Steam 没有说明要启动哪个程序。";
 "steam.err_no_app_id" = "Steam 没有说明这是哪个游戏。";
 "steam.err_no_runtime" = "FineWine 的运行时都不带 Steam 桥接。请更新 FineWine 后重试。";

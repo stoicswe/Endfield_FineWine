@@ -717,7 +717,8 @@
 "steam.status_installed" = "Steam の互換性一覧に“FineWine”としてインストール済み（Steam Play は %@ によって有効）。";
 "steam.err_install_title" = "Steam ツールをインストールできませんでした";
 "steam.err_remove_title" = "Steam ツールを削除できませんでした";
-"steam.alert_title" = "FineWine はこのゲームを起動できませんでした";
+"steam.alert_title" = "FineWine でこの Steam ゲームの実行中に問題が発生しました";
+"steam.err_cloud_conflict" = "次のパスが競合するため、ゲームの起動を中止しました。\n%@\n%@\nSteam を終了し、両方のデータをバックアップしてください。セーブデータが異なる場合は、使わない方を両方のフォルダの外に移動してから、もう一度お試しください。";
 "steam.err_no_program" = "Steam から起動するプログラムが指定されませんでした。";
 "steam.err_no_app_id" = "Steam からどのゲームかが伝えられませんでした。";
 "steam.err_no_runtime" = "FineWine のランタイムに Steam ブリッジがありません。FineWine をアップデートしてからもう一度お試しください。";

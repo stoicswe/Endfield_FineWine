@@ -120,6 +120,59 @@ final class PrefixMoveSnapshotTests: XCTestCase {
         try assertLooksLikeTheGame(back.directory)
     }
 
+    func testSteamSavesFollowMovesAndRestoresButNeverCopies() throws {
+        try plug("T7", uuid: "T7")
+        var prefix = try makePrefix("Game")
+        prefix.metadata.steamAppID = "42"
+        try store.save(prefix)
+        let profile = "drive_c/users/\(NSUserName())"
+        let relative = profile + "/Documents/save"
+        let local = prefix.directory.appendingPathComponent(relative)
+        try fm.createDirectory(at: local.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("before".utf8).write(to: local)
+        let before = try store.takeSnapshot(of: prefix)
+        let compat = base.appendingPathComponent("compatdata/42")
+        let steam = compat.appendingPathComponent("pfx/drive_c/users/steamuser")
+        let remote = steam.appendingPathComponent("My Documents/save")
+        let run = try XCTUnwrap(SteamRun.parse(arguments: ["waitforexitandrun", "/game.exe"], environment: [
+            "SteamAppId": "42", "STEAM_COMPAT_DATA_PATH": compat.path,
+        ]))
+        try SteamAutoCloud.prepare(for: run, in: prefix)
+        try Data("current".utf8).write(to: remote, options: .atomic)
+        let active = try store.takeSnapshot(of: prefix)
+        let duplicate = try store.duplicate(prefix, as: "Game copy")
+        let other = try store.restoreAsNew(active, name: "Another")
+        for copy in [duplicate, other] {
+            XCTAssertNil(copy.metadata.steamAppID)
+            XCTAssertEqual(try String(contentsOf: copy.directory.appendingPathComponent(relative), encoding: .utf8), "current")
+            try store.delete(copy)
+            XCTAssertEqual(try String(contentsOf: remote, encoding: .utf8), "current")
+        }
+        let restored = try store.restore(before, over: prefix)
+        XCTAssertEqual(try String(contentsOf: remote, encoding: .utf8), "before")
+        let moved = try store.move(restored, to: .drive("T7"))
+        try Data("after".utf8).write(to: remote, options: .atomic)
+        XCTAssertEqual(try String(contentsOf: moved.directory.appendingPathComponent(relative), encoding: .utf8), "after")
+        let back = try store.move(moved, to: .thisMac)
+        XCTAssertEqual(try String(contentsOf: remote, encoding: .utf8), "after")
+        XCTAssertThrowsError(try SteamAutoCloud.withRelocatedLinks(of: back, to: moved.directory) {
+            throw FineWineError("move failed")
+        })
+        XCTAssertEqual(try String(contentsOf: remote, encoding: .utf8), "after")
+        let foreign = steam.appendingPathComponent("Saved Games")
+        try fm.removeItem(at: foreign)
+        try fm.createSymbolicLink(at: foreign, withDestinationURL: base.appendingPathComponent("elsewhere"))
+        try store.delete(back)
+        XCTAssertThrowsError(try fm.destinationOfSymbolicLink(atPath: steam.appendingPathComponent("Documents").path))
+        XCTAssertThrowsError(try fm.destinationOfSymbolicLink(atPath: steam.appendingPathComponent("My Documents").path))
+        XCTAssertEqual(try fm.destinationOfSymbolicLink(atPath: foreign.path), base.appendingPathComponent("elsewhere").path)
+        let recovered = try store.restoreAsNew(active, name: "Recovered")
+        XCTAssertEqual(recovered.metadata.steamAppID, "42")
+        try fm.removeItem(at: foreign)
+        try SteamAutoCloud.prepare(for: run, in: recovered)
+        XCTAssertEqual(try String(contentsOf: remote, encoding: .utf8), "current")
+    }
+
     func testMoveIsRefusedWhenItWouldNotFitOrTheDriveIsAway() throws {
         try plug("Small", uuid: "S", free: 50_000_000)
         try plug("Away", uuid: "A")

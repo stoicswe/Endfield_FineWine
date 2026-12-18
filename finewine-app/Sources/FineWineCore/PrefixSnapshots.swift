@@ -108,7 +108,7 @@ extension PrefixStore {
     /// Copies a folder next to where it has to end up, then swaps it in, so a failure or a
     /// cancel at any point leaves the original as it was. `replacing` is put aside while the
     /// swap is made and deleted afterwards.
-    private func copyIn(_ source: URL, to final: URL, replacing old: URL?, place: PrefixPlace,
+    private func copyIn(_ source: URL, to final: URL, replacing prefix: Prefix?, place: PrefixPlace,
                         progress: CopyProgress) throws {
         let fm = FileManager.default
         let folder = final.deletingLastPathComponent()
@@ -119,14 +119,18 @@ extension PrefixStore {
         let staging = folder.appendingPathComponent(".copying-" + final.lastPathComponent, isDirectory: true)
         try? fm.removeItem(at: staging)
         try FolderCopy.copy(source, to: staging, progress: progress)
-        guard let old else {
+        guard let prefix else {
             do { try fm.moveItem(at: staging, to: final) } catch { try? fm.removeItem(at: staging); throw error }
             return
         }
+        let old = prefix.directory
         let aside = old.deletingLastPathComponent().appendingPathComponent(".leaving-" + old.lastPathComponent,
                                                                             isDirectory: true)
         try? fm.removeItem(at: aside)
-        do { try fm.moveItem(at: old, to: aside) } catch { try? fm.removeItem(at: staging); throw error }
+        do {
+            try SteamAutoCloud.prepareRestore(over: prefix, staging: staging)
+            try fm.moveItem(at: old, to: aside)
+        } catch { try? fm.removeItem(at: staging); throw error }
         do {
             try fm.moveItem(at: staging, to: final)
         } catch {
@@ -186,11 +190,15 @@ extension PrefixStore {
                 throw FineWineError(tr("move.err_exists", placeName(place), final.lastPathComponent))
             }
             if sameVolume(prefix.directory, folder) {
-                try fm.moveItem(at: prefix.directory, to: final)
+                try SteamAutoCloud.withRelocatedLinks(of: prefix, to: final) {
+                    try fm.moveItem(at: prefix.directory, to: final)
+                }
             } else {
                 try copyIn(prefix.directory, to: final, replacing: nil, place: place, progress: progress)
                 do {
-                    try fm.removeItem(at: prefix.directory)
+                    try SteamAutoCloud.withRelocatedLinks(of: prefix, to: final) {
+                        try fm.removeItem(at: prefix.directory)
+                    }
                 } catch {
                     // The copy is complete, and two prefixes with one id would confuse
                     // everything; keep the original and drop the copy.
@@ -309,7 +317,7 @@ extension PrefixStore {
             // Tags organise prefixes; they are not part of what a snapshot puts back. Read
             // from the folder, as the `prefix` value may be older than a change of tags.
             let currentTags = load(directory: prefix.directory)?.metadata.tagIDs ?? prefix.metadata.tagIDs
-            try copyIn(snapshot.contents, to: prefix.directory, replacing: prefix.directory, place: prefix.place,
+            try copyIn(snapshot.contents, to: prefix.directory, replacing: prefix, place: prefix.place,
                        progress: progress)
             restored.directory = prefix.directory
             restored.place = prefix.place
@@ -336,6 +344,9 @@ extension PrefixStore {
             }
             made.metadata.id = UUID()
             made.metadata.name = name
+            if let appID = made.metadata.steamAppID, list().contains(where: { $0.metadata.steamAppID == appID }) {
+                made.metadata.steamAppID = nil
+            }
             made.metadata.createdAt = Self.now()
             made.metadata.programs = made.metadata.programs.map {
                 var program = $0

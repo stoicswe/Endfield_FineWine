@@ -218,6 +218,12 @@ gains).
   FineWine does not patch Steam. A Windows game started with Play then runs on FineWine's
   runtime in a prefix of its own, with Steam sign-in and the Steamworks API through the
   runtime's bridge. See [runtime-extras/steam-bridge](../runtime-extras/steam-bridge/README.md).
+  Steam Auto-Cloud and the game share the prefix's AppData (Local, LocalLow and Roaming),
+  Documents and Saved Games folders. Changes are visible immediately; Steam handles uploads
+  and downloads. The first launch brings in missing files and keeps the original folders as
+  backups (paths in `Logs/steam-tool.log`). If two files with the same name differ, FineWine
+  stops and shows both paths. Close Steam, move the version you don't want outside both
+  folders, then try again. Take a snapshot before deleting a prefix: it holds the live saves.
 - **Collecting logs.** "Collect Logs…" (the Tools panel, a prefix's right-click menu, a program's
   Diagnostics menu) puts what a bug report needs into one zip file: FineWine's launch logs, the
   logs the Windows programs wrote themselves, crash reports of Wine processes, the prefix's
