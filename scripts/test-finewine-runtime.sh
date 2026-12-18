@@ -92,6 +92,14 @@ fail(){ printf '  \033[31m✗\033[0m %s\n' "$*"; failed=1; }
 [ -x "$RT/bin/wine" ] || { echo "no runtime at $RT (run scripts/build-finewine-runtime.sh all)"; exit 2; }
 echo "runtime: $RT ($("$RT/bin/wine" --version))"
 
+# Test the ARM64EC exception search from the patched source, not by overflowing
+# a live Wine thread's stack. The fixture also bounds a broken search (0155).
+if python3 -I "$REPO/tests/test-arm64ec-unwind.py" "$SRC"; then
+  pass "ARM64EC exception search stops on a stalled leaf and allows real returns (source test)"
+else
+  fail "ARM64EC exception search (requires the patched Wine tree in $SRC)"
+fi
+
 export WINEPREFIX="$WORK/pfx1"
 if "$RT/bin/wine" wineboot --init </dev/null >"$WORK/boot.log" 2>&1 && [ -f "$WINEPREFIX/.update-timestamp" ]; then
   pass "creates a prefix"
