@@ -38,7 +38,7 @@ sits beside theirs.
 - `serialized005.patch` and `steamworks_sdk_165x/isteamnetworkingsocketsserialized.h`, FineWine's `ISteamNetworkingSocketsSerialized005`.
 - `window32.patch`, FineWine's own: for 32-bit games, the Mac half's one 32-bit pointer type adds the base of the game's memory window (Wine runtime patch 0043). The 32-bit Windows half is installed as `lib/steam-bridge/wine/i386-windows/lsteamclient.dll`, with a link to the Mac half in `aarch64-unix` beside it, where Wine looks for it.
 
-The NotProton parts were taken from NotProton at commit `42c1a9174d2a742cfdfe7808d76d133417d441dc`, where they are the macOS ports of Valve's code. `steam-helper/` and `overlay-shim/` are unchanged from there.
+The NotProton parts were taken from NotProton at commit `42c1a9174d2a742cfdfe7808d76d133417d441dc`, where they are the macOS ports of Valve's code. `overlay-shim/` is unchanged from there, and so is `steam-helper/` apart from `ec_exit_thunks.c`, FineWine's, which gives `steam.exe` the ARM64EC exit thunks clang leaves out ([doc 61](../../docs/project-information/61-steam-bridge-exit-thunks.md)).
 
 ## Building
 
