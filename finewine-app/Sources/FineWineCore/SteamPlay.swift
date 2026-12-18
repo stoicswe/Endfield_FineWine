@@ -791,6 +791,7 @@ extension PrefixService {
 
         let gameLog = logFile(for: prefix, name: program.name)
         let debugFolder = plannedDebugLogFolder(forLog: gameLog, in: prefix)
+        try SteamAutoCloud.prepare(for: run, in: prefix, log: log)
         let plan = try steamStartPlan(for: run, program: program, in: prefix, debugLogFolder: debugFolder)
         // Steam's Stop button ends this process, not the Windows game it started, which
         // would keep running. A watcher outlives this process and ends the game with it.

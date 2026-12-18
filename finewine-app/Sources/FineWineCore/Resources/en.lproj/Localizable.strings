@@ -730,7 +730,8 @@
 "steam.status_installed" = "Installed as “FineWine” in Steam's Compatibility list (Steam Play is switched on by %@).";
 "steam.err_install_title" = "The Steam tool couldn't be installed";
 "steam.err_remove_title" = "The Steam tool couldn't be removed";
-"steam.alert_title" = "FineWine couldn't start this game";
+"steam.alert_title" = "FineWine encountered a problem with this Steam game";
+"steam.err_cloud_conflict" = "FineWine stopped before starting the game. These paths conflict:\n%@\n%@\nClose Steam and back up both locations. If the saves differ, move the version you don't want outside both folders, then try again.";
 "steam.err_no_program" = "Steam didn't say which program to start.";
 "steam.err_no_app_id" = "Steam didn't say which game this is.";
 "steam.err_no_runtime" = "None of FineWine's runtimes has the Steam bridge. Update FineWine, then try again.";

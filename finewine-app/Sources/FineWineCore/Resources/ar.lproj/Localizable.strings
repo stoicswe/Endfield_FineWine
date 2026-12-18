@@ -711,7 +711,8 @@
 "steam.status_installed" = "مثبّتة باسم «FineWine» في قائمة التوافق في Steam (‏Steam Play مفعّل بواسطة %@).";
 "steam.err_install_title" = "تعذّر تثبيت أداة Steam";
 "steam.err_remove_title" = "تعذّرت إزالة أداة Steam";
-"steam.alert_title" = "تعذّر على FineWine تشغيل هذه اللعبة";
+"steam.alert_title" = "واجه FineWine مشكلة مع لعبة Steam هذه";
+"steam.err_cloud_conflict" = "أوقف FineWine تشغيل اللعبة بسبب تعارض بين المسارين التاليين:\n%@\n%@\nأغلق Steam واحتفظ بنسخة احتياطية من بيانات الموقعين. إذا اختلفت ملفات الحفظ، فانقل النسخة التي لا تريد استخدامها إلى خارج كلا المجلدين ثم أعد المحاولة.";
 "steam.err_no_program" = "لم يحدّد Steam البرنامج المطلوب تشغيله.";
 "steam.err_no_app_id" = "لم يحدّد Steam أي لعبة هذه.";
 "steam.err_no_runtime" = "لا تحتوي أي من بيئات تشغيل FineWine على جسر Steam. حدّث FineWine ثم حاول مرة أخرى.";

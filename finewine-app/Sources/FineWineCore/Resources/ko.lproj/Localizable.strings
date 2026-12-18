@@ -717,7 +717,8 @@
 "steam.status_installed" = "Steam 호환성 목록에 “FineWine”으로 설치됨(Steam Play는 %@(으)로 켜짐).";
 "steam.err_install_title" = "Steam 도구를 설치할 수 없습니다";
 "steam.err_remove_title" = "Steam 도구를 제거할 수 없습니다";
-"steam.alert_title" = "FineWine이 이 게임을 시작할 수 없습니다";
+"steam.alert_title" = "FineWine에서 이 Steam 게임을 실행하는 중 문제가 발생했습니다";
+"steam.err_cloud_conflict" = "다음 경로가 충돌하여 게임 실행을 중단했습니다.\n%@\n%@\nSteam을 종료하고 양쪽 데이터를 백업하세요. 저장 데이터가 서로 다르면 사용하지 않을 쪽을 두 폴더 밖으로 옮긴 후 다시 시도하세요.";
 "steam.err_no_program" = "Steam이 시작할 프로그램을 알려 주지 않았습니다.";
 "steam.err_no_app_id" = "Steam이 어떤 게임인지 알려 주지 않았습니다.";
 "steam.err_no_runtime" = "FineWine의 런타임에 Steam 브리지가 없습니다. FineWine을 업데이트한 뒤 다시 시도하세요.";

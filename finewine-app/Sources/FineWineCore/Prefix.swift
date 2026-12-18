@@ -291,6 +291,8 @@ public struct PrefixStore {
         var metadata = prefix.metadata
         metadata.id = UUID()
         metadata.name = name
+        // A copy must not compete with the original for the game's shared Steam folders.
+        metadata.steamAppID = nil
         metadata.createdAt = Self.now()
         metadata.programs = metadata.programs.map {
             var program = $0
@@ -313,7 +315,9 @@ public struct PrefixStore {
         guard availableFolders().contains(where: { path.hasPrefix($0.folder.standardizedFileURL.path + "/") }) else {
             throw FineWineError(tr("error.prefix_outside", prefix.name))
         }
-        try fm.removeItem(at: prefix.directory)
+        try SteamAutoCloud.withRelocatedLinks(of: prefix, to: nil) {
+            try fm.removeItem(at: prefix.directory)
+        }
     }
 
     /// The current time to the whole second, which is what the metadata file stores; a prefix
