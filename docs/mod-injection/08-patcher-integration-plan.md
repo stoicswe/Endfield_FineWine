@@ -7,7 +7,7 @@
 > not a group box in `ContentView.swift` but its own **Mod Framework (EFMI)** window
 > (`ModChainView.swift`, opened from the patcher's **Tools** menu; see `patcher-app/README.md`,
 > "Mod framework (EFMI)"). The FineWine app has its own CrossOver-bottle version
-> (`finewine-app/Sources/FineWine/CrossOverTools.swift`, `applyEFMI`/`revertEFMI`; it stages
+> (`finewine-app/Sources/FineWine/CrossOver/CrossOverTools.swift`, `applyEFMI`/`revertEFMI`; it stages
 > `d3d11_finewine_backend.dll` in copy mode and backs up to `d3dx.ini.finewine-chain.bak`).
 > §1–§9 below are the plan as written; §6.2's layout sketch is the original idea.
 

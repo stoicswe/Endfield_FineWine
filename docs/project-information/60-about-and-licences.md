@@ -117,10 +117,10 @@ what they fetched differs from the lock, so they match unless a build was made w
 | `scripts/build-finewine-runtime.sh` | Calls it in `package` and `archive`. |
 | `finewine-app/scripts/build-app.sh` | Copies `Licenses` into the app. |
 | `finewine-app/Package.swift` | Excludes `Licenses` from SwiftPM resources. |
-| `FineWineCore/LicenseCatalog.swift` | The list: loading, groups, search, texts. |
-| `FineWineCore/AboutInfo.swift` | `AppBuildDetails`, `MachOBuildInfo`, `RuntimeBuildInfo`. |
-| `FineWine/AboutSettings.swift` | The three cards and the licence sheet. |
-| `FineWine/MainWindow.swift` | The `about` settings category. |
+| `FineWineCore/Updates/LicenseCatalog.swift` | The list: loading, groups, search, texts. |
+| `FineWineCore/Updates/AboutInfo.swift` | `AppBuildDetails`, `MachOBuildInfo`, `RuntimeBuildInfo`. |
+| `FineWine/Settings/AboutSettings.swift` | The three cards and the licence sheet. |
+| `FineWine/MainWindow/MainWindow.swift` | The `about` settings category. |
 | `Tests/FineWineCoreTests/AboutAndLicensesTests.swift` | 15 tests. |
 
 ## Not done / unverified

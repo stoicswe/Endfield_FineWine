@@ -56,9 +56,10 @@ public struct LicenseCatalog: Decodable, Equatable, Sendable {
         return candidates.first { FileManager.default.fileExists(atPath: $0.appendingPathComponent(listName).path) }
     }
 
-    /// Sources/FineWineCore/Licenses, beside this file.
+    /// Sources/FineWineCore/Licenses, beside this file's folder (Updates).
     public static var sourceFolder: URL {
-        URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent(folderName, isDirectory: true)
+        URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent(folderName, isDirectory: true)
     }
 
     /// The text of one of a project's files, when it is there.

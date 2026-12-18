@@ -11,7 +11,7 @@ patched CrossOver build, and the plan that came out of it.
 > **Tools → Mod Framework (EFMI)** window (`ModChain.swift`, `ModChainView.swift`,
 > `ModChainTests.swift`, added in `5683dd8` and moved into its own window in `9654ebb`), and a
 > similar "Mod Framework (EFMI)" window for CrossOver bottles in the FineWine app
-> (`finewine-app/Sources/FineWine/CrossOverTools.swift`). [`docs/technical.md`](../technical.md)
+> (`finewine-app/Sources/FineWine/CrossOver/CrossOverTools.swift`). [`docs/technical.md`](../technical.md)
 > reports EFMI working on DXMT (`-force-d3d11`, recommended) and D3DMetal, and failing to load on
 > DXVK (`9654ebb`); this folder does not record the L-stage experiment logs themselves. The "not installed / nothing attempted" rows below are the
 > 2026-09-20 baseline.

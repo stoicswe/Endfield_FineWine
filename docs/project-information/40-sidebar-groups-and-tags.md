@@ -84,17 +84,17 @@ on a drive that another Mac with other tags also uses.
 
 ## Code
 
-- `FineWineCore/PrefixTags.swift`: `TagColor`, `PrefixTag`, `PrefixTagStore`,
+- `FineWineCore/Prefixes/PrefixTags.swift`: `TagColor`, `PrefixTag`, `PrefixTagStore`,
   `Prefix.isSteamPrefix`, and `PrefixStore.setTagIDs` / `removeTag` / `pruneDeletedTags`
   (each reads `finewine.json` again before writing, so a stale value can't save over newer
   settings).
-- `FineWineCore/SidebarGroups.swift`: `SidebarGroupID`, `SidebarGrouping` (grouping, what is
+- `FineWineCore/Prefixes/SidebarGroups.swift`: `SidebarGroupID`, `SidebarGrouping` (grouping, what is
   visible, which row to highlight, what can be hidden), `SidebarPreferences`.
-- `FineWine/AppModel+Tags.swift`: the model side. Setting tags is refused while the prefix is
+- `FineWine/App/AppModel+Tags.swift`: the model side. Setting tags is refused while the prefix is
   busy.
-- `FineWine/TagViews.swift`: the sidebar row and badge line, group header, groups menu, Tags
+- `FineWine/MainWindow/TagViews.swift`: the sidebar row and badge line, group header, groups menu, Tags
   menu items, tag manager.
-- `FineWine/MainWindow.swift`: the sidebar. Its `List` selects `SidebarRowID` (group + prefix),
+- `FineWine/MainWindow/MainWindow.swift`: the sidebar. Its `List` selects `SidebarRowID` (group + prefix),
   not the prefix id, because a prefix can be in two rows; `model.selection` stays the prefix
   shown. When groups change, the highlight stays in the group the user was in if that group
   still has the prefix, else moves to the prefix's first visible group; collapsed groups are

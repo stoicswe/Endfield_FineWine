@@ -169,7 +169,7 @@ write that registry value, make this shortcut) and the files. The program only i
 script. FineWine has an interpreter of its own for it, so no 32-bit code runs (it was written
 when none could, and is kept because it is quick and shows nothing on screen):
 
-- `NSISArchive` (`finewine-app/Sources/FineWineCore/NSISArchive.swift`) finds the data in the
+- `NSISArchive` (`finewine-app/Sources/FineWineCore/WindowsFormats/NSISArchive.swift`) finds the data in the
   file, decompresses it (zlib or LZMA, each file on its own or all as one stream) and hands
   out the script and the files.
 - `NSISScript` (`NSISScript.swift`) carries the script out against the prefix's C: drive, the

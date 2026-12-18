@@ -1,6 +1,6 @@
 # Steam-controlled settings for FineWine games (exploration)
 
-**Status (2026-12-01): options A and B are built** (`finewine-app/Sources/FineWineCore/SteamGameSettings.swift`,
+**Status (2026-12-01): options A and B are built** (`finewine-app/Sources/FineWineCore/Steam/SteamGameSettings.swift`,
 `SteamRun.settingValues`, `PrefixService.steamLaunchPrefix`, Settings > Steam status line; the
 plugin file comes with the Steam tool). Not yet checked by hand in Steam; the "to be checked by hand"
 list at the end still applies. Decisions taken while building:
@@ -165,7 +165,7 @@ Steam really runs `env` as the program (Inferred, see open questions).
 - For `finewine-proton`, the `env` variables would reach
   `compatibilitytools.d/finewine-proton/run` and then `FineWine --steam-run` (Inferred).
 - **FineWine drops them today** (Read). In
-  `finewine-app/Sources/FineWineCore/SteamPlay.swift`, `steamEnvironment` keeps only names
+  `finewine-app/Sources/FineWineCore/Steam/SteamPlay.swift`, `steamEnvironment` keeps only names
   starting `Steam`, `STEAM` or `ENABLE_VK_LAYER_VALVE`, and `LaunchPlanner.inheritedVariables`
   (`LaunchPlan.swift`) keeps only PATH, HOME, USER, LOGNAME, TMPDIR, LANG, LC_ALL and SHELL.
   `startsWithAssignment` warns only about a bare leading `NAME=value`, so the `env` form does not

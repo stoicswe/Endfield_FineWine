@@ -241,7 +241,7 @@ $ICON_PLIST
 	<string>GPL-3.0-or-later — © 2026 Endfield_FineWine contributors.</string>
 	<!-- What macOS shows when a game started from FineWine first uses a protected folder.
 	     The permission is FineWine's: every program it starts shares it. See
-	     Sources/FineWineCore/MacFolderAccess.swift. -->
+	     Sources/FineWineCore/Prefixes/MacFolderAccess.swift. -->
 	<key>NSDocumentsFolderUsageDescription</key>
 	<string>Windows games keep saved games, settings and shader caches in their Documents folder. FineWine links it to your Documents folder, so a game finds its saves again and you can find them in the Finder.</string>
 	<key>NSDownloadsFolderUsageDescription</key>

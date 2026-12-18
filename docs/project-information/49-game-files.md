@@ -16,10 +16,10 @@ Pieces:
 | Piece | Where |
 |---|---|
 | Every prefix keeps Documents inside it (no setting) | `PrefixSettings.foldersKeptInPrefix` (always holds `.documents`), `PrefixService.keepDocumentsInPrefix`, `AppModel.keepDocumentsInEveryPrefix` |
-| Listing games' files, backups and writes, copying from the Mac's Documents | `finewine-app/Sources/FineWineCore/GameFiles.swift` |
-| Reading settings files as values and changing them in place | `finewine-app/Sources/FineWineCore/ConfigFile.swift` |
-| Game Files tab, copy sheet | `finewine-app/Sources/FineWine/GameFilesViews.swift` |
-| Editor sheet | `finewine-app/Sources/FineWine/ConfigEditorSheet.swift` |
+| Listing games' files, backups and writes, copying from the Mac's Documents | `finewine-app/Sources/FineWineCore/GameFiles/GameFiles.swift` |
+| Reading settings files as values and changing them in place | `finewine-app/Sources/FineWineCore/GameFiles/ConfigFile.swift` |
+| Game Files tab, copy sheet | `finewine-app/Sources/FineWine/Prefix/GameFilesViews.swift` |
+| Editor sheet | `finewine-app/Sources/FineWine/Prefix/ConfigEditorSheet.swift` |
 | Tests | `finewine-app/Tests/FineWineCoreTests/GameFilesTests.swift` |
 
 ## Where Documents lives

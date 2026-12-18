@@ -318,7 +318,7 @@ Nothing in this plan was built or run beyond the spike. Statements about what vk
 - Decide from phase 1 results whether DXVK D3D9 and Wine's vkd3d are allowed with KosmicKrisp or greyed out.
 - Swift tests (PrefixSettingsTests, RuntimeTests, LaunchPlanTests), docs/finewine-runtime-format.md, docs/technical.md, build-all.sh/build-local.sh, CI workflow step.
 
-**Files:** finewine-app/Sources/FineWineCore/PrefixSettings.swift, Runtime.swift, LaunchPlan.swift, GameFixes.swift, ShaderCaches.swift, `finewine-app/Sources/FineWine/ConfigurationTab.swift`, finewine-app/Sources/FineWineCore/Resources/*.lproj/Localizable.strings (six languages), `finewine-app/Tests/FineWineCoreTests/`, scripts/build-finewine-runtime.sh, scripts/lib/check-macos-compat.sh, scripts/build-all.sh, scripts/build-local.sh, patches/kosmickrisp/ (GPU ids patch), docs/finewine-runtime-format.md, docs/technical.md, .github/workflows/build-finewine-full.yml
+**Files:** finewine-app/Sources/FineWineCore/Prefixes/PrefixSettings.swift, Runtime.swift, LaunchPlan.swift, GameFixes.swift, ShaderCaches.swift, `finewine-app/Sources/FineWine/Prefix/ConfigurationTab.swift`, finewine-app/Sources/FineWineCore/Resources/*.lproj/Localizable.strings (six languages), `finewine-app/Tests/FineWineCoreTests/`, scripts/build-finewine-runtime.sh, scripts/lib/check-macos-compat.sh, scripts/build-all.sh, scripts/build-local.sh, patches/kosmickrisp/ (GPU ids patch), docs/finewine-runtime-format.md, docs/technical.md, .github/workflows/build-finewine-full.yml
 
 **Done when:** GO: a packaged trial runtime passes the full suite and the macOS 15 compat check; Swift tests pass; a prefix switched to KosmicKrisp + vkd3d-proton in the app starts Control Resonant; a default prefix and Endfield behave exactly as before; on a runtime without the keys the option is disabled with a reason. Behaviour on a real macOS 15 Mac (dyld refuses the dylib, win32u falls back) can only be confirmed on such a machine.
 
@@ -354,7 +354,7 @@ Nothing in this plan was built or run beyond the spike. Statements about what vk
 - App: lift the phase 6 notes and re-enable FINEWINE_DLSS under KosmicKrisp.
 - Frame generation presentation depends on the phase 4 swap chain; the Streamline route stays blocked on the existing open decision about NVIDIA's signature check, which this plan does not change.
 
-**Files:** patches/kosmickrisp/ (WSI upscale, MetalFX command, bridge/mtl_metalfx), patches/vkd3d-proton/ (present-blit hook), patches/dxmt/0015-nvngx-nvapi-dlss-for-direct3d-12-on-vkd3d-proton.patch (new), finewine-app/Sources/FineWineCore/PrefixSettings.swift, ConfigurationTab.swift, tests/runtime/vulkan-upscale.c, tests/runtime/dlss-d3d12.c
+**Files:** patches/kosmickrisp/ (WSI upscale, MetalFX command, bridge/mtl_metalfx), patches/vkd3d-proton/ (present-blit hook), patches/dxmt/0015-nvngx-nvapi-dlss-for-direct3d-12-on-vkd3d-proton.patch (new), finewine-app/Sources/FineWineCore/Prefixes/PrefixSettings.swift, ConfigurationTab.swift, tests/runtime/vulkan-upscale.c, tests/runtime/dlss-d3d12.c
 
 **Done when:** Checkpoint A: vulkan-upscale.c passes on KosmicKrisp with the live switch. Checkpoint B: the NGX-level Vulkan test and dlss-d3d12.c pass in the vkd3d-proton mode. Checkpoint C: upscaling visibly active in Control Resonant.
 

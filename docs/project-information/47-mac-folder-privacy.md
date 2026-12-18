@@ -15,8 +15,8 @@ Pieces:
 | Piece | Where |
 |---|---|
 | Reasons macOS shows in its prompt (Documents, Downloads, Desktop, removable and network volumes) | `finewine-app/scripts/build-app.sh` (Info.plist) |
-| Which prefix folders link to protected Mac folders, access check, keep in prefix / link again, reading refusals | `finewine-app/Sources/FineWineCore/MacFolderAccess.swift` |
-| Alerts before a start, notification after a refusal | `finewine-app/Sources/FineWine/MacFolderPermissions.swift` |
+| Which prefix folders link to protected Mac folders, access check, keep in prefix / link again, reading refusals | `finewine-app/Sources/FineWineCore/Prefixes/MacFolderAccess.swift` |
+| Alerts before a start, notification after a refusal | `finewine-app/Sources/FineWine/Prefix/MacFolderPermissions.swift` |
 | Per-prefix setting `foldersKeptInPrefix`, card "Windows folders" | `PrefixSettings.swift`, `ConfigurationTab.swift`, applied in `PrefixService` |
 | Refusals reported by the runtime | `patches/runtime/0118-server-ntdll-tell-finewine-when-macos-privacy-refuses-a-folder.patch` |
 

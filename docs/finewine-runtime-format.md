@@ -7,7 +7,7 @@ create prefixes with it.
 
 This page is the format. It is at version 2; a file without the version 2 fields means what it
 always did. The app's reader is `RuntimeManifest` in
-[`finewine-app/Sources/FineWineCore/Runtime.swift`](../finewine-app/Sources/FineWineCore/Runtime.swift).
+[`finewine-app/Sources/FineWineCore/Runtime/Runtime.swift`](../finewine-app/Sources/FineWineCore/Runtime/Runtime.swift).
 
 ## Contents
 

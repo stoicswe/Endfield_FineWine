@@ -130,7 +130,7 @@ view's Diagnostics menu have **Take Hang Snapshot** too.
 - The button works while something runs in the prefix and the prefix's runtime has the tool
   (`lib/finewine/hang-snapshot/x86_64-windows/finewine-hang-snapshot.exe`); otherwise it is
   disabled and a line under it says why.
-- `PrefixService.captureHangSnapshot` (FineWineCore/HangSnapshot.swift) runs the tool with
+- `PrefixService.captureHangSnapshot` (FineWineCore/Logging/HangSnapshot.swift) runs the tool with
   `--samples 20 --interval 100 --out <file> --busiest`, using the prefix's own environment (so
   MSync matches the running server) with `WINEDEBUG=-all`. It writes
   `Logs/<prefix>/Hang snapshots/<date> hang snapshot.txt`: a header (app version, prefix,
