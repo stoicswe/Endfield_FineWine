@@ -162,6 +162,12 @@ cmd_place(){
   fi
 }
 
+# The ARM64EC import thunks of a PE file whose exit thunk is the image base (address 0), as
+# "dll!function" lines; nothing when all are filled in (scripts/lib/check-exit-thunks.py).
+null_exit_thunks(){
+  python3 "$REPO/scripts/lib/check-exit-thunks.py" --llvm "$("$BREW" --prefix llvm)/bin" "$1" | cut -d' ' -f2-
+}
+
 # The loader for a PE file: its machine (8664 = runs as an x64 program) and whether Wine made it.
 pe_info(){
   python3 - "$1" <<'PY'
@@ -212,16 +218,24 @@ cmd_build(){
       -Wno-microsoft-enum-forward-reference -ffunction-sections -ffp-exception-behavior=maytrap \
       -gdwarf-4 -g -O2 -march=armv8.4-a -w
   done
+  # The exit thunks clang leaves out for the functions it calls on its own (issue 167).
+  clang -c -o "$out/ec_exit_thunks.o" "$SRC/$prog/ec_exit_thunks.c" -fno-builtin -target arm64ec-windows \
+    --no-default-config -ffunction-sections -O2 -march=armv8.4-a
   # The import libraries in aarch64-windows hold both kinds of code.
   make -j"$JOBS" "libs/c++/$A/libc++.a" "dlls/msi/$A/libmsi.a" "dlls/shell32/$A/libshell32.a" >/dev/null 2>&1 || true
   tools/winegcc/winegcc -o "$out/steam.exe" --wine-objdir . --cc-cmd="clang" -b arm64ec-windows -Wl,--wine-builtin \
-    -mwindows -mcygwin -static-libgcc "$out/jsoncpp.o" "$out/steam.o" \
+    -mwindows -mcygwin -static-libgcc -Wl,-include:finewine_ec_exit_thunks \
+    "$out/jsoncpp.o" "$out/steam.o" "$out/ec_exit_thunks.o" \
     "libs/c++/$A/libc++.a" "libs/c++/$A/libc++.a" "dlls/msvcp140/$A/libmsvcp140.a" "dlls/vcruntime140/$A/libvcruntime140.a" \
     "dlls/user32/$A/libuser32.a" "dlls/advapi32/$A/libadvapi32.a" "dlls/shlwapi/$A/libshlwapi.a" \
     "dlls/shell32/$A/libshell32.a" "dlls/msi/$A/libmsi.a" "libs/winecrt0/$A/libwinecrt0.a" \
     "libs/compiler-rt/$A/libcompiler-rt.a" "dlls/ucrtbase/$A/libucrtbase.a" "dlls/kernel32/$A/libkernel32.a" \
     "dlls/ntdll/$A/libntdll.a" --no-default-config -Wl,-debug:dwarf -Wl,--build-id
   [ "$(pe_info "$out/steam.exe")" = "8664 builtin" ] || die "steam.exe is '$(pe_info "$out/steam.exe")', not an x64 Wine program"
+  # A null exit thunk crashes steam.exe as soon as that import is x64 code: Microsoft's
+  # vcruntime140, which FineWine loads first when a game's installer put it in the prefix.
+  local missing; missing="$(null_exit_thunks "$out/steam.exe")"
+  [ -z "$missing" ] || die "steam.exe calls these without an exit thunk: $(echo $missing) (see steam-helper/ec_exit_thunks.c)"
 
   # Steam's own overlay library is loaded into the game by lsteamclient, long after the game
   # started; this shim starts the overlay's Metal hooks then and keeps keys and clicks from

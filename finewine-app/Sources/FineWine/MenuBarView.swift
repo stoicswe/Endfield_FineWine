@@ -193,7 +193,60 @@ struct MenuBarView: View {
             .fwButton()
             .help(l10n.tr("menu.settings"))
             .accessibilityLabel(l10n.tr("menu.settings"))
+            powerMenu
         }
+    }
+
+    /// The prefixes the power menu acts on: those with a program running, as the green dots
+    /// show them, and not already busy with something else.
+    private var poweredPrefixes: [Prefix] {
+        model.prefixes.filter { model.isRunning($0) && model.busy[$0.id] == nil }
+    }
+
+    /// Shut Down, Force Shut Down and Restart for every prefix that has something running:
+    /// the same actions each prefix's own menus have, applied to all of them at once.
+    private var powerMenu: some View {
+        let targets = poweredPrefixes
+        return Menu {
+            Button(l10n.tr("menu.shut_down")) {
+                Task { for prefix in targets { await model.shutDown(prefix) } }
+            }
+            Button(l10n.tr("menu.force_shut_down"), role: .destructive) {
+                Self.confirmForceShutDown(targets, model: model)
+            }
+            Divider()
+            Button(l10n.tr("tools.restart_win_btn")) {
+                Task {
+                    for prefix in targets {
+                        await model.wineboot(.restart, in: prefix, status: l10n.tr("splash.restarting_windows"))
+                    }
+                }
+            }
+        } label: {
+            HStack(spacing: 3) {
+                Image(systemName: "power")
+                Image(systemName: "chevron.down").imageScale(.small).font(.caption2.weight(.semibold))
+            }
+        }
+        .menuStyle(.button)
+        .menuIndicator(.hidden)
+        .fwButton()
+        .fixedSize()
+        .disabled(targets.isEmpty)
+        .help(l10n.tr("menu.power_help"))
+        .accessibilityLabel(l10n.tr("menu.power"))
+    }
+
+    /// Asks before ending everything in the given prefixes without asking their programs,
+    /// naming the prefixes, then force shuts each one down.
+    @MainActor private static func confirmForceShutDown(_ prefixes: [Prefix], model: AppModel) {
+        guard !prefixes.isEmpty else { return }
+        let names = prefixes.map { "•  " + LanguageManager.bidiIsolated($0.name) }.joined(separator: "\n")
+        NSApp.activate()
+        guard Panels.confirm(title: tr("menu.force_all_title"),
+                             message: tr("menu.force_all_msg", names),
+                             action: tr("menu.force_shut_down")) else { return }
+        Task { for prefix in prefixes { await model.forceShutDown(prefix) } }
     }
 
     /// Says what Wine's donation page is and which address opens, then opens it in the default

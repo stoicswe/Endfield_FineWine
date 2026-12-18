@@ -45,6 +45,10 @@
 "menu.upscaling_off_help" = "MetalFX upscaling is off. Click to switch it on in the running programs.";
 "menu.force_shut_down" = "Force Shut Down";
 "menu.shut_down_help" = "Shut Down asks every program to close. Force Shut Down also ends a program that has frozen.";
+"menu.power" = "Shut Down or Restart";
+"menu.power_help" = "Shut down, force shut down or restart every prefix that has something running.";
+"menu.force_all_title" = "Force shut down everything that is running?";
+"menu.force_all_msg" = "Everything in these prefixes ends at once, without asking, including a program that has frozen. Unsaved work is lost.\n\n%@";
 "menu.configure_prefix" = "Configure this prefix";
 "menu.no_programs" = "No programs yet";
 "menu.language" = "Language";

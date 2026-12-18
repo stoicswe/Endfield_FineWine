@@ -1,0 +1,258 @@
+arm64ec: exit thunks for the C runtime calls the compiler makes on its own
+
+An ARM64EC call to an import goes through a thunk the linker makes; when the function is x64
+code, the thunk passes the call on through an exit thunk that moves the arguments into x64
+registers. clang emits the exit thunk for each function the source calls by name, but not for
+the ones it calls on its own: memcpy, memmove and memset for copies, __C_specific_handler and
+__CxxFrameHandler3 in unwind data, _purecall in vtables. lld fills in 0, the image base.
+
+Wine's C runtimes are ARM64EC code, so the exit thunk was never used. FineWine loads
+Microsoft's Visual C++ libraries first when an installer put them in the prefix, and those are
+x64 code: Wine's msvcp140, for one, jumped to its own image base on its first copy (issue 167).
+
+include/wine/exit_thunks.h calls them by name from a function the compiler may not turn into
+built-ins, so clang emits their exit thunks and the linker uses them for every call to those
+imports; the function never runs and is kept with /include. It is included by the modules that
+take these from a C runtime Microsoft may provide: icu, dmsynth, vcruntime140_1 and msvcp80
+to msvcp140. scripts/build-finewine-runtime.sh checks that none is left empty.
+
+Generated-by: LLM
+
+diff --git a/dlls/dmsynth/Makefile.in b/dlls/dmsynth/Makefile.in
+index 1ee0062..8359547 100644
+--- a/dlls/dmsynth/Makefile.in
++++ b/dlls/dmsynth/Makefile.in
+@@ -10,5 +10,6 @@ VER_PRODUCTVERSION      = 5,3,0,900
+ SOURCES = \
+ 	dmsynth.idl \
+ 	dmsynth_main.c \
++	exit_thunks.c \
+ 	synth.c \
+ 	synthsink.c
+diff --git a/dlls/dmsynth/exit_thunks.c b/dlls/dmsynth/exit_thunks.c
+new file mode 100644
+index 0000000..96d9b9a
+--- /dev/null
++++ b/dlls/dmsynth/exit_thunks.c
+@@ -0,0 +1,6 @@
++/*
++ * Exit thunks for the C runtime calls the compiler makes on its own (FineWine runtime patch 0155,
++ * see include/wine/exit_thunks.h).
++ */
++
++#include "wine/exit_thunks.h"
+diff --git a/dlls/icu/Makefile.in b/dlls/icu/Makefile.in
+index 238f110..b6d0d6f 100644
+--- a/dlls/icu/Makefile.in
++++ b/dlls/icu/Makefile.in
+@@ -2,3 +2,5 @@ MODULE    = icu.dll
+ IMPORTLIB = icu
+ IMPORTS   = $(ICUI18N_PE_LIBS) $(ICUCOMMON_PE_LIBS) $(CXX_PE_LIBS) advapi32
+ ENABLE_ARCHS = $(CXX_PE_ARCHS)
++
++SOURCES = exit_thunks.c
+diff --git a/dlls/icu/exit_thunks.c b/dlls/icu/exit_thunks.c
+new file mode 100644
+index 0000000..ecb642f
+--- /dev/null
++++ b/dlls/icu/exit_thunks.c
+@@ -0,0 +1,7 @@
++/*
++ * Exit thunks for the C runtime calls the compiler makes on its own (FineWine runtime patch 0155,
++ * see include/wine/exit_thunks.h).
++ */
++
++#define WINE_EXIT_THUNKS_CXX
++#include "wine/exit_thunks.h"
+diff --git a/dlls/msvcp100/Makefile.in b/dlls/msvcp100/Makefile.in
+index c6ba5bb..81d8768 100644
+--- a/dlls/msvcp100/Makefile.in
++++ b/dlls/msvcp100/Makefile.in
+@@ -6,6 +6,7 @@ PARENTSRC = ../msvcp90
+ SOURCES = \
+ 	details.c \
+ 	exception.c \
++	exit_thunks.c \
+ 	ios.c \
+ 	locale.c \
+ 	math.c \
+diff --git a/dlls/msvcp110/Makefile.in b/dlls/msvcp110/Makefile.in
+index 6fcead6..e5faa26 100644
+--- a/dlls/msvcp110/Makefile.in
++++ b/dlls/msvcp110/Makefile.in
+@@ -6,6 +6,7 @@ PARENTSRC = ../msvcp90
+ SOURCES = \
+ 	details.c \
+ 	exception.c \
++	exit_thunks.c \
+ 	ios.c \
+ 	locale.c \
+ 	math.c \
+diff --git a/dlls/msvcp120/Makefile.in b/dlls/msvcp120/Makefile.in
+index e93163b..dfb7933 100644
+--- a/dlls/msvcp120/Makefile.in
++++ b/dlls/msvcp120/Makefile.in
+@@ -6,6 +6,7 @@ PARENTSRC = ../msvcp90
+ SOURCES = \
+ 	details.c \
+ 	exception.c \
++	exit_thunks.c \
+ 	ios.c \
+ 	locale.c \
+ 	math.c \
+diff --git a/dlls/msvcp140/Makefile.in b/dlls/msvcp140/Makefile.in
+index 59b18d3..552d99f 100644
+--- a/dlls/msvcp140/Makefile.in
++++ b/dlls/msvcp140/Makefile.in
+@@ -10,6 +10,7 @@ VER_PRODUCTVERSION      = 14,51,36247,0
+ SOURCES = \
+ 	details.c \
+ 	exception.c \
++	exit_thunks.c \
+ 	ios.c \
+ 	locale.c \
+ 	math.c \
+diff --git a/dlls/msvcp80/Makefile.in b/dlls/msvcp80/Makefile.in
+index b72ae61..28800fb 100644
+--- a/dlls/msvcp80/Makefile.in
++++ b/dlls/msvcp80/Makefile.in
+@@ -5,6 +5,7 @@ PARENTSRC = ../msvcp90
+ 
+ SOURCES = \
+ 	exception.c \
++	exit_thunks.c \
+ 	ios.c \
+ 	locale.c \
+ 	math.c \
+diff --git a/dlls/msvcp90/Makefile.in b/dlls/msvcp90/Makefile.in
+index 5438b51..454ceb1 100644
+--- a/dlls/msvcp90/Makefile.in
++++ b/dlls/msvcp90/Makefile.in
+@@ -5,6 +5,7 @@ EXTRADEFS = -D_MSVCP_VER=90
+ SOURCES = \
+ 	details.c \
+ 	exception.c \
++	exit_thunks.c \
+ 	ios.c \
+ 	locale.c \
+ 	math.c \
+diff --git a/dlls/msvcp90/exit_thunks.c b/dlls/msvcp90/exit_thunks.c
+new file mode 100644
+index 0000000..ed9470e
+--- /dev/null
++++ b/dlls/msvcp90/exit_thunks.c
+@@ -0,0 +1,10 @@
++/*
++ * Exit thunks for the C runtime calls the compiler makes on its own (FineWine runtime patch 0155,
++ * see include/wine/exit_thunks.h).
++ */
++
++/* msvcp100 and later use __try. */
++#if _MSVCP_VER >= 100
++#define WINE_EXIT_THUNKS_SEH
++#endif
++#include "wine/exit_thunks.h"
+diff --git a/dlls/vcruntime140_1/Makefile.in b/dlls/vcruntime140_1/Makefile.in
+index 1be6ee6..4ee15a6 100644
+--- a/dlls/vcruntime140_1/Makefile.in
++++ b/dlls/vcruntime140_1/Makefile.in
+@@ -9,5 +9,6 @@ VER_PRODUCTVERSION      = 14,51,36247,0
+ SOURCES = \
+ 	except_arm64ec.c \
+ 	except_x86_64.c \
++	exit_thunks.c \
+ 	handler4.c \
+ 	main.c
+diff --git a/dlls/vcruntime140_1/exit_thunks.c b/dlls/vcruntime140_1/exit_thunks.c
+new file mode 100644
+index 0000000..1299025
+--- /dev/null
++++ b/dlls/vcruntime140_1/exit_thunks.c
+@@ -0,0 +1,7 @@
++/*
++ * Exit thunks for the C runtime calls the compiler makes on its own (FineWine runtime patch 0155,
++ * see include/wine/exit_thunks.h).
++ */
++
++#define WINE_EXIT_THUNKS_SEH
++#include "wine/exit_thunks.h"
+diff --git a/include/Makefile.in b/include/Makefile.in
+index 8c65531..7d01790 100644
+--- a/include/Makefile.in
++++ b/include/Makefile.in
+@@ -1125,6 +1125,7 @@ SOURCES = \
+ 	wine/dualsense_pad.h \
+ 	wine/epm.idl \
+ 	wine/exception.h \
++	wine/exit_thunks.h \
+ 	wine/fil_data.idl \
+ 	wine/finewine_shader_activity.h \
+ 	wine/gdi_driver.h \
+diff --git a/include/wine/exit_thunks.h b/include/wine/exit_thunks.h
+new file mode 100644
+index 0000000..faafe74
+--- /dev/null
++++ b/include/wine/exit_thunks.h
+@@ -0,0 +1,62 @@
++/*
++ * ARM64EC exit thunks for the functions the compiler calls on its own
++ *
++ * FineWine (runtime patch 0155). An ARM64EC call to an import goes through a thunk the linker
++ * makes; when the function turns out to be x64 code, that thunk passes the call on through an
++ * exit thunk, which moves the arguments into x64 registers. clang emits the exit thunk for each
++ * function the source calls by name, but not for the ones it calls on its own: memcpy, memmove
++ * and memset for copies, __C_specific_handler and __CxxFrameHandler3 in unwind data, _purecall
++ * in vtables. lld then fills in 0 (the image base) for them.
++ *
++ * Wine's own C runtimes are ARM64EC code, so the exit thunk is never used. Microsoft's are x64
++ * code (FineWine loads Microsoft's Visual C++ libraries first when an installer put them in the
++ * prefix), and the call jumps into the caller's own header (FineWine issue 167).
++ *
++ * A module that takes these from a C runtime Microsoft may provide has one source file that
++ * includes this header. The calls below are by name in a function the compiler may not turn
++ * into built-ins, so clang emits their exit thunks, and the linker uses them for every call to
++ * these imports. The function never runs; the linker keeps it with /include. Define, before
++ * including:
++ *   WINE_EXIT_THUNKS_SEH   the module's C code uses __try (__C_specific_handler)
++ *   WINE_EXIT_THUNKS_CXX   the module is C++ (__CxxFrameHandler3, _purecall)
++ * Only name what the module imports: each call here is an import of its own.
++ */
++
++#ifndef __WINE_WINE_EXIT_THUNKS_H
++#define __WINE_WINE_EXIT_THUNKS_H
++
++#ifdef __arm64ec__
++
++#include <stddef.h>
++
++void *__cdecl memcpy( void *dst, const void *src, size_t size );
++void *__cdecl memmove( void *dst, const void *src, size_t size );
++void *__cdecl memset( void *dst, int c, size_t size );
++/* EXCEPTION_DISPOSITION (EXCEPTION_RECORD *, void *frame, CONTEXT *, DISPATCHER_CONTEXT *) */
++#ifdef WINE_EXIT_THUNKS_SEH
++int __cdecl __C_specific_handler( void *record, void *frame, void *context, void *dispatch );
++#endif
++#ifdef WINE_EXIT_THUNKS_CXX
++int __cdecl __CxxFrameHandler3( void *record, void *frame, void *context, void *dispatch );
++int __cdecl _purecall( void );
++#endif
++
++#pragma comment(linker, "/include:__wine_exit_thunks")
++
++__attribute__((no_builtin)) void __wine_exit_thunks( void *a, void *b, size_t n )
++{
++    memcpy( a, b, n );
++    memmove( a, b, n );
++    memset( a, 0, n );
++#ifdef WINE_EXIT_THUNKS_SEH
++    __C_specific_handler( a, b, a, b );
++#endif
++#ifdef WINE_EXIT_THUNKS_CXX
++    __CxxFrameHandler3( a, b, a, b );
++    _purecall();
++#endif
++}
++
++#endif  /* __arm64ec__ */
++
++#endif  /* __WINE_WINE_EXIT_THUNKS_H */
