@@ -1,0 +1,40 @@
+ntdll: arm64ec: stop an exception search stuck on a leaf frame
+
+After a stack overflow, a Wine trace showed the same ARM64EC PC and SP in
+RtlVirtualUnwind2_arm64 for two minutes. The frame had no unwind entry.
+For a return address virtual_unwind looks up PC - 4, so the leaf check
+against LR can pass even though restoring PC from LR changes nothing.
+
+Compare the unadjusted PC and SP after the step. Only stop on an already
+unwound leaf: on the first lookup the next search can still use a different
+control PC. Leave the original exception unhandled like an invalid frame;
+returning a new error from call_seh_handlers would raise another exception.
+
+Test: python3 -I tests/test-arm64ec-unwind.py build/finewine-runtime-src
+
+diff --git a/dlls/ntdll/signal_arm64ec.c b/dlls/ntdll/signal_arm64ec.c
+--- a/dlls/ntdll/signal_arm64ec.c
++++ b/dlls/ntdll/signal_arm64ec.c
+@@ -1435,10 +1435,22 @@ NTSTATUS call_seh_handlers( EXCEPTION_RECORD *rec, CONTEXT *orig_context )
+     dispatch.NonVolatileRegisters = nonvol_regs.Buffer;
+
+     for (;;)
+     {
++        ULONG64 sp = context.Sp;
++
+         status = virtual_unwind( UNW_FLAG_EHANDLER, &dispatch, &context );
+         if (status != STATUS_SUCCESS) return status;
+
++        /* An ARM64 leaf restores PC from LR without moving SP. The lookup used
++         * PC - 4 for a return address; compare the actual PCs for progress. */
++        if (dispatch.EstablisherFrame && !dispatch.FunctionEntry && dispatch.ControlPcIsUnwound &&
++            context.Pc == dispatch.ControlPc && context.Sp == sp)
++        {
++            WARN( "stalled leaf unwind at pc %I64x, sp %I64x\n", context.Pc, sp );
++            rec->ExceptionFlags |= EXCEPTION_STACK_INVALID;
++            break;
++        }
++
+     unwind_done:
+         if (!dispatch.EstablisherFrame) break;
+
