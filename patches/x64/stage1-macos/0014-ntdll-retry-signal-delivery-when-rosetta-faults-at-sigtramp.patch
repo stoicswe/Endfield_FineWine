@@ -21,8 +21,13 @@ thread add up faults from different signals over a whole session.
 
 Turn it off with WINE_SIGTRAMP_RETRY=0; any other number sets the cap. It only runs under Rosetta.
 
-Tested by launching Arknights: Endfield from Steam through NotProton with this ntdll.so: the
-retries showed up in the log (sig 30, up to 2 on the main thread) and the game went on to log in.
+Tested by launching Arknights: Endfield from Steam through NotProton (M1 Pro, macOS, Rosetta,
+D3DMetal), swapping only ntdll.so and judging each launch 180 s after Play:
+- without this patch: 11 launches, 5 stuck before the menu; 4 of those 5 logged the _sigtramp
+  "illegal instruction" followed by "nested exception on signal stack";
+- with it: 18 launches, 1 stuck before the menu with no _sigtramp fault in its log (another
+  cause); 13 retries in 8 launches, no "giving up", no "nested exception", and the other 17
+  reached the title screen.
 
 diff --git a/dlls/ntdll/unix/signal_x86_64.c b/dlls/ntdll/unix/signal_x86_64.c
 --- a/dlls/ntdll/unix/signal_x86_64.c
