@@ -110,7 +110,7 @@ Written before the fix existed. Several claims were later corrected; [13](13-wor
 | [58](58-hang-snapshot.md) | Hang snapshot: names the x64 code a frozen program's threads are in (Genshin world-entry freeze). | 🔄 Uncommitted; not yet run on the game. |
 | [59](59-signing-and-notarization.md) | Developer ID signing of the whole bundle with the hardened runtime, notarization, CI secrets. | 🔄 Uncommitted; signing checked with an Apple Development certificate, notarization untested. |
 | [60](60-about-and-licences.md) | Settings › About: build details, runtime components, and the licences of FineWine and every upstream, bundled offline. | 🔄 Uncommitted; unit-tested, not yet looked at on screen. |
-| [61](61-steam-bridge-exit-thunks.md) | Issue 167: the Steam bridge's `steam.exe` crashed on Microsoft's Visual C++ libraries (clang's missing ARM64EC exit thunks). | 🔄 Uncommitted; tried in a scratch prefix, not through Steam. |
+| [61](61-steam-bridge-exit-thunks.md) | Issue 167: the Steam bridge's `steam.exe`, and nine of Wine's own modules, crashed on Microsoft's Visual C++ libraries (clang's missing ARM64EC exit thunks); runtime patch 0155. | 🔄 Bridge committed, 0155 uncommitted; tried in a scratch prefix, not through Steam. |
 
 ## Reference
 

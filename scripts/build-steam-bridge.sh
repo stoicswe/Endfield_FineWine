@@ -162,43 +162,10 @@ cmd_place(){
   fi
 }
 
-# The ARM64EC import thunks of a PE file whose exit thunk is the image base (address 0): a call
-# through one of them to x64 code jumps into the file's own header. clang emits no exit thunk
-# for the functions the compiler calls on its own (memcpy for copies and the like); see
-# steam-helper/ec_exit_thunks.c. Prints "dll!function" for each; nothing when all are filled in.
+# The ARM64EC import thunks of a PE file whose exit thunk is the image base (address 0), as
+# "dll!function" lines; nothing when all are filled in (scripts/lib/check-exit-thunks.py).
 null_exit_thunks(){
-  python3 - "$1" "$("$BREW" --prefix llvm)/bin" <<'PY'
-import re, struct, subprocess, sys
-path, llvm = sys.argv[1], sys.argv[2]
-d = open(path, "rb").read()
-pe = struct.unpack_from("<I", d, 0x3c)[0]
-base = struct.unpack_from("<Q", d, pe + 24 + 24)[0]
-# Each import's slot in the import address table; a thunk names its import by the slot it
-# loads (adrp x11 + ldr x11), which works for thunks without a symbol of their own too.
-slot = {}
-dll = iat = None
-for line in subprocess.run([llvm + "/llvm-readobj", "--coff-imports", path], capture_output=True, text=True, check=True).stdout.splitlines():
-    m = re.match(r"\s*Name: (\S+)", line)
-    if m: dll, iat = m.group(1), None; continue
-    m = re.match(r"\s*ImportAddressTableRVA: 0x([0-9A-Fa-f]+)", line)
-    if m: iat = base + int(m.group(1), 16); continue
-    m = re.match(r"\s*Symbol: (\S+)", line)
-    if m and iat is not None: slot[iat] = "%s!%s" % (dll, m.group(1)); iat += 8
-x10 = x11 = None
-for line in subprocess.run([llvm + "/llvm-objdump", "-d", "--no-show-raw-insn", path], capture_output=True, text=True, check=True).stdout.splitlines():
-    if re.match(r"[0-9a-f]+ <", line): x10 = x11 = None; continue
-    m = re.search(r"\badrp\s+x11, 0x([0-9a-f]+)", line)
-    if m: x11 = int(m.group(1), 16); continue
-    m = re.search(r"\bldr\s+x11, \[x11, #0x([0-9a-f]+)\]", line)
-    if m and x11 is not None: x11 += int(m.group(1), 16); continue
-    m = re.search(r"\badrp\s+x10, 0x([0-9a-f]+)", line)
-    if m: x10 = int(m.group(1), 16); continue
-    m = re.search(r"\badd\s+x10, x10, #0x([0-9a-f]+)", line)
-    if m and x10 is not None: x10 += int(m.group(1), 16); continue
-    if re.search(r"\bb\s+0x[0-9a-f]+ <__icall_helper_arm64ec>", line):
-        if x10 == base: print(slot.get(x11, "?"))
-        x10 = x11 = None
-PY
+  python3 "$REPO/scripts/lib/check-exit-thunks.py" --llvm "$("$BREW" --prefix llvm)/bin" "$1" | cut -d' ' -f2-
 }
 
 # The loader for a PE file: its machine (8664 = runs as an x64 program) and whether Wine made it.

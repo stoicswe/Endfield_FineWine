@@ -4,11 +4,11 @@ Games started from Steam through FineWine's tool crashed in the bridge's `steam.
 Steam's install scripts had put Microsoft's Visual C++ 2015-2022 libraries in the prefix.
 
 > [!NOTE]
-> **Status (2026-12-18):** fixed in the bridge's build (`steam-helper/ec_exit_thunks.c`, a check in
-> `scripts/build-steam-bridge.sh`), uncommitted. `steam.exe` was rebuilt in the local build tree and
-> tried in a scratch prefix holding Microsoft's x64 libraries; not yet in a runtime release and not
-> tried through Steam. The same compiler gap in Wine's own `icu.dll` and `dmsynth.dll` is open (see
-> the end).
+> **Status (2026-12-18):** the bridge's fix (`steam-helper/ec_exit_thunks.c` and its build check) is
+> committed in `a29c1da`. The same gap in Wine's own modules is fixed by runtime patch 0155, with a
+> check in the runtime build (uncommitted). Both were tried in a scratch prefix holding Microsoft's
+> x64 libraries, on a copy of the local runtime with the nine rebuilt modules swapped in. Not yet in
+> a runtime release and not tried through Steam.
 
 ## What happened
 
@@ -79,22 +79,62 @@ The rule is that Microsoft's libraries come first and Wine's are the fallback.
 - With only Microsoft's `vcruntime140` in system32, both stop instead in Wine's built-in
   `msvcp140.dll` at its image base: the same gap in Wine's own build (below).
 
-## Open: the same gap in Wine's own ARM64EC modules
+## The same gap in Wine's own ARM64EC modules (runtime patch 0155)
 
-Wine's built-ins are compiled by the same clang. These call `vcruntime140` through empty exit
-thunks in their ARM64EC half:
+Wine's built-ins are compiled by the same clang. Of the 3,809 empty exit thunks in the runtime's
+`aarch64-windows` modules, almost all are imports from modules that are always Wine's own
+(`ucrtbase`, `kernelbase`, `ntdll`, …): ARM64EC code, harmless. These were not; they called a C
+runtime Microsoft may provide:
 
 | Module | Imports with an empty exit thunk |
 |---|---|
-| `icu.dll` | `memcpy`, `memset`, `memmove`, `__CxxFrameHandler3`, `_purecall` |
-| `dmsynth.dll` | `memcpy`, `memset`, `memmove` |
-| `msvcp140.dll` | `__C_specific_handler`, `memcpy`, `memmove`, `memset` |
-| `vcruntime140_1.dll` | `__C_specific_handler`, `memmove` |
+| `icu.dll` | `vcruntime140`: `memcpy`, `memset`, `memmove`, `__CxxFrameHandler3`, `_purecall` |
+| `dmsynth.dll` | `vcruntime140`: `memcpy`, `memset`, `memmove` |
+| `msvcp140.dll` | `vcruntime140`: `__C_specific_handler`, `memcpy`, `memmove`, `memset` |
+| `vcruntime140_1.dll` | `vcruntime140`: `__C_specific_handler`, `memmove` |
+| `msvcp100`, `msvcp110`, `msvcp120` | their `msvcr`: `__C_specific_handler`, `memcpy`, `memmove`, `memset` |
+| `msvcp80`, `msvcp90` | their `msvcr`: `memcpy`, `memmove`, `memset` |
 
-`msvcp140` and `vcruntime140_1` only meet Microsoft's `vcruntime140` when the set is mixed (the
-redistributable installs all of them, so `n,b` loads Microsoft's), for example when a user sets one
-of them to built-in. `icu` and `dmsynth` are never Microsoft's: an x64 program that loads either
-one in a prefix holding Microsoft's `vcruntime140` would jump to its image base. 32-bit and
-ARM64 programs are not affected (no exit thunks there). The fix is the same idea in Wine's build,
-which needs a runtime patch and rebuild. The bridge's `lsteamclient.dll` has one empty exit thunk,
-to `ucrtbase!memmove`, which stays Wine's.
+`icu` and `dmsynth` are never Microsoft's: an x64 program that loaded either one in a prefix
+holding Microsoft's `vcruntime140` would have jumped to its image base. `msvcp140` and
+`vcruntime140_1` met Microsoft's `vcruntime140` when the set was mixed (the redistributable
+installs all of them, so `n,b` loads Microsoft's), for example when a user sets one of them to
+built-in. The older `msvcp`s are the same with the older redistributables' `msvcr`s. 32-bit and
+ARM64 programs are not affected (no exit thunks there).
+
+Empty thunks for functions the source only takes the address of (`d3d12` → `dxgi!CreateDXGIFactory2`,
+`DefWindowProcW`, the `d3dx11_42` and `riched32` forwards) are harmless: a call through a pointer
+checks its target at the call site, with the caller's own exit thunk, and never goes through the
+import thunk.
+
+**The fix** is the bridge's, inside Wine: `include/wine/exit_thunks.h` holds a function, compiled
+only for ARM64EC, that calls `memcpy`, `memmove` and `memset` by name (and `__C_specific_handler`
+with `WINE_EXIT_THUNKS_SEH`, `__CxxFrameHandler3` and `_purecall` with `WINE_EXIT_THUNKS_CXX`). It
+is marked `no_builtin`, so the calls stay calls and clang emits their exit thunks, and a
+`#pragma comment(linker, "/include:__wine_exit_thunks")` keeps it in the link. Each of the nine
+modules gets an `exit_thunks.c` that includes it (`dlls/msvcp90/exit_thunks.c` serves the whole
+`msvcp` family through `PARENTSRC`, with SEH from `_MSVCP_VER` 100). Each switch adds imports, so a
+module only names what it already imports.
+
+**The check:** `scripts/lib/check-exit-thunks.py` lists a module's empty exit thunks, naming each by
+the import address table slot it loads (thunks after the first in a run have no symbol of their
+own). `build-steam-bridge.sh` refuses a `steam.exe` with any. `build-finewine-runtime.sh` refuses
+a runtime where a module calls a Visual C++ runtime (`vcruntime140*`, `msvcp140*`, `concrt140`,
+`vccorlib140`, `vcomp140`, `msvcp`/`msvcr` 80-120) through one; it reads only the modules that
+import from those, about 25 s.
+
+**Checked:**
+
+- The nine rebuilt modules have no empty exit thunk left at all. The check lists the 32 in the
+  current local runtime and none in the copy with the rebuilt modules.
+- Scratch prefix with only Microsoft's x64 `vcruntime140` in system32 and FineWine's `n,b` entry:
+  on the local runtime both `steam.exe`s stop in Wine's `msvcp140` at its image base; with the
+  rebuilt modules the old `steam.exe` stops at its own image base and the rebuilt one exits 0.
+  With Wine's own libraries only, the rebuilt one exits 0 too.
+- `scripts/test-finewine-runtime.sh` on that copy ran until it was stopped at 10 minutes: every
+  check that ran passed except "what vkd3d-proton on KosmicKrisp offers" (`resource binding tier
+  not said`), a Direct3D 12 capability report none of these modules is in. Not checked whether it
+  fails on the unpatched runtime too.
+
+The bridge's `lsteamclient.dll` has one empty exit thunk, to `ucrtbase!memmove`, which stays
+Wine's. The real fix belongs in LLVM: exit thunks for the calls it makes on its own.
