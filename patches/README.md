@@ -49,7 +49,7 @@ directory. Details and authorship: [Licence and provenance](#licence-and-provena
 | `x64/stage2-dwproton` | 41 (`misc` 4, `em-backports` 17, `ace-core` 20) | same | same | Patcher, x64 |
 | `x64/moltenvk` | 7 + 1 SPIRV-Cross | MoltenVK v1.4.2 | `scripts/build-moltenvk.sh` | Patcher (x64 and ARM payloads) and FineWine |
 | `ARM` | 17 (`stage1-macos` 7, `stage2-dwproton/ace-core` 6, `misc` 4) + `winemac-shim/fwalpha.m` | Wine 11.21 | `scripts/build-wine-arm.sh apply` | Patcher, ARM; also the base of FineWine's runtime |
-| `runtime` | 143 | Wine 12.0-rc1, after `ARM` | `scripts/build-finewine-runtime.sh apply` | FineWine |
+| `runtime` | 152 | Wine 12.0-rc1, after `ARM` | `scripts/build-finewine-runtime.sh apply` | FineWine |
 | `fex` | 17 | FEX-2612 | `scripts/build-fex.sh` | FineWine |
 | `dxmt` | 20 + meson cross file | DXMT (`DXMT_COMMIT`) | `scripts/build-dxmt.sh` | FineWine |
 | `dxvk` | 3 | DXVK 1.10.3 from CrossOver's source archive | `scripts/build-dxvk.sh` | FineWine |
@@ -514,6 +514,7 @@ Doc numbers below refer to [`docs/project-information/`](../docs/project-informa
 | `0145` | a program's bundle starts with FineWine's icon | FineWine |
 | `0146` | a program macOS leaves inactive activates itself once | FineWine |
 | `0147` | each program's bundle has its own identifier and starts with its own icon | FineWine |
+| `0156` | supply ARM64EC exit thunks for calls to native vcruntime140 in four Wine DLLs | FineWine |
 
 Not in the folder: `0089` (never used), `0104` and `0125` (dropped, upstream in Wine 12).
 
@@ -1256,6 +1257,12 @@ input-method ones:
   an icon the program set itself (0032) stays. winemac re-registers a changed bundle with
   LaunchServices at start-up (`FINEWINE_BUNDLE_CHANGED`). Checked with a test program: macOS
   registers the running process under the new identifier; Screen Time itself not yet looked at.
+- `0156-winecrt0-arm64ec-exit-thunks-for-vcruntime-imports.patch`: when Microsoft's
+  `vcruntime140` supplies x64 code, Wine's `msvcp140` can fault at its own image base before
+  the program starts. As in the Steam helper (doc 61), explicit calls built with `-fno-builtin`
+  make clang emit the ARM64EC exit thunks it misses for implicit calls. `msvcp140`,
+  `vcruntime140_1`, `icu` and `dmsynth` each link only the `winecrt0` members they need.
+  The build checks the four DLLs before stripping. The native-first load order stays the same.
 
 Dropped in the move to Wine 12.0-rc1 because upstream has them (doc 54): `0104` (msi: x64 custom
 actions in an x64/ARM64EC custom action server on ARM64; upstream a1e2ee08) and `0125` (win32u:

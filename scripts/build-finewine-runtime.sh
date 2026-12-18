@@ -213,6 +213,14 @@ cmd_build(){
   make -C "$OBJ" -j"$JOBS" > "$BUILD_DIR/build-runtime.log" 2>&1 \
     || { grep -n ' error: \|Error [0-9]' "$BUILD_DIR/build-runtime.log" | tail -5; die "build failed, see $BUILD_DIR/build-runtime.log"; }
   [ -x "$OBJ/loader/wine" ] && [ -x "$OBJ/server/wineserver" ] || die "the build produced no wine or wineserver"
+  # Check the ARM64EC imports before stripping removes the helper symbols (runtime 0156).
+  # Other imports can target ARM64EC-only Wine modules; vcruntime140 can be native x64.
+  local module dlls=()
+  for module in msvcp140 vcruntime140_1 icu dmsynth; do
+    dlls+=("$OBJ/dlls/$module/aarch64-windows/$module.dll")
+  done
+  python3 "$REPO/scripts/lib/check-arm64ec-thunks.py" --llvm-bin "$("$BREW" --prefix llvm)/bin" \
+    --dll vcruntime140.dll "${dlls[@]}" || die "Wine's ARM64EC VC runtime exit thunk check failed"
   if [ -d "$SRC/dlls/lsteamclient" ]; then "$REPO/scripts/build-steam-bridge.sh" build; fi
 }
 

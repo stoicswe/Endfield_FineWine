@@ -1,0 +1,103 @@
+winecrt0: supply ARM64EC exit thunks for compiler-generated VC runtime calls
+
+An ARM64EC import can turn out to be x64 code when the native VC runtime is
+installed. clang does not emit exit thunks for calls it introduces itself
+(e.g. memcpy) or references in unwind data. lld then puts the image base in
+the import thunk. In particular, loading builtin msvcp140 with Microsoft's
+vcruntime140 can fault at msvcp140+0 before the program reaches main.
+
+As for the Steam helper, give clang explicit calls with builtins disabled.
+The functions never run. Force in the decorated (#) ARM64EC definitions from
+winecrt0, not their weak aliases. Use separate archive members: even unused
+functions in the same object could add imports to vcruntime140_1, which only
+needs memmove and the C exception handler. No change to DLL load order.
+
+Checked all four DLLs' vcruntime140 import thunks before stripping. In a
+scratch prefix, tests/runtime/mixed-vcruntime.sh failed to load msvcp140
+with error 998 before the change and copied a string successfully after it.
+
+--- a/dlls/dmsynth/Makefile.in
++++ b/dlls/dmsynth/Makefile.in
+@@ -1,2 +1,3 @@
+ MODULE    = dmsynth.dll
++arm64ec_EXTRADLLFLAGS = -Wl,-include:#__wine_ec_memory
+ IMPORTS   = $(FLUIDSYNTH_PE_LIBS) $(CXX_PE_LIBS) dxguid uuid ole32 advapi32 user32
+--- a/dlls/icu/Makefile.in
++++ b/dlls/icu/Makefile.in
+@@ -1,2 +1,3 @@
+ MODULE    = icu.dll
++arm64ec_EXTRADLLFLAGS = -Wl,-include:#__wine_ec_memory,-include:#__wine_ec_cxx
+ IMPORTLIB = icu
+--- a/dlls/msvcp140/Makefile.in
++++ b/dlls/msvcp140/Makefile.in
+@@ -1,2 +1,3 @@
+ MODULE = msvcp140.dll
++arm64ec_EXTRADLLFLAGS = -Wl,-include:#__wine_ec_memory,-include:#__wine_ec_seh
+ EXTRADEFS = -D_MSVCP_VER=140
+--- a/dlls/vcruntime140_1/Makefile.in
++++ b/dlls/vcruntime140_1/Makefile.in
+@@ -1,2 +1,3 @@
+ MODULE  = vcruntime140_1.dll
++arm64ec_EXTRADLLFLAGS = -Wl,-include:#__wine_ec_seh
+ IMPORTS = vcruntime140
+--- a/libs/winecrt0/Makefile.in
++++ b/libs/winecrt0/Makefile.in
+@@ -3,3 +3,10 @@
++ec_cxx_EXTRADEFS = -fno-builtin
++ec_memory_EXTRADEFS = -fno-builtin
++ec_seh_EXTRADEFS = -fno-builtin
++
+ SOURCES = \
+ 	arm64ec.c \
++	ec_cxx.c \
++	ec_memory.c \
++	ec_seh.c \
+ 	crt_dllmain.c \
+--- /dev/null
++++ b/libs/winecrt0/ec_memory.c
+@@ -0,0 +1,15 @@
++/* Explicit calls make clang emit the ARM64EC exit thunks for implicit memory operations. */
++#ifdef __arm64ec__
++#include <stddef.h>
++
++void *__cdecl memcpy( void *dst, const void *src, size_t size );
++void *__cdecl memmove( void *dst, const void *src, size_t size );
++void *__cdecl memset( void *dst, int c, size_t size );
++
++void __wine_ec_memory( void *dst, void *src, size_t size )
++{
++    memcpy( dst, src, size );
++    memmove( dst, src, size );
++    memset( dst, 0, size );
++}
++#endif
+--- /dev/null
++++ b/libs/winecrt0/ec_seh.c
+@@ -0,0 +1,13 @@
++/* Exit thunks for the handler in unwind data and the copy in vcruntime140_1. */
++#ifdef __arm64ec__
++#include <stddef.h>
++
++void *__cdecl memmove( void *dst, const void *src, size_t size );
++int __cdecl __C_specific_handler( void *record, void *frame, void *context, void *dispatch );
++
++void __wine_ec_seh( void *a, void *b, size_t size )
++{
++    memmove( a, b, size );
++    __C_specific_handler( a, b, a, b );
++}
++#endif
+--- /dev/null
++++ b/libs/winecrt0/ec_cxx.c
+@@ -0,0 +1,11 @@
++/* Exit thunks for the C++ imports referenced by vtables and unwind data. */
++#ifdef __arm64ec__
++int __cdecl _purecall( void );
++int __cdecl __CxxFrameHandler3( void *record, void *frame, void *context, void *dispatch );
++
++void __wine_ec_cxx( void *a, void *b )
++{
++    _purecall();
++    __CxxFrameHandler3( a, b, a, b );
++}
++#endif

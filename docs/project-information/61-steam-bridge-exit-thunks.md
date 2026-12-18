@@ -4,11 +4,10 @@ Games started from Steam through FineWine's tool crashed in the bridge's `steam.
 Steam's install scripts had put Microsoft's Visual C++ 2015-2022 libraries in the prefix.
 
 > [!NOTE]
-> **Status (2026-12-18):** fixed in the bridge's build (`steam-helper/ec_exit_thunks.c`, a check in
-> `scripts/build-steam-bridge.sh`), uncommitted. `steam.exe` was rebuilt in the local build tree and
-> tried in a scratch prefix holding Microsoft's x64 libraries; not yet in a runtime release and not
-> tried through Steam. The same compiler gap in Wine's own `icu.dll` and `dmsynth.dll` is open (see
-> the end).
+> **Status (2026-12-19):** PR 173 supplies the missing exit thunks in `steam.exe`. Runtime
+> patch 0156 does the same for four Wine DLLs, including `msvcp140.dll` when it loads Microsoft's
+> `vcruntime140.dll`. On a live Steam retest, the launcher window appeared and the Steam API
+> initialized. FineWine still loads Microsoft's libraries first. The test stopped before gameplay.
 
 ## What happened
 
@@ -64,12 +63,12 @@ The rule is that Microsoft's libraries come first and Wine's are the fallback.
   `-fno-builtin`, calls the five (and `DefWindowProcW`, whose address `steam.cpp` only takes) by
   name, so clang emits their exit thunks and lld puts them in every thunk for those imports. The
   function never runs; the link keeps it with `-include:finewine_ec_exit_thunks`. The build then
-  refuses a `steam.exe` with any empty exit thunk (`null_exit_thunks`, which names each thunk by
-  the import address table slot it loads). The real fix belongs in LLVM.
+  refuses a `steam.exe` with any empty exit thunk. `scripts/lib/check-arm64ec-thunks.py` names each
+  thunk by the import address table slot it loads. The compiler fix belongs in LLVM.
 
-## Checked
+## Bridge checks before runtime patch 0156
 
-- Shipped `steam.exe` (3.5.0, the same bytes as the issue): `null_exit_thunks` lists
+- Shipped `steam.exe` (3.5.0, the same bytes as the issue): the checker lists
   `vcruntime140.dll!__CxxFrameHandler3`, `_purecall`, `memcpy`, `memmove`, `memset` and
   `user32.dll!DefWindowProcW`. Rebuilt: none.
 - Scratch prefix on `build/finewine-runtime-local`, with Microsoft's x64 `vcruntime140`,
@@ -79,10 +78,10 @@ The rule is that Microsoft's libraries come first and Wine's are the fallback.
 - With only Microsoft's `vcruntime140` in system32, both stop instead in Wine's built-in
   `msvcp140.dll` at its image base: the same gap in Wine's own build (below).
 
-## Open: the same gap in Wine's own ARM64EC modules
+## Wine's ARM64EC modules (runtime patch 0156)
 
-Wine's built-ins are compiled by the same clang. These call `vcruntime140` through empty exit
-thunks in their ARM64EC half:
+Wine's built-ins are compiled by the same clang. Before 0156 these four DLLs called
+`vcruntime140` through empty exit thunks in their ARM64EC half:
 
 | Module | Imports with an empty exit thunk |
 |---|---|
@@ -91,10 +90,49 @@ thunks in their ARM64EC half:
 | `msvcp140.dll` | `__C_specific_handler`, `memcpy`, `memmove`, `memset` |
 | `vcruntime140_1.dll` | `__C_specific_handler`, `memmove` |
 
-`msvcp140` and `vcruntime140_1` only meet Microsoft's `vcruntime140` when the set is mixed (the
-redistributable installs all of them, so `n,b` loads Microsoft's), for example when a user sets one
-of them to built-in. `icu` and `dmsynth` are never Microsoft's: an x64 program that loads either
-one in a prefix holding Microsoft's `vcruntime140` would jump to its image base. 32-bit and
-ARM64 programs are not affected (no exit thunks there). The fix is the same idea in Wine's build,
-which needs a runtime patch and rebuild. The bridge's `lsteamclient.dll` has one empty exit thunk,
-to `ucrtbase!memmove`, which stays Wine's.
+`n,b` applies to each DLL separately. A prefix can hold Microsoft's `vcruntime140` but still use
+Wine's `msvcp140`, without any user override. Once the DLL has loaded, a fault in its initialization
+is not a reason to retry the dependency with a different load order. `icu` and `dmsynth` can also
+call Microsoft's `vcruntime140`, even with a complete redistributable installed.
+
+Patch 0156 adds three objects to `winecrt0`. Each contains calls compiled with `-fno-builtin` and
+is selected only for the ARM64EC links that need it. The linker must keep the `#__wine_ec_*`
+definitions listed in the archive index, not the undecorated weak aliases. Keeping the objects
+separate avoids pulling C++ handlers and extra memory functions into `vcruntime140_1`. None of
+these functions runs. The 32-bit and plain ARM64 builds do not need exit thunks.
+
+## Checks with patch 0156
+
+- Before stripping, `scripts/build-finewine-runtime.sh` checks the four DLLs' `vcruntime140.dll`
+  import thunks. `scripts/build-steam-bridge.sh` checks **all** imports in `steam.exe`. The four
+  rebuilt DLLs passed with the same imported names as in runtime 3.5.1. This does not cover
+  `lsteamclient.dll`'s separate `ucrtbase!memmove` thunk; `ucrtbase` stays Wine's here.
+- In two copies of the same mixed prefix, the PR 173 `steam.exe` faulted at `msvcp140.dll+0`
+  with the shipped Wine DLLs and ran `cmd.exe /d /c ver` with the rebuilt ones. Both loaded native
+  `vcruntime140` and built-in `msvcp140`.
+- App-level check with `--steam-run run` on separate copies of an existing mixed prefix: the
+  installed 3.5.1 app exited 5 at `msvcp140.dll+0`. A local app with the rebuilt helper, `ntdll`
+  and four DLLs started the bootstrapper and produced an on-screen launcher window with the
+  prefix default (DXMT), explicit DXMT and DXVK. No manual DLL replacement in the prefix was
+  needed. Window ownership and size were checked, not the contents or gameplay.
+- In that offline check, `run` skipped Steam client initialization in the helper because
+  `SteamGameId` was unset. With the Mac Steam client library deliberately unavailable,
+  `waitforexitandrun` stopped at that step before starting the bootstrapper.
+- Two live Steam launches used `waitforexitandrun` with the default backend (DXMT) and cloned
+  prefixes. The local build included the PR 173 helper, `ntdll` with patch 0155 and the four
+  DLLs rebuilt with 0156. Both runs loaded native `vcruntime140` and built-in `msvcp140` without
+  the fault at `msvcp140.dll+0`.
+  - **First run:** No launcher window or Steam API initialization was observed within 100 seconds.
+    A macOS request for access to the Downloads folder was still pending when the test stopped.
+    That may explain the delay, but the logs do not establish that the launcher was waiting on it.
+  - **Retest:** macOS granted Downloads access 13.7 seconds after the launch request. At 21.5 seconds
+    an on-screen launcher window was confirmed to belong to the test prefix. By 24.8 seconds the
+    launcher had logged `Steam API initialized`. The window stayed on screen for 18 seconds
+    before the test stopped the prefix without starting the game.
+- To repeat the x64 string-copy test, set `FINEWINE_TEST_VCRUNTIME140` to a trusted local copy of
+  Microsoft's x64 or x64-compatible ARM64X `vcruntime140.dll` when running
+  `scripts/test-finewine-runtime.sh`, or run
+  `bash tests/runtime/mixed-vcruntime.sh <runtime-dir> <path-to-vcruntime140.dll>`. Only the
+  temporary test prefix forces this pair. Before the patch `LoadLibrary` failed with error 998;
+  afterwards the probe verified both DLLs and printed `mixed-vcruntime: ok`. The probe also
+  passed with the four rebuilt DLLs and the stock 3.5.1 `ntdll` (without patch 0155).
