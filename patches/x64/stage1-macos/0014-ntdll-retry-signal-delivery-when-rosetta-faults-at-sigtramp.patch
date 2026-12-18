@@ -13,12 +13,16 @@ The kernel has already loaded _sigtramp's registers (rdi handler, edx signal, rc
 ucontext) when the fault happens, so returning from the SIGILL handler resumes _sigtramp and
 delivers the signal again. This does that when rip is exactly _sigtramp (resolved once at start
 with dlsym) and the stack is the signal stack, logging each attempt with the signal number and
-handler. Retries of one signal frame are capped (8 by default); after that Wine falls back to the
-old behaviour and logs "giving up signal delivery at _sigtramp".
+handler. Retries of one delivery are capped (8 by default); after that Wine falls back to the
+old behaviour and logs "giving up signal delivery at _sigtramp". The count starts again when a
+fault comes more than 100 ms after the last one: every signal a thread gets uses the same spot
+on its signal stack, so keying the count on the frame address (as a first version did) let one
+thread add up faults from different signals over a whole session.
 
 Turn it off with WINE_SIGTRAMP_RETRY=0; any other number sets the cap. It only runs under Rosetta.
 
-Tested by launching Arknights: Endfield from Steam through NotProton with this ntdll.so.
+Tested by launching Arknights: Endfield from Steam through NotProton with this ntdll.so: the
+retries showed up in the log (sig 30, up to 2 on the main thread) and the game went on to log in.
 
 diff --git a/dlls/ntdll/unix/signal_x86_64.c b/dlls/ntdll/unix/signal_x86_64.c
 --- a/dlls/ntdll/unix/signal_x86_64.c
@@ -36,13 +40,13 @@ diff --git a/dlls/ntdll/unix/signal_x86_64.c b/dlls/ntdll/unix/signal_x86_64.c
      DWORD                 fs;            /* 0338 WOW TEB selector */
      DWORD                 mxcsr;         /* 033c Unix-side mxcsr register */
 +#ifdef __APPLE__
-+    void                 *sigtramp_rsp;  /* 0340 signal frame of the last _sigtramp retry */
-+    DWORD                 sigtramp_retries; /* 0348 retries of that frame so far */
++    ULONGLONG             sigtramp_time; /* 0340 uptime in ns of the last _sigtramp retry */
++    DWORD                 sigtramp_retries; /* 0348 retries of the current signal so far */
 +#endif
  };
  
  C_ASSERT( sizeof(struct amd64_thread_data) <= sizeof(((struct ntdll_thread_data *)0)->cpu_data) );
-@@ -2062,6 +2067,51 @@
+@@ -2062,6 +2067,55 @@
   * will only take effect under Rosetta.
   * CW HACK 23427
   */
@@ -55,6 +59,7 @@ diff --git a/dlls/ntdll/unix/signal_x86_64.c b/dlls/ntdll/unix/signal_x86_64.c
 + * signal frame are capped; WINE_SIGTRAMP_RETRY sets the cap and 0 turns the retry off. */
 +static void *sigtramp_addr;
 +static unsigned int sigtramp_retry_max = 8;
++#define SIGTRAMP_RETRY_WINDOW_NS 100000000ull  /* 100 ms */
 +
 +static void init_sigtramp_retry(void)
 +{
@@ -68,16 +73,19 @@ diff --git a/dlls/ntdll/unix/signal_x86_64.c b/dlls/ntdll/unix/signal_x86_64.c
 +{
 +    struct amd64_thread_data *data;
 +    void *rsp = (void *)RSP_sig(sigcontext);
++    ULONGLONG now;
 +
 +    if (!sigtramp_addr || (void *)RIP_sig(sigcontext) != sigtramp_addr) return FALSE;
 +    if (!is_inside_signal_stack( rsp )) return FALSE;
 +
++    /* Every signal a thread gets starts its frame at the same place on the signal stack, so the
++     * frame cannot tell signals apart. Retries of one delivery follow each other within
++     * microseconds; a fault more than SIGTRAMP_RETRY_WINDOW_NS after the last one is a new
++     * signal and starts a new count, so a long session does not use up the cap. */
++    now = clock_gettime_nsec_np( CLOCK_UPTIME_RAW );
 +    data = amd64_thread_data();
-+    if (data->sigtramp_rsp != rsp)
-+    {
-+        data->sigtramp_rsp = rsp;
-+        data->sigtramp_retries = 0;
-+    }
++    if (now - data->sigtramp_time > SIGTRAMP_RETRY_WINDOW_NS) data->sigtramp_retries = 0;
++    data->sigtramp_time = now;
 +    if (data->sigtramp_retries >= sigtramp_retry_max)
 +    {
 +        ERR( "giving up signal delivery at _sigtramp after %u retries: sig %d handler %p rsp %p\n",
@@ -94,7 +102,7 @@ diff --git a/dlls/ntdll/unix/signal_x86_64.c b/dlls/ntdll/unix/signal_x86_64.c
  static inline BOOL emulate_xgetbv( ucontext_t *sigcontext, CONTEXT *context )
  {
      BYTE instr[3];
-@@ -2570,6 +2620,7 @@
+@@ -2570,6 +2624,7 @@
          break;
      case TRAP_x86_PRIVINFLT:   /* Invalid opcode exception */
  #ifdef __APPLE__
@@ -102,7 +110,7 @@ diff --git a/dlls/ntdll/unix/signal_x86_64.c b/dlls/ntdll/unix/signal_x86_64.c
          /* CW HACK 20186 */
          if (handle_cet_nop( ucontext, &context.c )) return;
          if (handle_multibyte_nop( ucontext, &context.c )) return;
-@@ -3094,6 +3145,8 @@
+@@ -3094,6 +3149,8 @@
      /* CW Hack 23427: __builtin_available presumably isn't signal-safe. */
      if (__builtin_available( macOS 15.0, * ))
          sequoia_or_later = TRUE;
