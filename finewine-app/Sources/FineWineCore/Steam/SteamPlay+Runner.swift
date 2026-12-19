@@ -130,8 +130,20 @@ extension SteamClient {
     public func installFolder(appID: String) -> URL? {
         let library = root.appendingPathComponent("steamapps")
         guard let text = try? String(contentsOf: library.appendingPathComponent("appmanifest_\(appID).acf"), encoding: .utf8),
-              let dir = Self.value(of: "installdir", inACF: text), !dir.isEmpty, !dir.contains("/"), dir != "..", dir != "." else { return nil }
-        let folder = library.appendingPathComponent("common", isDirectory: true).appendingPathComponent(dir, isDirectory: true)
+              let dir = Self.value(of: "installdir", inACF: text),
+              !dir.isEmpty,
+              !dir.contains("/"),
+              !dir.contains("\\"),
+              !dir.contains(":"),
+              dir != "..",
+              dir != "." else { return nil }
+        let common = library.appendingPathComponent("common", isDirectory: true)
+        let folder = common.appendingPathComponent(dir, isDirectory: true)
+
+        let baseParts = common.standardizedFileURL.resolvingSymlinksInPath().pathComponents
+        let folderParts = folder.standardizedFileURL.resolvingSymlinksInPath().pathComponents
+        guard folderParts.count > baseParts.count, Array(folderParts.prefix(baseParts.count)) == baseParts else { return nil }
+
         var isDir: ObjCBool = false
         return FileManager.default.fileExists(atPath: folder.path, isDirectory: &isDir) && isDir.boolValue ? folder : nil
     }
