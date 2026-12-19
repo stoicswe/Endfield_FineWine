@@ -26,7 +26,7 @@
 
 /* Barra de menús */
 "menu.setting_up_prefix" = "Preparando el prefijo “%@”…";
-"menu.empty_no_runtimes" = "Añade un runtime de Wine y luego crea un prefijo donde instalar programas de Windows.";
+"menu.empty_no_runtimes" = "Agrega un runtime de Wine y luego crea un prefijo donde instalar programas de Windows.";
 "menu.empty_has_runtimes" = "Crea un prefijo donde instalar programas de Windows.";
 "menu.resize_help" = "Arrastra para hacer la lista más alta o más baja";
 "menu.list_height" = "Altura de la lista";
@@ -60,9 +60,9 @@
 "main.settings_tooltip" = "Runtimes y ajustes";
 "main.program_count_single" = "1 programa";
 "main.program_count_multiple" = "%lld programas";
-"main.add_runtime_title" = "Añade un runtime de Wine";
-"main.add_runtime_desc" = "FineWine ejecuta programas de Windows con un runtime de Wine, y esta copia de la app no incluye ninguno. Vuelve a descargar FineWine o añade una carpeta de runtime de FineWine. El Wine de CrossOver no se puede usar.";
-"main.add_runtime_btn" = "Añadir runtime…";
+"main.add_runtime_title" = "Agrega un runtime de Wine";
+"main.add_runtime_desc" = "FineWine ejecuta programas de Windows con un runtime de Wine, y esta copia de la app no incluye ninguno. Vuelve a descargar FineWine o agrega una carpeta de runtime de FineWine. El Wine de CrossOver no se puede usar.";
+"main.add_runtime_btn" = "Agregar runtime…";
 "main.first_prefix_title" = "Crea tu primer prefijo";
 "main.first_prefix_desc" = "Un prefijo es un entorno de Windows independiente. Cada juego o programa puede tener el suyo, con sus propios ajustes.";
 "main.first_prefix_btn" = "Nuevo prefijo…";
@@ -72,7 +72,7 @@
 "sheet.name_title" = "Nombre";
 "sheet.name_placeholder" = "Por ejemplo, el nombre del juego";
 "sheet.setup_title" = "Configuración";
-"sheet.no_runtime_warning" = "No hay ningún runtime de Wine utilizable instalado. Añade uno primero en Ajustes.";
+"sheet.no_runtime_warning" = "No hay ningún runtime de Wine utilizable instalado. Agrega uno primero en Ajustes.";
 "sheet.runtime_label" = "Runtime";
 "sheet.setting_up_windows" = "Preparando Windows… puede tardar un minuto.";
 
@@ -158,9 +158,9 @@
 "detail.settings_not_applied" = "Ajustes sin aplicar";
 "detail.stop_prefix_help" = "Detener todos los programas en ejecución en este prefijo";
 "detail.run_installer" = "Ejecutar instalador…";
-"detail.add_program" = "Añadir programa…";
+"detail.add_program" = "Agregar programa…";
 "detail.find_installed" = "Buscar instalados";
-"detail.find_installed_help" = "Buscar programas que los instaladores añadieron a este prefijo";
+"detail.find_installed_help" = "Buscar programas que los instaladores agregaron a este prefijo";
 "detail.no_programs_title" = "Aún no hay programas";
 "detail.no_programs_desc" = "Ejecuta un instalador para poner un programa de Windows en este prefijo. Cuando termine, FineWine mostrará aquí lo que instaló.";
 "detail.in_applications" = "En Aplicaciones";
@@ -186,7 +186,7 @@
 "editor.environment_card" = "Entorno";
 "editor.environment_footnote" = "Variables solo para este programa, además de las del propio prefijo.";
 "editor.remove_variable" = "Quitar esta variable";
-"editor.add_variable" = "Añadir variable";
+"editor.add_variable" = "Agregar variable";
 "editor.choose_executable" = "Elegir…";
 "editor.icon_label" = "Icono";
 "editor.icon_own" = "El del propio programa";
@@ -324,7 +324,7 @@
 "config.mac_icons_title" = "Iconos de app al estilo Mac";
 "config.mac_icons_desc" = "Los programas se muestran en el Dock con su icono sobre el cuadrado redondeado de un icono de app de Mac, al mayor tamaño que tenga el programa. Las apps de acceso directo creadas a partir de ahora coinciden.";
 "config.mac_file_dialogs_title" = "Paneles de abrir y guardar del Mac";
-"config.mac_file_dialogs_desc" = "Cuando un programa pide un archivo o una carpeta, se muestra el panel propio del Mac en lugar del de Windows: con la barra lateral del Finder, los discos externos, iCloud y la búsqueda. Un diálogo al que un programa le ha añadido controles propios se queda como el de Windows.";
+"config.mac_file_dialogs_desc" = "Cuando un programa pide un archivo o una carpeta, se muestra el panel propio del Mac en lugar del de Windows: con la barra lateral del Finder, los discos externos, iCloud y la búsqueda. Un diálogo al que un programa le ha agregado controles propios se queda como el de Windows.";
 "config.mac_message_boxes_title" = "Alertas del Mac para mensajes";
 "config.mac_message_boxes_desc" = "Los mensajes y preguntas de un programa, incluidos los cuadros de tareas, se muestran como alertas del Mac, con los botones del Mac, su casilla “no volver a preguntar” y las teclas Retorno y Escape.";
 "config.mac_menus_title" = "Menús del Mac";
@@ -343,16 +343,16 @@
 "config.mac_shell_desc" = "El progreso y la insignia de la barra de tareas de un programa se muestran en su icono del Dock, y sus mensajes del área de notificación como notificaciones del Mac.";
 "config.live_controls_title" = "Controles del Mac en vivo (experimental)";
 "config.live_controls_desc" = "Los botones, casillas, barras de progreso y reguladores son controles reales del Mac con las animaciones del Mac, colocados sobre los de Windows, que siguen recibiendo cada clic y tecla. Necesita Igual que macOS.";
-"config.keyboard_card" = "Teclado y ratón";
+"config.keyboard_card" = "Teclado y mouse";
 "config.left_opt_alt" = "La tecla Opción izquierda funciona como Alt";
 "config.right_opt_alt" = "La tecla Opción derecha funciona como Alt";
-"config.raw_mouse_title" = "Movimiento del ratón sin procesar";
-"config.raw_mouse_desc" = "Para juegos de disparos: mientras un juego oculta el puntero para apuntar, el ratón se separa de él y cada movimiento llega al juego tal cual, sin devolver el puntero a su sitio cada vez, así que un ratón rápido no da tirones. Desactivado por omisión.";
+"config.raw_mouse_title" = "Movimiento del mouse sin procesar";
+"config.raw_mouse_desc" = "Para juegos de disparos: mientras un juego oculta el puntero para apuntar, el mouse se separa de él y cada movimiento llega al juego tal cual, sin devolver el puntero a su sitio cada vez, así que un mouse rápido no da tirones. Desactivado por omisión.";
 "config.dll_overrides_card" = "Reemplazos de DLL";
 "config.dll_overrides_footnote" = "Elige entre una DLL que vino con un programa (nativa) y la propia de Wine (integrada).";
 "config.order_label" = "Orden";
 "config.remove_override" = "Quitar este reemplazo";
-"config.add_override" = "Añadir reemplazo";
+"config.add_override" = "Agregar reemplazo";
 "config.env_card" = "Variables de entorno";
 "config.env_footnote" = "Se aplican a todos los programas de este prefijo.";
 "config.debug_card" = "Depuración";
@@ -360,7 +360,7 @@
 "config.streamline_log_title" = "Registrar la capa de DLSS (NVIDIA Streamline)";
 "config.streamline_log_desc" = "Los juegos llegan a DLSS y a la generación de fotogramas mediante Streamline de NVIDIA, que puede anotar cada comprobación que hace y cuál falla. Con esto activado, un juego que lo usa escribe “%@” en la raíz del disco C: de este prefijo. Sirve para averiguar por qué un juego no ofrece DLSS; si no, déjalo desactivado.";
 "config.debug_logging_title" = "Registro de depuración";
-"config.debug_logging_desc" = "Para averiguar por qué falla un juego. Wine, las capas gráficas, el controlador de Vulkan y el emulador anotan los errores y lo que estaban haciendo en una carpeta de registros por cada arranque, junto a su registro de inicio. Recopilar registros los añade, con los mensajes de GPU de macOS de la última sesión. Los juegos pueden cargar o ir un poco más lentos, así que desactívalo cuando termines. Se conservan tus propios canales de depuración de Wine de arriba.";
+"config.debug_logging_desc" = "Para averiguar por qué falla un juego. Wine, las capas gráficas, el controlador de Vulkan y el emulador anotan los errores y lo que estaban haciendo en una carpeta de registros por cada arranque, junto a su registro de inicio. Recopilar registros los agrega, con los mensajes de GPU de macOS de la última sesión. Los juegos pueden cargar o ir un poco más lentos, así que desactívalo cuando termines. Se conservan tus propios canales de depuración de Wine de arriba.";
 "config.msync_note" = "MSync necesita un runtime compilado con él; el runtime propio de FineWine lo está. Todos los programas de un prefijo deben usar el mismo ajuste, así que detén los programas en ejecución antes de cambiarlo.";
 "config.graphics_note" = "“%@” no incluye %@, así que los programas usarán WineD3D hasta que se elija un runtime que lo tenga.";
 "config.changes_running" = "Los cambios se aplican a los programas que se inicien a partir de ahora. Los que están en ejecución mantienen sus ajustes anteriores.";
@@ -406,11 +406,11 @@
 "dialog.err_prefix_shutdown" = "No se pudo apagar el prefijo";
 "dialog.err_prefix_force_shutdown" = "No se pudo forzar el apagado del prefijo";
 "dialog.wine_problem" = "Wine informó de un problema";
-"dialog.err_prog_add" = "No se pudo añadir el programa";
+"dialog.err_prog_add" = "No se pudo agregar el programa";
 "dialog.err_prog_save" = "No se pudo guardar el programa";
 "dialog.err_prog_remove" = "No se pudo quitar el programa";
 "dialog.no_new_programs_title" = "No se encontraron programas nuevos";
-"dialog.no_new_programs_msg" = "FineWine busca los accesos directos que dejan los instaladores en el menú Inicio y en el escritorio. Un programa que no creó ninguno se puede añadir con Añadir programa.";
+"dialog.no_new_programs_msg" = "FineWine busca los accesos directos que dejan los instaladores en el menú Inicio y en el escritorio. Un programa que no creó ninguno se puede agregar con Agregar programa.";
 "dialog.err_prefix_search" = "No se pudo buscar en el prefijo";
 "dialog.err_shortcut_make" = "No se pudo crear el acceso directo";
 "dialog.err_shortcut_remove" = "No se pudo quitar el acceso directo";
@@ -422,12 +422,12 @@
 "dialog.32bit_install_failed_msg" = "FineWine intentó ejecutar por sí mismo el script de este instalador de 32 bits, y el runtime de Wine de este prefijo no puede ejecutar programas de 32 bits.\n\n%@";
 "dialog.dead_shortcut_title" = "Ese acceso directo ya no funciona";
 "dialog.dead_shortcut_msg" = "El programa que abre se quitó de FineWine. Puedes eliminar el acceso directo.";
-"dialog.err_runtime_add" = "No se pudo añadir el runtime";
+"dialog.err_runtime_add" = "No se pudo agregar el runtime";
 "dialog.err_runtime_remove" = "No se pudo quitar el runtime";
 "dialog.cant_open_title" = "FineWine no puede abrir “%@”";
 "dialog.cant_open_msg" = "Abre programas e instaladores de Windows (archivos .exe y .msi).";
 "dialog.no_runtime_title" = "No hay runtime de Wine";
-"dialog.no_runtime_msg" = "“%@” necesita un prefijo donde ejecutarse, y no hay ningún runtime que sirva para crearlo. Añade uno en Ajustes y vuelve a abrir el archivo.";
+"dialog.no_runtime_msg" = "“%@” necesita un prefijo donde ejecutarse, y no hay ningún runtime que sirva para crearlo. Agrega uno en Ajustes y vuelve a abrir el archivo.";
 "dialog.choose_another_app_title" = "Elige otra app en el Finder";
 "dialog.choose_another_app_msg" = "Ninguna otra app abría estos archivos antes que FineWine, así que no hay a cuál volver. Para cambiarlo, selecciona un archivo .exe en el Finder, elige Archivo > Obtener información, escoge una app en “Abrir con” y haz clic en Cambiar todo.";
 "dialog.err_default_app" = "No se pudo cambiar la app predeterminada";
@@ -447,7 +447,7 @@
 "tool.regedit.name" = "Editor del Registro";
 "tool.regedit.summary" = "Explora y edita el registro del prefijo.";
 "tool.control.name" = "Panel de control";
-"tool.control.summary" = "Applets del panel de control de Windows, como los mandos de juego.";
+"tool.control.summary" = "Applets del panel de control de Windows, como los controles de juego.";
 "tool.uninstaller.name" = "Agregar o quitar programas";
 "tool.uninstaller.summary" = "Quita programas instalados en este prefijo.";
 "tool.taskmgr.name" = "Administrador de tareas";
@@ -723,7 +723,7 @@
 
 /* Steam */
 "steam.card" = "Steam";
-"steam.footnote" = "Añade FineWine a la lista de herramientas de compatibilidad del cliente de Steam para Mac, para que los juegos de Windows de tu biblioteca de Steam se abran con Jugar. Steam solo muestra esa lista cuando NotProton o Bridgeplay la han activado; FineWine se suma a ellos y no cambia nada en Steam. Cada juego tiene aquí su propio prefijo, con los ajustes de FineWine. Reinicia Steam después de instalar o quitar la herramienta. Solo juegos de 64 bits; la interfaz superpuesta de Steam no está disponible.";
+"steam.footnote" = "Agrega FineWine a la lista de herramientas de compatibilidad del cliente de Steam para Mac, para que los juegos de Windows de tu biblioteca de Steam se abran con Jugar. Steam solo muestra esa lista cuando NotProton o Bridgeplay la han activado; FineWine se suma a ellos y no cambia nada en Steam. Cada juego tiene aquí su propio prefijo, con los ajustes de FineWine. Reinicia Steam después de instalar o quitar la herramienta. Solo juegos de 64 bits; la interfaz superpuesta de Steam no está disponible.";
 "steam.tool_label" = "Herramienta de Steam";
 "steam.install" = "Instalar en Steam";
 "steam.install_again" = "Volver a instalar";
@@ -748,11 +748,11 @@
 "steam.hide_prefixes_title" = "Ocultar los prefijos de los juegos de Steam";
 "steam.hide_prefixes_desc" = "Cada juego abierto desde Steam tiene su propio prefijo. Activado: no aparecen en las listas de FineWine; se quedan donde están y Steam los sigue abriendo.";
 "steamsettings.status_on" = "Cada juego configurado con FineWine tiene los ajustes de FineWine en su página de Steam: Propiedades > Compatibilidad, bajo el encabezado “Developer” de NotProton (gráficos, controlador Vulkan, Direct3D 12, MSync, HUD de Metal, MetalFX, tamaño de render, DLSS, informe de GPU NVIDIA, pantalla completa). Lo que elijas ahí se aplica a los lanzamientos de ese juego desde Steam, por encima de los ajustes de su prefijo; “Default” mantiene los del prefijo.";
-"steamsettings.status_off" = "Los ajustes de FineWine aún no están en las páginas de juegos de Steam. Vuelve a instalar la herramienta de Steam para añadirlos.";
+"steamsettings.status_off" = "Los ajustes de FineWine aún no están en las páginas de juegos de Steam. Vuelve a instalar la herramienta de Steam para agregarlos.";
 "steamsettings.launch_options_hint" = "Sin NotProton, escribe los mismos ajustes en las Opciones de lanzamiento del juego en Steam, por ejemplo: env FINEWINE_HUD=1 FINEWINE_VULKAN=kosmickrisp %%command%%. Nombres: %@.";
 "steamsettings.status_no_notproton" = "Necesita NotProton: la página de ajustes de un juego en Steam viene de él.";
 "steamsettings.status_too_old" = "Necesita NotProton 1.2.9 o posterior (este Mac tiene %@): las versiones anteriores guardan los ajustes de una forma con la que Steam no puede abrir el juego.";
-"steamsettings.err_no_notproton" = "NotProton 1.2.9 o posterior no está instalado, así que no hay página de ajustes de Steam donde añadir los de FineWine.";
+"steamsettings.err_no_notproton" = "NotProton 1.2.9 o posterior no está instalado, así que no hay página de ajustes de Steam donde agregar los de FineWine.";
 "steamsettings.whole_prefix_note" = "Desde Steam, esto solo cambia cuando no hay nada más en ejecución en el prefijo del juego.";
 
 /* Regenerar y mover el runtime */
@@ -800,22 +800,22 @@
 /* Reunir registros para informar de un error */
 "context.collect_logs" = "Reunir registros…";
 "tools.collect_logs_label" = "Reunir registros para informar de un error";
-"tools.collect_logs_detail" = "Junta los registros de FineWine, los registros de los propios programas y los informes de cierres inesperados en un archivo zip para adjuntarlo a un reporte. Con el registro de depuración activado, también se añaden los registros de las capas y los mensajes de GPU de macOS. Tu nombre de cuenta se quita de las rutas. Los registros de un juego pueden incluir el nombre de tu cuenta del juego, así que revisa el archivo antes de publicarlo.";
+"tools.collect_logs_detail" = "Junta los registros de FineWine, los registros de los propios programas y los informes de cierres inesperados en un archivo zip para adjuntarlo a un reporte. Con el registro de depuración activado, también se agregan los registros de las capas y los mensajes de GPU de macOS. Tu nombre de cuenta se quita de las rutas. Los registros de un juego pueden incluir el nombre de tu cuenta del juego, así que revisa el archivo antes de publicarlo.";
 "tools.collect_logs_btn" = "Reunir registros…";
 "splash.collecting_logs" = "Reuniendo registros…";
 "dialog.err_collect_logs" = "No se pudieron reunir los registros";
 
-/* Mandos DualSense (parches del runtime 0084-0088) */
-"config.dualsense_card" = "Mando DualSense";
+/* Controles DualSense (parches del runtime 0084-0088) */
+"config.dualsense_card" = "Control DualSense";
 "config.dualsense_footnote" = "Se aplican la próxima vez que se inicie el prefijo, cuando se hayan cerrado todos sus programas. Se ajustan para todo el prefijo, no por programa.";
 "config.ds_bluetooth_title" = "Mostrar un DualSense por Bluetooth como si estuviera conectado por cable";
-"config.ds_bluetooth_desc" = "Así, los juegos que usan el soporte de mandos propio de Sony encuentran la respuesta háptica y los gatillos del mando como con un cable USB. Desactivado por omisión.";
+"config.ds_bluetooth_desc" = "Así, los juegos que usan el soporte de controles propio de Sony encuentran la respuesta háptica y los gatillos del control como con un cable USB. Desactivado por omisión.";
 "config.ds_xinput_label" = "XInput";
 "config.ds_xinput_detail" = "Lo que reciben de un DualSense los juegos que usan XInput. Necesita un cable, o Mostrar un DualSense por Bluetooth como si estuviera conectado por cable.";
 "ds_xinput.off" = "Nada";
 "ds_xinput.rumble" = "Solo vibración";
-"ds_xinput.pad" = "El mando como controlador XInput";
-"config.ds_xinput_pad_note" = "Como controlador XInput, un juego que también lee el mando directamente lo ve dos veces. Desactiva Steam Input para el juego.";
+"ds_xinput.pad" = "El control como controlador XInput";
+"config.ds_xinput_pad_note" = "Como controlador XInput, un juego que también lee el control directamente lo ve dos veces. Desactiva Steam Input para el juego.";
 "config.ds_trigger_r2_label" = "Efecto del gatillo R2";
 "config.ds_trigger_l2_label" = "Efecto del gatillo L2";
 "config.ds_trigger_detail" = "Para juegos que no definen sus propios efectos de gatillo. Necesita un cable, o Mostrar un DualSense por Bluetooth como si estuviera conectado por cable.";
@@ -831,12 +831,12 @@
 "config.ds_trigger_replace_title" = "Usar estos efectos en lugar de los del juego";
 "config.ds_trigger_replace_desc" = "Cuando un juego define un efecto de gatillo, se usa el elegido en su lugar, en los momentos que pide el juego. Desactivado por omisión.";
 "config.ds_edge_title" = "Mostrar un DualSense Edge como DualSense";
-"config.ds_edge_desc" = "Para juegos que no conocen el Edge o que buscan la salida de audio del mando por su nombre. Desactivado por omisión.";
+"config.ds_edge_desc" = "Para juegos que no conocen el Edge o que buscan la salida de audio del control por su nombre. Desactivado por omisión.";
 "config.ds_ds4_title" = "Mostrar un DualSense como DualShock 4";
 "config.ds_ds4_desc" = "Para juegos cuyo soporte de PlayStation solo conoce el DualShock 4 (Mortal Kombat 11). Necesita un cable, o Bluetooth mostrado como cable. Desactivado por omisión.";
 "config.ds_rumble_improved_title" = "Vibración mejorada";
-"config.ds_rumble_improved_desc" = "Envía la vibración clásica de un juego como la vibración mejorada del mando, como la piden los juegos más nuevos. Activado por omisión.";
-"validation.env_prefix_only" = "“%@” solo se puede ajustar para todo el prefijo, en su Configuración: el controlador del mando y el juego la leen en programas distintos, y ambos deben ver el mismo valor.";
+"config.ds_rumble_improved_desc" = "Envía la vibración clásica de un juego como la vibración mejorada del control, como la piden los juegos más nuevos. Activado por omisión.";
+"validation.env_prefix_only" = "“%@” solo se puede ajustar para todo el prefijo, en su Configuración: el controlador del control y el juego la leen en programas distintos, y ambos deben ver el mismo valor.";
 "validation.env_prefix_only_vulkan" = "“%@” solo se puede ajustar para todo el prefijo, en su Configuración: todos los programas de un prefijo deben usar el mismo controlador de Vulkan.";
 
 /* OpenGL mediante Direct3D 9 (GLDirect), por programa */
@@ -871,9 +871,9 @@
 "tags.new_and_assign" = "Nueva etiqueta…";
 "tags.new_title" = "Nueva etiqueta";
 "tags.new_placeholder" = "Nombre de la etiqueta";
-"tags.add" = "Añadir";
+"tags.add" = "Agregar";
 "tags.done" = "OK";
-"tags.none_yet" = "Aún no hay etiquetas. Añade una para agrupar los prefijos a tu manera.";
+"tags.none_yet" = "Aún no hay etiquetas. Agrega una para agrupar los prefijos a tu manera.";
 "tags.used_by" = "%lld prefijos";
 "tags.used_by_single" = "1 prefijo";
 "tags.rename" = "Renombrar etiqueta…";
@@ -886,7 +886,7 @@
 "tags.move_up" = "Subir";
 "tags.move_down" = "Bajar";
 "tags.edit" = "Editar etiquetas";
-"tags.edit_help" = "Añade o quita etiquetas de este prefijo";
+"tags.edit_help" = "Agrega o quita etiquetas de este prefijo";
 "tags.more" = "+%lld";
 "tags.help_list" = "Etiquetas: %@";
 "tags.a11y_list" = "Etiquetas: %@";
@@ -982,8 +982,8 @@
 "profile.delete_title" = "¿Eliminar el perfil “%@”?";
 "profile.delete_msg" = "Los prefijos que lo usan conservan sus ajustes.";
 "profile.export_message" = "Guarda el perfil como archivo .finewine para compartirlo.";
-"profile.import_message" = "Elige archivos .finewine para añadir sus perfiles.";
-"profile.imported_title" = "Perfil añadido";
+"profile.import_message" = "Elige archivos .finewine para agregar sus perfiles.";
+"profile.imported_title" = "Perfil agregado";
 "profile.imported" = "“%@” ya es uno de tus perfiles. Elígelo al crear un prefijo o cambia un prefijo a él en su Configuración.";
 "profile.pill_changed" = "%@ (cambiado)";
 "profile.pill_help" = "El perfil desde el que se creó este prefijo o al que se cambió.";
@@ -1135,7 +1135,7 @@
 "config.runtime_upgrade_off_detail" = "No se ofrecen al abrir un programa.";
 "config.runtime_upgrade_ask_again" = "Volver a preguntar";
 
-/* Ventana principal: Inicio, barra lateral, barra de herramientas, paneles Herramientas/Añadir (rediseño 2026-12) */
+/* Ventana principal: Inicio, barra lateral, barra de herramientas, paneles Herramientas/Agregar (rediseño 2026-12) */
 "shell.home" = "Inicio";
 "shell.prefixes_section" = "Prefijos";
 "shell.layout" = "Disposición de prefijos";
@@ -1150,7 +1150,7 @@
 "shell.no_match_title" = "Ningún prefijo coincide";
 "shell.no_match_msg" = "Cambia o quita los filtros para ver más prefijos.";
 "shell.tools" = "Herramientas";
-"shell.add_new" = "Añadir";
+"shell.add_new" = "Agregar";
 "shell.tags" = "Etiquetas";
 "shell.section" = "Sección";
 "shell.search_home" = "Buscar en todos los programas";
@@ -1161,10 +1161,10 @@
 "shell.home_title" = "Todos los programas";
 "shell.home_count" = "Programas: %1$d · Prefijos: %2$d";
 "shell.home_empty_title" = "Aún no hay programas";
-"shell.home_empty_msg" = "Aquí aparecen los programas que instalas o añades a un prefijo, de todos los prefijos.";
+"shell.home_empty_msg" = "Aquí aparecen los programas que instalas o agregas a un prefijo, de todos los prefijos.";
 "shell.open_prefix" = "Abrir “%@”";
 "shell.tools_placeholder" = "Herramientas y mantenimiento de Wine";
-"shell.add_placeholder" = "Qué añadir";
+"shell.add_placeholder" = "Qué agregar";
 "shell.panel_prefix" = "Prefijo";
 "shell.panel_prefix_help" = "El prefijo al que se aplican estas opciones";
 "shell.add_prefix" = "Nuevo prefijo";
@@ -1179,7 +1179,7 @@
 "shell.show_exe" = "Mostrar programa en el Finder";
 "shell.play_help" = "Jugar a %@";
 "shell.config_general" = "General";
-"shell.config_input" = "Teclado y mandos";
+"shell.config_input" = "Teclado y controles";
 "shell.config_advanced" = "Avanzado";
 "shell.files_places" = "Lugares";
 "shell.files_count" = "Archivos: %d";
@@ -1216,7 +1216,7 @@
 "storage.open_folder" = "Abrir carpeta";
 
 /* La barra de menús del Mac */
-"menu_bar.add_new" = "Añadir…";
+"menu_bar.add_new" = "Agregar…";
 "menu_bar.find" = "Buscar…";
 "menu_bar.as_list" = "Prefijos como lista";
 "menu_bar.as_grid" = "Prefijos como cuadrícula";
@@ -1250,7 +1250,7 @@
 "crossover.apply_chain" = "Aplicar la cadena";
 "crossover.revert" = "Revertir";
 "crossover.hud_card" = "HUD de rendimiento de Metal";
-"crossover.hud_footnote" = "Añade MTL_HUD_ENABLED=1 a esta botella. Reinicia sus procesos de Wine después de cambiarlo.";
+"crossover.hud_footnote" = "Agrega MTL_HUD_ENABLED=1 a esta botella. Reinicia sus procesos de Wine después de cambiarlo.";
 "crossover.hud_enabled" = "HUD activado";
 "crossover.hud_disabled" = "HUD desactivado";
 "crossover.disable_hud" = "Desactivar HUD";
@@ -1373,8 +1373,8 @@
 
 /* Diagnóstico: instantánea de congelamiento (HangSnapshot) */
 "config.hang_card" = "Programa congelado";
-"config.hang_desc" = "Cuando un juego o programa deja de responder, toma una instantánea de congelamiento antes de forzar su cierre. FineWine pausa cada uno de sus hilos un momento, 20 veces, para ver qué código está ejecutando y qué lo llamó, y añade una muestra breve de macOS. El programa sigue en ejecución.";
-"config.hang_footnote" = "Se guarda en los registros de este prefijo y se muestra en el Finder; Recopilar registros añade las dos más recientes. Una instantánea lista los archivos del programa y las direcciones de código en las que estaba, nada de tus documentos.";
+"config.hang_desc" = "Cuando un juego o programa deja de responder, toma una instantánea de congelamiento antes de forzar su cierre. FineWine pausa cada uno de sus hilos un momento, 20 veces, para ver qué código está ejecutando y qué lo llamó, y agrega una muestra breve de macOS. El programa sigue en ejecución.";
+"config.hang_footnote" = "Se guarda en los registros de este prefijo y se muestra en el Finder; Recopilar registros agrega las dos más recientes. Una instantánea lista los archivos del programa y las direcciones de código en las que estaba, nada de tus documentos.";
 "config.hang_capture" = "Tomar instantánea de congelamiento";
 "config.hang_show" = "Mostrar instantáneas";
 "config.hang_not_running" = "No hay nada en ejecución en este prefijo. Toma la instantánea mientras el programa congelado siga abierto.";
@@ -1394,7 +1394,7 @@
 "config.ace_callbacks_title" = "Callbacks de kernel del antitrampas (ACE)";
 "config.ace_callbacks_desc" = "Llama a los callbacks que registra un controlador de Anti-Cheat Expert, como hace Windows. Arknights: Endfield lo necesita, y no hace nada en juegos sin ese controlador. Desactívalo si otro juego con ACE funciona peor con esto.";
 "editor.known_variables" = "Variables conocidas";
-"editor.known_variables_help" = "Añade una variable que el runtime entiende, con el valor que cambia su comportamiento por defecto.";
+"editor.known_variables_help" = "Agrega una variable que el runtime entiende, con el valor que cambia su comportamiento por defecto.";
 "env_known.group.emulator" = "Emulador x64";
 "env_known.group.compatibility" = "Compatibilidad";
 "env_known.group.display" = "Ventanas y pantallas";
@@ -1409,7 +1409,7 @@
 "env_known.WINE_HEAP_TOP_DOWN" = "1 asigna primero la memoria de las direcciones altas.";
 "env_known.WINE_DISABLE_SFN" = "1 desactiva los nombres de archivo cortos 8.3 (como PROGRA~1).";
 "env_known.FINEWINE_NO_REDIST_STANDIN" = "0 sustituye los instaladores de Visual C++ y DirectX de 32 bits por uno que no hace nada, en lugar de ejecutarlos.";
-"env_known.FINEWINE_CHROMIUM_FLAGS" = "Opciones para lanzadores web (Chromium, CEF). \"none\" no añade ninguna; por defecto se dibuja por software en el proceso principal.";
+"env_known.FINEWINE_CHROMIUM_FLAGS" = "Opciones para lanzadores web (Chromium, CEF). \"none\" no agrega ninguna; por defecto se dibuja por software en el proceso principal.";
 "env_known.FINEWINE_BREAK_JOIN_DEADLOCK" = "0 desactiva el arreglo para un hilo que espera un bloqueo que tiene quien lo espera a él (el congelamiento al salir de The Division).";
 "env_known.FINEWINE_DUALSTACK_IPV4_OPTIONS" = "0 desactiva las opciones de socket IPv4 en sockets IPv6.";
 "env_known.WINE_IGNORE_STARTUP_SHOW_WINDOW" = "1 ignora el estado de ventana con el que se abrió un programa, para juegos que se abren minimizados u ocultos desde un lanzador.";

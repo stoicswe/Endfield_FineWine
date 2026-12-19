@@ -32,8 +32,8 @@
 "content.gptk.title" = "GPTK de Apple";
 "content.gptk.keep_bundled" = "Mantener el D3DMetal incluido en CrossOver";
 "content.gptk.download" = "Descargar…";
-"content.gptk.hint.v4" = "Reemplaza el D3DMetal %1$@ de CrossOver por %2$@. D3DMetal 4 añade las funciones de Metal 4 / MetalFX (DLSS y generación de fotogramas).";
-"content.gptk.hint.older" = "Seleccionado: %1$@. Nota: solo GPTK4 (D3DMetal 4.x) añade las funciones de Metal 4 / MetalFX, y esta parece una versión anterior.";
+"content.gptk.hint.v4" = "Reemplaza el D3DMetal %1$@ de CrossOver por %2$@. D3DMetal 4 agrega las funciones de Metal 4 / MetalFX (DLSS y generación de fotogramas).";
+"content.gptk.hint.older" = "Seleccionado: %1$@. Nota: solo GPTK4 (D3DMetal 4.x) agrega las funciones de Metal 4 / MetalFX, y esta parece una versión anterior.";
 "content.gptk.hint.not_found" = "Monta el DMG “Evaluation environment for Windows games …” de Apple y pulsa Volver a buscar, o usa Elegir… para seleccionar la carpeta redist/lib/external. Esta app no incluye ni redistribuye el GPTK de Apple.";
 "content.gptk.hint.not_bundled" = "El GPTK de Apple no viene incluido: la app solo instala la copia que tú le des.";
 "content.payload_missing" = "Esta compilación del parcheador no trae los módulos (Wine + MoltenVK). Vuelve a compilarla con patcher-app/scripts/build-app.sh después de scripts/build-wine.sh all y scripts/build-moltenvk.sh all.";
@@ -117,7 +117,7 @@
 "bottle.alias.recreate" = "Volver a crear el acceso directo";
 "bottle.gptk.title" = "Actualizar a GPTK4 / D3DMetal 4";
 "bottle.gptk.upgrade_btn" = "Instalar GPTK4 en esta copia";
-"bottle.gptk.desc" = "Reemplaza el D3DMetal de la copia parcheada por el del GPTK4 de Apple, lo que añade compatibilidad con Metal 4 / MetalFX.";
+"bottle.gptk.desc" = "Reemplaza el D3DMetal de la copia parcheada por el del GPTK4 de Apple, lo que agrega compatibilidad con Metal 4 / MetalFX.";
 
 /* Backends */
 "backend.d3dmetal" = "D3DMetal (recomendado)";
