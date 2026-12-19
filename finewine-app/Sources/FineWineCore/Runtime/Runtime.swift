@@ -133,7 +133,8 @@ public struct RuntimeManifest: Codable, Equatable, Sendable {
     public var built: String?
     /// What it was built from, for people reading log bundles: FineWine's build writes the
     /// commit and the newest runtime patch (`FineWine 1fce10b, runtime patches to 0145`). The id
-    /// stays the same from one nightly build to the next; this does not. Not read otherwise.
+    /// stays the same from one nightly build to the next; this does not. Otherwise only read by
+    /// `PrefixHealth`, for whether a known fix is in.
     public var source: String?
 
     /// `built` as a date, when it is there and readable.
