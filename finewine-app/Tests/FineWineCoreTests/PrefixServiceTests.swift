@@ -457,7 +457,7 @@ final class PrefixServiceTests: XCTestCase {
     }
 
     func testForceShutDownKillsWhatTheServerLeftBehind() throws {
-        var f = Fixture()
+        let f = Fixture()
         let prefix = try f.service.createPrefix(name: "Stuck", runtime: f.runtime)
         let other = try f.service.createPrefix(name: "Stuck 2", runtime: f.runtime)
         f.runner.ran.removeAll()
