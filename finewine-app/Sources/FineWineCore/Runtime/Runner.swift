@@ -517,11 +517,17 @@ public struct RunnerClient: Sendable {
                       onLine: (@Sendable (String) -> Void)? = nil,
                       onExit: @escaping @Sendable (RunnerOutcome) -> Void) throws -> Int32 {
         let fm = FileManager.default
-        try fm.createDirectory(at: log.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let normalizedLog = log.standardizedFileURL
+        let logName = normalizedLog.lastPathComponent
+        guard !logName.isEmpty, logName != ".", logName != ".." else {
+            throw FineWineError(tr("error.step_failed", log.lastPathComponent, EINVAL))
+        }
+        let logDirectory = normalizedLog.deletingLastPathComponent().standardizedFileURL
+        try fm.createDirectory(at: logDirectory, withIntermediateDirectories: true)
         if let result { try? fm.removeItem(at: result) }
         // Both the runner's stdout and FineWine's copy of its stderr append to the one file.
-        let fd = open(log.path, O_WRONLY | O_CREAT | O_TRUNC | O_APPEND | O_CLOEXEC, 0o644)
-        guard fd >= 0 else { throw FineWineError(tr("error.step_failed", log.lastPathComponent, Int(errno))) }
+        let fd = open(normalizedLog.path, O_WRONLY | O_CREAT | O_TRUNC | O_APPEND | O_CLOEXEC, 0o644)
+        guard fd >= 0 else { throw FineWineError(tr("error.step_failed", normalizedLog.lastPathComponent, Int(errno))) }
         let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
         let header = notes + ["FineWine: \(executable.path) " + arguments.map(Self.quoted).joined(separator: " ")]
         try? handle.write(contentsOf: Data((header.joined(separator: "\n") + "\n").utf8))
