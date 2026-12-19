@@ -53,19 +53,41 @@ final class LaunchPlannerTests: XCTestCase {
         XCTAssertTrue(f.planner(base: [:]).environment()["PATH"]!.hasSuffix(":/usr/bin:/bin"))
     }
 
-    func testGraphicsBackendFromTheRuntimeManifest() {
-        var f = Fixture(graphics: ["dxmt": GraphicsBackendSpec(dllPath: "lib/dxmt",
-                                                               overrides: ["dxgi": "n,b", "d3d11": "n,b"])])
-        var env = f.planner().environment()
-        XCTAssertEqual(env["WINEDLLPATH"], f.runtime.root.appendingPathComponent("lib/dxmt").path)
-        XCTAssertEqual(env["WINEDLLOVERRIDES"], "winemenubuilder.exe=d;d3d11=n,b;dxgi=n,b;" + defaultVisualCpp)
+    func testGraphicsBackendFromTheRuntimeManifest() throws {
+        let dxmt = GraphicsBackendSpec(dllPath: "lib/dxmt", overrides: ["dxgi": "n,b", "d3d11": "n,b"])
+        var f = Fixture(graphics: ["dxmt": dxmt, "dxvk-d3d9": Self.allDirect3D9["dxvk-d3d9"]!])
+        let program = Program(name: "Game", windowsPath: #"C:\Game\Game.exe"#)
+        let expectedEnvironment = f.planner().environment()
+        XCTAssertEqual(expectedEnvironment["WINEDLLPATH"], f.runtime.root.appendingPathComponent("lib/dxmt").path)
+        XCTAssertEqual(expectedEnvironment["WINEDLLOVERRIDES"], "winemenubuilder.exe=d;d3d11=n,b;dxgi=n,b;" + defaultVisualCpp)
+        XCTAssertEqual(expectedEnvironment["DXMT_ENABLE_NVEXT"], "1")
 
-        // A backend the runtime doesn't ship changes nothing.
+        // DXVK's Direct3D 9 entry does not satisfy a stored Direct3D 10/11 selection.
         f.prefix.metadata.settings.graphicsBackend = .dxvk
-        env = f.planner().environment()
-        XCTAssertNil(env["WINEDLLPATH"])
-        XCTAssertNil(f.planner().activeGraphicsSpec)
-        XCTAssertEqual(env["WINEDLLOVERRIDES"], "winemenubuilder.exe=d;" + defaultVisualCpp)
+        let fallback = try f.planner().plan(for: program)
+        XCTAssertEqual(f.planner().environment(), expectedEnvironment)
+        XCTAssertEqual(fallback.environment["WINEDLLPATH"], expectedEnvironment["WINEDLLPATH"])
+        XCTAssertEqual(f.planner().activeGraphicsSpec, dxmt)
+        XCTAssertTrue(fallback.notes.contains("FineWine: runtime R does not provide dxvk for Direct3D 10/11; using dxmt."))
+
+        // An explicit WineD3D selection must not be replaced by DXMT.
+        f.prefix.metadata.settings.graphicsBackend = .wined3d
+        let wineD3D = f.planner().environment()
+        XCTAssertNil(wineD3D["WINEDLLPATH"])
+        XCTAssertNil(wineD3D["DXMT_ENABLE_NVEXT"])
+        XCTAssertEqual(wineD3D["WINEDLLOVERRIDES"], "winemenubuilder.exe=d;" + defaultVisualCpp)
+    }
+
+    func testUnavailableDXMTFallsBackToWhatTheRuntimeProvides() throws {
+        let dxvk = GraphicsBackendSpec(dllPath: "lib/dxvk-d3d11", overrides: ["d3d11": "n,b"])
+        let custom = Fixture(graphics: ["dxvk": dxvk])
+        XCTAssertEqual(custom.planner().environment()["WINEDLLPATH"], custom.runtime.root.appendingPathComponent(dxvk.dllPath).path)
+        XCTAssertNil(custom.planner().environment()["DXMT_ENABLE_NVEXT"])
+
+        let plain = Fixture()
+        let plan = try plain.planner().plan(for: Program(name: "Game", windowsPath: #"C:\Game\Game.exe"#))
+        XCTAssertNil(plan.environment["WINEDLLPATH"])
+        XCTAssertTrue(plan.notes.contains("FineWine: runtime R does not provide dxmt for Direct3D 10/11; using wined3d."))
     }
 
     private static let allDirect3D9 = ["dxmt": GraphicsBackendSpec(dllPath: "lib/dxmt", overrides: [:]),
@@ -238,6 +260,8 @@ final class LaunchPlannerTests: XCTestCase {
         let f = Fixture()
         XCTAssertEqual(try f.planner().plan(for: WinebootAction.initialize).arguments, ["wineboot", "--init"])
         XCTAssertEqual(try f.planner().plan(for: WinebootAction.restart).arguments, ["wineboot", "--restart"])
+        XCTAssertEqual(try f.planner().plan(for: WinebootAction.shutdown).arguments,
+                       ["wineboot", "--shutdown", "--end-session"])
         // Setting a prefix up must not stop on Wine's Mono and Gecko download prompts.
         XCTAssertEqual(try f.planner().plan(for: WinebootAction.initialize).environment["WINEDLLOVERRIDES"],
                        "winemenubuilder.exe=d;" + defaultVisualCpp + ";mscoree=d;mshtml=d")

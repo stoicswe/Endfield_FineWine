@@ -23,8 +23,9 @@ final class SteamPlayTests: XCTestCase {
     }
 
     /// A runtime with the bridge's three files in it.
-    private func bridgedRuntime(_ sandbox: Sandbox) -> URL {
-        let runtime = sandbox.makeRuntime(manifest: RuntimeManifest(id: "bridged", name: "Bridged", version: "1", wineVersion: "11.21"))
+    private func bridgedRuntime(_ sandbox: Sandbox, graphics: [String: GraphicsBackendSpec] = [:]) -> URL {
+        let runtime = sandbox.makeRuntime(manifest: RuntimeManifest(id: "bridged", name: "Bridged", version: "1", wineVersion: "11.21",
+                                                                    graphics: graphics))
         for file in ["wine/lsteamclient.dll", "wine/lsteamclient.so", "steam/steam.exe", "steam/lsteamclient.dll"] {
             sandbox.write(file, to: runtime.appendingPathComponent("lib/steam-bridge/\(file)"))
         }
@@ -501,6 +502,9 @@ extension SteamPlayTests {
     }
 
     func testSteamSettingsApplyOnTopOfThePrefixAndWaitForAnIdlePrefix() {
+        let sandbox = Sandbox()
+        let runtime = WineRuntime(manifest: RuntimeManifest(id: "r", name: "R", version: "1", wineVersion: "11.21"),
+                                  root: sandbox.root, kind: .managed)
         var stored = PrefixSettings()
         stored.syncMode = .msync
         stored.vulkanDriver = .moltenvk
@@ -509,7 +513,7 @@ extension SteamPlayTests {
             ("FINEWINE_D3D12", "vkd3d-proton"), ("FINEWINE_RENDER_SCALE", "67%"), ("FINEWINE_GRAPHICS", "metal"),
             ("FINEWINE_DLSS", ""), ("FINEWINE_NOPE", "1"), ("FINEWINE_FULLSCREEN", "space"),
         ]
-        let idle = SteamGameSettings.apply(values, to: stored, prefixIsBusy: false)
+        let idle = SteamGameSettings.apply(values, to: stored, runtime: runtime, prefixIsBusy: false)
         XCTAssertTrue(idle.settings.metalHUD)
         XCTAssertEqual(idle.settings.syncMode, .standard)
         XCTAssertEqual(idle.settings.vulkanDriver, .kosmickrisp)
@@ -522,7 +526,7 @@ extension SteamPlayTests {
         XCTAssertTrue(idle.log.contains("FINEWINE_FULLSCREEN=space: the prefix has this already"))
 
         // with something running, the whole-prefix settings stay; the rest still apply
-        let busy = SteamGameSettings.apply(values, to: stored, prefixIsBusy: true)
+        let busy = SteamGameSettings.apply(values, to: stored, runtime: runtime, prefixIsBusy: true)
         XCTAssertEqual(busy.settings.syncMode, .msync)
         XCTAssertEqual(busy.settings.vulkanDriver, .moltenvk)
         XCTAssertTrue(busy.settings.metalHUD)
@@ -532,7 +536,8 @@ extension SteamPlayTests {
         var scaled = PrefixSettings()
         scaled.metalFXUpscaling = false
         scaled.renderSizeEnabled = true
-        let off = SteamGameSettings.apply([("FINEWINE_RENDER_SCALE", "off"), ("FINEWINE_METALFX", "1")], to: scaled, prefixIsBusy: false)
+        let off = SteamGameSettings.apply([("FINEWINE_RENDER_SCALE", "off"), ("FINEWINE_METALFX", "1")],
+                                          to: scaled, runtime: runtime, prefixIsBusy: false)
         XCTAssertNil(off.settings.effectiveRenderScale)
         XCTAssertTrue(off.settings.metalFXUpscaling)
     }
@@ -540,7 +545,10 @@ extension SteamPlayTests {
     func testASteamLaunchUsesItsSettingsWithoutChangingThePrefix() throws {
         let sandbox = Sandbox()
         let store = RuntimeStore(paths: sandbox.paths, bundledRoot: nil)
-        _ = try store.installManaged(from: bridgedRuntime(sandbox))
+        let runtime = try store.installManaged(from: bridgedRuntime(sandbox, graphics: [
+            "dxmt": GraphicsBackendSpec(dllPath: "lib/dxmt", overrides: ["d3d11": "n,b"]),
+            "dxvk-d3d9": GraphicsBackendSpec(dllPath: "lib/dxvk", overrides: [:]),
+        ]))
         var service = PrefixService(paths: sandbox.paths, runner: EndingRunner(), runtimes: store)
         let processes = LockedBox<[Int32]>([])
         service.findProcesses = { _ in processes.get() }
@@ -548,7 +556,7 @@ extension SteamPlayTests {
         let game = client.root.appendingPathComponent("steamapps/common/Game/Game.exe")
         sandbox.write("MZ", to: game)
         let env = ["SteamAppId": "77", "STEAM_COMPAT_INSTALL_PATH": game.deletingLastPathComponent().path,
-                   "FINEWINE_HUD": "1", "FINEWINE_SYNC": "standard"]
+                   "FINEWINE_HUD": "1", "FINEWINE_SYNC": "standard", "FINEWINE_GRAPHICS": "dxvk"]
         // Steam's own arguments for the game (and the user's after %command%) reach it in order
         let run = try XCTUnwrap(SteamRun.parse(arguments: ["waitforexitandrun", game.path, "-applaunch", "FINEWINE_DLSS=0",
                                                            "-screen-width", "1920", "+connect", "a=b"], environment: env))
@@ -557,12 +565,16 @@ extension SteamPlayTests {
         XCTAssertEqual(prefix.metadata.settings.syncMode, .msync)
 
         let lines = LockedBox<[String]>([])
-        let launched = service.steamLaunchPrefix(prefix, values: run.settingValues) { line in lines.update { $0.append(line) } }
+        let launched = service.steamLaunchPrefix(prefix, values: run.settingValues, runtime: runtime) { line in
+            lines.update { $0.append(line) }
+        }
         let plan = try service.steamLaunchPlan(for: run, program: program, in: launched)
         XCTAssertEqual(plan.environment["FINEWINE_METAL_HUD"], "1")
         XCTAssertNil(plan.environment["WINEMSYNC"], "MSync off for this launch")
         XCTAssertEqual(Array(plan.arguments.suffix(5)), ["-applaunch", "-screen-width", "1920", "+connect", "a=b"])
-        XCTAssertEqual(lines.get().count, 3)
+        XCTAssertTrue(lines.get().contains("Steam setting FINEWINE_GRAPHICS=dxvk: ignored, runtime Bridged does not provide it for Direct3D 10/11; using dxmt"))
+        XCTAssertTrue(plan.environment["WINEDLLPATH"]?.hasPrefix(runtime.root.appendingPathComponent("lib/dxmt").path + ":") == true)
+        XCTAssertTrue(plan.environment["WINEDLLOVERRIDES"]?.contains("d3d11=n,b") == true)
         // nothing was saved
         let reread = try XCTUnwrap(service.steamPrefix(appID: "77"))
         XCTAssertFalse(reread.metadata.settings.metalHUD)
@@ -570,9 +582,32 @@ extension SteamPlayTests {
 
         // something already running in the prefix: MSync stays as the prefix has it
         processes.set([42])
-        let busy = service.steamLaunchPrefix(prefix, values: run.settingValues, log: nil)
+        let busy = service.steamLaunchPrefix(prefix, values: run.settingValues, runtime: runtime, log: nil)
         XCTAssertEqual(busy.metadata.settings.syncMode, .msync)
         XCTAssertTrue(busy.metadata.settings.metalHUD)
+    }
+
+    func testSteamGraphicsOverridesRespectTheRuntimeAndKeepTheStoredChoice() {
+        let sandbox = Sandbox()
+        let runtime = WineRuntime(manifest: RuntimeManifest(id: "r", name: "Custom", version: "1", wineVersion: "11.21", graphics: [
+            "dxmt": GraphicsBackendSpec(dllPath: "lib/dxmt", overrides: [:]),
+            "dxvk": GraphicsBackendSpec(dllPath: "lib/dxvk-d3d11", overrides: ["d3d11": "n,b"]),
+        ]), root: sandbox.root, kind: .managed)
+        var stored = PrefixSettings()
+        stored.graphicsBackend = .wined3d
+        func apply(_ value: String) -> SteamGameSettings.Outcome {
+            SteamGameSettings.apply([("FINEWINE_GRAPHICS", value)], to: stored, runtime: runtime, prefixIsBusy: false)
+        }
+        let rejected = apply("d3dmetal")
+        XCTAssertEqual(rejected.settings.graphicsBackend, .wined3d)
+        XCTAssertEqual(rejected.log, ["FINEWINE_GRAPHICS=d3dmetal: ignored, D3DMetal is not a FineWine runtime backend; using wined3d for Direct3D 10/11"])
+
+        let accepted = apply("dxvk")
+        XCTAssertEqual(accepted.log, ["FINEWINE_GRAPHICS=dxvk: applied for this launch"])
+        let prefix = Prefix(metadata: PrefixMetadata(name: "P", runtimeID: runtime.id, settings: accepted.settings),
+                            directory: sandbox.root)
+        XCTAssertEqual(LaunchPlanner(runtime: runtime, prefix: prefix).environment()["WINEDLLPATH"],
+                       runtime.root.appendingPathComponent("lib/dxvk-d3d11").path)
     }
 
     func testNotProtonGetsAPluginFileItAccepts() throws {

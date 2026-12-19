@@ -349,7 +349,7 @@
 "config.debug_logging_title" = "调试日志";
 "config.debug_logging_desc" = "用于查明游戏为何失败。Wine、图形层、Vulkan 驱动和模拟器会把错误以及当时在做的事情，写入每次启动各自的日志文件夹（位于启动日志旁边）。“收集日志用于问题反馈”会加入这些日志，以及上次会话中 macOS 的 GPU 消息。游戏的加载或运行可能会稍慢一些，查完后请关闭。你在上方填写的 Wine 调试通道会保留。";
 "config.msync_note" = "MSync 需要支持此特性的运行时编译版（FineWine 官方运行时已内置）。修改此项前请先关闭运行中的程序。";
-"config.graphics_note" = "“%@” 不包含 %@，在切换到包含它的运行时之前，程序将自动回退使用 WineD3D。";
+"config.graphics_note" = "“%@” 不提供用于 Direct3D 10/11 的 %@。程序将改用 %@。";
 "config.changes_running" = "改动将在随后启动的程序中生效。当前运行中的程序保持原有设置。";
 "config.changes_pending" = "你有未应用的设置更改。";
 "config.settings_applied" = "设置已应用。";
@@ -468,7 +468,8 @@
 "d3d12backend.vkd3d_proton" = "vkd3d-proton";
 "d3d12backend.vkd3d_desc" = "Wine 自带的 Direct3D 12。使用 MoltenVK 时的默认选项。";
 "d3d12backend.vkd3d_proton_desc" = "Proton 的 Direct3D 12，适用于 Wine 自带的 vkd3d 无法启动的较新游戏（游戏可能提示 GPU 不支持 Shader Model 6.5 或 resource binding tier 3）。仅用于 64 位程序；32 位程序仍使用 Wine 自带的 vkd3d。这是新方式，如果游戏画面异常或无法启动，请改选另一种。";
-"backend.scope_note" = "选择 Direct3D 9、10 和 11 的渲染后端。Direct3D 12 与 Vulkan 始终可用，经由下方所选的 Vulkan 驱动。";
+"backend.scope_note" = "选择 Direct3D 10 和 11 的渲染后端。Direct3D 9 及更早版本有单独的设置。Direct3D 12 和 Vulkan 使用前缀的 Vulkan 驱动。";
+"steamsettings.graphics_runtime_note" = "游戏的运行时必须为 Direct3D 10/11 提供所选后端。仅提供 Direct3D 9 版 DXVK 的运行时不支持此处的 DXVK 选项。选择不可用的后端不会改变前缀设置。";
 
 /* Full Screen Modes */
 "fullscreen.space" = "Mac 原生全屏 (独立 Space 空间)";

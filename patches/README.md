@@ -49,7 +49,7 @@ directory. Details and authorship: [Licence and provenance](#licence-and-provena
 | `x64/stage2-dwproton` | 41 (`misc` 4, `em-backports` 17, `ace-core` 20) | same | same | Patcher, x64 |
 | `x64/moltenvk` | 7 + 1 SPIRV-Cross | MoltenVK v1.4.2 | `scripts/build-moltenvk.sh` | Patcher (x64 and ARM payloads) and FineWine |
 | `ARM` | 17 (`stage1-macos` 7, `stage2-dwproton/ace-core` 6, `misc` 4) + `winemac-shim/fwalpha.m` | Wine 11.21 | `scripts/build-wine-arm.sh apply` | Patcher, ARM; also the base of FineWine's runtime |
-| `runtime` | 152 | Wine 12.0-rc1, after `ARM` | `scripts/build-finewine-runtime.sh apply` | FineWine |
+| `runtime` | 154 | Wine 12.0-rc1, after `ARM` | `scripts/build-finewine-runtime.sh apply` | FineWine |
 | `fex` | 17 | FEX-2612 | `scripts/build-fex.sh` | FineWine |
 | `dxmt` | 20 + meson cross file | DXMT (`DXMT_COMMIT`) | `scripts/build-dxmt.sh` | FineWine |
 | `dxvk` | 3 | DXVK 1.10.3 from CrossOver's source archive | `scripts/build-dxvk.sh` | FineWine |
@@ -515,7 +515,9 @@ Doc numbers below refer to [`docs/project-information/`](../docs/project-informa
 | `0145` | a program's bundle starts with FineWine's icon | FineWine |
 | `0146` | a program macOS leaves inactive activates itself once | FineWine |
 | `0147` | each program's bundle has its own identifier and starts with its own icon | FineWine |
-| `0155` | stop an ARM64EC exception search that repeats the same leaf frame | FineWine |
+| `0155-arm64ec` | supply exit thunks for implicit C runtime calls in nine Wine modules (doc 61) | FineWine |
+| `0155-ntdll` | stop an ARM64EC exception search that repeats the same leaf frame | FineWine |
+| `0156` | start fixed low-address x64 MinGW executables with recognizable startup tables | FineWine |
 
 Not in the folder: `0089` (never used), `0104` and `0125` (dropped, upstream in Wine 12).
 
@@ -1258,6 +1260,10 @@ input-method ones:
   an icon the program set itself (0032) stays. winemac re-registers a changed bundle with
   LaunchServices at start-up (`FINEWINE_BUNDLE_CHANGED`). Checked with a test program: macOS
   registers the running process under the new identifier; Screen Time itself not yet looked at.
+- `0155-arm64ec-exit-thunks-for-the-c-runtime-calls-the-compiler-makes-on-its-own.patch`:
+  nine Wine modules need exit thunks when an implicit call goes to Microsoft's x64 code.
+  `vcruntime140_1` needs only `memmove` and the SEH handler. The nine rebuilt DLLs kept
+  their 3.5.1 imports and passed the Visual C++ thunk check (doc 61).
 - `0155-ntdll-arm64ec-stop-a-stalled-leaf-unwind-in-exception-search.patch`: after a stack
   overflow, the ARM64EC exception search spent two minutes unwinding the same frame. For a
   return address Wine looks up the preceding instruction, but a leaf with no unwind entry
@@ -1265,6 +1271,11 @@ input-method ones:
   stay unchanged on such a return, stop the search with the original exception unhandled.
   This stops the spin, not the preceding stack overflow. `tests/test-arm64ec-unwind.py`
   runs the search from the patched Wine source with a bounded, scripted unwinder.
+- `0156-ntdll-rebase-fixed-low-x64-mingw-images.patch`: some x64 MinGW launchers use
+  RIP-relative code but their startup tables need addresses below 4 GB, unavailable on
+  Apple silicon. Wine adjusts the tables in its private mapping, not the file. This needs
+  GNU ld's recognizable reference, TLS and constructor tables; it cannot recover arbitrary
+  missing relocations. Checked by `tests/runtime/fixed-x64.c` with MinGW GCC.
 
 Dropped in the move to Wine 12.0-rc1 because upstream has them (doc 54): `0104` (msi: x64 custom
 actions in an x64/ARM64EC custom action server on ARM64; upstream a1e2ee08) and `0125` (win32u:
@@ -1278,6 +1289,11 @@ Applied by `scripts/build-fex.sh` to FEX at the commit pinned in `finewine-sourc
 and its WOW64 build (for 32-bit programs) as `xtajit.dll`. All are FineWine's own local patches:
 FEX does not accept AI-written code, so none is sent upstream. Moving FEX: test the new build in
 a private prefix first ([53-fex-2612-update.md](../docs/project-information/53-fex-2612-update.md)).
+
+Both Windows builds use the ordinary calling convention for fallback helpers. The pinned
+compiler's `preserve_all` code overwrote a saved register in x87 sine and cosine, corrupting
+loop indices in x64 programs. `tests/runtime/x87-precision.c` checks the index and the result
+in both precision modes.
 
 | Patch | What it does |
 |---|---|

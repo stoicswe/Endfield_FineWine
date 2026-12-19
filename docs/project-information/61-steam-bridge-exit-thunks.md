@@ -4,11 +4,9 @@ Games started from Steam through FineWine's tool crashed in the bridge's `steam.
 Steam's install scripts had put Microsoft's Visual C++ 2015-2022 libraries in the prefix.
 
 > [!NOTE]
-> **Status (2026-12-18):** the bridge's fix (`steam-helper/ec_exit_thunks.c` and its build check) is
-> committed in `a29c1da`. The same gap in Wine's own modules is fixed by runtime patch 0155, with a
-> check in the runtime build (uncommitted). Both were tried in a scratch prefix holding Microsoft's
-> x64 libraries, on a copy of the local runtime with the nine rebuilt modules swapped in. Not yet in
-> a runtime release and not tried through Steam.
+> **Status (2026-12-19):** PR #173 fixed the Steam helper and nine Wine modules. The x64
+> mixed-runtime probe passed in a fresh prefix on a copy of 3.5.1 with the nine rebuilt DLLs.
+> This check did not start Steam or a game.
 
 ## What happened
 
@@ -113,17 +111,29 @@ with `WINE_EXIT_THUNKS_SEH`, `__CxxFrameHandler3` and `_purecall` with `WINE_EXI
 is marked `no_builtin`, so the calls stay calls and clang emits their exit thunks, and a
 `#pragma comment(linker, "/include:__wine_exit_thunks")` keeps it in the link. Each of the nine
 modules gets an `exit_thunks.c` that includes it (`dlls/msvcp90/exit_thunks.c` serves the whole
-`msvcp` family through `PARENTSRC`, with SEH from `_MSVCP_VER` 100). Each switch adds imports, so a
-module only names what it already imports.
+`msvcp` family through `PARENTSRC`, with SEH from `_MSVCP_VER` 100). Of the three memory functions,
+`vcruntime140_1` imports only `memmove`. It defines `WINE_EXIT_THUNKS_MEMMOVE_ONLY` to avoid
+adding `memcpy` and `memset` to its import table. It still needs `__C_specific_handler`.
 
 **The check:** `scripts/lib/check-exit-thunks.py` lists a module's empty exit thunks, naming each by
 the import address table slot it loads (thunks after the first in a run have no symbol of their
 own). `build-steam-bridge.sh` refuses a `steam.exe` with any. `build-finewine-runtime.sh` refuses
 a runtime where a module calls a Visual C++ runtime (`vcruntime140*`, `msvcp140*`, `concrt140`,
 `vccorlib140`, `vcomp140`, `msvcp`/`msvcr` 80-120) through one; it reads only the modules that
-import from those, about 25 s.
+import from those, about 25 s. The checker skips import archives in the runtime directory, but
+reports unreadable images and failed LLVM commands on stderr and exits 2. Run
+`python3 -I tests/test-arm64ec-thunks.py` to exercise both build modes without LLVM.
 
 **Checked:**
+
+- Compared the imports of the nine rebuilt DLLs with 3.5.1 using `llvm-readobj --coff-imports`.
+  The original PR #173 build added `vcruntime140!memcpy` and `vcruntime140!memset` to
+  `vcruntime140_1`; with the memory calls limited to `memmove` there, all nine import lists match.
+- To repeat the x64 string-copy check, run
+  `bash tests/runtime/mixed-vcruntime.sh <runtime-dir> <path-to-vcruntime140.dll>` with a trusted
+  local Microsoft x64 or x64-compatible ARM64X DLL. Only the temporary prefix forces native
+  `vcruntime140` and built-in `msvcp140`. The probe verified the loaded pair and printed
+  `mixed-vcruntime: ok` both before and after narrowing the imports.
 
 - The nine rebuilt modules have no empty exit thunk left at all. The check lists the 32 in the
   current local runtime and none in the copy with the rebuilt modules.

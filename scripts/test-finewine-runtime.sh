@@ -16,6 +16,8 @@
 #      (tests/runtime/precise-pages.c)
 #   4d. never runs x86 code in its old form after a program rewrote it without notice
 #      (tests/runtime/code-rewrite-silent.c)
+#   4e. with FINEWINE_TEST_VCRUNTIME140=/path/to/vcruntime140.dll, loads Wine's msvcp140 with
+#      Microsoft's local x64 vcruntime140 in a separate prefix (tests/runtime/mixed-vcruntime.sh)
 #   5. creates a Vulkan device and renders with Direct3D 12, both through MoltenVK, from ARM64 and
 #      x64, with and without DXMT selected (tests/runtime/vulkan-device.c, d3d12-clear.c)
 #   5a. builds acceleration structures (in command buffers and on the host), compacts, serializes
@@ -100,6 +102,13 @@ else
   fail "ARM64EC exception search (requires the patched Wine tree in $SRC)"
 fi
 
+# Exercise the exit thunk checker without a local LLVM installation or a native DLL.
+if python3 -I "$REPO/tests/test-arm64ec-thunks.py" >"$WORK/thunks.log" 2>&1; then
+  pass "ARM64EC exit thunk checker detects missing thunks and unreadable input"
+else
+  fail "ARM64EC exit thunk checker"; tail -n 20 "$WORK/thunks.log"
+fi
+
 export WINEPREFIX="$WORK/pfx1"
 if "$RT/bin/wine" wineboot --init </dev/null >"$WORK/boot.log" 2>&1 && [ -f "$WINEPREFIX/.update-timestamp" ]; then
   pass "creates a prefix"
@@ -165,6 +174,17 @@ else
   fail "could not build tests/runtime/native-thread-fault.c"; tail -n 3 "$WORK/ntf-build.log"
 fi
 
+# Run this opt-in check even if the other x64 tests would be skipped.
+if [ -n "${FINEWINE_TEST_VCRUNTIME140:-}" ]; then
+  if bash "$REPO/tests/runtime/mixed-vcruntime.sh" "$RT" "$FINEWINE_TEST_VCRUNTIME140"; then
+    pass "x64: Wine's msvcp140 loads and copies a string with native vcruntime140"
+  else
+    fail "x64: builtin msvcp140 with native vcruntime140"
+  fi
+else
+  echo "  - mixed VC++ check skipped: set FINEWINE_TEST_VCRUNTIME140 to Microsoft's local x64 vcruntime140.dll"
+fi
+
 # x64 programs, translated by FEX. Needs FEX in the runtime (scripts/build-fex.sh) and the
 # llvm-mingw compiler it downloads, to build the two x64 test programs.
 MINGW="$REPO/build/llvm-mingw/bin/x86_64-w64-mingw32-clang"
@@ -183,6 +203,21 @@ else
       *) fail "x64 stress test:"; echo "$out" | grep -v ': ok$' | tail -n 6 ;; esac
   else
     fail "could not build the x64 test programs"; tail -n 3 "$WORK/x64-build.log"
+  fi
+  # GNU ld lays out MinGW's CRT and .refptr tables differently from llvm-mingw's lld.
+  if command -v x86_64-w64-mingw32-gcc >/dev/null; then
+    if x86_64-w64-mingw32-gcc -O1 -s -Wl,--image-base,0x600000,--disable-dynamicbase,--disable-reloc-section \
+        -o "$WORK/fixed-x64.exe" "$REPO/tests/runtime/fixed-x64.c" >"$WORK/fixed-x64-build.log" 2>&1; then
+      if out=$("$RT/bin/wine" "$WORK/fixed-x64.exe" </dev/null 2>"$WORK/fixed-x64.log") && [[ "$out" == *"fixed-x64: ok"* ]]; then
+        pass "fixed low x64 MinGW image: TLS, constructors, ordinary data and destructors"
+      else
+        fail "fixed low x64 image: $out"; tail -n 3 "$WORK/fixed-x64.log"
+      fi
+    else
+      fail "could not build tests/runtime/fixed-x64.c"; tail -n 3 "$WORK/fixed-x64-build.log"
+    fi
+  else
+    echo "  - fixed low x64 image skipped: no x86_64-w64-mingw32-gcc"
   fi
   # Memory handed back and taken again reads as zeroes, 4K page by 4K page, though the Mac's
   # pages are 16K. Chromium's JavaScript engine crashes without it.

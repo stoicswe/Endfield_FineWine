@@ -122,9 +122,20 @@ public struct LaunchPlanner {
         return wine
     }
 
-    /// The graphics backend the prefix asks for, if this runtime ships it.
+    private var activeGraphicsBackend: GraphicsBackend {
+        runtime.effectiveGraphicsBackend(for: prefix.metadata.settings.graphicsBackend)
+    }
+
+    /// The runtime entry in use for Direct3D 10/11; nil for WineD3D.
     public var activeGraphicsSpec: GraphicsBackendSpec? {
-        runtime.graphicsSpec(for: prefix.metadata.settings.graphicsBackend)
+        runtime.graphicsSpec(for: activeGraphicsBackend)
+    }
+
+    private var graphicsFallbackNotes: [String] {
+        let requested = prefix.metadata.settings.graphicsBackend
+        let active = activeGraphicsBackend
+        guard requested != active else { return [] }
+        return ["FineWine: runtime \(runtime.name) does not provide \(requested.rawValue) for Direct3D 10/11; using \(active.rawValue)."]
     }
 
     // MARK: Vulkan driver and Direct3D 12 backend
@@ -296,9 +307,11 @@ public struct LaunchPlanner {
         // of a key, so theirs wins. As with every other variable, the program's replaces the
         // prefix's rather than adding to it.
         var userMtld3dConfig: String?
-        for (name, value) in prefix.metadata.settings.environmentVariables(supporting: runtime.capabilities,
-                                                                           vulkanDriver: vulkan.driver,
-                                                                           kosmicKrispTakesDLSS: runtime.kosmicKrispTakesMetalFXRequests)
+        var settings = prefix.metadata.settings
+        settings.graphicsBackend = activeGraphicsBackend
+        for (name, value) in settings.environmentVariables(supporting: runtime.capabilities,
+                                                          vulkanDriver: vulkan.driver,
+                                                          kosmicKrispTakesDLSS: runtime.kosmicKrispTakesMetalFXRequests)
             + extra.map({ ($0.name, $0.value) }) {
             guard EnvironmentVariable.isValidName(name) else { continue }
             if name == "WINEDLLOVERRIDES" { userOverrides = value }
@@ -756,7 +769,7 @@ public struct LaunchPlanner {
             "FineWine: left out \($0) from this program's variables: it is set for the whole prefix only (its Configuration)."
         }
         var (env, droppedDLSS) = environmentAndDLSSDrop(extra: variables.kept)
-        notes += vulkanChoice().notes
+        notes += vulkanChoice().notes + graphicsFallbackNotes
         if usesGLDirect(program) {
             addGLDirectEnvironment(to: &env)
             notes.append("FineWine: OpenGL through Direct3D 9 (GLDirect) with DXVK")
@@ -821,12 +834,12 @@ public struct LaunchPlanner {
         let isInstallerPackage = url.pathExtension.lowercased() == "msi"
         let command = isInstallerPackage ? ["msiexec", "/i", url.path] : [url.path]
         return LaunchPlan(executable: try wine(), arguments: command + arguments,
-                          environment: environment(), workingDirectory: url.deletingLastPathComponent())
+                          environment: environment(), workingDirectory: url.deletingLastPathComponent(), notes: graphicsFallbackNotes)
     }
 
     public func plan(for tool: WineTool) throws -> LaunchPlan {
         LaunchPlan(executable: try wine(), arguments: tool.wineArguments,
-                   environment: environment(), workingDirectory: prefix.directory)
+                   environment: environment(), workingDirectory: prefix.directory, notes: graphicsFallbackNotes)
     }
 
     /// The DLLs turned off while Wine sets a prefix up or brings it up to date, so that it does
@@ -851,6 +864,9 @@ public struct LaunchPlanner {
         // ignores the variable). Updates of an existing prefix still show it.
         if action == .initialize { env[Self.winebootWaitVariable] = "0" }
         var arguments = ["wineboot", action.rawValue]
+        // On its own --shutdown only tells wineboot not to boot Windows again. The
+        // end-session flag sends WM_QUERYENDSESSION and WM_ENDSESSION to the windows.
+        if action == .shutdown { arguments.append("--end-session") }
         if action == .initialize, let setup = runtime.manifest.prefixSetup, !setup.isEmpty {
             arguments = setup.map { runtime.expand($0, prefix: prefix.directory) }
         }

@@ -462,8 +462,20 @@ public struct WineRuntime: Equatable, Identifiable, Sendable {
 
     public var isUsable: Bool { problems().isEmpty }
 
+    /// The Direct3D 10/11 entry. The separate `dxvk-d3d9` entry does not provide this DXVK backend.
     public func graphicsSpec(for backend: GraphicsBackend) -> GraphicsBackendSpec? {
-        manifest.graphics[backend.rawValue]
+        backend == .wined3d ? nil : manifest.graphics[backend.rawValue]
+    }
+
+    public func offersGraphicsBackend(_ backend: GraphicsBackend) -> Bool {
+        backend == .wined3d || graphicsSpec(for: backend) != nil
+    }
+
+    /// Keep the selected backend if available; otherwise prefer DXMT, then DXVK, then Wine's own.
+    public func effectiveGraphicsBackend(for backend: GraphicsBackend) -> GraphicsBackend {
+        if offersGraphicsBackend(backend) { return backend }
+        if offersGraphicsBackend(.dxmt) { return .dxmt }
+        return offersGraphicsBackend(.dxvk) ? .dxvk : .wined3d
     }
 
     /// The entry of `runtime.json`'s graphics list for DXVK's Direct3D 9 (scripts/build-dxvk.sh).
