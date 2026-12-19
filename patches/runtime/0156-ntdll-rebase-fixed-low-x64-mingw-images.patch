@@ -1,0 +1,183 @@
+ntdll: rebase fixed low-address x64 MinGW startup tables on Apple silicon
+
+The host reserves the first 4 GiB. Some GNU ld executables use RIP-relative
+code but have no base relocations for the absolute pointers in their CRT.
+Recognize the linked startup tables before changing the private mapping.
+Leave unrecognized images on the usual loader path.
+
+Test: tests/runtime/fixed-x64.c
+
+diff --git a/dlls/ntdll/unix/virtual.c b/dlls/ntdll/unix/virtual.c
+--- a/dlls/ntdll/unix/virtual.c
++++ b/dlls/ntdll/unix/virtual.c
+@@ -3367,6 +3367,140 @@
+ }
+ 
+ 
++#if defined(__APPLE__) && defined(__aarch64__)
++/* GNU ld's x64 MinGW startup code is RIP-relative, but its .refptr cells, CRT and
++ * TLS tables hold VAs. Recognize those tables together, not arbitrary words in
++ * the image. A stripped image has no general way to tell integers from pointers. */
++static BOOL in_section( const IMAGE_SECTION_HEADER *sec, ULONGLONG rva, SIZE_T len )
++{
++    ULONG size = min( sec->Misc.VirtualSize, sec->SizeOfRawData );
++
++    return len <= size && rva - sec->VirtualAddress <= size - len;
++}
++
++static BOOL rebase_mingw_exe( char *ptr, SIZE_T size, IMAGE_NT_HEADERS *nt, const IMAGE_SECTION_HEADER *sec )
++{
++    const IMAGE_SECTION_HEADER *text = NULL, *rdata = NULL, *data = NULL, *crt = NULL, *bss = NULL;
++    const IMAGE_DATA_DIRECTORY *dir;
++    const ULONGLONG base = nt->OptionalHeader.ImageBase, delta = (ULONG_PTR)ptr - base;
++    IMAGE_TLS_DIRECTORY64 *tls;
++    ULONGLONG *refs = NULL, *refs_end = NULL, *ctors, *dtors, *end, *first, *last, *cursor = NULL;
++    ULONGLONG *p, *q, *callback = NULL, *callbacks, *crt_start, *crt_end, *dtors_end;
++    SIZE_T previous_end = nt->OptionalHeader.SizeOfHeaders;
++    unsigned int i;
++
++    if (nt->FileHeader.Machine != IMAGE_FILE_MACHINE_AMD64 || nt->OptionalHeader.Magic != IMAGE_NT_OPTIONAL_HDR64_MAGIC ||
++        !(nt->FileHeader.Characteristics & IMAGE_FILE_RELOCS_STRIPPED) || (nt->FileHeader.Characteristics & IMAGE_FILE_DLL) ||
++        base < 0x10000 || base >= limit_4g || size > limit_4g - base || (ULONG_PTR)ptr < limit_4g ||
++        get_data_dir( nt, size, IMAGE_DIRECTORY_ENTRY_BASERELOC ) || get_data_dir( nt, size, IMAGE_DIRECTORY_ENTRY_LOAD_CONFIG ))
++        return FALSE;
++
++    for (i = 0; i < nt->FileHeader.NumberOfSections; i++, sec++)
++    {
++        if ((sec->Characteristics & IMAGE_SCN_MEM_SHARED) || (sec->VirtualAddress & page_mask) ||
++            sec->VirtualAddress < previous_end || sec->VirtualAddress >= size ||
++            sec->Misc.VirtualSize > size - sec->VirtualAddress) return FALSE;
++        previous_end = (SIZE_T)sec->VirtualAddress + sec->Misc.VirtualSize;
++        if (!memcmp( sec->Name, ".bss", 5 )) { bss = sec; continue; }
++        if (!sec->PointerToRawData || !sec->SizeOfRawData) continue;
++        if (!memcmp( sec->Name, ".text", 6 )) text = sec;
++        else if (!memcmp( sec->Name, ".rdata", 7 )) rdata = sec;
++        else if (!memcmp( sec->Name, ".data", 6 )) data = sec;
++        else if (!memcmp( sec->Name, ".CRT", 5 )) crt = sec;
++    }
++    if (!text || !rdata || !data || !bss || !(text->Characteristics & IMAGE_SCN_MEM_EXECUTE) ||
++        !in_section( text, nt->OptionalHeader.AddressOfEntryPoint, 1 )) return FALSE;
++    if (!(dir = get_data_dir( nt, size, IMAGE_DIRECTORY_ENTRY_TLS )) || dir->Size < sizeof(*tls) ||
++        (dir->VirtualAddress & 7) || !in_section( rdata, dir->VirtualAddress, sizeof(*tls) )) return FALSE;
++    tls = (void *)(ptr + dir->VirtualAddress);
++    if (tls->StartAddressOfRawData < base || tls->EndAddressOfRawData < tls->StartAddressOfRawData ||
++        tls->EndAddressOfRawData > base + size || (tls->AddressOfCallBacks & 7) ||
++        bss->Misc.VirtualSize < sizeof(DWORD) ||
++        tls->AddressOfIndex - base - bss->VirtualAddress > bss->Misc.VirtualSize - sizeof(DWORD) ||
++        !in_section( crt ? crt : rdata, tls->AddressOfCallBacks - base, sizeof(*callbacks) )) return FALSE;
++    callbacks = (void *)(ptr + (tls->AddressOfCallBacks - base));
++    if (!in_section( text, *callbacks - base, 1 )) return FALSE;
++
++    /* The .rdata$.refptr.* run consists of 16-byte cells, including __ImageBase,
++     * __CTOR_LIST__ and __dyn_tls_init_callback. The latter points at the first
++     * TLS callback through a second slot, not directly at code. */
++    first = (void *)(ptr + rdata->VirtualAddress);
++    last = first + min( rdata->Misc.VirtualSize, rdata->SizeOfRawData ) / sizeof(*first);
++    for (p = first; last - p >= 2; p += 2)
++    {
++        if (*p != base || p[1]) continue;
++        refs = p;
++        refs_end = p + 2;
++        while (refs - first >= 2 && !refs[-1] && refs[-2] - base < size) refs -= 2;
++        while (last - refs_end >= 2 && !refs_end[1] && *refs_end - base < size) refs_end += 2;
++        if (refs_end - refs >= 8) break;
++        refs = NULL;
++    }
++    if (!refs) return FALSE;
++
++    /* Older linkers put both lists at the end of .text, newer ones just before
++     * the CRT entries in .rdata. Each is -1, code pointers, NULL. */
++    sec = crt ? text : rdata;
++    end = (ULONGLONG *)(ptr + sec->VirtualAddress) + min( sec->Misc.VirtualSize, sec->SizeOfRawData ) / sizeof(*end);
++    ctors = NULL;
++    for (p = refs; p < refs_end; p += 2)
++    {
++        if ((*p & 7) || !in_section( sec, *p - base, 4 * sizeof(*p) )) continue;
++        q = (void *)(ptr + (*p - base));
++        if (*q == ~(ULONGLONG)0) { ctors = q; break; }
++    }
++    if (!ctors) return FALSE;
++    for (p = ctors + 1; p < end && in_section( text, *p - base, 1 ); p++) {}
++    if (end - p < 3 || *p || p[1] != ~(ULONGLONG)0) return FALSE;
++    dtors = p + 2;
++    for (p = dtors; p < end && in_section( text, *p - base, 1 ); p++) {}
++    if (p == end || *p) return FALSE;
++    dtors_end = p;
++    crt_start = crt ? (ULONGLONG *)(ptr + crt->VirtualAddress) : p + 1;
++    crt_end = crt ? crt_start + min( crt->Misc.VirtualSize, crt->SizeOfRawData ) / sizeof(*p) : end;
++    if (callbacks < crt_start || callbacks >= crt_end || crt_end[-1]) return FALSE;
++    for (p = crt_start; p < crt_end; p++)
++        if (*p && !in_section( text, *p - base, 1 )) return FALSE;
++
++    first = (void *)(ptr + data->VirtualAddress);
++    last = first + min( data->Misc.VirtualSize, data->SizeOfRawData ) / sizeof(*first);
++    for (p = first; p < last; p++)
++        if (*p == base + ((char *)dtors - ptr)) { cursor = p; break; }
++    for (p = refs; p < refs_end; p += 2)
++    {
++        if ((*p & 7) || !in_section( rdata, *p - base, sizeof(*p) )) continue;
++        q = (void *)(ptr + (*p - base));
++        if (*q == *callbacks && q < refs) { callback = q; break; }
++    }
++    if (!cursor || !callback || (char *)refs < (char *)(tls + 1) || (!crt && refs_end > ctors)) return FALSE;
++
++    /* The mapping is still private and writable. Do not touch .idata (RVAs),
++     * instructions, resources, or unrelated data, even if it looks like a VA. */
++    for (p = refs; p < refs_end; p += 2)
++    {
++        if (!(*p & 7) && in_section( data, *p - base, sizeof(*p) ))
++        {
++            /* A MinGW pseudo-import (e.g. __imp___initenv) can point to BSS. */
++            q = (void *)(ptr + (*p - base));
++            if (*q - base - bss->VirtualAddress < bss->Misc.VirtualSize) *q += delta;
++        }
++        *p += delta;
++    }
++    for (p = ctors + 1; p < dtors - 2; p++) *p += delta;
++    for (p = dtors; p < dtors_end; p++) *p += delta;
++    for (p = crt_start; p < crt_end; p++) if (*p) *p += delta;
++    *cursor += delta;
++    *callback += delta;
++    tls->StartAddressOfRawData += delta;
++    tls->EndAddressOfRawData += delta;
++    tls->AddressOfIndex += delta;
++    tls->AddressOfCallBacks += delta;
++    nt->OptionalHeader.ImageBase = (ULONG_PTR)ptr;
++    TRACE_(module)( "rebased fixed x64 MinGW executable from %p to %p\n", (void *)base, ptr );
++    return TRUE;
++}
++#endif
++
+ /***********************************************************************
+  *           map_image_into_view
+  *
+@@ -3375,7 +3509,7 @@
+  */
+ static NTSTATUS map_image_into_view( struct file_view *view, const UNICODE_STRING *nt_name, int fd,
+                                      struct pe_image_info *image_info, USHORT machine,
+-                                     int shared_fd, BOOL removable )
++                                     int shared_fd, BOOL removable, BOOL main_image )
+ {
+     IMAGE_DOS_HEADER *dos;
+     IMAGE_NT_HEADERS *nt;
+@@ -3558,6 +3692,11 @@
+         goto done;
+     }
+ 
++#if defined(__APPLE__) && defined(__aarch64__)
++    if (main_image && !image_info->map_addr && image_info->machine == IMAGE_FILE_MACHINE_AMD64)
++        rebase_mingw_exe( ptr, total_size, nt, sec );
++#endif
++
+     /* relocate to dynamic base */
+ 
+     if (image_info->map_addr && (delta = image_info->map_addr - image_info->base))
+@@ -3801,7 +3940,7 @@
+     if (status) goto done;
+ 
+     status = map_image_into_view( view, &pe_mapping->nt_name, unix_fd, &pe_mapping->image,
+-                                  machine, shared_fd, needs_close );
++                                  machine, shared_fd, needs_close, addr_ptr == &main_module );
+     if (status == STATUS_SUCCESS)
+     {
+         if (offset)

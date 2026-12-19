@@ -349,7 +349,7 @@
 "config.debug_logging_title" = "디버그 로그";
 "config.debug_logging_desc" = "게임이 실패하는 이유를 찾기 위한 것입니다. Wine, 그래픽 레이어, Vulkan 드라이버, 에뮬레이터가 오류와 그때 하던 작업을 실행할 때마다 실행 로그 옆의 로그 폴더에 기록합니다. ‘버그 신고용 로그 수집’은 마지막 세션의 macOS GPU 메시지와 함께 이 로그들을 추가합니다. 게임의 로딩이나 실행이 조금 느려질 수 있으니 다 확인하면 끄세요. 위에 입력한 Wine 디버그 채널은 그대로 유지됩니다.";
 "config.msync_note" = "MSync는 이를 지원하도록 빌드된 런타임(FineWine 기본 런타임에 포함)이 필요합니다. 변경 전 실행 중인 프로그램을 모두 닫으십시오.";
-"config.graphics_note" = "“%@” 런타임에는 %@이(가) 포함되어 있지 않으므로, 지원 런타임을 선택할 때까지 WineD3D가 사용됩니다.";
+"config.graphics_note" = "“%@” 런타임에는 Direct3D 10/11용 %@이(가) 없으므로 대신 %@을(를) 사용합니다.";
 "config.changes_running" = "변경 사항은 이후 시작되는 프로그램에 적용됩니다. 현재 실행 중인 프로그램은 기존 설정을 유지합니다.";
 "config.changes_pending" = "아직 적용되지 않은 변경 사항이 있습니다.";
 "config.settings_applied" = "설정이 적용되었습니다.";
@@ -468,7 +468,8 @@
 "d3d12backend.vkd3d_proton" = "vkd3d-proton";
 "d3d12backend.vkd3d_desc" = "Wine 자체의 Direct3D 12입니다. MoltenVK를 쓸 때의 기본값입니다.";
 "d3d12backend.vkd3d_proton_desc" = "Proton의 Direct3D 12로, Wine의 vkd3d로는 시작되지 않는 최신 게임을 위한 것입니다(GPU가 Shader Model 6.5나 resource binding tier 3을 지원하지 않는다고 표시하는 게임 등). 64비트 프로그램용이며, 32비트 프로그램은 Wine의 vkd3d를 그대로 씁니다. 새로운 방식이므로 화면이 잘못 그려지거나 시작되지 않는 게임에서는 다른 방식을 선택하십시오.";
-"backend.scope_note" = "Direct3D 9, 10, 11의 렌더링 방식을 선택합니다. Direct3D 12 및 Vulkan은 아래에서 선택한 Vulkan 드라이버를 통해 항상 지원됩니다.";
+"backend.scope_note" = "Direct3D 10과 11의 렌더링 방식을 선택합니다. Direct3D 9 이하에는 별도의 설정이 있습니다. Direct3D 12와 Vulkan은 접두사의 Vulkan 드라이버를 사용합니다.";
+"steamsettings.graphics_runtime_note" = "게임의 런타임에서 선택한 Direct3D 10/11 백엔드를 제공해야 합니다. Direct3D 9용 DXVK만 제공하는 런타임에서는 여기의 DXVK 옵션을 사용할 수 없습니다. 사용할 수 없는 옵션을 선택해도 접두사 설정은 바뀌지 않습니다.";
 
 /* Full Screen Modes */
 "fullscreen.space" = "Mac 전체 화면 (독립 Space 공간)";

@@ -721,13 +721,13 @@ extension PrefixService {
 
     /// The prefix as this launch uses it: its stored settings with the values Steam passed
     /// (`SteamGameSettings`) on top. Never saved.
-    func steamLaunchPrefix(_ prefix: Prefix, values: [(name: String, value: String)],
+    func steamLaunchPrefix(_ prefix: Prefix, values: [(name: String, value: String)], runtime: WineRuntime,
                            log: (@Sendable (String) -> Void)?) -> Prefix {
         guard !values.isEmpty else { return prefix }
         let busy = SteamGameSettings.all.contains { setting in
             setting.wholePrefix && values.contains { $0.name == setting.name }
         } && !findProcesses(prefix.directory).isEmpty
-        let outcome = SteamGameSettings.apply(values, to: prefix.metadata.settings, prefixIsBusy: busy)
+        let outcome = SteamGameSettings.apply(values, to: prefix.metadata.settings, runtime: runtime, prefixIsBusy: busy)
         for line in outcome.log { log?("Steam setting \(line)") }
         var launched = prefix
         launched.metadata.settings = outcome.settings
@@ -774,8 +774,8 @@ extension PrefixService {
         NotProtonSettingsPage(client: client).refresh()
         let (stored, program) = try prepareSteamPrefix(for: run, client: client) { log?($0) }
         // Settings chosen in Steam apply to this launch only: the prefix keeps its own.
-        let prefix = steamLaunchPrefix(stored, values: run.settingValues, log: log)
-        let runtime = try self.runtime(for: prefix)
+        let runtime = try self.runtime(for: stored)
+        let prefix = steamLaunchPrefix(stored, values: run.settingValues, runtime: runtime, log: log)
         guard runtime.steamBridge != nil else { throw FineWineError(tr("steam.err_no_runtime")) }
         log?("prefix “\(prefix.name)”, runtime \(runtime.name)")
 

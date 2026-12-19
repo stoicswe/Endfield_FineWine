@@ -43,7 +43,7 @@ public enum WindowsVersion: String, Codable, CaseIterable, Sendable {
 public enum GraphicsBackend: String, Codable, CaseIterable, Sendable {
     /// Direct3D 10/11 on Metal.
     case dxmt
-    /// Direct3D on Vulkan, through MoltenVK.
+    /// Direct3D 10/11 on Vulkan.
     case dxvk
     /// Wine's own Direct3D (OpenGL/Vulkan); needs nothing from the runtime.
     case wined3d

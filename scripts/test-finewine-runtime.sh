@@ -204,6 +204,21 @@ else
   else
     fail "could not build the x64 test programs"; tail -n 3 "$WORK/x64-build.log"
   fi
+  # GNU ld lays out MinGW's CRT and .refptr tables differently from llvm-mingw's lld.
+  if command -v x86_64-w64-mingw32-gcc >/dev/null; then
+    if x86_64-w64-mingw32-gcc -O1 -s -Wl,--image-base,0x600000,--disable-dynamicbase,--disable-reloc-section \
+        -o "$WORK/fixed-x64.exe" "$REPO/tests/runtime/fixed-x64.c" >"$WORK/fixed-x64-build.log" 2>&1; then
+      if out=$("$RT/bin/wine" "$WORK/fixed-x64.exe" </dev/null 2>"$WORK/fixed-x64.log") && [[ "$out" == *"fixed-x64: ok"* ]]; then
+        pass "fixed low x64 MinGW image: TLS, constructors, ordinary data and destructors"
+      else
+        fail "fixed low x64 image: $out"; tail -n 3 "$WORK/fixed-x64.log"
+      fi
+    else
+      fail "could not build tests/runtime/fixed-x64.c"; tail -n 3 "$WORK/fixed-x64-build.log"
+    fi
+  else
+    echo "  - fixed low x64 image skipped: no x86_64-w64-mingw32-gcc"
+  fi
   # Memory handed back and taken again reads as zeroes, 4K page by 4K page, though the Mac's
   # pages are 16K. Chromium's JavaScript engine crashes without it.
   MINGWA="$REPO/build/llvm-mingw/bin/aarch64-w64-mingw32-clang"

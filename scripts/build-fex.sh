@@ -123,10 +123,13 @@ cmd_build(){
   local shim="$BUILD_DIR/fex-pyshim"
   mkdir -p "$shim"; cp "$REPO/scripts/lib/fex-pkg_resources.py" "$shim/pkg_resources.py"
   export PYTHONPATH="$shim" PATH="$MINGW/bin:$PATH"
+  # The pinned clang accepts preserve_all but overlaps a local with the saved x27 (x28 on
+  # WOW64) in the x87 sin/cos helpers. Use FEX's normal ABI on both sides of the call.
+  local abi=-DHAS_CLANG_PRESERVE_ALL=OFF
   # TUNE_CPU=none: the default asks the build machine's /proc/cpuinfo, which a Mac doesn't have.
   cmake -B "$OBJ" -S "$SRC" -G Ninja -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_TOOLCHAIN_FILE="$SRC/Data/CMake/toolchain_mingw.cmake" -DMINGW_TRIPLE=arm64ec-w64-mingw32 \
-    -DBUILD_TESTING=False -DBUILD_TESTS=False -DENABLE_LTO=False -DENABLE_JEMALLOC_GLIBC_ALLOC=False \
+    "$abi" -DBUILD_TESTING=False -DBUILD_TESTS=False -DENABLE_LTO=False -DENABLE_JEMALLOC_GLIBC_ALLOC=False \
     -DENABLE_ASSERTIONS=False -DTUNE_CPU=none -DTUNE_ARCH=armv8.5-a \
     > "$BUILD_DIR/fex-configure.log" 2>&1 || die "configure failed, see $BUILD_DIR/fex-configure.log"
   cmake --build "$OBJ" > "$BUILD_DIR/fex-build.log" 2>&1 || die "build failed, see $BUILD_DIR/fex-build.log"
@@ -146,7 +149,7 @@ cmd_build(){
   [ -x "$MINGW/bin/aarch64-w64-mingw32-clang" ] || die "the toolchain has no aarch64-w64-mingw32-clang"
   cmake -B "$OBJ32" -S "$SRC" -G Ninja -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_TOOLCHAIN_FILE="$SRC/Data/CMake/toolchain_mingw.cmake" -DMINGW_TRIPLE=aarch64-w64-mingw32 \
-    -DBUILD_TESTING=False -DBUILD_TESTS=False -DENABLE_LTO=False -DENABLE_JEMALLOC_GLIBC_ALLOC=False \
+    "$abi" -DBUILD_TESTING=False -DBUILD_TESTS=False -DENABLE_LTO=False -DENABLE_JEMALLOC_GLIBC_ALLOC=False \
     -DENABLE_ASSERTIONS=False -DTUNE_CPU=none -DTUNE_ARCH=armv8.5-a \
     > "$BUILD_DIR/fex32-configure.log" 2>&1 || die "configure failed, see $BUILD_DIR/fex32-configure.log"
   cmake --build "$OBJ32" > "$BUILD_DIR/fex32-build.log" 2>&1 || die "build failed, see $BUILD_DIR/fex32-build.log"

@@ -9,9 +9,10 @@ final class PrefixServiceTests: XCTestCase {
         let service: PrefixService
         let runtime: WineRuntime
 
-        init() {
+        init(graphics: [String: GraphicsBackendSpec] = [:]) {
             service = PrefixService(paths: sandbox.paths, runner: runner)
-            let source = sandbox.makeRuntime(manifest: RuntimeManifest(id: "fw", name: "FineWine", version: "1", wineVersion: "11.21"))
+            let source = sandbox.makeRuntime(manifest: RuntimeManifest(id: "fw", name: "FineWine", version: "1", wineVersion: "11.21",
+                                                                       graphics: graphics))
             runtime = try! service.runtimes.installManaged(from: source)
         }
 
@@ -104,7 +105,7 @@ final class PrefixServiceTests: XCTestCase {
     }
 
     func testEveryNewPrefixHasDLSSThroughMetalFXOn() throws {
-        let f = Fixture()
+        let f = Fixture(graphics: ["dxmt": GraphicsBackendSpec(dllPath: "lib/dxmt", overrides: [:])])
         // The setting is on, and the launch environment switches DXMT's support on.
         let prefix = try f.service.createPrefix(name: "P", runtime: f.runtime)
         XCTAssertTrue(prefix.metadata.settings.dlssThroughMetalFX)
@@ -451,7 +452,7 @@ final class PrefixServiceTests: XCTestCase {
         let prefix = try f.service.createPrefix(name: "Down", runtime: f.runtime)
         f.runner.ran.removeAll()
         try f.service.shutDown(prefix)
-        XCTAssertEqual(f.runner.started.last?.plan.arguments, ["wineboot", "--shutdown"])
+        XCTAssertEqual(f.runner.started.last?.plan.arguments, ["wineboot", "--shutdown", "--end-session"])
         XCTAssertTrue(f.runner.ran.isEmpty, "nothing is waited for: a frozen program would never answer")
     }
 

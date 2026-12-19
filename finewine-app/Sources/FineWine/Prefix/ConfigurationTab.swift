@@ -329,7 +329,10 @@ struct ConfigurationTab: View {
             Card(title: l10n.tr("config.graphics_card"), symbol: "display", footnote: graphicsNote) {
                 Row(label: l10n.tr("config.direct3d_label"), detail: GraphicsBackend.scopeNote) {
                     Picker(l10n.tr("config.direct3d_label"), selection: $draft.graphicsBackend) {
-                        ForEach(GraphicsBackend.allCases, id: \.self) { Text($0.displayName).tag($0) }
+                        ForEach(GraphicsBackend.allCases, id: \.self) { backend in
+                            Text(backend.displayName).tag(backend)
+                                .disabled(selectedRuntime.map { !$0.offersGraphicsBackend(backend) } ?? false)
+                        }
                     }
                     .labelsHidden().fixedSize()
                 }
@@ -393,7 +396,7 @@ struct ConfigurationTab: View {
                 Divider()
                 Toggle(isOn: $draft.dlssThroughMetalFX) {
                     Text(l10n.tr("config.dlss_metalfx_title"))
-                    Text(draft.graphicsBackend == .dxmt
+                    Text((selectedRuntime?.effectiveGraphicsBackend(for: draft.graphicsBackend) ?? draft.graphicsBackend) == .dxmt
                          ? l10n.tr("config.dlss_metalfx_dxmt_desc")
                          : l10n.tr("config.dlss_metalfx_general_desc"))
                 }
@@ -883,8 +886,9 @@ struct ConfigurationTab: View {
     private var graphicsNote: String? {
         guard let runtime = selectedRuntime else { return nil }
         var notes: [String] = []
-        if draft.graphicsBackend != .wined3d, runtime.graphicsSpec(for: draft.graphicsBackend) == nil {
-            notes.append(l10n.tr("config.graphics_note", runtime.name, draft.graphicsBackend.rawValue.uppercased()))
+        let active = runtime.effectiveGraphicsBackend(for: draft.graphicsBackend)
+        if draft.graphicsBackend != active {
+            notes.append(l10n.tr("config.graphics_note", runtime.name, draft.graphicsBackend.displayName, active.displayName))
         }
         // A Direct3D 9 choice kept from another runtime, which this one lacks.
         if !runtime.offers(draft.direct3D9Backend) {

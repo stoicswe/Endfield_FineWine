@@ -89,6 +89,7 @@ public struct SteamGameSetting: Sendable {
 public enum SteamGameSettings {
     /// What every name begins with.
     public static let namePrefix = "FINEWINE_"
+    private static let graphicsVariable = "FINEWINE_GRAPHICS"
 
     static let onOff: [(value: String, label: SteamGameSetting.Text)] = [("1", SteamText("app.on")), ("0", SteamText("app.off"))]
     static let onOffAliases = ["on": "1", "true": "1", "yes": "1", "off": "0", "false": "0", "no": "0"]
@@ -119,13 +120,20 @@ public enum SteamGameSettings {
         return text
     }
 
+    private static var graphicsDescription: SteamText {
+        var text = SteamText("backend.scope_note")
+        // This page is shared by every prefix, not specific to one runtime.
+        text.followedBy = ["steamsettings.graphics_runtime_note"]
+        return text
+    }
+
     /// The render sizes offered on Steam's page; any whole percentage in
     /// `PrefixSettings.renderScaleRange` is accepted when typed.
     static let renderScales = ["50", "67", "75", "85"]
 
     /// Every setting that can be changed from Steam, in the order NotProton's page shows them.
     public static let all: [SteamGameSetting] = [
-        list("FINEWINE_GRAPHICS", SteamText("config.graphics_card"), SteamText("backend.scope_note"), \.graphicsBackend),
+        list(graphicsVariable, SteamText("config.graphics_card"), graphicsDescription, \.graphicsBackend),
         list("FINEWINE_VULKAN", SteamText("config.vulkan_driver_label"), wholePrefixNote("vulkandriver.kosmickrisp_desc"),
              wholePrefix: true, aliases: ["mvk": "moltenvk", "kk": "kosmickrisp"], \.vulkanDriver),
         list("FINEWINE_D3D12", SteamText("config.d3d12_label"), SteamText("config.vkd3d_proton_needs_kosmickrisp"),
@@ -218,9 +226,10 @@ public enum SteamGameSettings {
 
     /// Applies `values` to `settings`. `prefixIsBusy` says whether anything runs in the prefix
     /// now: a whole-prefix setting is then left as it is, since a program on another sync mode
-    /// or Vulkan driver cannot join what is running.
+    /// or Vulkan driver cannot join what is running. Graphics overrides need a backend offered
+    /// by this prefix's runtime, not just a recognized value.
     public static func apply(_ values: [(name: String, value: String)], to settings: PrefixSettings,
-                             prefixIsBusy: Bool) -> Outcome {
+                             runtime: WineRuntime, prefixIsBusy: Bool) -> Outcome {
         var out = settings
         var log: [String] = []
         for (name, raw) in values {
@@ -229,9 +238,19 @@ public enum SteamGameSettings {
                 continue
             }
             if raw.trimmingCharacters(in: .whitespaces).isEmpty { continue }
+            if name == graphicsVariable, raw.trimmingCharacters(in: .whitespaces).lowercased() == "d3dmetal" {
+                let kept = runtime.effectiveGraphicsBackend(for: out.graphicsBackend)
+                log.append("\(name)=d3dmetal: ignored, D3DMetal is not a FineWine runtime backend; using \(kept.rawValue) for Direct3D 10/11")
+                continue
+            }
             guard let value = normalized(setting, raw) else {
                 let offered = setting.values.joined(separator: ", ")
                 log.append("\(name)=\(raw): ignored, not one of \(offered)")
+                continue
+            }
+            if name == graphicsVariable, let backend = GraphicsBackend(rawValue: value), !runtime.offersGraphicsBackend(backend) {
+                let kept = runtime.effectiveGraphicsBackend(for: out.graphicsBackend)
+                log.append("\(name)=\(value): ignored, runtime \(runtime.name) does not provide it for Direct3D 10/11; using \(kept.rawValue)")
                 continue
             }
             if setting.holds(out, value) {

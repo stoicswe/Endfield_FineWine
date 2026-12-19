@@ -349,7 +349,7 @@
 "config.debug_logging_title" = "デバッグログ";
 "config.debug_logging_desc" = "ゲームが動かない原因を調べるためのものです。Wine、グラフィックスレイヤー、Vulkan ドライバ、エミュレータが、エラーとその時の処理内容を、起動ごとのログフォルダ（起動ログの隣）に書き出します。「バグ報告用にログを収集」は、直前のセッションの macOS の GPU メッセージとあわせてこれらを追加します。ゲームの読み込みや動作が少し遅くなることがあるため、調べ終わったらオフにしてください。上で入力した Wine のデバッグチャンネルはそのまま使われます。";
 "config.msync_note" = "MSync は対応ビルドのランタイム（FineWine 標準ランタイムに付属）が必要です。変更前に実行中のプログラムを停止してください。";
-"config.graphics_note" = "「%@」には %@ が含まれていないため、含まれるランタイムを選択するまで WineD3D が使用されます。";
+"config.graphics_note" = "「%@」には Direct3D 10/11 用の %@ が含まれていないため、代わりに %@ が使用されます。";
 "config.changes_running" = "変更はこの後に起動するプログラムから適用されます。実行中のものは旧設定を維持します。";
 "config.changes_pending" = "未適用の変更があります。";
 "config.settings_applied" = "設定が適用されました。";
@@ -468,7 +468,8 @@
 "d3d12backend.vkd3d_proton" = "vkd3d-proton";
 "d3d12backend.vkd3d_desc" = "Wine 自身の Direct3D 12 です。MoltenVK での既定です。";
 "d3d12backend.vkd3d_proton_desc" = "Proton の Direct3D 12 です。Wine の vkd3d では起動できない新しいゲーム向けです（GPU が Shader Model 6.5 や resource binding tier 3 に対応していないと表示されるゲームなど）。64 ビットのプログラム用で、32 ビットのプログラムは Wine の vkd3d のままです。新しい方式のため、描画がおかしい、または起動しないゲームではもう一方を選んでください。";
-"backend.scope_note" = "Direct3D 9、10、11 の描画方式を選択します。Direct3D 12 と Vulkan は、下で選んだ Vulkan ドライバ経由で常に利用可能です。";
+"backend.scope_note" = "Direct3D 10 と 11 の描画方式を選択します。Direct3D 9 以前には別の設定があります。Direct3D 12 と Vulkan はプレフィックスの Vulkan ドライバを使用します。";
+"steamsettings.graphics_runtime_note" = "ゲームのランタイムが選択した Direct3D 10/11 バックエンドを提供している必要があります。DXVK が Direct3D 9 専用の場合、ここでの DXVK の選択は適用されません。利用できない選択肢を選んでも、プレフィックスの設定は変更されません。";
 
 /* Full Screen Modes */
 "fullscreen.space" = "Mac フルスクリーン (独立した Space)";
