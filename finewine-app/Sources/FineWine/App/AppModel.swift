@@ -24,6 +24,8 @@ final class AppModel: ObservableObject {
     /// The UUIDs of the drives among them that are plugged in now.
     @Published var connectedDrives: Set<String> = []
     @Published var runtimes: [WineRuntime] = []
+    /// The "Add Programs from the VM" sheet, when it is open (a prefix on a runner).
+    @Published var runnerProgramsRequest: RunnerProgramsRequest?
     /// The user's profiles: saved sets of settings (`SettingsProfile`).
     @Published var profiles: [SettingsProfile] = []
     @Published var selection: UUID? {
@@ -294,7 +296,11 @@ final class AppModel: ObservableObject {
         }
     }
 
-    var usableRuntimes: [WineRuntime] { runtimes.filter(\.isUsable) }
+    /// Usable runtimes, Wine ones first: a runner (a Seemless VM) is never what is picked by default.
+    var usableRuntimes: [WineRuntime] {
+        let usable = runtimes.filter(\.isUsable)
+        return usable.filter { !$0.isRunner } + usable.filter(\.isRunner)
+    }
 
     func prefix(_ id: UUID?) -> Prefix? { prefixes.first { $0.id == id } }
     /// The runtime the prefix starts with: its own, or the built-in one when its own is gone
@@ -490,7 +496,8 @@ final class AppModel: ObservableObject {
 
     // MARK: Prefixes
 
-    func createPrefix(name: String, runtime: WineRuntime, profile: SettingsProfile? = nil, place: PrefixPlace? = nil) async -> Bool {
+    func createPrefix(name: String, runtime: WineRuntime, profile: SettingsProfile? = nil, place: PrefixPlace? = nil,
+                      runnerTarget: String? = nil) async -> Bool {
         let place = place ?? service.prefixes.drives.defaultPlace
         isCreatingPrefix = true
         defer { isCreatingPrefix = false }
@@ -498,7 +505,8 @@ final class AppModel: ObservableObject {
         let token = StatusSplash.shared.show(title: tr("splash.setting_up", name), message: tr("splash.creating_prefix"))
         defer { StatusSplash.shared.hide(token) }
         let created = await work(on: nil, "", failure: tr("dialog.err_prefix_create")) {
-            try $0.createPrefix(name: name, runtime: runtime, profile: profile, place: place, appearance: appearance) { stage in
+            try $0.createPrefix(name: name, runtime: runtime, profile: profile, place: place, appearance: appearance,
+                                runnerTarget: runnerTarget) { stage in
                 Task { @MainActor in StatusSplash.shared.update(token, message: stage) }
             }
         }
@@ -985,6 +993,12 @@ final class AppModel: ObservableObject {
 
     @discardableResult
     func findInstalledPrograms(in prefix: Prefix, quietly: Bool = false) -> Int {
+        // A prefix on a runner lists the programs its VM has, which may start the VM: only
+        // when asked, in its own sheet.
+        if isOnRunner(prefix) {
+            if !quietly { runnerProgramsRequest = RunnerProgramsRequest(id: prefix.id) }
+            return 0
+        }
         do {
             let result = try service.importDiscoveredPrograms(into: prefix)
             replace(result.prefix)
@@ -1127,9 +1141,13 @@ final class AppModel: ObservableObject {
         let prefixID = prefix.id
         // The icon of the program's shortcut app, when it has one: that is the program's own.
         let icon = program.shortcutPath.flatMap { FileManager.default.fileExists(atPath: $0) ? NSWorkspace.shared.icon(forFile: $0) : nil }
-        let status = startingStatus(program.name, icon: icon, in: prefix)
+        // On a runner the program's window is in the VM, not a Wine window: the runner's own
+        // loading window (`runnerEvents`) is shown while the VM gets ready.
+        let onRunner = isOnRunner(prefix)
+        let status = onRunner ? nil : startingStatus(program.name, icon: icon, in: prefix)
         do {
-            let pid = try service.launch(programID: program.id, in: prefix, memoryTrace: memoryTrace, onExit: exitHandler(prefixID: prefix.id, pidBox: box) {
+            let pid = try service.launch(programID: program.id, in: prefix, memoryTrace: memoryTrace,
+                                         runnerEvents: onRunner ? runnerEvents(starting: program.name) : nil, onExit: exitHandler(prefixID: prefix.id, pidBox: box) {
                 StatusSplash.shared.hide(status)
                 AppModel.shared.adoptNewPrograms(in: prefixID)
             })
@@ -1162,9 +1180,11 @@ final class AppModel: ObservableObject {
 
     func launch(_ tool: WineTool, in prefix: Prefix) {
         let box = PIDBox()
-        let status = startingStatus(tool.displayName, in: prefix)
+        let onRunner = isOnRunner(prefix)
+        let status = onRunner ? nil : startingStatus(tool.displayName, in: prefix)
         do {
-            let pid = try service.launch(tool: tool, in: prefix, onExit: exitHandler(prefixID: prefix.id, pidBox: box) {
+            let pid = try service.launch(tool: tool, in: prefix,
+                                         runnerEvents: onRunner ? runnerEvents(starting: tool.displayName) : nil, onExit: exitHandler(prefixID: prefix.id, pidBox: box) {
                 StatusSplash.shared.hide(status)
             })
             box.pid = pid
@@ -1180,6 +1200,8 @@ final class AppModel: ObservableObject {
         // A 32-bit installer made with NSIS is carried out by FineWine itself, as before. Any
         // other 32-bit program is run when the prefix's runtime can run 32-bit programs, and
         // explained when it cannot.
+        // In a VM, Windows itself runs any installer.
+        if isOnRunner(prefix) { return startInstaller(url, in: prefix) }
         if WindowsExecutable.is32BitProgram(url) {
             let runsIt = (try? service.runtime(for: prefix))?.runs32BitPrograms == true
             if !runsIt || NSISArchive.isNSISInstaller(url) { return install32Bit(url, in: prefix) }
@@ -1191,9 +1213,11 @@ final class AppModel: ObservableObject {
     private func startInstaller(_ url: URL, in prefix: Prefix) {
         let box = PIDBox()
         let prefixID = prefix.id
-        let status = startingStatus(url.deletingPathExtension().lastPathComponent, in: prefix)
+        let onRunner = isOnRunner(prefix)
+        let status = onRunner ? nil : startingStatus(url.deletingPathExtension().lastPathComponent, in: prefix)
         do {
-            let pid = try service.launch(executable: url, in: prefix, onExit: exitHandler(prefixID: prefixID, pidBox: box) {
+            let pid = try service.launch(executable: url, in: prefix,
+                                         runnerEvents: onRunner ? runnerEvents(starting: url.lastPathComponent) : nil, onExit: exitHandler(prefixID: prefixID, pidBox: box) {
                 StatusSplash.shared.hide(status)
                 AppModel.shared.adoptNewPrograms(in: prefixID)
             })
@@ -1424,7 +1448,7 @@ final class AppModel: ObservableObject {
     /// own window is what the user is waiting for. The menu bar panel, and the manager window
     /// if it happens to be open, say what is being set up; only a failure opens the manager.
     private func run(_ url: URL, inNewPrefixNamed name: String, renameAfterInstall: Bool) {
-        guard let runtime = usableRuntimes.first else {
+        guard let runtime = usableWineRuntimes.first else {
             alert = AppAlert(title: tr("dialog.no_runtime_title"),
                              message: tr("dialog.no_runtime_msg", url.lastPathComponent))
             openMainWindow()
