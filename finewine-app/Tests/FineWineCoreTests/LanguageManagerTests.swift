@@ -20,6 +20,31 @@ final class LanguageManagerTests: XCTestCase {
         XCTAssertTrue(cases.contains(.es))
     }
 
+
+    // A language with no strings folder must come back as "none" so callers fall back to
+    // English; FineWine 3.5.1 stopped instead (Bundle.module), e.g. on "Install in Steam" with
+    // Steam set to Latin American Spanish, German or French.
+    func testLanguageWithoutStringsFolderIsMissingNotFatal() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root.appendingPathComponent("en.lproj"), withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        XCTAssertNotNil(LanguageManager.bundle(for: "en", in: [root]))
+        for code in ["es-419", "de", "fr", "pt-BR", "ru", ""] {
+            XCTAssertNil(LanguageManager.bundle(for: code, in: [root]), code)
+        }
+        XCTAssertNil(LanguageManager.bundle(for: "en", in: []))
+    }
+
+    func testShippedLanguagesAreFoundAndOthersAreNot() {
+        for code in ["en", "zh-Hans", "zh-Hant", "ko", "ja", "ar", "es"] {
+            XCTAssertNotNil(LanguageManager.bundle(for: code), code)
+        }
+        for code in ["es-419", "de", "fr", "pt-BR"] {
+            XCTAssertNil(LanguageManager.bundle(for: code), code)
+        }
+    }
+
     func testSystemDetectionFallbackToEnglish() {
         let detected = LanguageManager.detectSystemLanguageCode()
         XCTAssertTrue(["en", "zh-Hans", "zh-Hant", "ko", "ja", "ar", "es"].contains(detected))
