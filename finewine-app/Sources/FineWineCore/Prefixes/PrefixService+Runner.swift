@@ -181,7 +181,7 @@ extension PrefixService {
 
     /// Starts a run command for a prefix and keeps its pid while it runs.
     func startOnRunner(_ arguments: [String], name: String, setup: (runtime: WineRuntime, client: RunnerClient, target: String),
-                       in prefix: Prefix, log: URL, result: URL,
+                       in prefix: Prefix, log: URL, result: URL, notes extraNotes: [String] = [],
                        events: (@Sendable (RunnerEvent) -> Void)?,
                        onExit: @escaping @Sendable (Int32) -> Void) throws -> Int32 {
         let client = setup.client
@@ -189,7 +189,7 @@ extension PrefixService {
         let target = setup.target
         let directory = prefix.directory
         let pidBox = LockedBox<Int32>(0)
-        let notes = ["FineWine: runner \(setup.runtime.id) (\(runtimeName)), target \(target)"]
+        let notes = extraNotes + ["FineWine: runner \(setup.runtime.id) (\(runtimeName)), target \(target)"]
         let pid = try client.start(arguments, in: directory, log: log, notes: notes, result: result,
                                    onLine: { line in events?(.progress(client.progress(of: line))) },
                                    onExit: { outcome in

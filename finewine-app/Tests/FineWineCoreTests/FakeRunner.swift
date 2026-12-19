@@ -12,6 +12,9 @@ import XCTest
 /// - `unknown.exe`: started, exit code not observed (0, `exit unknown`).
 /// - `wait.exe`: runs until SIGTERM (143, `terminated`). `cold.exe`: a cold start's `vm:` lines.
 /// - anything else: exit 0.
+/// - `channel`: a socket in /tmp/fake-runner-chan (nothing listens there).
+/// - `play`: exit 3 with writes saved; a folder whose name has `toolsold`: guest tools too old
+///   (125); `nohelper`: fwsteam.exe not found (126).
 struct FakeRunner {
     let root: URL
     let executable: URL
@@ -80,7 +83,7 @@ struct FakeRunner {
     cmd="$1"; shift
     env | /usr/bin/grep -v '^_=' | /usr/bin/grep -v '^SHLVL=' | /usr/bin/grep -v '^PWD=' | /usr/bin/grep -v '^OLDPWD=' > "$DIR/env-$cmd.txt"
     /bin/pwd -P > "$DIR/pwd-$cmd.txt"
-    prefix=""; target=""; path=""; key=""; result=""; file=""; tool=""; icons=""; force=0
+    prefix=""; target=""; path=""; key=""; result=""; file=""; tool=""; icons=""; force=0; name=""; folder=""
     while [ $# -gt 0 ]; do
       case "$1" in
         --prefix) prefix="$2"; shift 2;;
@@ -91,7 +94,9 @@ struct FakeRunner {
         --file) file="$2"; shift 2;;
         --tool) tool="$2"; shift 2;;
         --icons) icons="$2"; shift 2;;
-        --cwd|--arg|--wait|--name) shift 2;;
+        --name) name="$2"; shift 2;;
+        --folder) folder="$2"; shift 2;;
+        --cwd|--arg|--wait|--mount-at|--deps) shift 2;;
         --force) force=1; shift;;
         *) echo "seemless: failed usage: unknown option $1" >&2; exit 127;;
       esac
@@ -116,6 +121,28 @@ struct FakeRunner {
         exit 0;;
       stop)
         echo '{"stopped":1}'; exit 0;;
+      channel)
+        echo "seemless: making channel $name usable in Windows" >&2
+        echo "{\"socket\":\"/tmp/fake-runner-chan/$name.sock\",\"port\":\"app.seemless.chan.$name\"}"; exit 0;;
+      play)
+        echo 'seemless: vm: ready' >&2
+        sleep 0.5   # mounting takes a while: long enough for the proxy to have started
+        echo "seemless: showing $(basename "$folder") to Windows" >&2
+        case "$folder" in
+          *toolsold*)
+            write_result failed null null '"vm"' null
+            echo 'seemless: failed vm: the guest tools are too old for game disks (needs 0.0.21 or later)' >&2; exit 125;;
+          *nohelper*)
+            write_result failed null null '"refused"' '"C:\\FineWine\\steam\\fwsteam.exe was not found"'
+            echo 'seemless: failed refused: C:\FineWine\steam\fwsteam.exe was not found' >&2; exit 126;;
+        esac
+        echo 'seemless: deps: none declared' >&2
+        if [ -n "$result" ]; then
+          printf '{"protocol":1,"status":"exited","exitCode":3,"exitCodeHex":"0x00000003","pid":4312,"failure":null,"reason":null,"writes":"saved","writesReason":null}' > "$result.tmp"
+          mv "$result.tmp" "$result"
+        fi
+        echo 'seemless: unmounting the game folder' >&2
+        echo 'seemless: exit 3 (0x00000003)' >&2; exit 3;;
       running)
         echo '{"running":[]}'; exit 0;;
       launch|run-file|tool)
