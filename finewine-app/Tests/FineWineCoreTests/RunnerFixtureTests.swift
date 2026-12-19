@@ -138,3 +138,23 @@ final class RunnerFixtureTests: XCTestCase {
         }
     }
 }
+
+/// The runner installed on this Mac, through FineWine's real data folder: run only with
+/// `FINEWINE_REAL_RUNNER=1`. Read-only: `hello` and `targets`; nothing is launched.
+final class RealRunnerTests: XCTestCase {
+    func testTheInstalledSeemlessRunnerIsAccepted() throws {
+        guard ProcessInfo.processInfo.environment["FINEWINE_REAL_RUNNER"] == "1" else {
+            throw XCTSkip("set FINEWINE_REAL_RUNNER=1 to check the installed Seemless runner")
+        }
+        RunnerHelloCache.shared.forget()
+        let store = RuntimeStore(paths: .standard(), bundledRoot: nil)
+        let runtime = try XCTUnwrap(store.runtime(id: "seemless"), "no seemless runtime in FineWine's Runtimes folder")
+        print("real runner: \(runtime.name) at \(runtime.runnerExecutable?.path ?? "-")")
+        XCTAssertTrue(runtime.isRunner)
+        XCTAssertEqual(runtime.problems(), [])
+        let hello = try XCTUnwrap(runtime.runnerHello)
+        print("real runner hello: protocol \(hello.protocol), runner \(hello.runner), version \(hello.version), features \(hello.features)")
+        let targets = try XCTUnwrap(runtime.runnerClient).targets()
+        print("real runner targets: " + targets.map { "\($0.id) [\($0.state)\($0.note.map { ": " + $0 } ?? "")]" }.joined(separator: ", "))
+    }
+}
