@@ -12,12 +12,13 @@ final class LanguageManagerTests: XCTestCase {
         XCTAssertTrue(cases.contains(.ja))
         XCTAssertTrue(cases.contains(.ko))
         XCTAssertTrue(cases.contains(.ar))
+        XCTAssertTrue(cases.contains(.es))
     }
 
     func testSystemDetectionFallbackToEnglish() {
         // If system language is English or any unsupported language, fallback should be "en"
         let detected = LanguageManager.detectSystemLanguageCode()
-        XCTAssertTrue(["en", "zh-Hans", "zh-Hant", "ja", "ko", "ar"].contains(detected))
+        XCTAssertTrue(["en", "zh-Hans", "zh-Hant", "ja", "ko", "ar", "es"].contains(detected))
     }
 
     func testEnglishTranslationKeys() {

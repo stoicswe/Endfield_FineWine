@@ -839,7 +839,7 @@ final class VulkanDriverTests: XCTestCase {
                     "d3d12backend.vkd3d_desc", "d3d12backend.vkd3d_proton_desc",
                     "config.trust_finewine_nvngx_title", "config.trust_finewine_nvngx_desc"]
         var english: [String: String] = [:]
-        for language in ["en", "ar", "ja", "ko", "zh-Hans", "zh-Hant"] {
+        for language in ["en", "ar", "ja", "ko", "zh-Hans", "zh-Hant", "es"] {
             let folder = try XCTUnwrap(Bundle.module.path(forResource: language, ofType: "lproj"), language)
             let url = URL(fileURLWithPath: folder).appendingPathComponent("Localizable.strings")
             let table = try XCTUnwrap(NSDictionary(contentsOf: url) as? [String: String], language)

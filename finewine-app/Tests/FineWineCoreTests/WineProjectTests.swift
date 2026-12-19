@@ -12,7 +12,7 @@ final class WineProjectTests: XCTestCase {
 
     func testDonateStringsExistInEveryLanguage() {
         let keys = ["menu.support_wine", "menu.support_wine_help", "donate.title", "donate.msg", "donate.open_btn"]
-        for code in ["en", "ja", "ko", "zh-Hans", "zh-Hant", "ar"] {
+        for code in ["en", "ja", "ko", "zh-Hans", "zh-Hant", "ar", "es"] {
             for key in keys {
                 let text = LanguageManager.shared.tr(key, language: code)
                 XCTAssertNotEqual(text, key, "\(key) missing in \(code)")
