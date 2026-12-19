@@ -93,8 +93,12 @@ public enum RuntimeCapability: String, CaseIterable, Codable, Sendable {
 /// FineWine runtime it is at the root of the build; for any other Wine build it can be alone in
 /// a folder and say where the build is (`root`) and how it is started.
 public struct RuntimeManifest: Codable, Equatable, Sendable {
-    /// The newest `formatVersion` this app understands.
-    public static let currentFormat = 2
+    /// The newest `formatVersion` this app understands. Format 3 adds runner runtimes
+    /// (`"kind": "runner"`, Seemless's runner contract v1); a Wine description in format 3 means
+    /// what it means in format 2.
+    public static let currentFormat = 3
+    /// The `runnerProtocol` this app speaks with a runner (Seemless docs/spikes/finewine-runner.md §2A).
+    public static let runnerProtocolVersion = 1
 
     public var id: String
     public var name: String
@@ -136,6 +140,21 @@ public struct RuntimeManifest: Codable, Equatable, Sendable {
     /// stays the same from one nightly build to the next; this does not. Otherwise only read by
     /// `PrefixHealth`, for whether a known fix is in.
     public var source: String?
+
+    // Format 3: runner runtimes.
+
+    /// `"wine"` (or left out) for a Wine build; `"runner"` for a program that runs Windows
+    /// programs somewhere else (a Seemless VM) through the runner contract.
+    public var kind: String?
+    /// For a runner: its executable, relative to `root`.
+    public var runner: String?
+    /// For a runner: the contract version it speaks; FineWine speaks 1.
+    public var runnerProtocol: Int?
+    /// Which of the keys a runner description may not have were in the file. Not written back.
+    public var declaredWineKeys: [String] = []
+
+    /// Whether this describes a runner and not a Wine build.
+    public var isRunner: Bool { kind == "runner" }
 
     /// `built` as a date, when it is there and readable.
     public var builtDate: Date? { built.flatMap { ISO8601DateFormatter().date(from: $0) } }
@@ -182,7 +201,44 @@ public struct RuntimeManifest: Codable, Equatable, Sendable {
         prefixSetup = try c.decodeIfPresent([String].self, forKey: .prefixSetup)
         built = try? c.decodeIfPresent(String.self, forKey: .built)
         source = try? c.decodeIfPresent(String.self, forKey: .source)
+        kind = try c.decodeIfPresent(String.self, forKey: .kind)
+        runner = try c.decodeIfPresent(String.self, forKey: .runner)
+        runnerProtocol = try c.decodeIfPresent(Int.self, forKey: .runnerProtocol)
+        declaredWineKeys = Self.wineOnlyKeys.filter { c.contains($0) }.map(\.stringValue)
     }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(name, forKey: .name)
+        try c.encode(version, forKey: .version)
+        if !isRunner {
+            try c.encode(wineVersion, forKey: .wineVersion)
+            try c.encode(architecture, forKey: .architecture)
+            try c.encode(graphics, forKey: .graphics)
+        }
+        try c.encodeIfPresent(formatVersion, forKey: .formatVersion)
+        try c.encodeIfPresent(root, forKey: .root)
+        try c.encodeIfPresent(loader, forKey: .loader)
+        try c.encodeIfPresent(server, forKey: .server)
+        try c.encodeIfPresent(libraryPath, forKey: .libraryPath)
+        try c.encodeIfPresent(environment, forKey: .environment)
+        try c.encodeIfPresent(capabilities, forKey: .capabilities)
+        try c.encodeIfPresent(prefixSetup, forKey: .prefixSetup)
+        try c.encodeIfPresent(built, forKey: .built)
+        try c.encodeIfPresent(source, forKey: .source)
+        try c.encodeIfPresent(kind, forKey: .kind)
+        try c.encodeIfPresent(runner, forKey: .runner)
+        try c.encodeIfPresent(runnerProtocol, forKey: .runnerProtocol)
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id, name, version, wineVersion, architecture, graphics, formatVersion, root, loader, server,
+             libraryPath, environment, capabilities, prefixSetup, built, source, kind, runner, runnerProtocol
+    }
+
+    /// Keys only a Wine build's description may have (§2A.1: refused in a runner's).
+    static let wineOnlyKeys: [CodingKeys] = [.loader, .server, .libraryPath, .environment, .graphics, .prefixSetup]
 
     /// Variables a description may not set: FineWine finds a prefix's processes by them.
     public static let reservedVariables = ["WINEPREFIX"]
@@ -225,6 +281,8 @@ public struct WineRuntime: Equatable, Identifiable, Sendable {
 
     public var id: String { manifest.id }
     public var name: String { manifest.name }
+    /// Whether this is a runner runtime (Seemless VM) and not a Wine build.
+    public var isRunner: Bool { manifest.isRunner }
 
     /// `root` is the runtime's folder; the Wine build is there unless its description says
     /// otherwise.
@@ -274,7 +332,8 @@ public struct WineRuntime: Equatable, Identifiable, Sendable {
     /// taken to have them all, as every runtime before the list existed did; a plain Wine
     /// folder with no description has none.
     public func supports(_ capability: RuntimeCapability) -> Bool {
-        manifest.capabilities.map { $0.contains(capability.rawValue) } ?? true
+        if isRunner { return false }
+        return manifest.capabilities.map { $0.contains(capability.rawValue) } ?? true
     }
 
     public var capabilities: Set<RuntimeCapability> { Set(RuntimeCapability.allCases.filter(supports)) }
@@ -364,6 +423,10 @@ public struct WineRuntime: Equatable, Identifiable, Sendable {
         if let format = manifest.formatVersion, format > RuntimeManifest.currentFormat {
             return [tr("runtime_problem.newer_format")]
         }
+        if let kind = manifest.kind, kind != "wine", kind != "runner" {
+            return [tr("runtime_problem.unknown_kind", kind)]
+        }
+        if isRunner { return runnerProblems() }
         if let named = manifest.root, !named.isEmpty {
             guard named.hasPrefix("/") || named.hasPrefix("~/") else { return [tr("runtime_problem.bad_path", named)] }
             var isDir: ObjCBool = false

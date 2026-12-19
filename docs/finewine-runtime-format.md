@@ -20,6 +20,7 @@ always did. The app's reader is `RuntimeManifest` in
 - [Examples](#examples)
 - [What the app checks](#what-the-app-checks)
 - [CrossOver](#crossover)
+- [Runner runtimes (format 3)](#runner-runtimes-format-3)
 - [Limits of the format](#limits-of-the-format)
 
 ## Two ways to lay a runtime out
@@ -46,7 +47,7 @@ where it is and is taken to have no FineWine features (`capabilities: []`).
 | `wineVersion` | text | empty | The Wine release it is based on; shown as a label. |
 | `architecture` | text | `arm64` | The Mac-side architecture of the build. |
 | `graphics` | object | none | Direct3D backends and other graphics parts the build ships; see [Graphics backends](#graphics-backends). |
-| `formatVersion` | number | 1 | The format the file is written in. Write `2` when you use any field below. A file with a higher number than the app knows is refused. |
+| `formatVersion` | number | 1 | The format the file is written in. Write `2` when you use any field below. A file with a higher number than the app knows is refused. Format 3 adds runner runtimes ([below](#runner-runtimes-format-3)); a Wine description in format 3 means what it means in format 2. |
 | `root` | text | the file's folder | Where the Wine build is: an absolute path, or one starting with `~/`. |
 | `loader` | text | `bin/wine`, then `bin/wine64` | The program that starts Wine, relative to the build. |
 | `server` | text | `bin/wineserver`, then `bin/wineserver-arm64` | The Wine server, relative to the build. |
@@ -344,6 +345,63 @@ that Wine needs; FineWine does not ship or test one. Keep in mind:
 - It needs a CrossOver the user has installed and licensed. Nothing of it may be copied.
 - Its capabilities are `[]`: none of FineWine's features are in it.
 - A prefix made this way is a plain Wine prefix, not a CrossOver bottle.
+
+## Runner runtimes (format 3)
+
+A runner runtime is not a Wine build: it is a program that runs a prefix's Windows programs
+somewhere else, such as a Seemless virtual machine. FineWine and the runner talk through the
+runner contract v1, pinned in Seemless's `docs/spikes/finewine-runner.md` §2A; that text is
+normative and this section only says how FineWine applies it.
+
+```json
+{
+  "formatVersion": 3,
+  "kind": "runner",
+  "id": "seemless",
+  "name": "Seemless VM",
+  "version": "0.1.0",
+  "root": "/Applications/Seemless.app",
+  "runner": "Contents/Helpers/seemless-finewine-runner",
+  "runnerProtocol": 1
+}
+```
+
+Seemless writes this file itself, to `Runtimes/seemless/runtime.json` in FineWine's data folder,
+when its FineWine option is turned on. FineWine offers it only when:
+
+- `formatVersion` is 3 or later (and one the app knows), `kind` is `runner`;
+- `root` is absolute (or `~/…`) and is a folder; `runner` is inside it, without `..`, and is an
+  executable file;
+- `runnerProtocol` is 1, and none of `loader`, `server`, `libraryPath`, `environment`,
+  `graphics` or `prefixSetup` is there (`capabilities`, if there, is `[]`);
+- `runner hello` exits 0 within 5 seconds with that protocol. The answer is kept for the same
+  executable (path, size and date); a failure is asked again after 10 seconds.
+
+A prefix on a runner:
+
+- is only FineWine's folder (`finewine.json`, logs, program icons in `runner-icons/`); Wine
+  never sets it up, and nothing of Wine (registry settings, tools, Wine started ahead of time,
+  the x64 emulator) is done for it. Its settings are stored but not applied.
+- stores the virtual machine its programs run in as `runnerTarget` (from `runner targets`),
+  chosen when it is made or in its settings. Several prefixes may use the same one.
+- gets its programs from `runner programs` (Find Installed Programs opens a list to choose
+  from); such a program keeps its `runnerKey` and is started with `--app-key`, any other with
+  `--path` and its Windows path in the guest.
+- starts programs with `launch … --wait tree --result <log>.result.json`, files from the Mac
+  with `run-file` (`.exe` and `.msi` only), and Wine's tools as the runner's `tool`s (Wine
+  configuration opens Seemless's VM settings, Uninstaller the guest's Installed apps page).
+- passes the runner only `PATH HOME USER LOGNAME TMPDIR LANG LC_ALL SHELL`, stdin `/dev/null`,
+  and the prefix as working folder. Its stdout and stderr go into the launch log.
+- shows a loading window while the runner says the VM is getting ready (`seemless: vm: …`
+  lines other than `ready`), and an alert with the runner's reason when it could not run the
+  program (exit 125, 126 or 127; the `--result` file tells a program's own exit code apart).
+- counts as running while a runner process FineWine started for it runs. Shut Down calls
+  `stop`; Force Shut Down ends those processes (SIGTERM) and calls `stop --force`. The VM
+  itself is never stopped.
+- never falls back to the built-in Wine runtime when its runner is uninstalled: it says so.
+
+Not done yet: Steam games in a VM (the runner's `channel.v1` and `play.v1`), and keeping a
+Wine program list aside when a prefix switches between Wine and a runner.
 
 ## Limits of the format
 

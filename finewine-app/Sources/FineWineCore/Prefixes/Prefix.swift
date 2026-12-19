@@ -20,10 +20,15 @@ public struct Program: Codable, Equatable, Identifiable, Sendable {
     /// Run the program's OpenGL 1.x on Direct3D 9 with GLDirect (and DXVK): for 32-bit OpenGL
     /// games of the Quake III era. See `GLDirect`. Off by default.
     public var openGLThroughDirect3D9: Bool
+    /// For a prefix on a runner runtime: the program's `key` from `runner programs`. When set,
+    /// it is started with `--app-key`; else with `--path windowsPath` (runner contract §2A.2).
+    public var runnerKey: String?
 
     public init(id: UUID = UUID(), name: String, windowsPath: String, arguments: [String] = [],
                 workingDirectory: String = "", environment: [EnvironmentVariable] = [],
-                shortcutPath: String? = nil, iconPath: String? = nil, openGLThroughDirect3D9: Bool = false) {
+                shortcutPath: String? = nil, iconPath: String? = nil, openGLThroughDirect3D9: Bool = false,
+                runnerKey: String? = nil) {
+        self.runnerKey = runnerKey
         self.iconPath = iconPath
         self.openGLThroughDirect3D9 = openGLThroughDirect3D9
         self.id = id
@@ -47,6 +52,7 @@ public struct Program: Codable, Equatable, Identifiable, Sendable {
         shortcutPath = try c.decodeIfPresent(String.self, forKey: .shortcutPath)
         iconPath = try c.decodeIfPresent(String.self, forKey: .iconPath)
         openGLThroughDirect3D9 = try c.decodeIfPresent(Bool.self, forKey: .openGLThroughDirect3D9) ?? false
+        runnerKey = try? c.decodeIfPresent(String.self, forKey: .runnerKey)
     }
 }
 
@@ -77,6 +83,9 @@ public struct PrefixMetadata: Codable, Equatable, Sendable {
     /// The user chose "Don't ask again" when FineWine offered to move this prefix from an older
     /// runtime to the newest one, at a program's start. Then it is never offered for this prefix.
     public var neverAskToUpgradeRuntime: Bool = false
+    /// For a prefix on a runner runtime: the target (VM) its programs run in, an `id` from
+    /// `runner targets` (runner contract §2A.2). Ignored for Wine runtimes.
+    public var runnerTarget: String?
 
     public init(id: UUID = UUID(), name: String, runtimeID: String? = nil, profileID: String? = nil,
                 createdAt: Date = Date(), settings: PrefixSettings = PrefixSettings(),
@@ -109,6 +118,7 @@ public struct PrefixMetadata: Codable, Equatable, Sendable {
         // A damaged value must not make the prefix disappear from the list: no tags then.
         tagIDs = ((try? c.decodeIfPresent([UUID].self, forKey: .tagIDs)) ?? nil)?.withoutRepeats() ?? []
         neverAskToUpgradeRuntime = ((try? c.decodeIfPresent(Bool.self, forKey: .neverAskToUpgradeRuntime)) ?? nil) ?? false
+        runnerTarget = (try? c.decodeIfPresent(String.self, forKey: .runnerTarget)) ?? nil
     }
 }
 
