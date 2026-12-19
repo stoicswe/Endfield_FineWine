@@ -229,7 +229,7 @@ extension PrefixService {
         let proxyEnded = DispatchSemaphore(value: 0)
         let proxyStatus = LockedBox<Int32?>(nil)
         let proxy = try Self.startMacHelper(vm.appendingPathComponent("fwsteam-proxy"), arguments: proxyArguments, environment: env,
-                                            directory: prefix.directory, log: proxyLog) { status in
+                                            directory: prefix.directory, log: proxyLog, logsRoot: paths.logs) { status in
             proxyStatus.set(status)
             proxyEnded.signal()
         }
@@ -354,8 +354,16 @@ extension PrefixService {
 
     /// Starts one of the bridge's Mac programs with its output in `log`; returns its pid.
     static func startMacHelper(_ executable: URL, arguments: [String], environment: [String: String], directory: URL, log: URL,
-                               onExit: @escaping @Sendable (Int32) -> Void) throws -> Int32 {
-        try FileManager.default.createDirectory(at: log.deletingLastPathComponent(), withIntermediateDirectories: true)
+                               logsRoot: URL, onExit: @escaping @Sendable (Int32) -> Void) throws -> Int32 {
+        let logDirectory = log.deletingLastPathComponent().resolvingSymlinksInPath().standardizedFileURL
+        let root = logsRoot.resolvingSymlinksInPath().standardizedFileURL
+        let dirParts = logDirectory.pathComponents
+        let rootParts = root.pathComponents
+        guard dirParts.count >= rootParts.count, Array(dirParts.prefix(rootParts.count)) == rootParts else {
+            throw FineWineError(tr("error.step_failed", log.lastPathComponent, EINVAL))
+        }
+
+        try FileManager.default.createDirectory(at: logDirectory, withIntermediateDirectories: true)
         let fd = open(log.path, O_WRONLY | O_CREAT | O_TRUNC | O_APPEND | O_CLOEXEC, 0o644)
         guard fd >= 0 else { throw FineWineError(tr("error.step_failed", log.lastPathComponent, Int(errno))) }
         let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
