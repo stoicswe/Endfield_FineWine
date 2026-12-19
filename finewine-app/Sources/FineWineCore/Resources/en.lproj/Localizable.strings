@@ -790,7 +790,7 @@
 "steam.err_valve_checksum" = "“%@” from Valve isn't the file FineWine expects, so it wasn't used.";
 "steam.prefix_pill" = "Steam Prefix";
 "steam.prefix_pill_help" = "FineWine made this prefix for a game started from Steam (Steam app %@). Steam's Play button uses it.";
-"steam.launch_options_problem" = "Steam can't start these games with FineWine: %@. Their launch options begin with settings in the form NAME=value, which only NotProton's own tools understand; Steam reports “OS Error 260”. In Steam, open the game's Properties and clear Launch Options.";
+"steam.launch_options_problem" = "Steam can't start these games with FineWine: %@. Their launch options begin with settings in the form NAME=value / env, which only NotProton's own tools understand; Steam reports “OS Error 260”. In Steam, open the game's Properties and clear Launch Options.";
 "steam.hide_prefixes_title" = "Hide the prefixes of Steam games";
 "steam.hide_prefixes_desc" = "Each game started from Steam has a prefix of its own. On: they are left out of FineWine's lists; they stay where they are and Steam still starts them.";
 "steamsettings.status_on" = "Each game set to FineWine has FineWine's settings on its Steam page: Properties > Compatibility, under NotProton's “Developer” heading (graphics, Vulkan driver, Direct3D 12, MSync, Metal HUD, MetalFX, render size, DLSS, NVIDIA GPU report, full screen). A choice there applies to that game's launches from Steam on top of its prefix's settings; “Default” keeps the prefix's own.";
@@ -1523,3 +1523,17 @@
 "about.group_steam" = "Steam bridge";
 "about.group_crates" = "Rust crates in mtld3d";
 "about.group_other" = "Other";
+"steam.games_default" = "Steam's default";
+"steam.play_with" = "Play With";
+"steam.tile_help" = "Play “%@” from Steam with %@. Right-click to pick another tool.";
+"steam.play_confirm_title" = "Quit Steam to change the tool of “%@”?";
+"steam.play_confirm_message" = "Steam keeps a game's tool only if it is closed while the tool is changed. FineWine quits Steam with its normal Quit, sets “%@” and opens Steam again to start the game.";
+"steam.play_confirm_ok" = "Quit Steam and Play";
+"steam.play_blocked_title" = "“%@” won't start with FineWine";
+"steam.play_blocked_message" = "Its Steam launch options begin with “%@”, and Steam can't start a game that way with FineWine (it reports “OS Error 260”). In Steam, open the game's Properties and put those settings after %%command%%, or clear them. Nothing was changed.";
+"steam.choice_err_title" = "The game's tool couldn't be changed";
+"steam.choice_err_running" = "Steam didn't quit in time, so nothing was changed. Quit Steam and try again.";
+"steam.choice_err_no_list" = "Steam has no list of game tools yet. In Steam, set any game's tool once (Properties → Compatibility), then try again.";
+"steam.choice_err_unreadable" = "Steam's settings file isn't laid out as FineWine expects, so it was left as it was. Set the tool in Steam (Properties → Compatibility).";
+"steam.choice_err_prefix_in_the_way" = "FineWine stopped: a folder it needs to rename to keep both tools' Windows files is already taken in Steam's compatdata folder for this game. Nothing was changed.";
+"steam.play_confirm_set_aside" = "This game already has Windows files made by another tool, which FineWine can't use. FineWine renames that folder to “pfx.before-finewine” (nothing is deleted) and gives it back when you pick that tool here again.";

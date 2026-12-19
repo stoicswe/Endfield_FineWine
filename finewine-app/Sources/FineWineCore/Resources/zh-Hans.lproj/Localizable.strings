@@ -732,7 +732,7 @@
 "steam.err_valve_checksum" = "来自 Valve 的“%@”不是 FineWine 预期的文件，因此未使用。";
 "steam.prefix_pill" = "Steam 前缀";
 "steam.prefix_pill_help" = "FineWine 为从 Steam 启动的游戏创建的前缀（Steam 应用 %@）。Steam 的“开始游戏”按钮会使用它。";
-"steam.launch_options_problem" = "Steam 无法通过 FineWine 启动这些游戏：%@。它们的启动选项以 NAME=value 形式的设置开头，只有 NotProton 自带的工具能识别（Steam 会提示“OS Error 260”）。请在 Steam 中打开游戏的“属性”，清空“启动选项”。";
+"steam.launch_options_problem" = "Steam 无法通过 FineWine 启动这些游戏：%@。它们的启动选项以 NAME=value / env 形式的设置开头，只有 NotProton 自带的工具能识别（Steam 会提示“OS Error 260”）。请在 Steam 中打开游戏的“属性”，清空“启动选项”。";
 "steam.hide_prefixes_title" = "隐藏 Steam 游戏的前缀";
 "steam.hide_prefixes_desc" = "从 Steam 启动的每个游戏都有自己的前缀。开启后：它们不会出现在 FineWine 的列表中；前缀仍然保留，Steam 仍可启动这些游戏。";
 "steamsettings.status_on" = "设为 FineWine 的游戏会在其 Steam 页面（属性 > 兼容性，NotProton 的“Developer”标题下）显示 FineWine 设置（图形、Vulkan 驱动、Direct3D 12、MSync、Metal HUD、MetalFX、渲染尺寸、DLSS、报告 NVIDIA GPU、全屏）。在那里的选择会在从 Steam 启动时叠加在前缀设置之上；“Default”保留前缀自己的设置。";
@@ -1469,3 +1469,17 @@
 "about.group_steam" = "Steam 桥接";
 "about.group_crates" = "mtld3d 中的 Rust crate";
 "about.group_other" = "其他";
+"steam.games_default" = "Steam 默认";
+"steam.play_with" = "使用以下工具开始游戏";
+"steam.tile_help" = "通过 Steam 使用 %2$@ 启动“%1$@”。右键点按可选择其他工具。";
+"steam.play_confirm_title" = "退出 Steam 以更改“%@”的工具？";
+"steam.play_confirm_message" = "只有在更改工具时 Steam 处于关闭状态，Steam 才会保留游戏的工具。FineWine 会用正常的“退出”关闭 Steam，设置为“%@”，再重新打开 Steam 启动游戏。";
+"steam.play_confirm_ok" = "退出 Steam 并开始游戏";
+"steam.play_blocked_title" = "“%@”无法通过 FineWine 启动";
+"steam.play_blocked_message" = "它在 Steam 中的启动选项以“%@”开头，Steam 无法以这种方式通过 FineWine 启动游戏（会提示“OS Error 260”）。请在 Steam 中打开游戏的“属性”，把这些设置放到 %%command%% 之后，或清空它们。未做任何更改。";
+"steam.choice_err_title" = "无法更改游戏的工具";
+"steam.choice_err_running" = "Steam 未能及时退出，因此没有做任何更改。请退出 Steam 后重试。";
+"steam.choice_err_no_list" = "Steam 还没有按游戏划分的工具列表。请先在 Steam 中为任意游戏设置一次工具（属性 → 兼容性），然后重试。";
+"steam.choice_err_unreadable" = "Steam 的设置文件格式与 FineWine 预期的不同，因此保持原样。请在 Steam 中设置工具（属性 → 兼容性）。";
+"steam.choice_err_prefix_in_the_way" = "FineWine 已停止：在此游戏的 Steam compatdata 文件夹中，用于分别保存各工具 Windows 文件所需名称的文件夹已存在。没有做任何更改。";
+"steam.play_confirm_set_aside" = "此游戏已有由其他工具创建、FineWine 无法使用的 Windows 文件。FineWine 会把该文件夹重命名为“pfx.before-finewine”（不删除任何内容），当你在这里重新选择那个工具时再还原。";

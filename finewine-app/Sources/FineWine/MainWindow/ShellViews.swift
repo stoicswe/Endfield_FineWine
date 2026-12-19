@@ -30,16 +30,31 @@ struct HomeView: View {
         }
     }
 
+    /// Installed Steam games with no listed FineWine prefix (so no program tile) yet, narrowed
+    /// by the search. None until Steam is installed and some compatibility tool can be picked.
+    private func steamGames(search: String) -> [SteamClient.InstalledGame] {
+        _ = model.steamRevision
+        let client = model.steamClient
+        guard client.isInstalled, !client.compatibilityTools.isEmpty else { return [] }
+        let listed = Set(model.listedPrefixes.compactMap(\.metadata.steamAppID))
+        let needle = search.trimmingCharacters(in: .whitespaces)
+        return client.installedGames().filter {
+            !listed.contains($0.appID) && (needle.isEmpty || $0.name.localizedCaseInsensitiveContains(needle))
+        }
+    }
+
     var body: some View {
         let total = model.listedPrefixes.reduce(0) { $0 + $1.metadata.programs.count }
+            + steamGames(search: "").count
         let entries = entries
+        let steamGames = steamGames(search: search)
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
                 if total == 0 {
                     EmptyState(symbol: "square.grid.2x2", title: l10n.tr("shell.home_empty_title"),
                                message: l10n.tr("shell.home_empty_msg")) { EmptyView() }
                         .frame(minHeight: 300)
-                } else if entries.isEmpty {
+                } else if entries.isEmpty && steamGames.isEmpty {
                     NoSearchResults(search: search)
                 } else {
                     LazyVGrid(columns: ProgramTile.columns, spacing: 22) {
@@ -47,6 +62,7 @@ struct HomeView: View {
                             ProgramTile(prefix: entry.prefix, program: entry.program,
                                         openPrefix: { openPrefix(entry.prefix.id) })
                         }
+                        ForEach(steamGames, id: \.appID) { SteamGameTile(game: $0) }
                     }
                 }
             }

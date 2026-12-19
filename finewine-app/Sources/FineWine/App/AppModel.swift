@@ -960,6 +960,29 @@ final class AppModel: ObservableObject {
         steamRevision += 1
     }
 
+    /// Sets the Steam game to `tool` (nil: Steam's default) and starts it from Steam. Steam keeps
+    /// the choice only if it is closed while the choice is written, so a running Steam is quit
+    /// with its own Quit first; starting the game opens it again.
+    func playInSteam(appID: String, tool: String?) {
+        let choice = SteamToolChoice(client: steamClient)
+        steamBusy = true
+        Task {
+            defer { steamBusy = false; steamRevision += 1 }
+            if choice.tool(for: appID) != tool {
+                for steam in NSRunningApplication.runningApplications(withBundleIdentifier: SteamToolChoice.steamBundleID) {
+                    steam.terminate()
+                }
+                // Steam saves its settings while it quits, which takes a few seconds.
+                for _ in 0..<60 where SteamToolChoice.steamIsRunning() { try? await Task.sleep(for: .seconds(1)) }
+                do { try choice.set(tool, for: appID) }
+                catch { show(error, title: tr("steam.choice_err_title")); return }
+            }
+            if let url = URL(string: "steam://run/\(appID)"), !NSWorkspace.shared.open(url) {
+                alert = AppAlert(title: tr("steam.choice_err_title"), message: tr("steam.err_open_steam"))
+            }
+        }
+    }
+
     /// FineWine's rows on NotProton's settings page in Steam.
     var steamSettingsPage: NotProtonSettingsPage { NotProtonSettingsPage(client: steamClient) }
 

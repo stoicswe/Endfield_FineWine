@@ -726,7 +726,7 @@
 "steam.err_valve_checksum" = "الملف «%@» من Valve ليس الملف الذي يتوقعه FineWine، لذلك لم يُستخدم.";
 "steam.prefix_pill" = "حاوية Steam";
 "steam.prefix_pill_help" = "أنشأ FineWine هذه الحاوية للعبة تم تشغيلها من Steam (تطبيق Steam %@). يستخدمها زر التشغيل في Steam.";
-"steam.launch_options_problem" = "لا يستطيع Steam تشغيل هذه الألعاب عبر FineWine: %@. خيارات التشغيل فيها تبدأ بإعدادات بالصيغة NAME=value، وهي صيغة لا تفهمها إلا أدوات NotProton نفسها (يعرض Steam «OS Error 260»). في Steam، افتح خصائص اللعبة وامسح خيارات التشغيل.";
+"steam.launch_options_problem" = "لا يستطيع Steam تشغيل هذه الألعاب عبر FineWine: %@. خيارات التشغيل فيها تبدأ بإعدادات بالصيغة NAME=value / env، وهي صيغة لا تفهمها إلا أدوات NotProton نفسها (يعرض Steam «OS Error 260»). في Steam، افتح خصائص اللعبة وامسح خيارات التشغيل.";
 "steam.hide_prefixes_title" = "إخفاء حاويات ألعاب Steam";
 "steam.hide_prefixes_desc" = "لكل لعبة تُشغَّل من Steam حاوية خاصة بها. تختفي الحاويات في قوائم FineWine عند تفعيل الخيار. تبقى الحاويات في مكانها ويستمر Steam في تشغيلها.";
 "steamsettings.status_on" = "تظهر إعدادات FineWine في صفحة كل لعبة مضبوطة على FineWine في Steam: الخصائص > التوافق، تحت عنوان «Developer» من NotProton (الرسوميات، مشغّل Vulkan، Direct3D 12، MSync، Metal HUD، MetalFX، حجم العرض، DLSS، إظهار GPU من NVIDIA، ملء الشاشة). يُطبَّق الاختيار هناك عند التشغيل من Steam فوق إعدادات الحاوية؛ ويُبقي «Default» إعداد الحاوية نفسه.";
@@ -1454,3 +1454,17 @@
 "about.group_steam" = "جسر Steam";
 "about.group_crates" = "حزم Rust في mtld3d";
 "about.group_other" = "أخرى";
+"steam.games_default" = "الافتراضي في Steam";
+"steam.play_with" = "اللعب باستخدام";
+"steam.tile_help" = "تشغيل «%@» من Steam باستخدام %@. انقر بزر الفأرة الأيمن لاختيار أداة أخرى.";
+"steam.play_confirm_title" = "هل تريد إغلاق Steam لتغيير أداة «%@»؟";
+"steam.play_confirm_message" = "لا يحتفظ Steam بأداة اللعبة إلا إذا كان مغلقًا أثناء تغييرها. سيُغلق FineWine تطبيق Steam بأمر الإنهاء المعتاد، ويختار «%@»، ثم يفتح Steam من جديد لتشغيل اللعبة.";
+"steam.play_confirm_ok" = "إغلاق Steam واللعب";
+"steam.play_blocked_title" = "لن تعمل «%@» عبر FineWine";
+"steam.play_blocked_message" = "تبدأ خيارات التشغيل في Steam بـ «%@»، ولا يستطيع Steam تشغيل لعبة بهذه الصيغة عبر FineWine (يعرض «OS Error 260»). في Steam، افتح خصائص اللعبة وضع هذه الإعدادات بعد %%command%% أو امسحها. لم يتغير شيء.";
+"steam.choice_err_title" = "تعذّر تغيير أداة اللعبة";
+"steam.choice_err_running" = "لم يُغلق Steam في الوقت المناسب، لذلك لم يُغيَّر شيء. أغلق Steam وحاول مرة أخرى.";
+"steam.choice_err_no_list" = "لا توجد في Steam بعد قائمة بأدوات الألعاب. في Steam، اختر أداة أي لعبة مرة واحدة (الخصائص ← التوافق) ثم حاول مرة أخرى.";
+"steam.choice_err_unreadable" = "ملف إعدادات Steam ليس بالشكل الذي يتوقعه FineWine، لذلك تُرك كما هو. اختر الأداة في Steam (الخصائص ← التوافق).";
+"steam.choice_err_prefix_in_the_way" = "توقّف FineWine: يوجد بالفعل مجلد بالاسم الذي يحتاجه للاحتفاظ بملفات Windows لكل أداة على حدة، في مجلد compatdata الخاص بهذه اللعبة في Steam. لم يُغيَّر شيء.";
+"steam.play_confirm_set_aside" = "لهذه اللعبة ملفات Windows أنشأتها أداة أخرى ولا يستطيع FineWine استخدامها. يعيد FineWine تسمية ذلك المجلد إلى «pfx.before-finewine» (دون حذف أي شيء) ويعيده عندما تختار تلك الأداة هنا مرة أخرى.";
