@@ -91,7 +91,7 @@ public struct SteamClient: Equatable, Sendable {
     }
 
     /// A game set to run with a compatibility tool whose Steam launch options start with
-    /// `NAME=value`. Steam on a Mac does not pass launch options through a shell, so it would
+    /// `NAME=value` or `env`. Steam on a Mac does not pass launch options through a shell, so it would
     /// try to run `NAME=value` as the program: "Failed to start process: OS Error 260". (NotProton
     /// makes that form work for its own tools only, and its settings page writes it; a game
     /// switched from one of those tools to another keeps the options.)
@@ -104,28 +104,41 @@ public struct SteamClient: Equatable, Sendable {
     /// The games mapped to `tool` whose launch options Steam cannot start. Read from Steam's
     /// own settings files; nothing is changed.
     public func launchOptionProblems(forTool tool: String) -> [LaunchOptionProblem] {
-        let fm = FileManager.default
         guard let config = try? String(contentsOf: root.appendingPathComponent("config/config.vdf"), encoding: .utf8) else { return [] }
-        let mapped = Self.blocks(in: config).filter { Self.value(of: "name", inACF: $0.body) == tool }.map(\.key)
+        let mapped = Set(Self.blocks(in: config).filter { Self.value(of: "name", inACF: $0.body) == tool }.map(\.key))
         guard !mapped.isEmpty else { return [] }
-        var options: [String: String] = [:]
-        let users = (try? fm.contentsOfDirectory(at: root.appendingPathComponent("userdata"), includingPropertiesForKeys: nil)) ?? []
-        for user in users {
-            guard let text = try? String(contentsOf: user.appendingPathComponent("config/localconfig.vdf"), encoding: .utf8) else { continue }
-            for block in Self.blocks(in: text) where mapped.contains(block.key) {
-                if let value = Self.value(of: "LaunchOptions", inACF: block.body), !value.isEmpty { options[block.key] = value }
-            }
-        }
-        return mapped.compactMap { appID -> LaunchOptionProblem? in
-            guard let value = options[appID], Self.startsWithAssignment(value) else { return nil }
+        return launchOptions(of: mapped).compactMap { appID, value -> LaunchOptionProblem? in
+            guard Self.steamCannotStart(value) else { return nil }
             return LaunchOptionProblem(appID: appID, name: appName(appID: appID, installPath: nil) ?? appID, options: value)
         }.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
     }
 
-    /// Whether launch options begin with an environment assignment (`NAME=value …`).
-    static func startsWithAssignment(_ options: String) -> Bool {
-        guard let first = options.split(whereSeparator: { $0 == " " || $0 == "\t" }).first,
-              let equals = first.firstIndex(of: "="), equals != first.startIndex else { return false }
+    /// The problem one game's launch options would have once it runs with FineWine, whatever
+    /// tool it uses now: checked before switching it, so the switch is not made to fail.
+    public func launchOptionProblem(appID: String) -> LaunchOptionProblem? {
+        guard let value = launchOptions(of: [appID])[appID], Self.steamCannotStart(value) else { return nil }
+        return LaunchOptionProblem(appID: appID, name: appName(appID: appID, installPath: nil) ?? appID, options: value)
+    }
+
+    private func launchOptions(of appIDs: Set<String>) -> [String: String] {
+        var options: [String: String] = [:]
+        let users = (try? FileManager.default.contentsOfDirectory(at: root.appendingPathComponent("userdata"), includingPropertiesForKeys: nil)) ?? []
+        for user in users {
+            guard let text = try? String(contentsOf: user.appendingPathComponent("config/localconfig.vdf"), encoding: .utf8) else { continue }
+            for block in Self.blocks(in: text) where appIDs.contains(block.key) {
+                if let value = Self.value(of: "LaunchOptions", inACF: block.body), !value.isEmpty { options[block.key] = value }
+            }
+        }
+        return options
+    }
+
+    /// Whether Steam, which runs launch options without a shell, would take a word that is not a
+    /// program as the program: an environment assignment (`NAME=value …`) or `env …` (measured
+    /// 2026-12-19: both end in "OS Error 260").
+    static func steamCannotStart(_ options: String) -> Bool {
+        guard let first = options.split(whereSeparator: { $0 == " " || $0 == "\t" }).first else { return false }
+        if first == "env" { return true }
+        guard let equals = first.firstIndex(of: "="), equals != first.startIndex else { return false }
         let name = first[first.startIndex..<equals]
         guard let head = name.first, head == "_" || head.isLetter else { return false }
         return name.allSatisfy { $0 == "_" || $0.isLetter || $0.isNumber }

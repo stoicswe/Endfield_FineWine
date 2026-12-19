@@ -199,6 +199,7 @@ struct ProgramTile: View {
     @State private var editing = false
     @State private var confirmingRemoval = false
     @State private var hovering = false
+    @StateObject private var steamPlay = SteamPlayController()
 
     static let columns = [GridItem(.adaptive(minimum: 116, maximum: 150), spacing: 16)]
 
@@ -240,6 +241,7 @@ struct ProgramTile: View {
               : l10n.tr("shell.play_in_help", program.name, prefix.name))
         .disabled(model.busy[prefix.id] != nil)
         .contextMenu { menu }
+        .steamPlayDialogs(steamPlay)
         .sheet(isPresented: $editing) {
             ProgramEditor(prefix: model.prefix(prefix.id) ?? prefix, program: program).environmentObject(model)
         }
@@ -252,6 +254,10 @@ struct ProgramTile: View {
 
     @ViewBuilder private var menu: some View {
         Button(l10n.tr("app.play")) { model.launch(program, in: prefix) }
+        // A Steam game's prefix: Steam starts it, so its tool is picked here too.
+        if let appID = prefix.metadata.steamAppID, model.steamClient.isInstalled {
+            SteamPlayWithMenu(appID: appID, name: program.name, controller: steamPlay)
+        }
         if let openPrefix {
             Button(l10n.tr("shell.open_prefix", prefix.name), action: openPrefix)
         }

@@ -732,7 +732,7 @@
 "steam.err_valve_checksum" = "來自 Valve 的「%@」不是 FineWine 預期的檔案，因此未使用。";
 "steam.prefix_pill" = "Steam 前置環境";
 "steam.prefix_pill_help" = "FineWine 為從 Steam 啟動的遊戲建立的前置環境（Steam 應用程式 %@）。Steam 的「開始遊戲」按鈕會使用它。";
-"steam.launch_options_problem" = "Steam 無法透過 FineWine 啟動這些遊戲：%@。它們的啟動選項以 NAME=value 形式的設定開頭，只有 NotProton 內建的工具能辨識（Steam 會顯示「OS Error 260」）。請在 Steam 中打開遊戲的「內容」，清除「啟動選項」。";
+"steam.launch_options_problem" = "Steam 無法透過 FineWine 啟動這些遊戲：%@。它們的啟動選項以 NAME=value / env 形式的設定開頭，只有 NotProton 內建的工具能辨識（Steam 會顯示「OS Error 260」）。請在 Steam 中打開遊戲的「內容」，清除「啟動選項」。";
 "steam.hide_prefixes_title" = "隱藏 Steam 遊戲的前置環境";
 "steam.hide_prefixes_desc" = "從 Steam 啟動的每個遊戲都有自己的前置環境。開啟後：它們不會出現在 FineWine 的列表中；前置環境仍然保留，Steam 仍可啟動這些遊戲。";
 "steamsettings.status_on" = "設為 FineWine 的遊戲會在其 Steam 頁面（內容 > 相容性，NotProton 的「Developer」標題下）顯示 FineWine 設定（圖形、Vulkan 驅動程式、Direct3D 12、MSync、Metal HUD、MetalFX、算繪尺寸、DLSS、回報 NVIDIA GPU、全螢幕）。在那裡的選擇會在從 Steam 啟動時疊加在前置環境設定之上；「Default」保留前置環境自己的設定。";
@@ -1469,3 +1469,17 @@
 "about.group_steam" = "Steam 橋接";
 "about.group_crates" = "mtld3d 中的 Rust crate";
 "about.group_other" = "其他";
+"steam.games_default" = "Steam 預設";
+"steam.play_with" = "使用以下工具開始遊戲";
+"steam.tile_help" = "透過 Steam 使用 %2$@ 啟動「%1$@」。按右鍵可選擇其他工具。";
+"steam.play_confirm_title" = "要結束 Steam 以變更「%@」的工具嗎？";
+"steam.play_confirm_message" = "只有在變更工具時 Steam 處於關閉狀態，Steam 才會保留遊戲的工具。FineWine 會用一般的「結束」關閉 Steam，設定為「%@」，再重新開啟 Steam 啟動遊戲。";
+"steam.play_confirm_ok" = "結束 Steam 並開始遊戲";
+"steam.play_blocked_title" = "「%@」無法透過 FineWine 啟動";
+"steam.play_blocked_message" = "它在 Steam 中的啟動選項以「%@」開頭，Steam 無法以這種方式透過 FineWine 啟動遊戲（會顯示「OS Error 260」）。請在 Steam 中打開遊戲的「內容」，把這些設定放到 %%command%% 之後，或清除它們。未做任何變更。";
+"steam.choice_err_title" = "無法變更遊戲的工具";
+"steam.choice_err_running" = "Steam 未能及時結束，因此沒有做任何變更。請結束 Steam 後再試一次。";
+"steam.choice_err_no_list" = "Steam 還沒有依遊戲區分的工具清單。請先在 Steam 中為任一遊戲設定一次工具（內容 → 相容性），然後再試一次。";
+"steam.choice_err_unreadable" = "Steam 的設定檔格式與 FineWine 預期的不同，因此保持原樣。請在 Steam 中設定工具（內容 → 相容性）。";
+"steam.choice_err_prefix_in_the_way" = "FineWine 已停止：在此遊戲的 Steam compatdata 資料夾中，用來分別保存各工具 Windows 檔案所需名稱的資料夾已存在。沒有做任何變更。";
+"steam.play_confirm_set_aside" = "此遊戲已有由其他工具建立、FineWine 無法使用的 Windows 檔案。FineWine 會將該資料夾重新命名為「pfx.before-finewine」（不刪除任何內容），當你在這裡重新選擇那個工具時再還原。";

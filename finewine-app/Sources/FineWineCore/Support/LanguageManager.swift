@@ -113,24 +113,30 @@ public final class LanguageManager: ObservableObject, @unchecked Sendable {
         }
     }
 
-    private static func bundle(for code: String) -> Bundle? {
-        // 1. Try Bundle.main
-        if let path = Bundle.main.path(forResource: code, ofType: "lproj"),
-           let b = Bundle(path: path) {
-            return b
+    /// Folders that may hold the `<code>.lproj` folders: the app's Resources, where
+    /// build-app.sh copies them, and SwiftPM's resource bundle under `swift run` and `swift test`.
+    /// Looked up by hand: `Bundle.module` stops the app with a fatal error when that bundle is
+    /// missing, and the built app does not ship it.
+    static let resourceRoots: [URL] = {
+        var roots = [Bundle.main.resourceURL].compactMap { $0 }
+        let homes = [Bundle.main.resourceURL, Bundle.main.bundleURL,
+                     Bundle(for: LanguageManager.self).bundleURL.deletingLastPathComponent()]
+        for home in homes.compactMap({ $0 }) {
+            if let resources = Bundle(url: home.appendingPathComponent("FineWine_FineWineCore.bundle"))?.resourceURL,
+               !roots.contains(resources) {
+                roots.append(resources)
+            }
         }
-        // 2. Try Bundle.module (SwiftPM target resources)
-        #if SWIFT_PACKAGE
-        if let path = Bundle.module.path(forResource: code, ofType: "lproj"),
-           let b = Bundle(path: path) {
-            return b
-        }
-        #endif
-        // 3. Fallback inside Resources directory
-        if let resURL = Bundle.main.resourceURL {
-            let direct = resURL.appendingPathComponent("\(code).lproj")
-            if let b = Bundle(url: direct) {
-                return b
+        return roots
+    }()
+
+    /// The strings of language `code`, or nil when no root has a `<code>.lproj` (callers then
+    /// use English).
+    static func bundle(for code: String, in roots: [URL] = resourceRoots) -> Bundle? {
+        guard !code.isEmpty else { return nil }
+        for root in roots {
+            if let bundle = Bundle(url: root.appendingPathComponent("\(code).lproj", isDirectory: true)) {
+                return bundle
             }
         }
         return nil

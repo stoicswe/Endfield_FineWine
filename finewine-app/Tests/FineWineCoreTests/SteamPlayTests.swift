@@ -115,6 +115,22 @@ final class SteamPlayTests: XCTestCase {
         XCTAssertEqual(client.appName(appID: "42", installPath: library.appendingPathComponent("common/Other Game")), "Other Game")
     }
 
+    func testAGamesPictureIsTakenFromSteamsLibraryCache() {
+        let sandbox = Sandbox()
+        let client = client(sandbox)
+        let cache = client.root.appendingPathComponent("appcache/librarycache")
+        XCTAssertNil(client.artwork(appID: "620"))
+        // only the small icon, named by its hash
+        sandbox.write("i", to: cache.appendingPathComponent("620/77f1478d.jpg"))
+        sandbox.write("h", to: cache.appendingPathComponent("620/header.jpg"))
+        XCTAssertEqual(client.artwork(appID: "620")?.lastPathComponent, "77f1478d.jpg")
+        // the portrait cover wins, also in a folder of its own (newer Steam)
+        sandbox.write("c", to: cache.appendingPathComponent("620/82aaec80/library_capsule.jpg"))
+        XCTAssertEqual(client.artwork(appID: "620")?.lastPathComponent, "library_capsule.jpg")
+        sandbox.write("c", to: cache.appendingPathComponent("620/library_600x900.jpg"))
+        XCTAssertEqual(client.artwork(appID: "620")?.lastPathComponent, "library_600x900.jpg")
+    }
+
     func testGamesWhoseLaunchOptionsSteamCannotStartAreFound() throws {
         let sandbox = Sandbox()
         let client = client(sandbox)
@@ -135,10 +151,18 @@ final class SteamPlayTests: XCTestCase {
         // the third game is another tool's.
         XCTAssertEqual(client.launchOptionProblems(forTool: SteamTool.name),
                        [SteamClient.LaunchOptionProblem(appID: "620", name: "Portal 2", options: "NOTPROTON_RETINA=1 WINEMSYNC=1 %command%")])
-        XCTAssertTrue(SteamClient.startsWithAssignment("A_1=x %command%"))
-        XCTAssertFalse(SteamClient.startsWithAssignment("%command% -novid"))
-        XCTAssertFalse(SteamClient.startsWithAssignment("-w=800 %command%"))
-        XCTAssertFalse(SteamClient.startsWithAssignment(""))
+        // before a game is switched to FineWine: the third game would break once it is
+        XCTAssertEqual(client.launchOptionProblem(appID: "730")?.options, "WINEMSYNC=1 %command%")
+        XCTAssertNil(client.launchOptionProblem(appID: "400"))
+        XCTAssertNil(client.launchOptionProblem(appID: "999"))
+    }
+
+    func testLaunchOptionsSteamCannotStartWithoutAShell() {
+        for (options, breaks) in [("A_1=x %command%", true), ("env WINEDEBUG=-all %command%", true),
+                                  ("\tenv %command%", true), ("%command% -novid", false),
+                                  ("-w=800 %command%", false), ("environment %command%", false), ("", false)] {
+            XCTAssertEqual(SteamClient.steamCannotStart(options), breaks, options)
+        }
     }
 
     func testTheGameIsShutDownWhenSteamEndsTheLauncher() throws {

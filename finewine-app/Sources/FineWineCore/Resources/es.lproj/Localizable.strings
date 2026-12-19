@@ -789,7 +789,7 @@
 "steam.err_valve_checksum" = "“%@” de Valve no es el archivo que FineWine espera, así que no se usó.";
 "steam.prefix_pill" = "Prefijo de Steam";
 "steam.prefix_pill_help" = "FineWine creó este prefijo para un juego abierto desde Steam (app de Steam %@). El botón Jugar de Steam lo usa.";
-"steam.launch_options_problem" = "Steam no puede abrir estos juegos con FineWine: %@. Sus opciones de lanzamiento empiezan con ajustes de la forma NOMBRE=valor, que solo entienden las herramientas propias de NotProton; Steam muestra “OS Error 260”. En Steam, abre las Propiedades del juego y borra las Opciones de lanzamiento.";
+"steam.launch_options_problem" = "Steam no puede abrir estos juegos con FineWine: %@. Sus opciones de lanzamiento empiezan con ajustes de la forma NOMBRE=valor / env, que solo entienden las herramientas propias de NotProton; Steam muestra “OS Error 260”. En Steam, abre las Propiedades del juego y borra las Opciones de lanzamiento.";
 "steam.hide_prefixes_title" = "Ocultar los prefijos de los juegos de Steam";
 "steam.hide_prefixes_desc" = "Cada juego abierto desde Steam tiene su propio prefijo. Activado: no aparecen en las listas de FineWine; se quedan donde están y Steam los sigue abriendo.";
 "steamsettings.status_on" = "Cada juego configurado con FineWine tiene los ajustes de FineWine en su página de Steam: Propiedades > Compatibilidad, bajo el encabezado “Developer” de NotProton (gráficos, controlador Vulkan, Direct3D 12, MSync, HUD de Metal, MetalFX, tamaño de render, DLSS, informe de GPU NVIDIA, pantalla completa). Lo que elijas ahí se aplica a los lanzamientos de ese juego desde Steam, por encima de los ajustes de su prefijo; “Default” mantiene los del prefijo.";
@@ -1522,3 +1522,17 @@
 "about.group_steam" = "Puente de Steam";
 "about.group_crates" = "Crates de Rust en mtld3d";
 "about.group_other" = "Otros";
+"steam.games_default" = "Predeterminada de Steam";
+"steam.play_with" = "Jugar con";
+"steam.tile_help" = "Jugar «%@» desde Steam con %@. Clic derecho para elegir otra herramienta.";
+"steam.play_confirm_title" = "¿Cerrar Steam para cambiar la herramienta de «%@»?";
+"steam.play_confirm_message" = "Steam solo guarda la herramienta de un juego si está cerrado mientras se cambia. FineWine cierra Steam con su Salir normal, elige «%@» y vuelve a abrir Steam para iniciar el juego.";
+"steam.play_confirm_ok" = "Cerrar Steam y jugar";
+"steam.play_blocked_title" = "«%@» no arrancará con FineWine";
+"steam.play_blocked_message" = "Sus Opciones de lanzamiento en Steam empiezan con «%@», y Steam no puede abrir así un juego con FineWine (muestra “OS Error 260”). En Steam, abre las Propiedades del juego y pon esos ajustes después de %%command%%, o bórralos. No se cambió nada.";
+"steam.choice_err_title" = "No se pudo cambiar la herramienta del juego";
+"steam.choice_err_running" = "Steam no se cerró a tiempo, así que no se cambió nada. Cierra Steam e inténtalo de nuevo.";
+"steam.choice_err_no_list" = "Steam todavía no tiene una lista de herramientas por juego. En Steam, elige una vez la herramienta de cualquier juego (Propiedades → Compatibilidad) e inténtalo de nuevo.";
+"steam.choice_err_unreadable" = "El archivo de ajustes de Steam no tiene la forma que FineWine espera, así que se dejó como estaba. Elige la herramienta en Steam (Propiedades → Compatibilidad).";
+"steam.choice_err_prefix_in_the_way" = "FineWine se detuvo: ya existe una carpeta con el nombre que necesita para guardar aparte los archivos de Windows de cada herramienta, en la carpeta compatdata de Steam de este juego. No se cambió nada.";
+"steam.play_confirm_set_aside" = "Este juego ya tiene archivos de Windows hechos por otra herramienta, que FineWine no puede usar. FineWine renombra esa carpeta a «pfx.before-finewine» (no borra nada) y la devuelve cuando vuelvas a elegir esa herramienta aquí.";

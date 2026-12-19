@@ -732,7 +732,7 @@
 "steam.err_valve_checksum" = "Valve에서 받은 “%@”은(는) FineWine이 예상한 파일이 아니어서 사용하지 않았습니다.";
 "steam.prefix_pill" = "Steam 프리픽스";
 "steam.prefix_pill_help" = "Steam에서 시작한 게임을 위해 FineWine이 만든 프리픽스입니다(Steam 앱 %@). Steam의 플레이 버튼이 이 프리픽스를 사용합니다.";
-"steam.launch_options_problem" = "다음 게임은 FineWine으로 Steam에서 시작할 수 없습니다: %@. 실행 옵션이 NAME=value 형식의 설정으로 시작하는데, 이는 NotProton 자체 도구에서만 동작합니다(Steam은 “OS Error 260”을 표시합니다). Steam에서 게임의 속성을 열고 실행 옵션을 지우십시오.";
+"steam.launch_options_problem" = "다음 게임은 FineWine으로 Steam에서 시작할 수 없습니다: %@. 실행 옵션이 NAME=value / env 형식의 설정으로 시작하는데, 이는 NotProton 자체 도구에서만 동작합니다(Steam은 “OS Error 260”을 표시합니다). Steam에서 게임의 속성을 열고 실행 옵션을 지우십시오.";
 "steam.hide_prefixes_title" = "Steam 게임의 프리픽스 숨기기";
 "steam.hide_prefixes_desc" = "Steam에서 시작한 게임마다 전용 프리픽스가 있습니다. 켬: FineWine 목록에 표시하지 않습니다. 프리픽스는 그대로 남고 Steam에서 계속 시작할 수 있습니다.";
 "steamsettings.status_on" = "FineWine으로 설정한 게임은 Steam 게임 페이지(속성 > 호환성, NotProton의 'Developer' 제목 아래)에 FineWine 설정이 표시됩니다(그래픽, Vulkan 드라이버, Direct3D 12, MSync, Metal HUD, MetalFX, 렌더링 크기, DLSS, NVIDIA GPU 보고, 전체 화면). 그곳의 선택은 Steam에서 시작할 때 프리픽스 설정 위에 적용되며, 'Default'는 프리픽스 자체 설정을 유지합니다.";
@@ -1453,3 +1453,17 @@
 "about.group_steam" = "Steam 브리지";
 "about.group_crates" = "mtld3d의 Rust 크레이트";
 "about.group_other" = "기타";
+"steam.games_default" = "Steam 기본값";
+"steam.play_with" = "다음으로 플레이";
+"steam.tile_help" = "“%@”을(를) Steam에서 %@(으)로 시작합니다. 다른 도구를 고르려면 오른쪽 클릭하십시오.";
+"steam.play_confirm_title" = "“%@”의 도구를 바꾸려면 Steam을 종료할까요?";
+"steam.play_confirm_message" = "Steam은 도구를 바꾸는 동안 종료되어 있어야만 게임의 도구를 유지합니다. FineWine이 일반 ‘종료’로 Steam을 닫고 “%@”(으)로 설정한 뒤 Steam을 다시 열어 게임을 시작합니다.";
+"steam.play_confirm_ok" = "Steam 종료 후 플레이";
+"steam.play_blocked_title" = "“%@”은(는) FineWine으로 시작되지 않습니다";
+"steam.play_blocked_message" = "Steam 실행 옵션이 “%@”(으)로 시작하는데, 이 형식으로는 Steam이 FineWine으로 게임을 시작할 수 없습니다(“OS Error 260” 표시). Steam에서 게임의 속성을 열고 그 설정을 %%command%% 뒤로 옮기거나 지우십시오. 아무것도 바꾸지 않았습니다.";
+"steam.choice_err_title" = "게임의 도구를 바꿀 수 없습니다";
+"steam.choice_err_running" = "Steam이 제때 종료되지 않아 아무것도 바꾸지 않았습니다. Steam을 종료한 뒤 다시 시도하세요.";
+"steam.choice_err_no_list" = "Steam에 아직 게임별 도구 목록이 없습니다. Steam에서 아무 게임의 도구를 한 번 설정한 뒤(속성 → 호환성) 다시 시도하세요.";
+"steam.choice_err_unreadable" = "Steam 설정 파일이 FineWine이 예상하는 형식이 아니어서 그대로 두었습니다. Steam에서 도구를 설정하세요(속성 → 호환성).";
+"steam.choice_err_prefix_in_the_way" = "FineWine이 중단했습니다. 도구별 Windows 파일을 따로 보관하는 데 필요한 이름의 폴더가 이 게임의 Steam compatdata 폴더에 이미 있습니다. 아무것도 바꾸지 않았습니다.";
+"steam.play_confirm_set_aside" = "이 게임에는 FineWine이 쓸 수 없는, 다른 도구가 만든 Windows 파일이 있습니다. FineWine은 그 폴더 이름을 “pfx.before-finewine”으로 바꾸고(아무것도 지우지 않음) 여기서 그 도구를 다시 고르면 되돌려 놓습니다.";
