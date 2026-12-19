@@ -509,6 +509,22 @@ public struct RunnerClient: Sendable {
         RunnerVMStep.parse(line, runtimeID: runtimeID).map(RunnerProgress.vm) ?? .note(displayLine(line))
     }
 
+    /// Whether one runner argument is safe to pass to the runner process.
+    /// Reject control characters and common shell metacharacters to avoid command-style injection
+    /// through downstream tooling.
+    private static func isSafeRunnerArgument(_ value: String) -> Bool {
+        guard !value.isEmpty else { return true }
+        let unsafeScalars = CharacterSet(charactersIn: ";&|`$<>\n\r\0")
+        if value.rangeOfCharacter(from: unsafeScalars) != nil { return false }
+        if value.unicodeScalars.contains(where: { $0.properties.isControl }) { return false }
+        return true
+    }
+
+    /// Validate all process arguments before execution.
+    private static func validateRunnerArguments(_ arguments: [String]) -> Bool {
+        arguments.allSatisfy(isSafeRunnerArgument)
+    }
+
     /// Starts a run command (`launch`, `run-file`, `tool`) and returns its pid. stdout and stderr
     /// go into `log` as they come, after `notes`; each stderr line also goes to `onLine`. When it
     /// has ended (and its stderr is read to the end), `onExit` gets its outcome, read with the
@@ -534,6 +550,9 @@ public struct RunnerClient: Sendable {
 
         let process = Process()
         process.executableURL = executable
+        guard Self.validateRunnerArguments(arguments) else {
+            throw FineWineError(tr("error.step_failed", executable.lastPathComponent, 127))
+        }
         process.arguments = arguments
         process.environment = Self.environment()
         process.currentDirectoryURL = directory
