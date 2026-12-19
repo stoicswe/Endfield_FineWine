@@ -627,7 +627,12 @@ extension PrefixService {
     /// How FineWine starts a program of a Steam prefix: through the Mac Steam client, which
     /// hands the game back to the Steam tool with its bridge (a game started any other way has
     /// no Steam to talk to). `nil` for a program that is not the prefix's game.
+    /// On a runner, the game as Windows sees it (under `SteamVM.guestGameFolder`) is the game too.
     public func steamLaunchURL(for program: Program, in prefix: Prefix) -> URL? {
+        if prefix.isSteamPrefix, let appID = prefix.metadata.steamAppID,
+           program.windowsPath.lowercased().hasPrefix(SteamVM.guestGameFolder(appID: appID).lowercased() + "\\") {
+            return SteamRun.steamLaunchURL(appID: appID)
+        }
         guard prefix.isSteamPrefix, let appID = prefix.metadata.steamAppID,
               !SteamRun.isListedSteamHelper(program, inPrefix: prefix.directory),
               let exe = WindowsPath.macURL(for: program.windowsPath, inPrefix: prefix.directory),
@@ -753,11 +758,17 @@ extension PrefixService {
 
     /// Starts the watcher for a game Steam is waiting on. `nil` when there is nothing to run.
     static func startStopWatcher(server: URL?, environment: [String: String]) -> StopWatcher? {
-        guard let server, FileManager.default.isExecutableFile(atPath: "/usr/bin/perl") else { return nil }
+        guard let server else { return nil }
+        return startStopWatcher(command: server, arguments: ["-k"], environment: environment)
+    }
+
+    /// The same for any command: `command arguments…` runs when this process is gone.
+    static func startStopWatcher(command: URL, arguments: [String], environment: [String: String]) -> StopWatcher? {
+        guard FileManager.default.isExecutableFile(atPath: "/usr/bin/perl") else { return nil }
         let process = Process()
         let hold = Pipe()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/perl")
-        process.arguments = ["-e", stopWatcherScript, server.path, "-k"]
+        process.arguments = ["-e", stopWatcherScript, command.path] + arguments
         process.environment = environment
         process.standardInput = hold.fileHandleForReading
         process.standardOutput = FileHandle.nullDevice
@@ -772,6 +783,10 @@ extension PrefixService {
         log?("app \(run.appID): \(run.executable.path)")
         // FineWine's rows on the game's Steam page, in Steam's language as it is now.
         NotProtonSettingsPage(client: client).refresh()
+        // A prefix on a runner: the game runs in the runner's VM (SteamPlay+Runner).
+        if let existing = steamPrefix(appID: run.appID), isOnRunner(existing) {
+            return try runForSteamOnRunner(run, prefix: existing, client: client, log: log)
+        }
         let (stored, program) = try prepareSteamPrefix(for: run, client: client) { log?($0) }
         // Settings chosen in Steam apply to this launch only: the prefix keeps its own.
         let prefix = steamLaunchPrefix(stored, values: run.settingValues, log: log)

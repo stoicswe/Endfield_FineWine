@@ -181,6 +181,9 @@ struct MainWindow: View {
             ProfileManagerSheet { profile in pendingNewPrefixProfileID = profile.id }
                 .environmentObject(model)
         }
+        .sheet(item: $model.runnerProgramsRequest) { request in
+            RunnerProgramsSheet(prefixID: request.id).environmentObject(model)
+        }
         .alert(item: $model.alert) { alert in
             Alert(title: Text(alert.title), message: Text(alert.message), dismissButton: .default(Text(l10n.tr("app.ok"))))
         }
@@ -484,6 +487,8 @@ struct NewPrefixSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var name = ""
     @State private var runtimeID: String?
+    /// For a runner runtime: the VM the new prefix's programs run in.
+    @State private var runnerTarget: String?
     /// The profile chosen ("" for FineWine's defaults).
     @State private var profileID: String
 
@@ -595,6 +600,10 @@ struct NewPrefixSheet: View {
                         .labelsHidden()
                         .fixedSize()
                     }
+                    if let runtime, runtime.isRunner {
+                        Divider()
+                        RunnerTargetPicker(runtime: runtime, selection: $runnerTarget)
+                    }
                 }
             }
 
@@ -621,7 +630,8 @@ struct NewPrefixSheet: View {
                         place = chosen
                     }
                     Task {
-                        if await model.createPrefix(name: name, runtime: runtime, profile: profile, place: place) { dismiss() }
+                        if await model.createPrefix(name: name, runtime: runtime, profile: profile, place: place,
+                                                    runnerTarget: runtime.isRunner ? runnerTarget : nil) { dismiss() }
                     }
                 }
                 .fwProminentButton()
@@ -1062,6 +1072,7 @@ private struct RuntimeRow: View {
                     if !runtime.manifest.wineVersion.isEmpty { Pill(text: l10n.tr("runtime.wine_version", runtime.manifest.wineVersion)) }
                     if runtime.kind == .external { Pill(text: l10n.tr("settings.external"), symbol: "folder") }
                     if runtime.kind == .bundled { Pill(text: l10n.tr("settings.builtin"), symbol: "shippingbox") }
+                    if runtime.isRunner { Pill(text: l10n.tr("runner.pill"), symbol: "desktopcomputer.and.macbook") }
                     Pill(text: model.volumeName(for: runtime.root),
                          symbol: model.isExternalVolume(url: runtime.root) ? "externaldrive" : "desktopcomputer")
                 }
