@@ -383,4 +383,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     // Closing the manager window leaves FineWine running in the menu bar.
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+
+    // Opening FineWine again (Finder, Launchpad, Spotlight) while it runs shows the manager.
+    // Without this nothing visible happens, and on a Mac with a notch the menu bar item can be
+    // hidden behind it, so the app looks like it does not open.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if !flag { MainActor.assumeIsolated { AppModel.shared.openMainWindow() } }
+        return true
+    }
 }
