@@ -310,7 +310,8 @@ extension PrefixService {
         let sendStatus = LockedBox<Int32>(-1)
         let sender = try Self.startMacHelper(vm.appendingPathComponent("fwsteam-send"),
                                              arguments: ["--channel", channel.socket, "--tree", vm.appendingPathComponent("guest").path],
-                                             environment: RunnerClient.environment(), directory: prefix.directory, log: sendLog) { status in
+                                             environment: RunnerClient.environment(), directory: prefix.directory, log: sendLog,
+                                             logsRoot: paths.logs) { status in
             sendStatus.set(status)
             sent.signal()
         }

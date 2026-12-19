@@ -509,15 +509,12 @@ public struct RunnerClient: Sendable {
         RunnerVMStep.parse(line, runtimeID: runtimeID).map(RunnerProgress.vm) ?? .note(displayLine(line))
     }
 
-    /// Whether one runner argument is safe to pass to the runner process.
-    /// Reject control characters and common shell metacharacters to avoid command-style injection
-    /// through downstream tooling.
+    /// Whether one runner argument is safe to pass to the runner process: no control characters
+    /// (NUL would cut the argument short; newlines and the rest have no place in a path or an
+    /// option). Shell metacharacters are fine: the runner is started with an argv, no shell sees
+    /// it, and Steam folders and game arguments may contain `&`, `$` and the like.
     private static func isSafeRunnerArgument(_ value: String) -> Bool {
-        guard !value.isEmpty else { return true }
-        let unsafeScalars = CharacterSet(charactersIn: ";&|`$<>\n\r\0")
-        if value.rangeOfCharacter(from: unsafeScalars) != nil { return false }
-        if value.unicodeScalars.contains(where: { $0.properties.isControl }) { return false }
-        return true
+        !value.unicodeScalars.contains { $0.properties.generalCategory == .control }
     }
 
     /// Validate all process arguments before execution.
