@@ -386,9 +386,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     // Opening FineWine again (Finder, Launchpad, Spotlight) while it runs shows the manager.
     // Without this nothing visible happens, and on a Mac with a notch the menu bar item can be
-    // hidden behind it, so the app looks like it does not open.
-    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        if !flag { MainActor.assumeIsolated { AppModel.shared.openMainWindow() } }
+    // hidden behind it, so the app looks like it does not open. `hasVisibleWindows` is not used:
+    // the menu bar item counts as a visible window, so it is true even with the manager closed.
+    // Opening the manager when it is already open only brings it to the front.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows _: Bool) -> Bool {
+        MainActor.assumeIsolated { AppModel.shared.openMainWindow() }
         return true
     }
 }
