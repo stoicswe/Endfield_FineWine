@@ -90,7 +90,7 @@
 "settings.remove_external_msg" = "FineWine olvidará esta carpeta; la carpeta en sí no se elimina.";
 "settings.remove_users_prefix" = " Estos prefijos lo usan y necesitarán otro runtime: %@.";
 "settings.discord_card" = "Discord";
-"settings.discord_footnote" = "La actividad aparece con la aplicación de Discord propia de FineWine. Para usar una tuya (su nombre e imagen son lo que muestra Discord), crea una en discord.com/developers y pega aquí su Application ID; déjalo vacío para usar la de FineWine. No se envía nada a ningún sitio, salvo a la app de Discord de este Mac.";
+"settings.discord_footnote" = "La actividad aparece con la aplicación de Discord propia de FineWine. Para usar una tuya (su nombre e imagen son lo que muestra Discord), crea una en discord.com/developers y pega aquí su Application ID; déjalo vacío para usar la de FineWine. No se envía nada a ningún sitio, salvo a la app de Discord de esta Mac.";
 "settings.discord_toggle_title" = "Mostrar en Discord a qué estoy jugando";
 "settings.discord_toggle_desc" = "Mientras un programa abierto desde FineWine está en ejecución, su nombre es tu actividad de Discord, con el tiempo que llevas jugando. Las herramientas e instaladores de Wine nunca se muestran.";
 "settings.discord_app_id" = "Application ID";
@@ -108,7 +108,7 @@
 "settings.discord_status_off" = "Desactivado.";
 "settings.discord_status_needed" = "Hace falta antes de poder mostrar nada.";
 "settings.discord_status_ready" = "Listo. No se está jugando a nada.";
-"settings.discord_status_not_running" = "Discord no está abierto en este Mac.";
+"settings.discord_status_not_running" = "Discord no está abierto en esta Mac.";
 "settings.discord_status_refused" = "Discord rechazó este Application ID.";
 "settings.discord_status_showing" = "Mostrando “%@”.";
 "settings.discord_status_showing_as" = "Mostrando “%@” (con %@).";
@@ -242,7 +242,7 @@
 "config.build_number_detail" = "Déjalo vacío para usar el predeterminado de la versión: Windows 11 informa 24H2 (26100); las demás, la compilación propia de Wine.";
 "config.nonunicode_label" = "Idioma para programas no Unicode";
 "config.nonunicode_detail" = "La página de códigos con la que leen y escriben texto los programas e instaladores antiguos que no son Unicode (Shift-JIS, GBK, Big5, coreano). Los programas Unicode muestran todos los idiomas igualmente.";
-"nonunicode.automatic" = "Automático (según el idioma y la región del Mac)";
+"nonunicode.automatic" = "Automático (según el idioma y la región de la Mac)";
 "nonunicode.english" = "Inglés";
 "config.runtime_label" = "Runtime de Wine";
 "config.graphics_card" = "Gráficos";
@@ -255,7 +255,7 @@
 "config.render_size_desc" = "Hace que los programas vean una pantalla más pequeña, para que los juegos dibujen menos píxeles sin cambiar nada en el juego, y escala la imagen con MetalFX. Todo lo del prefijo se dibuja a este tamaño, lanzadores incluidos, así que el texto se ve un poco más suave. Disponible mientras la opción automática de arriba está desactivada. Se aplica la próxima vez que arranque el prefijo.";
 "config.render_size_value" = "%d%% · unos %d × %d";
 "config.auto_dpi_title" = "Escalar automáticamente";
-"config.auto_dpi_desc_retina" = "Ajusta los DPI de Windows según la pantalla (%@ en este Mac), para que el texto y los controles mantengan su tamaño normal.";
+"config.auto_dpi_desc_retina" = "Ajusta los DPI de Windows según la pantalla (%@ en esta Mac), para que el texto y los controles mantengan su tamaño normal.";
 "config.auto_dpi_desc_normal" = "Mantiene los DPI de Windows en 96, que coincide con macOS cuando el modo de alta resolución está desactivado.";
 "config.screen_dpi_label" = "DPI de pantalla";
 "config.screen_dpi_detail" = "96 es escala al 100%; 192 va bien con el modo de alta resolución en una pantalla Retina.";
@@ -274,7 +274,7 @@
 "config.d3d9_note" = "“%@” no incluye %@, así que los juegos Direct3D 9 usarán WineD3D hasta que se elija un runtime que lo tenga.";
 "config.vulkan_driver_label" = "Controlador de Vulkan";
 "config.vulkan_driver_detail" = "Con lo que dibujan los programas Vulkan y Direct3D 12. Todos los programas de un prefijo deben usar el mismo controlador, así que detén los programas en ejecución antes de cambiarlo.";
-"config.kosmickrisp_needs_macos" = "KosmicKrisp necesita macOS %@ o posterior, así que en este Mac los programas usan MoltenVK.";
+"config.kosmickrisp_needs_macos" = "KosmicKrisp necesita macOS %@ o posterior, así que en esta Mac los programas usan MoltenVK.";
 "config.kosmickrisp_runtime_lacks" = "“%@” no incluye KosmicKrisp, así que los programas usan MoltenVK hasta que se elija un runtime que lo tenga.";
 "config.kosmickrisp_pinned_game" = "%@ se queda en MoltenVK, y todos los programas de un prefijo usan el mismo controlador, así que este prefijo usa MoltenVK.";
 "config.kosmickrisp_limits" = "Aún no funciona con KosmicKrisp, para programas Vulkan y Direct3D 12: DLSS mediante MetalFX, escalado MetalFX, el trazado de rayos de FineWine e “Informar de una GPU NVIDIA”. Los programas Direct3D 10 y 11 con DXMT no se ven afectados.";
@@ -308,7 +308,7 @@
 "config.sync_label" = "Sincronización";
 "config.sync_detail" = "Cómo se gestionan los eventos, mutex y semáforos de Windows.";
 "config.hide_hypervisor_title" = "Ocultar el indicador de hipervisor";
-"config.hide_hypervisor_desc" = "El emulador x64 se anuncia a los programas a través de la CPU: el indicador que pone una máquina virtual y su propio nombre en la información de máquina virtual de la CPU. Los juegos que se niegan a funcionar en una máquina virtual entonces no arrancan, aunque el Mac no lo sea. Esto oculta ambas cosas. Activado por omisión; desactívalo para un programa que necesite saber que está emulado.";
+"config.hide_hypervisor_desc" = "El emulador x64 se anuncia a los programas a través de la CPU: el indicador que pone una máquina virtual y su propio nombre en la información de máquina virtual de la CPU. Los juegos que se niegan a funcionar en una máquina virtual entonces no arrancan, aunque la Mac no lo sea. Esto oculta ambas cosas. Activado por omisión; desactívalo para un programa que necesite saber que está emulado.";
 "config.zero_pages_title" = "No cobrar por leer memoria sin usar";
 "config.zero_pages_desc" = "macOS le cuenta la memoria a un programa en cuanto la lee, aunque nunca se haya escrito nada en ella. Los juegos que recorren su propia memoria, como hace el antitrampas, usan entonces muchos gigabytes más de los que necesitan. Con esto activado, esas lecturas no cuestan nada; la primera escritura en cada trozo de memoria es un poco más lenta. Activado por omisión; desactívalo si un programa falla.";
 "config.compact_records_title" = "Registros compactos del emulador";
@@ -320,29 +320,29 @@
 "config.appearance_card" = "Apariencia";
 "config.appearance_footnote" = "Se aplica a todo lo de este prefijo que use controles estándar de Windows, incluidas las herramientas de Wine. Los marcos y barras de título de las ventanas siempre los dibuja macOS. Los juegos que dibujan su propia interfaz no se ven afectados.";
 "config.mac_appearance_title" = "Igual que macOS";
-"config.mac_appearance_desc" = "Los controles de Windows toman los colores claros u oscuros del Mac y su color de acento, y los botones, casillas, barras de progreso y barras de desplazamiento se dibujan como los dibuja el Mac. Se actualiza al abrir una herramienta de Wine después de que cambie la apariencia del Mac.";
+"config.mac_appearance_desc" = "Los controles de Windows toman los colores claros u oscuros de la Mac y su color de acento, y los botones, casillas, barras de progreso y barras de desplazamiento se dibujan como los dibuja la Mac. Se actualiza al abrir una herramienta de Wine después de que cambie la apariencia de la Mac.";
 "config.mac_icons_title" = "Iconos de app al estilo Mac";
 "config.mac_icons_desc" = "Los programas se muestran en el Dock con su icono sobre el cuadrado redondeado de un icono de app de Mac, al mayor tamaño que tenga el programa. Las apps de acceso directo creadas a partir de ahora coinciden.";
-"config.mac_file_dialogs_title" = "Paneles de abrir y guardar del Mac";
-"config.mac_file_dialogs_desc" = "Cuando un programa pide un archivo o una carpeta, se muestra el panel propio del Mac en lugar del de Windows: con la barra lateral del Finder, los discos externos, iCloud y la búsqueda. Un diálogo al que un programa le ha agregado controles propios se queda como el de Windows.";
-"config.mac_message_boxes_title" = "Alertas del Mac para mensajes";
-"config.mac_message_boxes_desc" = "Los mensajes y preguntas de un programa, incluidos los cuadros de tareas, se muestran como alertas del Mac, con los botones del Mac, su casilla “no volver a preguntar” y las teclas Retorno y Escape.";
-"config.mac_menus_title" = "Menús del Mac";
-"config.mac_menus_desc" = "Los menús de clic derecho, los menús del icono de la bandeja y las listas desplegables de un programa se muestran como menús del Mac. Un menú o lista que dibuja el propio programa se queda como el de Windows.";
-"config.mac_menu_bar_title" = "Menús en la barra de menús del Mac";
-"config.mac_menu_bar_desc" = "La barra de menús de una ventana se muestra en la barra de menús del Mac mientras la ventana está al frente, en lugar de dentro de la ventana.";
-"config.native_troubleshooting_title" = "Solución de problemas: componentes del Mac";
-"config.native_troubleshooting_desc" = "Las ventanas, diálogos y controles propios de Wine siempre usan los componentes propios del Mac. Desactiva uno solo si un programa falla con él.";
-"config.mac_font_title" = "Tipo de letra del sistema del Mac en las ventanas de Wine";
-"config.mac_font_desc" = "Los diálogos y herramientas propios de Wine usan el tipo de letra del sistema del Mac, al tamaño del Mac. Los programas mantienen sus propios tipos de letra.";
-"config.mac_progress_title" = "Paneles de progreso del Mac";
-"config.mac_progress_desc" = "Las ventanas de progreso propias de Wine (al actualizar el prefijo, copiar archivos o instalar Wine Mono o Gecko) se muestran como paneles del Mac.";
-"config.mac_pickers_title" = "Paneles de color y tipo de letra del Mac";
-"config.mac_pickers_desc" = "Cuando un programa pide un color o un tipo de letra, se muestra el panel propio del Mac. Un diálogo que un programa ha personalizado se queda como el de Windows.";
+"config.mac_file_dialogs_title" = "Paneles de abrir y guardar de la Mac";
+"config.mac_file_dialogs_desc" = "Cuando un programa pide un archivo o una carpeta, se muestra el panel propio de la Mac en lugar del de Windows: con la barra lateral del Finder, los discos externos, iCloud y la búsqueda. Un diálogo al que un programa le ha agregado controles propios se queda como el de Windows.";
+"config.mac_message_boxes_title" = "Alertas de la Mac para mensajes";
+"config.mac_message_boxes_desc" = "Los mensajes y preguntas de un programa, incluidos los cuadros de tareas, se muestran como alertas de la Mac, con los botones de la Mac, su casilla “no volver a preguntar” y las teclas Retorno y Escape.";
+"config.mac_menus_title" = "Menús de la Mac";
+"config.mac_menus_desc" = "Los menús de clic derecho, los menús del icono de la bandeja y las listas desplegables de un programa se muestran como menús de la Mac. Un menú o lista que dibuja el propio programa se queda como el de Windows.";
+"config.mac_menu_bar_title" = "Menús en la barra de menús de la Mac";
+"config.mac_menu_bar_desc" = "La barra de menús de una ventana se muestra en la barra de menús de la Mac mientras la ventana está al frente, en lugar de dentro de la ventana.";
+"config.native_troubleshooting_title" = "Solución de problemas: componentes de la Mac";
+"config.native_troubleshooting_desc" = "Las ventanas, diálogos y controles propios de Wine siempre usan los componentes propios de la Mac. Desactiva uno solo si un programa falla con él.";
+"config.mac_font_title" = "Tipo de letra del sistema de la Mac en las ventanas de Wine";
+"config.mac_font_desc" = "Los diálogos y herramientas propios de Wine usan el tipo de letra del sistema de la Mac, al tamaño de la Mac. Los programas mantienen sus propios tipos de letra.";
+"config.mac_progress_title" = "Paneles de progreso de la Mac";
+"config.mac_progress_desc" = "Las ventanas de progreso propias de Wine (al actualizar el prefijo, copiar archivos o instalar Wine Mono o Gecko) se muestran como paneles de la Mac.";
+"config.mac_pickers_title" = "Paneles de color y tipo de letra de la Mac";
+"config.mac_pickers_desc" = "Cuando un programa pide un color o un tipo de letra, se muestra el panel propio de la Mac. Un diálogo que un programa ha personalizado se queda como el de Windows.";
 "config.mac_shell_title" = "Progreso en el Dock y notificaciones";
-"config.mac_shell_desc" = "El progreso y la insignia de la barra de tareas de un programa se muestran en su icono del Dock, y sus mensajes del área de notificación como notificaciones del Mac.";
-"config.live_controls_title" = "Controles del Mac en vivo (experimental)";
-"config.live_controls_desc" = "Los botones, casillas, barras de progreso y reguladores son controles reales del Mac con las animaciones del Mac, colocados sobre los de Windows, que siguen recibiendo cada clic y tecla. Necesita Igual que macOS.";
+"config.mac_shell_desc" = "El progreso y la insignia de la barra de tareas de un programa se muestran en su icono del Dock, y sus mensajes del área de notificación como notificaciones de la Mac.";
+"config.live_controls_title" = "Controles de la Mac en vivo (experimental)";
+"config.live_controls_desc" = "Los botones, casillas, barras de progreso y reguladores son controles reales de la Mac con las animaciones de la Mac, colocados sobre los de Windows, que siguen recibiendo cada clic y tecla. Necesita Igual que macOS.";
 "config.keyboard_card" = "Teclado y mouse";
 "config.left_opt_alt" = "La tecla Opción izquierda funciona como Alt";
 "config.right_opt_alt" = "La tecla Opción derecha funciona como Alt";
@@ -389,7 +389,7 @@
 "splash.stopping" = "Deteniendo…";
 "splash.shutting_down" = "Apagando…";
 "splash.forcing_shut_down" = "Forzando el apagado…";
-"splash.matching_appearance" = "Igualando la apariencia del Mac…";
+"splash.matching_appearance" = "Igualando la apariencia de la Mac…";
 
 /* Diálogos y alertas */
 "dialog.quit_title_single" = "¿Salir de FineWine y cerrar 1 programa en ejecución?";
@@ -484,7 +484,7 @@
 "backend.scope_note" = "Esto elige cómo se dibujan Direct3D 9, 10 y 11. Direct3D 12 y Vulkan siempre están disponibles, mediante el controlador Vulkan elegido abajo.";
 
 /* Modos de pantalla completa */
-"fullscreen.space" = "Pantalla completa del Mac (en su propio Espacio)";
+"fullscreen.space" = "Pantalla completa de la Mac (en su propio Espacio)";
 "fullscreen.borderless" = "Ventana sin bordes en el escritorio";
 "fullscreen.exclusive" = "Exclusiva (tapa la barra de menús)";
 
@@ -538,7 +538,7 @@
 "nsis.writing_registry" = "Escribiendo las entradas del registro…";
 
 /* Discos (prefijos en discos externos) */
-"location.err_network" = "“%@” es un disco de red. Los prefijos de Wine necesitan un disco conectado a este Mac.";
+"location.err_network" = "“%@” es un disco de red. Los prefijos de Wine necesitan un disco conectado a esta Mac.";
 "location.err_filesystem" = "“%@” tiene formato %@, que no puede alojar un prefijo de Wine (no tiene enlaces ni permisos de Unix). Usa un disco con formato APFS o Mac OS Plus; la Utilidad de Discos puede reformatearlo, lo que lo borra.";
 "location.fs_network" = "un sistema de archivos de red";
 "location.err_unknown_drive" = "FineWine aún no ha usado ese disco.";
@@ -547,7 +547,7 @@
 "location.err_not_connected" = "El disco “%@” no está conectado.";
 "drive.connected_title" = "“%@” está conectado";
 "drive.connected_msg" = "Listo para ejecutar: %@";
-"drive.this_mac" = "Este Mac";
+"drive.this_mac" = "Esta Mac";
 "drive.unknown" = "Disco desconocido";
 "drive.err_title" = "No se pudo usar el disco";
 "drive.not_connected_title" = "“%@” no está conectado";
@@ -559,13 +559,13 @@
 "drive.hide_disconnected" = "Ocultar prefijos de discos desconectados";
 "drive.forget_action" = "Olvidar “%@”";
 "drive.free" = "%@ libres";
-"drive.this_mac_detail" = "En la carpeta de FineWine en este Mac, como siempre.";
+"drive.this_mac_detail" = "En la carpeta de FineWine en esta Mac, como siempre.";
 "drive.folder_on_drive" = "En FineWine/Prefixes en “%@”";
 "drive.label" = "Disco";
 "drive.card" = "Discos";
 "drive.card_footnote" = "En un disco, FineWine guarda los prefijos en FineWine/Prefixes, en la raíz del disco, una carpeta por prefijo. El disco debe tener formato APFS o Mac OS Plus. Vuelve a conectar un disco y sus prefijos estarán listos para ejecutarse.";
 "drive.default_label" = "Los prefijos nuevos van en";
-"drive.default_detail" = "Cuando este disco no está conectado, los prefijos nuevos van en este Mac.";
+"drive.default_detail" = "Cuando este disco no está conectado, los prefijos nuevos van en esta Mac.";
 "drive.name_not_connected" = "%@ (no conectado)";
 "drive.show_disconnected_title" = "Mostrar prefijos de discos no conectados";
 "drive.show_disconnected_desc" = "Aparecen atenuados, junto con el disco que hay que conectar. Desactivado: aparecen cuando se conecta el disco.";
@@ -583,7 +583,7 @@
 "move.menu" = "Mover a";
 "move.destination" = "%@ (%@ libres)";
 "move.no_drives" = "No hay otro disco conectado";
-"move.help" = "Mueve el prefijo a este Mac o a un disco. Los accesos directos siguen funcionando.";
+"move.help" = "Mueve el prefijo a esta Mac o a un disco. Los accesos directos siguen funcionando.";
 "move.help_running" = "Apaga el prefijo para moverlo.";
 "move.status" = "Moviendo a %@…";
 "move.err_title" = "No se pudo mover “%@”";
@@ -619,9 +619,9 @@
 "snapshot.where_label" = "Dónde guardarla";
 "snapshot.same_drive_detail" = "Junto al prefijo. En APFS se crea al instante y solo ocupa espacio a medida que el prefijo cambia, pero se pierde si se pierde el disco.";
 "snapshot.other_drive_detail" = "Una copia completa en otro disco: ocupa tanto como el prefijo y lo mantiene a salvo si falla el disco del prefijo.";
-"snapshot.settings_footnote" = "Las instantáneas se guardan en FineWine/Snapshots, una carpeta por prefijo, en este Mac o en la raíz de un disco. Se conservan al eliminar su prefijo, así que un prefijo eliminado se puede recuperar.";
+"snapshot.settings_footnote" = "Las instantáneas se guardan en FineWine/Snapshots, una carpeta por prefijo, en esta Mac o en la raíz de un disco. Se conservan al eliminar su prefijo, así que un prefijo eliminado se puede recuperar.";
 "snapshot.on_this_mac" = "Instantáneas";
-"snapshot.count" = "%lld en este Mac y los discos conectados";
+"snapshot.count" = "%lld en esta Mac y los discos conectados";
 "snapshot.orphans_title" = "Instantáneas de prefijos eliminados";
 "snapshot.delete_confirm_title" = "¿Eliminar la instantánea del %@?";
 "snapshot.delete_confirm_msg" = "La instantánea se elimina para siempre. El prefijo en sí no cambia.";
@@ -639,7 +639,7 @@
 "update.check_menu" = "Buscar actualizaciones…";
 "update.banner_title" = "Hay una actualización disponible";
 "update.card" = "Actualizaciones";
-"update.card_footnote" = "FineWine consulta su página de versiones en GitHub. No se envía nada sobre ti ni sobre este Mac. Una actualización reemplaza la app y el runtime de Wine que contiene; tus prefijos, juegos y ajustes no se tocan.";
+"update.card_footnote" = "FineWine consulta su página de versiones en GitHub. No se envía nada sobre ti ni sobre esta Mac. Una actualización reemplaza la app y el runtime de Wine que contiene; tus prefijos, juegos y ajustes no se tocan.";
 "update.channel_label" = "Canal de actualizaciones";
 "update.channel_detail" = "Estable: solo versiones terminadas. Beta: compilaciones de prueba de lo que viene, y versiones estables. Nightly: cada compilación automática, betas y versiones estables; la menos probada.";
 "update.channel_release" = "Estable";
@@ -695,7 +695,7 @@
 "update.err_wrong_app" = "La descarga no es FineWine (es %@).";
 "update.err_needs_macos" = "Esta actualización necesita macOS %@ o posterior.";
 "update.err_signature" = "La firma de la actualización no está intacta: %@";
-"update.err_signature_blocked" = "Falló la comprobación de la firma de la actualización (%@). Puede que un software de seguridad o antivirus de este Mac esté bloqueando o poniendo en cuarentena los archivos de Windows de Wine al descomprimir; prueba a excluir FineWine del análisis en tiempo real o a pausarlo mientras actualizas.";
+"update.err_signature_blocked" = "Falló la comprobación de la firma de la actualización (%@). Puede que un software de seguridad o antivirus de esta Mac esté bloqueando o poniendo en cuarentena los archivos de Windows de Wine al descomprimir; prueba a excluir FineWine del análisis en tiempo real o a pausarlo mientras actualizas.";
 "update.err_not_writable" = "FineWine no puede escribir en %@. Mueve FineWine a una carpeta que puedas modificar, como Aplicaciones, o instala la actualización a mano desde la página de versiones.";
 "update.err_replace" = "No se pudo poner en su sitio la nueva versión: %@. La versión que tenías está de vuelta donde estaba.";
 "update.err_not_an_app" = "Esta copia de FineWine no se está ejecutando desde una app, así que no puede reemplazarse a sí misma.";
@@ -727,7 +727,7 @@
 "steam.tool_label" = "Herramienta de Steam";
 "steam.install" = "Instalar en Steam";
 "steam.install_again" = "Volver a instalar";
-"steam.status_no_steam" = "Steam no está instalado en este Mac.";
+"steam.status_no_steam" = "Steam no está instalado en esta Mac.";
 "steam.status_no_bridge" = "Ningún runtime de aquí tiene el puente de Steam.";
 "steam.status_no_enabler" = "Steam aún no muestra herramientas: instala antes NotProton o Bridgeplay.";
 "steam.status_ready" = "No instalado. Steam Play lo activa %@.";
@@ -751,7 +751,7 @@
 "steamsettings.status_off" = "Los ajustes de FineWine aún no están en las páginas de juegos de Steam. Vuelve a instalar la herramienta de Steam para agregarlos.";
 "steamsettings.launch_options_hint" = "Sin NotProton, escribe los mismos ajustes en las Opciones de lanzamiento del juego en Steam, por ejemplo: env FINEWINE_HUD=1 FINEWINE_VULKAN=kosmickrisp %%command%%. Nombres: %@.";
 "steamsettings.status_no_notproton" = "Necesita NotProton: la página de ajustes de un juego en Steam viene de él.";
-"steamsettings.status_too_old" = "Necesita NotProton 1.2.9 o posterior (este Mac tiene %@): las versiones anteriores guardan los ajustes de una forma con la que Steam no puede abrir el juego.";
+"steamsettings.status_too_old" = "Necesita NotProton 1.2.9 o posterior (esta Mac tiene %@): las versiones anteriores guardan los ajustes de una forma con la que Steam no puede abrir el juego.";
 "steamsettings.err_no_notproton" = "NotProton 1.2.9 o posterior no está instalado, así que no hay página de ajustes de Steam donde agregar los de FineWine.";
 "steamsettings.whole_prefix_note" = "Desde Steam, esto solo cambia cuando no hay nada más en ejecución en el prefijo del juego.";
 
@@ -910,8 +910,8 @@
 
 "config.pipeline_archive_title" = "Guardar los shaders compilados en el prefijo";
 "config.pipeline_archive_desc" = "KosmicKrisp guarda el código de GPU de los shaders que compila en este prefijo, así el siguiente inicio lo encuentra ahí en vez de volver a compilarlo. Solo lo usan los programas que funcionan con KosmicKrisp.";
-"config.tune_compile_title" = "Ajustar la compilación de shaders a este Mac";
-"config.tune_compile_desc" = "Metal puede usar tantos hilos de compilación como permita este Mac, y los juegos de Unreal Engine compilan sus shaders por adelantado con %@ hilos, uno por núcleo de rendimiento.";
+"config.tune_compile_title" = "Ajustar la compilación de shaders a esta Mac";
+"config.tune_compile_desc" = "Metal puede usar tantos hilos de compilación como permita esta Mac, y los juegos de Unreal Engine compilan sus shaders por adelantado con %@ hilos, uno por núcleo de rendimiento.";
 "config.skip_unreal_setup_title" = "Omitir la preparación de shaders de Unreal Engine";
 "config.skip_unreal_setup_desc" = "Los juegos de Unreal Engine se inician sin compilar antes todos sus shaders (\"Setup in progress\"). Arrancan antes, pero dan tirones al jugar, porque cada shader se compila la primera vez que se necesita.";
 "shaderoverlay.card" = "Indicador de compilación de shaders";
@@ -941,18 +941,18 @@
 "shadercache.kind.glDirect" = "GLDirect (OpenGL)";
 "shadercache.kind.metal" = "Metal";
 "shaderprep.card" = "Preparación de shaders";
-"shaderprep.footnote" = "Solo participan los juegos que funcionan con KosmicKrisp. La preparación solo se ejecuta cuando este Mac está enchufado, lleva 10 minutos sin usarse y no hay ningún programa de FineWine en ejecución, y se detiene en cuanto vuelves. Solo compila los shaders que este Mac aún no tiene, así que después de ejecutar un juego no hay nada que hacer hasta que se actualice macOS o se borren las cachés.";
+"shaderprep.footnote" = "Solo participan los juegos que funcionan con KosmicKrisp. La preparación solo se ejecuta cuando esta Mac está enchufada, lleva 10 minutos sin usarse y no hay ningún programa de FineWine en ejecución, y se detiene en cuanto vuelves. Solo compila los shaders que esta Mac aún no tiene, así que después de ejecutar un juego no hay nada que hacer hasta que se actualice macOS o se borren las cachés.";
 "shaderprep.prepare_title" = "Preparar shaders en segundo plano";
-"shaderprep.prepare_desc" = "FineWine anota qué shaders compilan tus juegos y los vuelve a compilar para la caché de Metal mientras el Mac está inactivo, para que estén listos antes de jugar.";
-"shaderprep.icloud_title" = "Compartir las listas de shaders con tus otros Mac";
-"shaderprep.icloud_desc" = "Las listas de shaders que compilaron tus juegos se suben a iCloud Drive (solo lo que aún no está ahí). Cuando otro Mac compartió listas que este no tiene, FineWine te pregunta antes de incorporarlas. Las listas solo se ofrecen entre Mac con el mismo runtime de FineWine.";
-"shaderprep.icloud_unavailable" = "iCloud Drive está desactivado en este Mac.";
+"shaderprep.prepare_desc" = "FineWine anota qué shaders compilan tus juegos y los vuelve a compilar para la caché de Metal mientras la Mac está inactiva, para que estén listos antes de jugar.";
+"shaderprep.icloud_title" = "Compartir las listas de shaders con tus otras Mac";
+"shaderprep.icloud_desc" = "Las listas de shaders que compilaron tus juegos se suben a iCloud Drive (solo lo que aún no está ahí). Cuando otra Mac compartió listas que este no tiene, FineWine te pregunta antes de incorporarlas. Las listas solo se ofrecen entre Mac con el mismo runtime de FineWine.";
+"shaderprep.icloud_unavailable" = "iCloud Drive está desactivado en esta Mac.";
 "shaderprep.status_ready" = "Todos los shaders registrados están preparados.";
 "shaderprep.status_last" = "Última preparación para %@ el %@.";
 "shaderprep.status_running" = "Preparando %2$@ shaders para %1$@…";
-"shaderprep.status_taken" = "Se incorporaron %@ shaders para %@; se preparan cuando el Mac está inactivo.";
+"shaderprep.status_taken" = "Se incorporaron %@ shaders para %@; se preparan cuando la Mac está inactiva.";
 "shaderprep.notify_title" = "Listas de shaders para %@";
-"shaderprep.notify_body" = "%@ compartió %@ shaders que este Mac aún no ha compilado.";
+"shaderprep.notify_body" = "%@ compartió %@ shaders que esta Mac aún no ha compilado.";
 "shaderprep.notify_import" = "Incorporar";
 "shaderprep.offer" = "%@: %3$@ shaders de %2$@";
 
@@ -1024,7 +1024,7 @@
 "profile.detail_dll_overrides" = "Sustituciones de DLL";
 "profile.detail_environment" = "Variables de entorno";
 
-/* Carpetas del Mac y privacidad de macOS (MacFolderAccess, MacFolderPermissions) */
+/* Carpetas de la Mac y privacidad de macOS (MacFolderAccess, MacFolderPermissions) */
 "macfolder.documents" = "Documentos";
 "macfolder.desktop" = "Escritorio";
 "macfolder.downloads" = "Descargas";
@@ -1215,7 +1215,7 @@
 "storage.counts" = "Archivos: %1$@ · Carpetas: %2$@";
 "storage.open_folder" = "Abrir carpeta";
 
-/* La barra de menús del Mac */
+/* La barra de menús de la Mac */
 "menu_bar.add_new" = "Agregar…";
 "menu_bar.find" = "Buscar…";
 "menu_bar.as_list" = "Prefijos como lista";
@@ -1348,7 +1348,7 @@
 "nsis.missing_data" = "El instalador hace referencia a datos que no existen.";
 "nsis.decompressor" = "No se pudo iniciar el descompresor.";
 "nsis.damaged" = "Los datos del instalador están dañados o comprimidos de una forma que FineWine no conoce.";
-"nsis.lzma_library" = "Este instalador está comprimido con LZMA y no se pudo cargar la biblioteca LZMA de este Mac.";
+"nsis.lzma_library" = "Este instalador está comprimido con LZMA y no se pudo cargar la biblioteca LZMA de esta Mac.";
 "nsis.lzma_start" = "No se pudo iniciar el descompresor LZMA.";
 "nsis.lzma_damaged" = "Los datos LZMA del instalador están dañados.";
 "nsis.header_too_short" = "La cabecera del instalador es demasiado corta.";
@@ -1400,7 +1400,7 @@
 "env_known.group.display" = "Ventanas y pantallas";
 "env_known.group.input" = "Teclado y menús";
 "env_known.group.other" = "Sonido y otros";
-"env_known.FEX_SMCGRANULE" = "4096 vigila el código reescrito en fragmentos de 4 KB, como hacían las versiones anteriores de FineWine, en lugar de las páginas de 16 KB del Mac.";
+"env_known.FEX_SMCGRANULE" = "4096 vigila el código reescrito en fragmentos de 4 KB, como hacían las versiones anteriores de FineWine, en lugar de las páginas de 16 KB de la Mac.";
 "env_known.FINEWINE_EAGER_CODE_MAP" = "1 prepara todo el mapa de código del emulador al inicio en lugar de hacerlo a medida que se lee. Usa más memoria.";
 "env_known.WINE_CPU_TOPOLOGY" = "Informa solo de esta cantidad de núcleos de procesador, para juegos que fallan en Mac con muchos núcleos.";
 "env_known.WINE_RAM_REPORTING_BIAS" = "Informa de esta cantidad de megabytes menos de memoria, para juegos que fallan cuando ven mucha memoria.";
@@ -1419,12 +1419,12 @@
 "env_known.FINEWINE_ACTIVATION_FIXES" = "0 desactiva los arreglos que devuelven un juego a pantalla completa después de Comando-Tab.";
 "env_known.FINEWINE_FORCE_ACTIVATION" = "0 impide que un programa que macOS deja inactivo al inicio se active por sí mismo.";
 "env_known.FINEWINE_COMMAND_SHORTCUTS" = "0 impide que Comando-C, V, X, A y Z funcionen como los atajos con Control.";
-"env_known.FINEWINE_GAME_INPUT_SOURCE" = "0 impide que las ventanas de juego escriban en inglés sea cual sea la fuente de entrada del Mac.";
+"env_known.FINEWINE_GAME_INPUT_SOURCE" = "0 impide que las ventanas de juego escriban en inglés sea cual sea la fuente de entrada de la Mac.";
 "env_known.FINEWINE_MAC_DROPDOWNS" = "0 muestra las listas desplegables al estilo de Windows en lugar de como menús de Mac.";
-"env_known.FINEWINE_AUDIO_FOLLOW_OUTPUT" = "0 mantiene el sonido en el dispositivo con el que empezó cuando cambia la salida del Mac.";
+"env_known.FINEWINE_AUDIO_FOLLOW_OUTPUT" = "0 mantiene el sonido en el dispositivo con el que empezó cuando cambia la salida de la Mac.";
 "env_known.FINEWINE_GAME_PRESENCE" = "0 impide que Discord muestre el juego al que estás jugando.";
 "env_known.MESA_SHADER_CACHE_MAX_SIZE" = "Límite de tamaño de la caché de shaders de KosmicKrisp de cada prefijo (8G por defecto). Súbelo si un juego grande sigue compilando shaders en cada arranque.";
-"env_known.FINEWINE_PRECISE_PAGES" = "0 deja de aplicar los fragmentos sin acceso de 4 KB de Windows de la imagen de un programa sobre las páginas de 16 KB del Mac (los necesita una protección como la de Silver Palace).";
+"env_known.FINEWINE_PRECISE_PAGES" = "0 deja de aplicar los fragmentos sin acceso de 4 KB de Windows de la imagen de un programa sobre las páginas de 16 KB de la Mac (los necesita una protección como la de Silver Palace).";
 
 /* Ajustes > Acerca de (AboutSettings.swift) */
 "about.category" = "Acerca de";
