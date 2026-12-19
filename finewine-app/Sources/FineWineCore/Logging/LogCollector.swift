@@ -5,7 +5,8 @@ import Foundation
 ///
 /// What goes in:
 /// - `summary.txt`: the versions of FineWine, macOS and the runtime, the Mac's model, the
-///   prefix's programs, and the list of files that follow.
+///   prefix's programs, what `PrefixHealth` finds wrong with the prefix, and the list of files
+///   that follow.
 /// - `prefix-settings.json`: the prefix's `finewine.json`.
 /// - `finewine/`: FineWine's logs of the most recent launches (Wine's and the graphics layers'
 ///   output), and the Steam tool's log for a prefix Steam made. With Debug logging on
@@ -61,6 +62,8 @@ public struct LogCollector {
     public var maximumAge: TimeInterval = 14 * 24 * 3600
     /// The most that is kept of one file: its end, and for a launch log also its start.
     public var maximumFileSize = 32 * 1024 * 1024
+    /// The checks whose findings `summary.txt` lists.
+    public var health = PrefixHealth()
 
     public init(paths: FineWinePaths, userName: String = NSUserName(),
                 diagnosticReports: URL? = FileManager.default.homeDirectoryForCurrentUser
@@ -569,6 +572,10 @@ public struct LogCollector {
         lines += ["", "Programs:"]
         lines += prefix.metadata.programs.map { "  \($0.name): \($0.windowsPath)" + ($0.arguments.isEmpty ? "" : " " + $0.arguments.joined(separator: " ")) }
         if prefix.metadata.programs.isEmpty { lines.append("  none") }
+        lines += ["", "Prefix health:"]
+        let findings = health.check(prefix, runtime: runtime)
+        lines += findings.map { "  \($0.severity.rawValue): \($0.detail)" }
+        if findings.isEmpty { lines.append("  nothing found") }
         lines += ["", "Files:"]
         lines += files.map { "  \($0.0) (\($0.1) bytes)" }
         if files.isEmpty { lines.append("  none: no logs were found for this prefix") }

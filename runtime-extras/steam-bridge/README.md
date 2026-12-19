@@ -56,6 +56,27 @@ It needs the runtime's Wine tree (`scripts/build-finewine-runtime.sh` up to `bui
 
 and installs them into `build/finewine-runtime/lib/steam-bridge`.
 
+## The bridge across a VM (`lib/steam-bridge/vm`)
+
+For a game whose prefix runs on a runner (a Seemless VM), FineWine's Steam tool shows the game's
+Mac folder to Windows with the runner's `play` and starts it through a guest helper, while a Mac
+proxy answers its Steam calls over a runner channel (`SteamPlay+Runner.swift`, Seemless
+`docs/spikes/finewine-runner.md` §2A.9 and §2A.11). It needs these files in the runtime's
+`lib/steam-bridge/vm`:
+
+- `fwsteam-proxy`, `ntdll.so`: the Mac proxy, built with Valve's lsteamclient;
+- `fwsteam-send`: sends a folder over a channel;
+- `fwsteam.exe`: the guest helper (x86-64; with no arguments it installs itself in
+  `C:\FineWine\steam` and receives the rest over the `files` channel);
+- `guest/steamclient64.dll`: the guest's stand-in for Steam's client library;
+- `NOTICE`, `LICENSE.steamworks`, `LICENSE.wine-lgpl`.
+
+**The sources and the build script for these were lost (2026-12) before they were committed.**
+Only the built files of 2026-12-15 survive. Nothing here builds them: keep them in
+`build/finewine-runtime/lib/steam-bridge/vm` (a fresh `build-finewine-runtime.sh` run does not put
+them back; copy them in again from a saved copy). The guest and the proxy must come from the same
+build. Rebuilding them from source is a separate piece of work.
+
 ## Limits
 
 - 32-bit games: FineWine's Steam settings describe the tool as for 64-bit games. A 32-bit `lsteamclient.dll` is built and loads in a 32-bit program, but has not been tried with a real game started from Steam ([doc 52](../../docs/project-information/52-proton-11.0-3-update.md)).

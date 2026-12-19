@@ -45,7 +45,7 @@ directory. Details and authorship: [Licence and provenance](#licence-and-provena
 
 | Folder | Patches | Applied to | Applied by | Used by |
 |---|---|---|---|---|
-| `x64/stage1-macos` | 12 | CrossOver 26.3 Wine source (Wine 11.0) | `scripts/build-wine.sh apply` | Patcher, x64 |
+| `x64/stage1-macos` | 13 | CrossOver 26.3 Wine source (Wine 11.0) | `scripts/build-wine.sh apply` | Patcher, x64 |
 | `x64/stage2-dwproton` | 41 (`misc` 4, `em-backports` 17, `ace-core` 20) | same | same | Patcher, x64 |
 | `x64/moltenvk` | 7 + 1 SPIRV-Cross | MoltenVK v1.4.2 | `scripts/build-moltenvk.sh` | Patcher (x64 and ARM payloads) and FineWine |
 | `ARM` | 17 (`stage1-macos` 7, `stage2-dwproton/ace-core` 6, `misc` 4) + `winemac-shim/fwalpha.m` | Wine 11.21 | `scripts/build-wine-arm.sh apply` | Patcher, ARM; also the base of FineWine's runtime |
@@ -134,6 +134,7 @@ Original to this project (plus build and MSync fixes). Applied last.
 | `0011` | reuse client surfaces when a swapchain is recreated | backport of Wine 11.16 (Rémi Bernon) |
 | `0012` | `pipe2()` only where macOS has it | FineWine |
 | `0013` | the Dock gets a program's largest icon, drawn as a Mac app icon | FineWine (`runtime/0030` for CrossOver) |
+| `0014` | Rosetta 2: retry a signal whose delivery faults at `_sigtramp` instead of killing the thread (`WINE_SIGTRAMP_RETRY=0` turns it off) | FineWine |
 
 The two Rosetta fixes live in `dlls/ntdll/unix/signal_x86_64.c` (`segv_handler`, `TRAP_x86_PRIVINFLT`):
 

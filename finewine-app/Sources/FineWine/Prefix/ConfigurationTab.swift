@@ -107,7 +107,7 @@ struct ConfigurationTab: View {
     private var hasChanges: Bool {
         edited != prefix.metadata.settings || runtimeID != startingRuntimeID
             || profileID != prefix.metadata.profileID
-            || prefix.metadata.settings != prefix.metadata.appliedSettings
+            || (selectedRuntime?.isRunner != true && prefix.metadata.settings != prefix.metadata.appliedSettings)
     }
 
     private var selectedRuntime: WineRuntime? { model.runtimes.first { $0.id == runtimeID } }
@@ -312,6 +312,20 @@ struct ConfigurationTab: View {
                         ForEach(model.runtimes) { Text($0.name).tag(Optional($0.id)) }
                     }
                     .labelsHidden().fixedSize()
+                }
+                // A prefix on a runner: the VM its programs run in, stored at once.
+                if let runtime = selectedRuntime, runtime.isRunner, runtimeID == startingRuntimeID {
+                    Divider()
+                    RunnerTargetPicker(runtime: runtime, selection: Binding(
+                        get: { (model.prefix(prefix.id) ?? prefix).metadata.runnerTarget },
+                        set: { model.setRunnerTarget($0, for: model.prefix(prefix.id) ?? prefix) }))
+                    Divider()
+                    Row(label: l10n.tr("runner.programs_button")) {
+                        Button(l10n.tr("runner.programs_button")) {
+                            model.runnerProgramsRequest = RunnerProgramsRequest(id: prefix.id)
+                        }
+                        .fwButton()
+                    }
                 }
                 // "Don't ask again" at a program's start, undone here.
                 if (model.prefix(prefix.id) ?? prefix).metadata.neverAskToUpgradeRuntime {

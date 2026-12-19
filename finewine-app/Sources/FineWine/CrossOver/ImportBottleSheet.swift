@@ -16,7 +16,7 @@ struct ImportBottleSheet: View {
     @State private var importing: UUID?
 
     private var bottle: CrossOverBottle? { bottles.first { $0.id == selected } }
-    private var runtime: WineRuntime? { model.usableRuntimes.first }
+    private var runtime: WineRuntime? { model.usableWineRuntimes.first }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {

@@ -56,6 +56,10 @@ public struct PrefixService {
     public func runtime(for prefix: Prefix) throws -> WineRuntime {
         // A prefix with no runtime, or whose runtime is gone, uses the one built into the app.
         let chosen = prefix.metadata.runtimeID.flatMap { runtimes.runtime(id: $0) }
+        // A prefix that was on a runner has no Wine in it: it never falls back to Wine.
+        if chosen == nil, prefix.metadata.looksLikeRunnerPrefix {
+            throw FineWineError(tr("runner.err_runtime_gone", prefix.name, prefix.metadata.runtimeID ?? ""))
+        }
         guard let runtime = chosen ?? runtimes.bundled else {
             throw FineWineError(prefix.metadata.runtimeID == nil
                 ? "“\(prefix.name)” has no runtime chosen. Pick one in its settings."
@@ -69,7 +73,10 @@ public struct PrefixService {
     }
 
     public func planner(for prefix: Prefix) throws -> LaunchPlanner {
-        LaunchPlanner(runtime: try runtime(for: prefix), prefix: prefix)
+        let runtime = try runtime(for: prefix)
+        // Nothing Wine does applies to a prefix on a runner (runner contract §2A.7).
+        guard !runtime.isRunner else { throw FineWineError(tr("runner.err_wine_only", prefix.name, runtime.name)) }
+        return LaunchPlanner(runtime: runtime, prefix: prefix)
     }
 
     func runChecked(_ plan: LaunchPlan, what: String) throws {
@@ -87,12 +94,22 @@ public struct PrefixService {
     public func createPrefix(name: String, runtime: WineRuntime, profile: SettingsProfile? = nil,
                              place: PrefixPlace = .thisMac,
                              appearance: MacAppearance? = nil,
+                             runnerTarget: String? = nil,
                              progress: (@Sendable (String) -> Void)? = nil) throws -> Prefix {
         let problems = runtime.problems()
         guard problems.isEmpty else {
             throw FineWineError(tr("error.runtime_cant_use", runtime.name, problems.joined(separator: " ")))
         }
         var prefix = try prefixes.create(name: name, runtimeID: runtime.id, profile: profile, place: place)
+        // A prefix on a runner is only FineWine's folder: its programs run in the target, which
+        // is chosen afterwards (runner contract §2A.2). Wine never sets it up.
+        if runtime.isRunner {
+            if let runnerTarget, !runnerTarget.isEmpty {
+                prefix.metadata.runnerTarget = runnerTarget
+                try prefixes.save(prefix)
+            }
+            return prefix
+        }
         do {
             // Stored before Wine first runs, so that it sets the prefix up with the driver
             // the prefix will use. A profile's settings are taken as they are: it chose.
@@ -185,6 +202,9 @@ public struct PrefixService {
     /// `appearance` is the Mac's current look, used when the prefix has macOS styling on.
     @discardableResult
     public func applySettings(to prefix: Prefix, appearance: MacAppearance? = nil) throws -> Prefix {
+        // A runner prefix has no registry: its settings are only stored (and Wine's are kept as
+        // they were last applied, for when it goes back to Wine).
+        if isOnRunner(prefix) { return prefix }
         let problems = prefix.metadata.settings.validationProblems()
         guard problems.isEmpty else { throw FineWineError(problems.joined(separator: "\n")) }
 
@@ -260,6 +280,7 @@ public struct PrefixService {
         wineAheadGate.hold(prefix.id)
         defer { wineAheadGate.release(prefix.id) }
         if let plan = try? planner(for: prefix).killPlan() { _ = try? runner.run(plan) }
+        if isOnRunner(prefix) { _ = forceShutDownOnRunner(prefix) }
         try shortcuts.removeAll(prefixID: prefix.id)
         // GLDirect's files beside programs outside the prefix folder would be left behind.
         GLDirect.removeAll(in: prefix, runtime: try? runtime(for: prefix))
@@ -267,6 +288,7 @@ public struct PrefixService {
     }
 
     public func stopAll(in prefix: Prefix) throws {
+        if isOnRunner(prefix) { _ = forceShutDownOnRunner(prefix); return }
         _ = try runner.run(try planner(for: prefix).killPlan())
     }
 
@@ -274,6 +296,7 @@ public struct PrefixService {
     /// (and may ask to save), then Wine's own processes end. Returns once that has been
     /// started; a program that does not answer is not waited for. See `forceShutDown`.
     public func shutDown(_ prefix: Prefix) throws {
+        if isOnRunner(prefix) { return try shutDownOnRunner(prefix) }
         _ = try runner.start(try planner(for: prefix).plan(for: .shutdown),
                              logFile: logFile(for: prefix, name: "Shut down"), onExit: { _ in })
     }
@@ -284,6 +307,7 @@ public struct PrefixService {
     /// Returns how many processes had to be killed directly.
     @discardableResult
     public func forceShutDown(_ prefix: Prefix) throws -> Int {
+        if isOnRunner(prefix) { return forceShutDownOnRunner(prefix) }
         if let plan = try? planner(for: prefix).killPlan() { _ = try? runner.run(plan) }
         let left = findProcesses(prefix.directory)
         left.forEach(killProcess)
@@ -293,7 +317,8 @@ public struct PrefixService {
     /// The programs running in the prefix right now, by name; empty when there are none
     /// (Wine's own background processes do not count).
     public func runningProgramNames(in prefix: Prefix) -> [String] {
-        RunningPrograms.names(commands: commandsOfProcesses(findProcesses(prefix.directory)),
+        if isOnRunner(prefix) { return RunnerProcesses.shared.names(prefix: prefix.directory) }
+        return RunningPrograms.names(commands: commandsOfProcesses(findProcesses(prefix.directory)),
                               programs: prefix.metadata.programs)
     }
 
@@ -313,7 +338,7 @@ public struct PrefixService {
         let step: TimeInterval = 0.25
         var left = prefixes
         while true {
-            left = left.filter { !findProcesses($0.directory).isEmpty }
+            left = left.filter { !findProcesses($0.directory).isEmpty || !RunnerProcesses.shared.pids(prefix: $0.directory).isEmpty }
             if left.isEmpty || waited >= grace { break }
             pause(step)
             waited += step
@@ -388,6 +413,9 @@ public struct PrefixService {
     /// Adds every program the installers' shortcuts point at and that isn't listed yet.
     /// Returns the updated prefix and how many programs were new.
     public func importDiscoveredPrograms(into prefix: Prefix) throws -> (prefix: Prefix, added: Int) {
+        // A runner prefix's programs are listed by its runner (`runnerPrograms`), which may
+        // start the VM: never done in passing.
+        if isOnRunner(prefix) { return (prefix, 0) }
         // A prefix from before FineWine kept the desktop inside it has its shortcuts on the Mac desktop.
         keepDesktopInPrefix(prefix)
         var updated = prefix
@@ -437,6 +465,10 @@ public struct PrefixService {
     /// starts look alike in the Dock.
     public static func iconData(for program: Program, in prefix: Prefix) -> Data? {
         let macStyle = prefix.metadata.settings.macStyleIcons
+        if let key = program.runnerKey {
+            let png = runnerIconFile(forKey: key, in: prefix)
+            return FileManager.default.fileExists(atPath: png.path) ? ICNS.data(fromIconFile: png, macStyle: macStyle) : nil
+        }
         return program.iconPath.flatMap { WindowsPath.macURL(for: $0, inPrefix: prefix.directory) }
             .flatMap { ICNS.data(fromIconFile: $0, macStyle: macStyle) }
             ?? WindowsPath.macURL(for: program.windowsPath, inPrefix: prefix.directory)
@@ -593,9 +625,13 @@ public struct PrefixService {
     /// With `memoryTrace`, the launch also gets a folder beside its log file
     /// (`memoryTraceFolder`) that the runtime fills with memory logs.
     public func launch(programID: UUID, in prefix: Prefix, memoryTrace: Bool = false,
+                       runnerEvents: (@Sendable (RunnerEvent) -> Void)? = nil,
                        onExit: @escaping @Sendable (Int32) -> Void = { _ in }) throws -> Int32 {
         guard let program = prefix.program(id: programID) else {
             throw FineWineError(tr("error.program_gone", prefix.name))
+        }
+        if let setup = try runnerSetup(for: prefix) {
+            return try launchOnRunner(program, in: prefix, setup: setup, events: runnerEvents, onExit: onExit)
         }
         guard let exe = WindowsPath.macURL(for: program.windowsPath, inPrefix: prefix.directory),
               FileManager.default.fileExists(atPath: exe.path) else {
@@ -756,7 +792,11 @@ public struct PrefixService {
 
     @discardableResult
     public func launch(tool: WineTool, in prefix: Prefix,
+                       runnerEvents: (@Sendable (RunnerEvent) -> Void)? = nil,
                        onExit: @escaping @Sendable (Int32) -> Void = { _ in }) throws -> Int32 {
+        if let setup = try runnerSetup(for: prefix) {
+            return try launchOnRunner(tool: tool, in: prefix, setup: setup, events: runnerEvents, onExit: onExit)
+        }
         let log = logFile(for: prefix, name: tool.rawValue)
         var planner = try planner(for: prefix)
         let debugFolder = plannedDebugLogFolder(forLog: log, in: prefix)
@@ -770,7 +810,11 @@ public struct PrefixService {
     /// Runs an installer or any other executable from the Mac filesystem in the prefix.
     @discardableResult
     public func launch(executable: URL, in prefix: Prefix,
+                       runnerEvents: (@Sendable (RunnerEvent) -> Void)? = nil,
                        onExit: @escaping @Sendable (Int32) -> Void = { _ in }) throws -> Int32 {
+        if let setup = try runnerSetup(for: prefix) {
+            return try launchOnRunner(executable: executable, in: prefix, setup: setup, events: runnerEvents, onExit: onExit)
+        }
         keepDesktopInPrefix(prefix)
         let log = logFile(for: prefix, name: executable.lastPathComponent)
         var planner = try planner(for: prefix)
