@@ -14,7 +14,9 @@ include/wine/exit_thunks.h calls them by name from a function the compiler may n
 built-ins, so clang emits their exit thunks and the linker uses them for every call to those
 imports; the function never runs and is kept with /include. It is included by the modules that
 take these from a C runtime Microsoft may provide: icu, dmsynth, vcruntime140_1 and msvcp80
-to msvcp140. scripts/build-finewine-runtime.sh checks that none is left empty.
+to msvcp140. Of the three memory functions, vcruntime140_1 imports only memmove; do not
+add memcpy and memset just to generate thunks. scripts/build-finewine-runtime.sh checks
+that no Visual C++ runtime call has an empty exit thunk.
 
 Generated-by: LLM
 
@@ -165,15 +167,16 @@ index 1be6ee6..4ee15a6 100644
  	main.c
 diff --git a/dlls/vcruntime140_1/exit_thunks.c b/dlls/vcruntime140_1/exit_thunks.c
 new file mode 100644
-index 0000000..1299025
+index 0000000..c7a45b8
 --- /dev/null
 +++ b/dlls/vcruntime140_1/exit_thunks.c
-@@ -0,0 +1,7 @@
+@@ -0,0 +1,8 @@
 +/*
 + * Exit thunks for the C runtime calls the compiler makes on its own (FineWine runtime patch 0155,
 + * see include/wine/exit_thunks.h).
 + */
 +
++#define WINE_EXIT_THUNKS_MEMMOVE_ONLY
 +#define WINE_EXIT_THUNKS_SEH
 +#include "wine/exit_thunks.h"
 diff --git a/include/Makefile.in b/include/Makefile.in
@@ -190,10 +193,10 @@ index 8c65531..7d01790 100644
  	wine/gdi_driver.h \
 diff --git a/include/wine/exit_thunks.h b/include/wine/exit_thunks.h
 new file mode 100644
-index 0000000..faafe74
+index 0000000..a24de80
 --- /dev/null
 +++ b/include/wine/exit_thunks.h
-@@ -0,0 +1,62 @@
+@@ -0,0 +1,65 @@
 +/*
 + * ARM64EC exit thunks for the functions the compiler calls on its own
 + *
@@ -215,6 +218,7 @@ index 0000000..faafe74
 + * including:
 + *   WINE_EXIT_THUNKS_SEH   the module's C code uses __try (__C_specific_handler)
 + *   WINE_EXIT_THUNKS_CXX   the module is C++ (__CxxFrameHandler3, _purecall)
++ *   WINE_EXIT_THUNKS_MEMMOVE_ONLY   of the memory functions, only memmove is imported
 + * Only name what the module imports: each call here is an import of its own.
 + */
 +
@@ -241,9 +245,11 @@ index 0000000..faafe74
 +
 +__attribute__((no_builtin)) void __wine_exit_thunks( void *a, void *b, size_t n )
 +{
-+    memcpy( a, b, n );
 +    memmove( a, b, n );
++#ifndef WINE_EXIT_THUNKS_MEMMOVE_ONLY
++    memcpy( a, b, n );
 +    memset( a, 0, n );
++#endif
 +#ifdef WINE_EXIT_THUNKS_SEH
 +    __C_specific_handler( a, b, a, b );
 +#endif

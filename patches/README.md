@@ -49,7 +49,7 @@ directory. Details and authorship: [Licence and provenance](#licence-and-provena
 | `x64/stage2-dwproton` | 41 (`misc` 4, `em-backports` 17, `ace-core` 20) | same | same | Patcher, x64 |
 | `x64/moltenvk` | 7 + 1 SPIRV-Cross | MoltenVK v1.4.2 | `scripts/build-moltenvk.sh` | Patcher (x64 and ARM payloads) and FineWine |
 | `ARM` | 17 (`stage1-macos` 7, `stage2-dwproton/ace-core` 6, `misc` 4) + `winemac-shim/fwalpha.m` | Wine 11.21 | `scripts/build-wine-arm.sh apply` | Patcher, ARM; also the base of FineWine's runtime |
-| `runtime` | 152 | Wine 12.0-rc1, after `ARM` | `scripts/build-finewine-runtime.sh apply` | FineWine |
+| `runtime` | 153 | Wine 12.0-rc1, after `ARM` | `scripts/build-finewine-runtime.sh apply` | FineWine |
 | `fex` | 17 | FEX-2612 | `scripts/build-fex.sh` | FineWine |
 | `dxmt` | 20 + meson cross file | DXMT (`DXMT_COMMIT`) | `scripts/build-dxmt.sh` | FineWine |
 | `dxvk` | 3 | DXVK 1.10.3 from CrossOver's source archive | `scripts/build-dxvk.sh` | FineWine |
@@ -514,7 +514,8 @@ Doc numbers below refer to [`docs/project-information/`](../docs/project-informa
 | `0145` | a program's bundle starts with FineWine's icon | FineWine |
 | `0146` | a program macOS leaves inactive activates itself once | FineWine |
 | `0147` | each program's bundle has its own identifier and starts with its own icon | FineWine |
-| `0155` | stop an ARM64EC exception search that repeats the same leaf frame | FineWine |
+| `0155-arm64ec` | supply exit thunks for implicit C runtime calls in nine Wine modules (doc 61) | FineWine |
+| `0155-ntdll` | stop an ARM64EC exception search that repeats the same leaf frame | FineWine |
 
 Not in the folder: `0089` (never used), `0104` and `0125` (dropped, upstream in Wine 12).
 
@@ -1257,6 +1258,10 @@ input-method ones:
   an icon the program set itself (0032) stays. winemac re-registers a changed bundle with
   LaunchServices at start-up (`FINEWINE_BUNDLE_CHANGED`). Checked with a test program: macOS
   registers the running process under the new identifier; Screen Time itself not yet looked at.
+- `0155-arm64ec-exit-thunks-for-the-c-runtime-calls-the-compiler-makes-on-its-own.patch`:
+  nine Wine modules need exit thunks when an implicit call goes to Microsoft's x64 code.
+  `vcruntime140_1` needs only `memmove` and the SEH handler. The nine rebuilt DLLs kept
+  their 3.5.1 imports and passed the Visual C++ thunk check (doc 61).
 - `0155-ntdll-arm64ec-stop-a-stalled-leaf-unwind-in-exception-search.patch`: after a stack
   overflow, the ARM64EC exception search spent two minutes unwinding the same frame. For a
   return address Wine looks up the preceding instruction, but a leaf with no unwind entry

@@ -11,7 +11,9 @@ Usage: check-exit-thunks.py --llvm <llvm bin dir> [--only REGEX] FILE...
 Prints "<file> <dll>!<function>" for each such thunk. --only keeps the imports whose DLL name
 matches REGEX (case ignored), and skips the files that import from no such DLL. A thunk is
 named by the import address table slot it loads, so thunks without a symbol of their own are
-named too. Files that are not ARM64EC or ARM64X have no such thunks and print nothing.
+named too. Import libraries in the runtime glob are skipped. A successful scan exits 0 even
+when it prints findings; unreadable images or failed LLVM commands produce diagnostics on
+stderr and exit 2 so the build cannot mistake an incomplete scan for a clean one.
 """
 
 import argparse
@@ -27,9 +29,16 @@ def run(*args):
 
 def image_base(path):
     with open(path, "rb") as f:
-        head = f.read(0x400)
-    pe = struct.unpack_from("<I", head, 0x3c)[0]
-    return struct.unpack_from("<Q", head, pe + 24 + 24)[0]
+        head = f.read(64)
+        if head.startswith(b"!<arch>\n"):  # import libraries alongside the runtime DLLs
+            return None
+        if not head.startswith(b"MZ"):
+            raise ValueError("missing DOS header")
+        f.seek(struct.unpack_from("<I", head, 0x3c)[0])
+        pe = f.read(56)
+    if not pe.startswith(b"PE\0\0"):
+        raise ValueError("missing PE signature")
+    return struct.unpack_from("<Q", pe, 24 + 24)[0]
 
 
 def imports(llvm, path, base):
@@ -53,6 +62,8 @@ def imports(llvm, path, base):
 
 def empty_exit_thunks(llvm, path, only):
     base = image_base(path)
+    if base is None:
+        return []
     slots = imports(llvm, path, base)
     if only and not any(only.match(name.split("!")[0]) for name in slots.values()):
         return []
@@ -93,13 +104,15 @@ def main():
     parser.add_argument("files", nargs="+")
     args = parser.parse_args()
     only = re.compile(r"(?:%s)$" % args.only, re.I) if args.only else None
+    status = 0
     for path in args.files:
         try:
             for name in empty_exit_thunks(args.llvm, path, only):
                 print(path, name)
-        except (OSError, struct.error, subprocess.CalledProcessError):
-            continue  # not a PE file llvm can read
-    return 0
+        except (OSError, ValueError, struct.error, subprocess.CalledProcessError) as exc:
+            print(f"{path}: cannot check exit thunks: {exc}", file=sys.stderr)
+            status = 2
+    return status
 
 
 if __name__ == "__main__":
