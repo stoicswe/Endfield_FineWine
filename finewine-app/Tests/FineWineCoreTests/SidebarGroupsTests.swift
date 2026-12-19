@@ -108,7 +108,7 @@ final class SidebarGroupsTests: XCTestCase {
 }
 
 extension SidebarGroupsTests {
-    /// Every string the groups and tags use is translated in all six languages, with the
+    /// Every string the groups and tags use is translated in every language, with the
     /// same placeholders as English.
     func testGroupAndTagStringsInEveryLanguage() throws {
         let resources = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
@@ -123,7 +123,7 @@ extension SidebarGroupsTests {
         }
         let english = try table("en").filter { ["sidebar.", "tags.", "tag_color."].contains(where: $0.key.hasPrefix) }
         XCTAssertGreaterThan(english.count, 50)
-        for code in ["ar", "ja", "ko", "zh-Hans", "zh-Hant"] {
+        for code in ["ar", "ja", "ko", "zh-Hans", "zh-Hant", "es"] {
             let other = try table(code)
             for (key, value) in english {
                 let translated = try XCTUnwrap(other[key], "\(code) has no \(key)")

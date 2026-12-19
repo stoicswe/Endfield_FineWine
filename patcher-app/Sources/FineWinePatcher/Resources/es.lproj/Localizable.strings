@@ -1,0 +1,160 @@
+/* 
+  Localizable.strings (Spanish)
+  FineWine Patcher
+*/
+
+"app.title" = "FineWine Patcher";
+"app.subtitle" = "Crea una copia parcheada de CrossOver %1$@ para que Arknights: Endfield funcione en Apple Silicon.";
+"app.unofficial_disclaimer" = "Software no oficial: sin relación con CodeWeavers, Gryphline/Hypergryph, Tencent ni Apple. Necesitas tu propia copia con licencia de CrossOver %1$@ y tu propia copia del juego.";
+"app.telemetry_notice" = "Las estadísticas de uso nunca se envían solas. Después de cada parche o de cada Configuración automática, un cuadro de diálogo te muestra el informe anónimo exacto y te pregunta si quieres enviarlo.";
+"app.licenses" = "Licencias…";
+"app.buy_crossover" = "Comprar CrossOver…";
+"app.language" = "Idioma";
+"app.cancel" = "Cancelar";
+"app.close" = "Cerrar";
+"app.done" = "Listo";
+"app.back" = "Atrás";
+"app.next" = "Siguiente";
+"app.saved" = "Guardado";
+"app.created" = "Creado";
+"app.reveal_finder" = "Mostrar en el Finder";
+"app.rescan" = "Volver a buscar";
+"app.choose" = "Elegir…";
+"app.change" = "Cambiar…";
+"app.remove" = "Quitar";
+"app.apply" = "Aplicar ajustes";
+
+/* Main Window */
+"content.drop_crossover" = "Arrastra CrossOver.app aquí, o";
+"content.status.no_modules" = "No se encontraron módulos de Wine. ¿Seguro que es una app de CrossOver?";
+"content.status.valid" = "Versión %1$@";
+"content.status.mismatch" = "Versión %1$@; se esperaba %2$@ (la ABI de Wine debe coincidir)";
+"content.gptk.title" = "GPTK de Apple";
+"content.gptk.keep_bundled" = "Mantener el D3DMetal incluido en CrossOver";
+"content.gptk.download" = "Descargar…";
+"content.gptk.hint.v4" = "Reemplaza el D3DMetal %1$@ de CrossOver por %2$@. D3DMetal 4 añade las funciones de Metal 4 / MetalFX (DLSS y generación de fotogramas).";
+"content.gptk.hint.older" = "Seleccionado: %1$@. Nota: solo GPTK4 (D3DMetal 4.x) añade las funciones de Metal 4 / MetalFX, y esta parece una versión anterior.";
+"content.gptk.hint.not_found" = "Monta el DMG “Evaluation environment for Windows games …” de Apple y pulsa Volver a buscar, o usa Elegir… para seleccionar la carpeta redist/lib/external. Esta app no incluye ni redistribuye el GPTK de Apple.";
+"content.gptk.hint.not_bundled" = "El GPTK de Apple no viene incluido: la app solo instala la copia que tú le des.";
+"content.payload_missing" = "Esta compilación del parcheador no trae los módulos (Wine + MoltenVK). Vuelve a compilarla con patcher-app/scripts/build-app.sh después de scripts/build-wine.sh all y scripts/build-moltenvk.sh all.";
+"content.btn.create_patch" = "Crear copia parcheada…";
+"content.btn.patching" = "Parcheando…";
+"content.btn.automated_setup" = "Configuración automática…";
+"content.automated_setup_desc" = "La Configuración automática crea la copia parcheada si hace falta, luego la botella de Windows 11, y abre el instalador de Gryphline.";
+"content.mismatch.title" = "La versión de CrossOver no coincide";
+"content.mismatch.message" = "Este CrossOver indica la versión %1$@, pero los módulos incluidos están compilados para la ABI de Wine de CrossOver %2$@. Parchear otra versión casi seguro no funcionará.";
+"content.mismatch.patch_anyway" = "Parchear igualmente";
+
+/* Automated Setup Wizard */
+"setup.title" = "Configuración automática";
+"setup.subtitle" = "Prepara todo lo necesario para jugar Arknights: Endfield en tu Mac.";
+"setup.step.crossover" = "CrossOver";
+"setup.step.graphics" = "D3DMetal / GPTK";
+"setup.step.installer" = "Instalador";
+"setup.step.bottle" = "Botella";
+"setup.step.progress" = "Progreso";
+"setup.crossover.source_desc" = "La app de CrossOver de origen que se va a copiar y parchear.";
+"setup.crossover.will_create" = "Se creará %1$@";
+"setup.crossover.recreate_existing" = "Volver a crear la copia parcheada existente";
+"setup.crossover.using_existing" = "Usando %1$@";
+"setup.crossover.recreate_from_source" = "Volver a crearla a partir del CrossOver seleccionado";
+"setup.crossover.version_warning" = "CrossOver %1$@ no es %2$@, y los módulos incluidos necesitan esa ABI de Wine. Instala CrossOver %2$@, o usa “Crear copia parcheada…” en la ventana principal para parchear igualmente.";
+"setup.graphics.title" = "Reemplazar el D3DMetal incluido por el GPTK4 de Apple (opcional)";
+"setup.graphics.desc" = "GPTK4 actualiza el D3DMetal 3.0 de CrossOver a D3DMetal 4 (Metal 4 / MetalFX: DLSS y generación de fotogramas). El Game Porting Toolkit de Apple nunca se incluye ni se redistribuye: descarga tú mismo el DMG “Evaluation environment for Windows games 4.0” desde la página para desarrolladores de Apple, móntalo y selecciónalo aquí.";
+"setup.graphics.open_page" = "Abrir la página del GPTK de Apple";
+"setup.graphics.creating" = "Creando la copia parcheada%1$@: se copia CrossOver, se instalan los módulos, se vuelve a firmar y se verifica. Puede tardar alrededor de un minuto.";
+"setup.installer.title" = "Instalador de Gryphline";
+"setup.installer.desc" = "Selecciona el instalador de Windows que descargaste de Gryphline (endfield.gryphline.com) para instalar el lanzador y el juego en la nueva botella.";
+"setup.installer.open_page" = "Abrir la página de descarga de Endfield (Global)";
+"setup.installer.open_page_cn" = "Abrir la página de descarga de Endfield (CN)";
+"setup.installer.drop_or_choose" = "Arrastra GRYPHLINK_*.exe aquí, o";
+"setup.installer.choose_button" = "Elegir instalador…";
+"setup.installer.selected" = "Seleccionado: %1$@";
+"setup.installer.ready" = "Todo listo para crear la botella y abrir el instalador.";
+"setup.bottle.title" = "Ajustes de la botella";
+"setup.bottle.desc" = "Crea una botella de Windows 11 con el nombre del juego y la configura con los ajustes de abajo.";
+"setup.bottle.name_label" = "Nombre de la botella";
+"setup.bottle.backend_label" = "Motor gráfico";
+"setup.bottle.msync_label" = "MSync";
+"setup.bottle.msync_hint" = "Se recomienda activado. Desactívalo si el lanzador o el juego se cierran inesperadamente y quedan procesos de Wine abiertos.";
+"setup.bottle.upscaler_label" = "DLSS mediante MetalFX / NVEXT";
+"setup.bottle.upscaler_hint_active" = "Usa el interruptor de escalado del motor gráfico (D3DMetal → MetalFX, DXMT → NVEXT).";
+"setup.bottle.upscaler_hint_inactive" = "Solo se aplica a botellas con D3DMetal y DXMT.";
+"setup.bottle.hud_label" = "HUD de rendimiento de Metal";
+"setup.bottle.hud_hint" = "Superposición opcional de rendimiento de Apple (FPS, memoria, tiempos de fotograma) en apps que usan Metal. Desactivada por defecto.";
+"setup.bottle.footer_notes" = "Windows 11 de 64 bits · Modo de alta resolución desactivado · estos valores coinciden con scripts/create-bottle.sh. En el lanzador del juego, DirectX 11 es el renderizador más probado (DirectX 12 muestra una pantalla en blanco); Vulkan también funciona.";
+"setup.progress.created" = "Botella “%1$@” creada";
+"setup.progress.msync_fallback" = "Se desactivó MSync en esta botella: crearla con MSync activado falló, así que se volvió a intentar una vez sin él. Si el juego funciona, puedes volver a activar MSync en los ajustes de la botella.";
+"setup.progress.installer_running" = "El instalador de Gryphline está abierto. Termínalo en la ventana que hay detrás de este panel: inicia sesión y deja que descargue el juego. Cuando se cierre, esta app registrará las entradas de menú del lanzador.";
+"setup.progress.installer_success" = "El instalador terminó. GRYPHLINK ya debería aparecer en la página de la botella en el CrossOver parcheado.";
+"setup.progress.installer_failed" = "El instalador terminó con el estado %1$@. Revisa el registro; puedes volver a abrirlo desde la página de la botella.";
+"setup.btn.start" = "Crear botella e instalar";
+
+/* Bottle Settings */
+"bottle.title" = "Ajustes de la botella";
+"bottle.picker_label" = "Elegir botella:";
+"bottle.none_found" = "No se encontraron botellas de CrossOver.";
+"bottle.graphics_section" = "Gráficos y rendimiento";
+"bottle.backend_label" = "Motor gráfico:";
+"bottle.msync_toggle" = "MSync (WINEMSYNC)";
+"bottle.upscaler_toggle" = "Escalado (%1$@)";
+"bottle.metal_hud_toggle" = "HUD de rendimiento de Metal (MTL_HUD_ENABLED)";
+"bottle.fps_cap_label" = "Límite de FPS de D3DMetal:";
+"bottle.fps.uncapped" = "Sin límite";
+"bottle.fps.60" = "60 FPS";
+"bottle.fps.120" = "120 FPS";
+"bottle.btn.stop" = "Detener botella";
+"bottle.stop_help" = "Cierra los procesos de Wine en marcha para que se apliquen los ajustes.";
+"bottle.restart_notice" = "Reinicia la botella después de aplicar para que los cambios surtan efecto.";
+"bottle.vsync_repair.title" = "Reparar la pantalla en blanco de Endfield";
+"bottle.vsync_repair.desc" = "Si Endfield se abre con una pantalla en blanco después de desactivar V-Sync en DXMT, vuelve a activar su clave de V-Sync guardada en el registro de Windows.";
+"bottle.vsync_repair.btn" = "Reactivar V-Sync";
+"bottle.vsync_repair.done" = "V-Sync reactivado en user.reg.";
+"bottle.vsync_repair.already_ok" = "V-Sync ya está activado.";
+"bottle.alias.title" = "Acceso directo en el Dock";
+"bottle.alias.desc" = "Crea una app independiente, Arknights Endfield.app, en ~/Applications que abre el lanzador de Gryphline con el CrossOver parcheado. Un solo icono limpio en el Dock: los subprocesos de Wine comparten su espacio.";
+"bottle.alias.create" = "Crear acceso directo";
+"bottle.alias.recreate" = "Volver a crear el acceso directo";
+"bottle.gptk.title" = "Actualizar a GPTK4 / D3DMetal 4";
+"bottle.gptk.upgrade_btn" = "Instalar GPTK4 en esta copia";
+"bottle.gptk.desc" = "Reemplaza el D3DMetal de la copia parcheada por el del GPTK4 de Apple, lo que añade compatibilidad con Metal 4 / MetalFX.";
+
+/* Backends */
+"backend.d3dmetal" = "D3DMetal (recomendado)";
+"backend.dxmt" = "DXMT";
+"backend.dxvk" = "DXVK";
+"backend.wined3d" = "WineD3D";
+"backend.auto" = "Automático (lo elige CrossOver)";
+
+/* Metal HUD */
+"hud.title" = "HUD de Metal";
+"hud.desc" = "Superposición opcional de rendimiento de Apple (FPS, memoria, tiempo del codificador) en el dispositivo Metal de D3DMetal / DXMT / MoltenVK. Desactivada por defecto: actívala aquí cuando la quieras y luego reinicia la botella.";
+"hud.enable_toggle" = "Activar el HUD de Metal en esta botella";
+"hud.status.enabled" = "El HUD de Metal está activado en “%1$@”";
+"hud.status.disabled" = "El HUD de Metal está desactivado en “%1$@”";
+
+/* Steam / NotProton */
+"notproton.title" = "Steam / NotProton";
+"notproton.desc" = "Registra el Wine del CrossOver parcheado como herramienta de compatibilidad de Steam Play en macOS.";
+"notproton.btn.register" = "Registrar en Steam";
+"notproton.registered" = "Registrado en Steam";
+
+/* Sikarugir */
+"sikarugir.title" = "Motor de Sikarugir";
+"sikarugir.desc" = "Instala el motor de FineWine en Sikarugir (un sucesor gratuito de Wineskin) para que Arknights: Endfield funcione sin licencia de CrossOver.";
+"sikarugir.btn.install" = "Instalar motor";
+"sikarugir.installed" = "Motor instalado";
+
+/* Mod Framework */
+"mod.title" = "Framework de mods (EFMI)";
+"mod.desc" = "Gestiona la carga encadenada de mods de Endfield Modding Importer (EFMI / XXMI) en tu botella.";
+
+/* Menu */
+"menu.tools" = "Herramientas";
+"menu.language" = "Idioma";
+"menu.bottle_settings" = "Ajustes de la botella…";
+"menu.mod_framework" = "Framework de mods (EFMI)…";
+"menu.steam_notproton" = "Steam / NotProton…";
+"menu.sikarugir" = "Motor de Sikarugir…";
+"menu.metal_hud" = "HUD de Metal…";
+

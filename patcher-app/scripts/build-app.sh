@@ -146,6 +146,7 @@ $ICON_PLIST
 		<string>zh-Hant</string>
 		<string>ja</string>
 		<string>ko</string>
+		<string>es</string>
 	</array>
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>

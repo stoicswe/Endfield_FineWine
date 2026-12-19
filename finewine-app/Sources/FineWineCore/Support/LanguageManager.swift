@@ -10,6 +10,7 @@ public enum AppLanguage: String, CaseIterable, Identifiable, Sendable {
     case ko = "ko"
     case ja = "ja"
     case ar = "ar"
+    case es = "es"
 
     public var id: String { rawValue }
 
@@ -30,6 +31,8 @@ public enum AppLanguage: String, CaseIterable, Identifiable, Sendable {
             return "日本語"
         case .ar:
             return "العربية"
+        case .es:
+            return "Español"
         }
     }
 }
@@ -78,6 +81,9 @@ public final class LanguageManager: ObservableObject, @unchecked Sendable {
             }
             if lower.hasPrefix("ar") {
                 return "ar"
+            }
+            if lower.hasPrefix("es") {
+                return "es"
             }
             if lower.hasPrefix("en") {
                 return "en"

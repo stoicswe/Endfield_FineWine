@@ -17,11 +17,12 @@ final class LanguageManagerTests: XCTestCase {
         XCTAssertTrue(cases.contains(.ko))
         XCTAssertTrue(cases.contains(.ja))
         XCTAssertTrue(cases.contains(.ar))
+        XCTAssertTrue(cases.contains(.es))
     }
 
     func testSystemDetectionFallbackToEnglish() {
         let detected = LanguageManager.detectSystemLanguageCode()
-        XCTAssertTrue(["en", "zh-Hans", "zh-Hant", "ko", "ja", "ar"].contains(detected))
+        XCTAssertTrue(["en", "zh-Hans", "zh-Hant", "ko", "ja", "ar", "es"].contains(detected))
     }
 
     func testEnglishTranslationKeys() {
@@ -180,7 +181,7 @@ final class LanguageManagerTests: XCTestCase {
                 .map { String(text[Range($0.range(at: 1), in: text)!]) }.sorted()
         }
         let english = try table("en")
-        for code in ["zh-Hans", "zh-Hant", "ja", "ko", "ar"] {
+        for code in ["zh-Hans", "zh-Hant", "ja", "ko", "ar", "es"] {
             let wrong = try table(code).filter { key, text in
                 english[key].map { placeholders($0) != placeholders(text) } ?? false
             }.keys.sorted()
